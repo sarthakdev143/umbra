@@ -6,16 +6,39 @@
  */
 
 import type { EvidenceId } from '../core/types';
-import type { GhostDef } from './data/schema';
+
+/**
+ * The minimum a ghost needs to expose to be narrowed by evidence.
+ * Keeping this structural decouples the deduction logic from the full roster type.
+ */
+export interface DeducibleGhost {
+  id: string;
+  name: string;
+  evidence: EvidenceId[];
+}
+
+/**
+ * The number of leading evidence entries that uniquely identify a ghost.
+ *
+ * The roster follows the live game's journal order: each ghost lists three identifying
+ * evidence types first, followed by optional "tell" evidence that never narrows the
+ * search on its own.
+ */
+export const IDENTIFYING_EVIDENCE_COUNT = 3;
+
+/** The evidence that uniquely identifies a ghost. */
+export function identifyingEvidence(ghost: DeducibleGhost): EvidenceId[] {
+  return ghost.evidence.slice(0, IDENTIFYING_EVIDENCE_COUNT);
+}
 
 /** Every ghost that is still consistent with the evidence found so far. */
 export function narrowGhosts(
-  roster: readonly GhostDef[],
+  roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
-): GhostDef[] {
+): DeducibleGhost[] {
   const have = new Set(found);
   if (have.size === 0) return roster.slice();
-  return roster.filter((g) => g.evidence.every((e) => have.has(e)));
+  return roster.filter((g) => identifyingEvidence(g).every((e) => have.has(e)));
 }
 
 /**
@@ -23,9 +46,9 @@ export function narrowGhosts(
  * Also returns null when the evidence is impossible for every ghost.
  */
 export function identifyGhost(
-  roster: readonly GhostDef[],
+  roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
-): GhostDef | null {
+): DeducibleGhost | null {
   const candidates = narrowGhosts(roster, found);
   return candidates.length === 1 ? candidates[0] : null;
 }
@@ -35,7 +58,7 @@ export function identifyGhost(
  * 1 = exactly one candidate (identified), otherwise the fraction ruled out.
  */
 export function deductionProgress(
-  roster: readonly GhostDef[],
+  roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
 ): number {
   if (roster.length === 0) return 0;
@@ -45,13 +68,13 @@ export function deductionProgress(
 
 /** Evidence that would still narrow the search, best first. */
 export function usefulEvidence(
-  roster: readonly GhostDef[],
+  roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
 ): EvidenceId[] {
   const have = new Set(found);
   const scores = new Map<EvidenceId, number>();
   for (const ghost of narrowGhosts(roster, have)) {
-    for (const e of ghost.evidence) {
+    for (const e of identifyingEvidence(ghost)) {
       if (have.has(e)) continue;
       scores.set(e, (scores.get(e) ?? 0) + 1);
     }
