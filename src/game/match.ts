@@ -12,9 +12,6 @@ import type {
   JournalEntry,
   Phase,
   PlayerInfo,
-  PlayerState,
-  ToolId,
-  WorldEvent,
 } from '../core/types';
 
 export type ObjectiveKind =

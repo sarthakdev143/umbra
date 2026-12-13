@@ -562,7 +562,6 @@ export function breathing(ctx: AudioContext, opts: SynthOptions = {}): Procedura
 
   let intensity = 0;
   let depth = 0.6;
-  let cycle = 4.2 / rate;
   let nextCycle = ctx.currentTime + 0.1;
 
   const scheduleCycle = (at: number): void => {

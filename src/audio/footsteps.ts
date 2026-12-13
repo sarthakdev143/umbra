@@ -85,7 +85,7 @@ export class FootstepMachine {
 export function parseFootstepSurface(
   id: string,
 ): { surface: FootstepSurface; explicit: boolean } | null {
-  const match = /^(?:footstep|footsteps|step)[_:.\-]?([a-z]*)$/i.exec(id.trim());
+  const match = /^(?:footstep|footsteps|step)[_:.-]?([a-z]*)$/i.exec(id.trim());
   if (!match) return null;
   const name = (match[1] ?? '').toLowerCase();
   if (!name) return { surface: 'wood', explicit: false };

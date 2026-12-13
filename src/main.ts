@@ -8,8 +8,8 @@ import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
-import { CONFIG } from './core/config';
-import type { GhostMode, Phase, PlayerId, PlayerState, Vec3, WorldEvent } from './core/types';
+import type { Group } from 'three';
+import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } from './core/types';
 
 /* The sub-systems below are produced by parallel build agents. They are loaded at
  * runtime so a missing module degrades gracefully instead of breaking the boot. */
@@ -18,7 +18,7 @@ import type { GhostMode, Phase, PlayerId, PlayerState, Vec3, WorldEvent } from '
  * exact module shapes so the app boots even while a sub-module is still being built.
  */
 interface LevelLike {
-  group: import('three').Group;
+  group: Group;
   colliders: { pos: Vec3; half: Vec3; rotY: number }[];
   nav: unknown;
   spawnPoints: Vec3[];
@@ -36,9 +36,6 @@ interface AudioApi {
   playOneShot(id: string, opts?: { gain?: number; rate?: number }): void;
   playSpatial(id: string, pos: Vec3, opts?: { gain?: number; rate?: number; loop?: boolean }): unknown;
   setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
-}
-interface AudioModuleApi {
-  createAudioEngine(): AudioApi;
 }
 interface EvidenceLike {
   evidence: string;
@@ -111,7 +108,7 @@ const G = {
   mapId: 'mansion',
   difficulty: 'medium' as 'easy' | 'medium' | 'insane' | 'challenge',
   objective: 'Investigate the building',
-  journalEntries: [] as import('./core/types').JournalEntry[],
+  journalEntries: [] as JournalEntry[],
   evidenceDefs: [] as { id: string; name: string }[],
 };
 

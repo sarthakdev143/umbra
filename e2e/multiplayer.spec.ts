@@ -64,7 +64,7 @@ test.describe('multiplayer', () => {
 
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active', { timeout: 20_000 }).catch(() => undefined);
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));

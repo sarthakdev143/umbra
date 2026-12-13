@@ -186,7 +186,7 @@ export class PlayerController {
     );
   }
 
-  private updateCamera(dt: number, s: ReturnType<InputManager['sample']>): void {
+  private updateCamera(dt: number, _s: ReturnType<InputManager['sample']>): void {
     const cam = this.render.camera;
 
     // Head bob scales with actual speed.
