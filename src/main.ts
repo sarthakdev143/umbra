@@ -33,6 +33,8 @@ interface LevelApi {
 }
 interface AudioApi {
   init(): Promise<void>;
+  /** Resume the context — must be called from a user gesture. */
+  resume(): Promise<void>;
   setMasterVolume(v: number): void;
   setAmbience(id: string, active: boolean, gain?: number): void;
   playOneShot(id: string, opts?: { gain?: number; rate?: number }): void;
@@ -166,6 +168,8 @@ async function boot(): Promise<void> {
       G.ui?.toast('Invite link copied');
     },
     onClickWorld: () => {
+      // Browsers only allow audio to start from a user gesture.
+      void G.audio?.resume();
       if (G.phase === 'in_game') G.input.requestLock();
     },
   });
@@ -289,6 +293,9 @@ async function loadOptionalModules(): Promise<void> {
       name: m.name,
       subtitle: m.subtitle,
     }));
+    if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
+      G.mapId = G.maps[0].id;
+    }
   } catch (e: unknown) {
     console.warn('[main] no data module', e);
   }
@@ -400,6 +407,8 @@ function ensureAvatar(id: string): RemoteAvatar {
 
 function refreshLobby(): void {
   if (!G.transport || !G.session) return;
+  // During a match the lobby is replaced by the HUD.
+  if (G.phase === 'in_game' || G.phase === 'post_game') return;
   const maps = listMaps();
   G.ui?.showLobby(G.transport.roomId, G.session.match.players, G.transport.isHost, maps);
   const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
@@ -451,6 +460,9 @@ async function startMatch(): Promise<void> {
         name: m.name,
         subtitle: m.subtitle,
       }));
+    }
+    if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
+      G.mapId = G.maps[0].id;
     }
     const def = roster[Math.floor(Math.random() * roster.length)];
     if (G.ghostFactory) {
@@ -661,6 +673,14 @@ function frame(now: number): void {
 
     // Equipment keeps running so the EMF needle and the thermometer stay live.
     G.equipment?.tick(dt, equipmentContext());
+
+    // Safety net: a player who falls out of the world is put back on the floor.
+    const floor = G.level?.bounds?.min?.y ?? -6;
+    if (G.player && G.player.position.y < floor - 4) {
+      const spawn = G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+      G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
+      G.ui?.toast('You slipped through the floor');
+    }
 
     // AI investigators.
     if (G.transport?.isHost) {

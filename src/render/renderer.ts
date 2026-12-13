@@ -12,7 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 import type { PostFxParams, QualityLevel } from '../core/types';
 import { CONFIG } from '../core/config';
@@ -158,7 +158,7 @@ export class RenderSystem {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = this.profile.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = true;
 
     this.buildComposer();
@@ -228,7 +228,7 @@ export class RenderSystem {
   /** Load a night HDRI and use it for image-based lighting. */
   async applyEnv(hdrUrl: string): Promise<void> {
     try {
-      const loader = new RGBELoader();
+      const loader = new HDRLoader();
       const tex = await loader.loadAsync(hdrUrl);
       this.pmrem ??= new THREE.PMREMGenerator(this.renderer);
       this.pmrem.compileEquirectangularShader();

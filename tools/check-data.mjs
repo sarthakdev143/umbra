@@ -18,10 +18,6 @@ import {
   EVIDENCE_DEFS,
   MAP_SPECS,
   ROOM_TYPES,
-  getGhost,
-  getGhostByName,
-  getTool,
-  getEvidence,
   getMap,
 } from '../src/game/data/index.ts';
 

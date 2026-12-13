@@ -168,12 +168,10 @@ export class AudioEngineImpl implements AudioEngine {
       const ambienceBus = this.busNodes.get('ambience');
       if (ambienceBus) this.ambience = new AmbienceMix(ctx, ambienceBus);
       await this.loadManifest();
-      try {
-        await ctx.resume();
-      } catch {
-        // Browsers keep the context suspended until a user gesture; the game
-        // calls resume() from its click handler.
-      }
+      // ctx.resume() stays PENDING until the browser has a user gesture — it does not
+      // reject, so awaiting it here would deadlock the boot sequence. Fire it and let
+      // the game resume the context from its first click handler instead.
+      void ctx.resume().catch(() => undefined);
       this.readyFlag = true;
     } catch (err) {
       console.warn('[audio] init failed:', err);
@@ -184,11 +182,12 @@ export class AudioEngineImpl implements AudioEngine {
     if (!this.ctx) await this.init();
     const ctx = this.ctx;
     if (!ctx) return;
-    try {
-      await ctx.resume();
-    } catch {
-      // Suspended context — not an error, the next gesture will resume it.
-    }
+    // Called from a user gesture, so the promise should settle; the timeout is a
+    // safety net so a browser that ignores the gesture cannot stall the caller.
+    await Promise.race([
+      ctx.resume().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ]);
   }
 
   get ready(): boolean {
