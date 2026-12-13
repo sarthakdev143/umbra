@@ -1,0 +1,277 @@
+/**
+ * The local player: movement, camera, stamina, sanity, the torch, and interaction.
+ *
+ * Movement uses Rapier's kinematic character controller so the player walks over
+ * stairs and rubble instead of clipping through them. The camera adds head bob,
+ * breathing sway, and a subtle lean — the small details that sell first-person horror.
+ */
+
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+
+import type { InputManager } from '../input';
+import type { PhysicsWorld } from '../../physics/world';
+import type { RenderSystem } from '../../render/renderer';
+import { CONFIG } from '../../core/config';
+import { clamp } from '../../core/math';
+
+export interface PlayerFrame {
+  pos: { x: number; y: number; z: number };
+  yaw: number;
+  pitch: number;
+  crouch: boolean;
+  sprint: boolean;
+  sanity: number;
+  stamina: number;
+  flashlightOn: boolean;
+}
+
+export class PlayerController {
+  readonly body: RAPIER.RigidBody;
+  readonly collider: RAPIER.Collider;
+
+  yaw = 0;
+  pitch = 0;
+  crouch = false;
+  sprint = false;
+  sanity: number = CONFIG.sanity.max;
+  stamina: number = CONFIG.stamina.max;
+  flashlightOn = true;
+  battery: number = CONFIG.flashlight.batteryMax;
+  dead = false;
+  carrying: string | null = null;
+
+  private physics: PhysicsWorld;
+  private render: RenderSystem;
+  private input: InputManager;
+  private bobPhase = 0;
+  private bobAmount = 0;
+  private swayTarget = new THREE.Vector2();
+  private sway = new THREE.Vector2();
+  private staminaDelay = 0;
+  private lastPos = new THREE.Vector3();
+  private speed = 0;
+  private breathPhase = 0;
+
+  constructor(
+    physics: PhysicsWorld,
+    render: RenderSystem,
+    input: InputManager,
+    start: { x: number; y: number; z: number },
+  ) {
+    this.physics = physics;
+    this.render = render;
+    this.input = input;
+
+    const halfHeight =
+      (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
+    this.body = physics.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
+        start.x,
+        start.y,
+        start.z,
+      ),
+    );
+    this.collider = physics.world.createCollider(
+      RAPIER.ColliderDesc.capsule(halfHeight, CONFIG.world.playerRadius),
+      this.body,
+    );
+    this.lastPos.set(start.x, start.y, start.z);
+  }
+
+  /** Teleport (used on respawn and on map load). */
+  placeAt(p: { x: number; y: number; z: number }): void {
+    this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    this.lastPos.set(p.x, p.y, p.z);
+  }
+
+  update(dt: number): void {
+    const look = this.input.takeLook();
+    this.yaw += look.yaw;
+    this.pitch = clamp(this.pitch + look.pitch, -1.45, 1.45);
+
+    const s = this.input.sample();
+    this.crouch = s.crouch;
+    this.sprint = s.sprint && !this.crouch && this.stamina > 1;
+
+    const controller = this.physics.getController();
+    const cur = this.body.translation();
+
+    // Wish direction in world space from yaw + local input.
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    let dx = s.right * cos - s.forward * sin;
+    let dz = -s.right * sin - s.forward * cos;
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-4) {
+      dx /= len;
+      dz /= len;
+    }
+
+    let target: number = CONFIG.world.walkSpeed;
+    if (this.crouch) target = CONFIG.world.crouchSpeed;
+    else if (this.sprint) target = CONFIG.world.sprintSpeed;
+    if (this.dead) target = 0;
+
+    const desired = { x: dx * target * dt, y: 0, z: dz * target * dt };
+    controller.computeColliderMovement(this.collider, desired);
+    const corrected = controller.computedMovement();
+
+    // Vertical velocity is our own (Rapier's controller handles ground contact only).
+    const velY = this.body.linvel().y;
+    let vy = velY + CONFIG.world.gravity * dt;
+    if (s.jump && !this.dead && this.stamina > 8 && controller.computedGrounded()) {
+      vy = CONFIG.world.jumpSpeed;
+      this.stamina -= 8;
+    }
+    if (controller.computedGrounded() && vy < 0) vy = -1.2;
+
+    const next = {
+      x: cur.x + corrected.x,
+      y: cur.y + corrected.y + vy * dt,
+      z: cur.z + corrected.z,
+    };
+
+    if (!this.dead) {
+      this.body.setNextKinematicTranslation(next);
+    } else {
+      this.body.setNextKinematicTranslation({
+        x: cur.x,
+        y: cur.y - 0.6 * dt,
+        z: cur.z,
+      });
+    }
+
+    const applied = this.body.translation();
+    this.speed = Math.hypot(applied.x - this.lastPos.x, applied.z - this.lastPos.z) / Math.max(dt, 1e-4);
+    this.lastPos.set(applied.x, applied.y, applied.z);
+
+    this.updateStamina(dt, s.sprint);
+    this.updateSanity(dt);
+    this.updateCamera(dt, s);
+    this.updateTorch(dt);
+  }
+
+  private updateStamina(dt: number, sprinting: boolean): void {
+    if (sprinting && this.speed > 0.6) {
+      this.stamina -= CONFIG.stamina.sprintDrain * dt;
+      this.staminaDelay = CONFIG.stamina.regenDelay;
+    } else {
+      this.staminaDelay -= dt;
+      if (this.staminaDelay <= 0) {
+        this.stamina = Math.min(
+          CONFIG.stamina.max,
+          this.stamina + CONFIG.stamina.regen * dt,
+        );
+      }
+    }
+    this.stamina = clamp(this.stamina, 0, CONFIG.stamina.max);
+  }
+
+  private updateSanity(dt: number): void {
+    if (this.dead) return;
+    // Ambient dread drains sanity slowly; light and the player's own torch restore it.
+    const drain = CONFIG.sanity.decayInDark * 0.35 * dt;
+    const regain = this.flashlightOn ? CONFIG.sanity.recoverNearLight * 0.22 * dt : 0;
+    this.sanity = clamp(this.sanity - drain + regain, 0, CONFIG.sanity.max);
+  }
+
+  /** Extra sanity pressure from the ghost's proximity (host-driven). */
+  applyGhostPressure(amount: number, dt: number): void {
+    if (this.dead) return;
+    this.sanity = clamp(
+      this.sanity - CONFIG.sanity.decayNearGhost * amount * dt,
+      0,
+      CONFIG.sanity.max,
+    );
+  }
+
+  private updateCamera(dt: number, s: ReturnType<InputManager['sample']>): void {
+    const cam = this.render.camera;
+
+    // Head bob scales with actual speed.
+    const moving = this.speed > 0.4 && !this.dead;
+    const bobTarget = moving ? Math.min(1, this.speed / CONFIG.world.sprintSpeed) : 0;
+    this.bobAmount += (bobTarget - this.bobAmount) * Math.min(1, dt * 8);
+    this.bobPhase += dt * (moving ? 7.5 + this.speed * 1.6 : 1.2);
+
+    const bobY = Math.sin(this.bobPhase * 2) * 0.032 * this.bobAmount;
+    const bobX = Math.sin(this.bobPhase) * 0.022 * this.bobAmount;
+
+    // Idle breathing sway — subtle, but it makes the camera feel alive.
+    this.breathPhase += dt * 1.15;
+    const breathe = this.dead ? 0 : Math.sin(this.breathPhase) * 0.0035;
+
+    // Look sway lags the mouse slightly.
+    this.swayTarget.set(-lookSwayOf(this.yaw), breathe);
+    this.sway.lerp(this.swayTarget, Math.min(1, dt * 6));
+
+    const pos = this.body.translation();
+    const eye = this.crouch
+      ? CONFIG.world.playerCrouchHeight
+      : CONFIG.world.playerHeight;
+    const height = eye + CONFIG.world.eyeOffset;
+
+    cam.position.set(pos.x + bobX, pos.y + height + bobY, pos.z);
+    cam.rotation.set(0, 0, 0);
+    cam.rotateY(this.yaw + this.sway.x);
+    cam.rotateX(this.pitch + this.sway.y);
+    cam.rotateZ(Math.sin(this.bobPhase) * 0.006 * this.bobAmount);
+
+    // Dead players slump to the floor.
+    if (this.dead) cam.position.y = pos.y + 0.28;
+  }
+
+  private updateTorch(dt: number): void {
+    if (this.flashlightOn) {
+      this.battery = Math.max(0, this.battery - CONFIG.flashlight.drainPerSec * dt);
+      if (this.battery <= 0) this.flashlightOn = false;
+    }
+    const light = this.render.flashlight;
+    light.visible = this.flashlightOn && !this.dead;
+    // The beam dims and narrows as the battery drains.
+    const t = this.battery / CONFIG.flashlight.batteryMax;
+    light.intensity = CONFIG.flashlight.intensity * (0.35 + 0.65 * t);
+    light.angle = THREE.MathUtils.degToRad(
+      CONFIG.flashlight.angleDeg * (0.72 + 0.28 * t),
+    );
+  }
+
+  toggleFlashlight(): void {
+    if (this.battery > 0) this.flashlightOn = !this.flashlightOn;
+  }
+
+  takeSanityPill(): boolean {
+    if (this.sanity > CONFIG.sanity.max - 20) return false;
+    this.sanity = Math.min(CONFIG.sanity.max, this.sanity + 35);
+    return true;
+  }
+
+  frame(): PlayerFrame {
+    const pos = this.body.translation();
+    return {
+      pos: { x: pos.x, y: pos.y, z: pos.z },
+      yaw: this.yaw,
+      pitch: this.pitch,
+      crouch: this.crouch,
+      sprint: this.sprint,
+      sanity: this.sanity,
+      stamina: this.stamina,
+      flashlightOn: this.flashlightOn,
+    };
+  }
+
+  get position(): { x: number; y: number; z: number } {
+    const t = this.body.translation();
+    return { x: t.x, y: t.y, z: t.z };
+  }
+
+  dispose(): void {
+    this.physics.world.removeRigidBody(this.body);
+  }
+}
+
+/** Tiny helper so sway has something to chase. */
+function lookSwayOf(yaw: number): number {
+  return Math.sin(yaw * 0.5) * 0.0018;
+}
