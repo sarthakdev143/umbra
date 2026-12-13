@@ -4,6 +4,12 @@
 
 import type { EvidenceId, PlayerId, ToolId, Vec3 } from '../../core/types';
 
+/**
+ * The reading produced by a tool. Two names are kept in use:
+ * `EvidenceReading` is the domain term, `EquipmentReading` the equipment-facing one.
+ */
+export type EquipmentReading = EvidenceReading;
+
 export interface EvidenceReading {
   evidence: EvidenceId;
   tool: ToolId;
@@ -29,6 +35,13 @@ export interface EquipmentContext {
   ghostVisible: boolean;
   /** True when the player's torch is on. */
   flashlightOn: boolean;
+  /**
+   * Live evidence signals from the ghost, keyed by evidence id, each in 0..1.
+   * e.g. { emf5: 0.8, spiritbox: 0.4 }. A signal of 0 means no reading is possible.
+   */
+  signals: ReadonlyMap<string, number>;
+  /** The player's current sanity, 0..100. */
+  sanity: number;
   /** Is there line of sight to a world point? */
   lineOfSight: (pos: Vec3) => boolean;
   /** Distance to the nearest interactive prop of a kind, or Infinity. */
@@ -39,6 +52,15 @@ export interface EquipmentContext {
   random: () => number;
   /** Emit a world event (footstep, click, static burst...). */
   emit: (event: { kind: string; pos?: Vec3; id?: string; data?: Record<string, unknown> }) => void;
+  /**
+   * Deploy a salt pile at a position. The ghost may find and scatter it.
+   * Returns false when there is no salt left.
+   */
+  deploySalt: (pos: Vec3) => boolean;
+  /** Burn a smudge at a position, forcing the ghost out. */
+  burnSmudge: (pos: Vec3) => boolean;
+  /** Scatter the candle flame (the ghost can extinguish it). */
+  extinguishCandle: (pos: Vec3) => void;
 }
 
 export interface EquipmentSystem {
