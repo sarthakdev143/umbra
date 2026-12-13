@@ -19,7 +19,10 @@ export type SurfaceKind =
   | 'carpet'
   | 'tile'
   | 'concrete'
+  | 'stone'
   | 'gravel'
+  | 'dirt'
+  | 'grass'
   | 'water'
   | 'metal';
 

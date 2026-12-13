@@ -101,10 +101,11 @@ export interface RoomRecipe {
 }
 
 export interface MapPalette {
-  wall: string;
-  floor: string;
-  ceiling: string;
-  trim: string;
+  /** Material key (e.g. 'plaster') or a hex colour. */
+  wall: string | number;
+  floor: string | number;
+  ceiling: string | number;
+  trim: string | number;
 }
 
 export interface MapSpec {
