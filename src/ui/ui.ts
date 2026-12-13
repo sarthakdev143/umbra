@@ -1,0 +1,374 @@
+/**
+ * DOM user interface: menus, lobby, HUD, evidence board, results.
+ *
+ * Everything here is presentation. The game reads settings back through the
+ * onSettings callback and never reaches into the DOM directly.
+ */
+
+import type { EvidenceId, JournalEntry, PlayerInfo } from '../core/types';
+
+export interface HudModel {
+  sanity: number;
+  stamina: number;
+  battery: number;
+  objective: string;
+  objectiveSub: string;
+  readout: { label: string; value: string } | null;
+  prompt: string | null;
+  hotbar: { glyph: string; active: boolean; title: string }[];
+  evidence: { id: EvidenceId; name: string; found: boolean }[];
+  damage: number;
+}
+
+export interface Settings {
+  quality: 'low' | 'medium' | 'high' | 'ultra';
+  volume: number;
+  sensitivity: number;
+  fov: number;
+}
+
+export interface UiHandlers {
+  onCreateRoom?: () => void;
+  onJoinRoom?: (code: string) => void;
+  onSolo?: () => void;
+  onStart?: () => void;
+  onLeave?: () => void;
+  onOpenJournal?: () => void;
+  onSettings?: (s: Settings) => void;
+  onCopyCode?: () => void;
+  onCopyLink?: () => void;
+  onChatInput?: (text: string) => void;
+  onClickWorld?: () => void;
+}
+
+const q = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error('[ui] missing element #' + id);
+  return el as T;
+};
+
+export class UIController {
+  settings: Settings = {
+    quality: 'medium',
+    volume: 0.8,
+    sensitivity: 1,
+    fov: 72,
+  };
+
+  private h: UiHandlers = {};
+  private toastTimer = 0;
+
+  constructor(handlers: UiHandlers = {}) {
+    this.h = handlers;
+    this.loadSettings();
+    this.bind();
+    this.buildHotbar([]);
+  }
+
+  /* ------------------------------------------------------------- binding */
+
+  private bind(): void {
+    const on = (id: string, fn: () => void) => {
+      const el = document.getElementById(id);
+      el?.addEventListener('click', fn);
+    };
+
+    on('btn-create', () => this.h.onCreateRoom?.());
+    on('btn-solo', () => this.h.onSolo?.());
+    on('btn-join', () => this.show('joinpanel'));
+    on('btn-join-go', () => {
+      const code = (q<HTMLInputElement>('join-code').value || '').trim();
+      const err = q('join-err');
+      if (!code) {
+        err.textContent = 'Enter an invite code.';
+        return;
+      }
+      err.textContent = '';
+      this.h.onJoinRoom?.(code);
+    });
+    on('btn-join-back', () => this.show('menu'));
+    on('btn-settings', () => this.show('settingspanel'));
+    on('btn-settings-close', () => {
+      this.pushSettings();
+      this.show('menu');
+    });
+    on('btn-credits', () => this.show('creditspanel'));
+    on('btn-credits-close', () => this.show('menu'));
+    on('btn-start', () => this.h.onStart?.());
+    on('btn-leave', () => this.h.onLeave?.());
+    on('btn-copy-code', () => this.h.onCopyCode?.());
+    on('btn-copy-link', () => this.h.onCopyLink?.());
+    on('btn-journal-close', () => this.hide('journal'));
+    on('btn-again', () => this.h.onLeave?.());
+    on('btn-results-close', () => this.h.onLeave?.());
+
+    const joinInput = q<HTMLInputElement>('join-code');
+    joinInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') q<HTMLButtonElement>('btn-join-go').click();
+    });
+
+    q<HTMLInputElement>('set-volume').addEventListener('input', () => this.pushSettings());
+    q<HTMLInputElement>('set-sensitivity').addEventListener('input', () => this.pushSettings());
+    q<HTMLInputElement>('set-fov').addEventListener('input', () => this.pushSettings());
+    q<HTMLSelectElement>('set-quality').addEventListener('change', () => this.pushSettings());
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        this.h.onOpenJournal?.();
+      }
+      if (e.code === 'Enter' && this.isVisible('journal')) this.hide('journal');
+      if (e.code === 'Enter' && this.isVisible('joinpanel')) {
+        q<HTMLButtonElement>('btn-join-go').click();
+      }
+    });
+
+    // Clicking the canvas captures the mouse for first-person control.
+    document.getElementById('scene')?.addEventListener('click', () => {
+      this.h.onClickWorld?.();
+    });
+  }
+
+  private pushSettings(): void {
+    this.settings = {
+      quality: q<HTMLSelectElement>('set-quality').value as Settings['quality'],
+      volume: Number(q<HTMLInputElement>('set-volume').value) / 100,
+      sensitivity: Number(q<HTMLInputElement>('set-sensitivity').value) / 100,
+      fov: Number(q<HTMLInputElement>('set-fov').value),
+    };
+    this.h.onSettings?.(this.settings);
+    this.saveSettings();
+  }
+
+  loadSettings(): void {
+    try {
+      const raw = localStorage.getItem('umbra.settings');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Settings>;
+        this.settings = { ...this.settings, ...parsed };
+      }
+    } catch {
+      /* ignore corrupt storage */
+    }
+    q<HTMLSelectElement>('set-quality').value = this.settings.quality;
+    q<HTMLInputElement>('set-volume').value = String(Math.round(this.settings.volume * 100));
+    q<HTMLInputElement>('set-sensitivity').value = String(Math.round(this.settings.sensitivity * 100));
+    q<HTMLInputElement>('set-fov').value = String(this.settings.fov);
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem('umbra.settings', JSON.stringify(this.settings));
+    } catch {
+      /* storage may be unavailable */
+    }
+  }
+
+  /* -------------------------------------------------------------- screens */
+
+  private show(id: string): void {
+    this.hide(id === 'menu' ? '' : 'menu');
+    document.getElementById(id)?.classList.add('active');
+  }
+
+  hide(id: string): void {
+    if (id) document.getElementById(id)?.classList.remove('active');
+  }
+
+  isVisible(id: string): boolean {
+    return !!document.getElementById(id)?.classList.contains('active');
+  }
+
+  setLoading(pct: number, msg: string): void {
+    const fill = document.getElementById('loadfill');
+    if (fill) (fill as HTMLElement).style.width = Math.max(0, Math.min(100, pct)) + '%';
+    const m = document.getElementById('loadmsg');
+    if (m) m.textContent = msg;
+  }
+
+  showMenu(): void {
+    this.hide('loading');
+    this.hide('lobby');
+    this.hide('journal');
+    this.hide('results');
+    this.hide('joinpanel');
+    this.show('menu');
+  }
+
+  showLobby(
+    code: string,
+    players: Record<string, PlayerInfo>,
+    isHost: boolean,
+    maps: { id: string; name: string }[],
+  ): void {
+    this.hide('loading');
+    this.hide('menu');
+    this.hide('results');
+    this.show('lobby');
+    q('room-code').textContent = code;
+    q('lobby-title').textContent = isHost
+      ? 'Waiting for investigators'
+      : 'Connected — waiting for the host';
+    const list = q('playerlist');
+    list.innerHTML = '';
+    for (const p of Object.values(players)) {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      row.innerHTML =
+        '<span class="dot" style="background:' +
+        (p.color || '#888') +
+        '"></span><span>' +
+        (p.name || 'Investigator') +
+        '</span>' +
+        '<span class="tag' +
+        (p.isHost ? ' host' : '') +
+        '">' +
+        (p.isHost ? 'HOST' : p.isBot ? 'AI' : 'PLAYER') +
+        '</span>';
+      list.appendChild(row);
+    }
+    const sel = q<HTMLSelectElement>('lobby-map');
+    const current = sel.value;
+    sel.innerHTML = '';
+    for (const m of maps) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.name;
+      sel.appendChild(o);
+    }
+    if (current) sel.value = current;
+    (q<HTMLButtonElement>('btn-start') as HTMLButtonElement).style.display = isHost ? '' : 'none';
+  }
+
+  showHud(on: boolean): void {
+    document.getElementById('hud')?.classList.toggle('active', on);
+  }
+
+  setLockHint(on: boolean): void {
+    document.getElementById('lockhint')?.classList.toggle('active', on);
+  }
+
+  showResults(title: string, bodyHtml: string): void {
+    this.hide('lobby');
+    this.show('results');
+    q('results-title').textContent = title;
+    q('results-body').innerHTML = bodyHtml;
+  }
+
+  showJournal(
+    entries: JournalEntry[],
+    all: { id: EvidenceId; name: string }[],
+  ): void {
+    const found = new Set(entries.map((e) => e.evidence));
+    const grid = q('journal-grid');
+    grid.innerHTML = '';
+    for (const e of all) {
+      const card = document.createElement('div');
+      card.className = 'ecard' + (found.has(e.id) ? ' found' : '');
+      const who = entries.find((x) => x.evidence === e.id);
+      card.innerHTML =
+        '<div>' +
+        (found.has(e.id) ? e.name : '— — —') +
+        '</div><div class="who">' +
+        (who ? 'found by ' + who.playerId.slice(0, 6) : 'unconfirmed') +
+        '</div>';
+      grid.appendChild(card);
+    }
+    q('journal-summary').textContent = entries.length
+      ? entries.length + ' piece(s) of evidence recorded.'
+      : 'No evidence recorded yet.';
+    this.show('journal');
+  }
+
+  /* ------------------------------------------------------------------ HUD */
+
+  updateHud(m: HudModel): void {
+    (document.getElementById('sanityFill') as HTMLElement).style.height =
+      Math.max(0, Math.min(100, m.sanity)) + '%';
+    (document.getElementById('staminaFill') as HTMLElement).style.height =
+      Math.max(0, Math.min(100, m.stamina)) + '%';
+    (document.getElementById('batteryFill') as HTMLElement).style.height =
+      Math.max(0, Math.min(100, m.battery)) + '%';
+
+    const obj = document.getElementById('objective');
+    if (obj) {
+      obj.innerHTML =
+        m.objective + '<span class="sub">' + (m.objectiveSub || '') + '</span>';
+    }
+
+    const ro = document.getElementById('readout-value');
+    if (ro) ro.textContent = m.readout ? m.readout.value : '—';
+    const rl = document.querySelector('#readout .lbl');
+    if (rl) rl.textContent = m.readout ? m.readout.label : 'Equipment';
+
+    const prompt = document.getElementById('prompt');
+    if (prompt) {
+      prompt.style.display = m.prompt ? 'block' : 'none';
+      prompt.innerHTML = m.prompt ?? '';
+    }
+
+    const dmg = document.getElementById('damage');
+    if (dmg) (dmg as HTMLElement).style.opacity = String(Math.max(0, Math.min(1, m.damage)));
+
+    this.buildHotbar(m.hotbar);
+
+    const hints = document.getElementById('evidence-hints');
+    if (hints) {
+      hints.innerHTML =
+        '<div class="title">EVIDENCE</div>' +
+        m.evidence
+          .map(
+            (e) =>
+              '<div class="' +
+              (e.found ? 'found' : '') +
+              '">' +
+              (e.found ? e.name : '· · · · · ·') +
+              '</div>',
+          )
+          .join('');
+    }
+  }
+
+  private buildHotbar(slots: { glyph: string; active: boolean; title: string }[]): void {
+    const bar = document.getElementById('hotbar');
+    if (!bar) return;
+    bar.innerHTML = '';
+    for (const s of slots) {
+      const el = document.createElement('div');
+      el.className = 'slot' + (s.active ? ' active' : '');
+      el.textContent = s.glyph;
+      el.title = s.title;
+      bar.appendChild(el);
+    }
+  }
+
+  toast(msg: string): void {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  chat(id: string, text: string): void {
+    const el = document.getElementById('chat');
+    if (!el) return;
+    const line = document.createElement('div');
+    line.innerHTML = '<b>' + id.slice(0, 6) + '</b> ' + escapeHtml(text);
+    el.appendChild(line);
+    while (el.childElementCount > 7) el.removeChild(el.firstChild!);
+  }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => {
+    switch (c) {
+      case '&': return '&amp;';
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '"': return '&quot;';
+      default: return '&#39;';
+    }
+  });
+}
