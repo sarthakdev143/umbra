@@ -14,9 +14,20 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { Vec3 } from '../core/types';
 import { CONFIG } from '../core/config';
 
+export type SurfaceKind =
+  | 'wood'
+  | 'carpet'
+  | 'tile'
+  | 'concrete'
+  | 'gravel'
+  | 'water'
+  | 'metal';
+
 export interface Aabb {
   min: Vec3;
   max: Vec3;
+  /** Surface type of the collider, used for footstep audio. */
+  surface?: SurfaceKind;
 }
 
 export interface PropBody {
@@ -76,7 +87,7 @@ export class PhysicsWorld {
   }
 
   /** Add an axis-aligned occluder used by cheap line-of-sight tests. */
-  addOccluder(pos: Vec3, half: Vec3, rotY = 0): void {
+  addOccluder(pos: Vec3, half: Vec3, rotY = 0, surface?: SurfaceKind): void {
     const c = Math.abs(Math.cos(rotY));
     const s = Math.abs(Math.sin(rotY));
     const ex = half.x * c + half.z * s;
@@ -84,7 +95,32 @@ export class PhysicsWorld {
     this.occluders.push({
       min: { x: pos.x - ex, y: pos.y - half.y, z: pos.z - ez },
       max: { x: pos.x + ex, y: pos.y + half.y, z: pos.z + ez },
+      surface,
     });
+  }
+
+  /**
+   * The surface directly beneath a point. Used to pick the right footstep sound.
+   * Returns 'wood' when nothing is found, which is the common case indoors.
+   */
+  surfaceAt(pos: Vec3): SurfaceKind {
+    let best: SurfaceKind = 'wood';
+    let bestY = -Infinity;
+    for (const box of this.occluders) {
+      if (
+        pos.x < box.min.x ||
+        pos.x > box.max.x ||
+        pos.z < box.min.z ||
+        pos.z > box.max.z
+      ) {
+        continue;
+      }
+      if (box.max.y <= pos.y + 0.35 && box.max.y > bestY) {
+        bestY = box.max.y;
+        best = box.surface ?? 'wood';
+      }
+    }
+    return best;
   }
 
   clearOccluders(): void {

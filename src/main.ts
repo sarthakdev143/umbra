@@ -8,6 +8,7 @@ import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
+import { identifyGhost, narrowGhosts } from './game/deduction';
 import type { Group } from 'three';
 import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } from './core/types';
 
@@ -109,7 +110,9 @@ const G = {
   difficulty: 'medium' as 'easy' | 'medium' | 'insane' | 'challenge',
   objective: 'Investigate the building',
   journalEntries: [] as JournalEntry[],
+  ambienceLayers: ['wind'] as string[],
   evidenceDefs: [] as { id: string; name: string }[],
+  ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
 };
 
 /* ------------------------------------------------------------------ boot */
@@ -123,7 +126,16 @@ async function boot(): Promise<void> {
     onLeave: () => leaveRoom(),
     onOpenJournal: () => {
       if (!G.session) return;
-      G.ui?.showJournal(G.journalEntries, G.evidenceDefs);
+      const roster = G.ghostRoster;
+      const found = new Set(G.journalEntries.map((e) => e.evidence));
+      const candidates = narrowGhosts(roster, found);
+      const solved = identifyGhost(roster, found);
+      const extra: { id: string; name: string }[] = candidates.map((g) => ({
+        id: 'ghost:' + g.id,
+        name: g.name,
+      }));
+      G.ui?.showJournal(G.journalEntries, [...G.evidenceDefs, ...extra]);
+      if (solved) G.ui?.toast('You have identified the ghost: ' + solved.name);
     },
     onSettings: (s: Settings) => applySettings(s),
     onCopyCode: () => {
@@ -242,6 +254,11 @@ async function loadOptionalModules(): Promise<void> {
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
     G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }));
+    G.ghostRoster = data.GHOST_ROSTER.map((g: { id: string; name: string; evidence: string[] }) => ({
+      id: g.id,
+      name: g.name,
+      evidence: g.evidence,
+    }));
   } catch (e: unknown) {
     console.warn('[main] no data module', e);
   }
@@ -294,11 +311,27 @@ function startSession(transport: Transport): void {
       if (state.phase === 'post_game') G.phase = 'post_game';
     },
     onJournal: (entries) => { G.journalEntries = entries; },
-    onEvidence: () => {},
+    onEvidence: () => {
+      // Host only: the moment the evidence identifies the ghost, the contract is done.
+      if (!G.transport?.isHost) return;
+      const found = new Set(G.journalEntries.map((e) => e.evidence));
+      const solved = identifyGhost(G.ghostRoster, found);
+      if (solved && G.phase === 'in_game') {
+        finishMatch('win', 'You identified ' + solved.name);
+      }
+    },
     onChat: (id, text) => G.ui?.chat(id, text),
     onPlayersChanged: () => refreshLobby(),
-    onSnapshot: (players, ghost) => {
+    onSnapshot: (players, ghost, events) => {
       if (ghost) G.ghostState = ghost;
+      playWorldEvents(events ?? []);
+      for (const p of players) {
+        if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
+          G.player.dead = true;
+          respawnTimer = G.difficulty === 'challenge' ? Infinity : 8;
+          G.ui?.toast('The ghost took you');
+        }
+      }
     },
   });
 
@@ -367,6 +400,11 @@ async function startMatch(): Promise<void> {
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
     const roster = data.GHOST_ROSTER;
+    G.ghostRoster = roster.map((g: { id: string; name: string; evidence: string[] }) => ({
+      id: g.id,
+      name: g.name,
+      evidence: g.evidence,
+    }));
     const def = roster[Math.floor(Math.random() * roster.length)];
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
@@ -403,6 +441,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.ui?.showHud(true);
   G.ui?.setLockHint(true);
   G.input.requestLock();
+
+  // Ambience bed for this location.
+  for (const layer of G.ambienceLayers) G.audio?.setAmbience(layer, true);
 }
 
 async function buildLevel(mapId: string, seed: number): Promise<void> {
@@ -510,6 +551,7 @@ function frame(now: number): void {
   if (G.phase === 'in_game') {
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
+    updateAudio(dt);
     handleActions(dt);
 
     // Publish our own pose so other peers can render this avatar.
@@ -551,6 +593,128 @@ function updateRemoteAvatars(dt: number): void {
     a.setVisible(true);
   }
   for (const a of G.avatars.values()) a.update(dt);
+}
+
+/**
+ * Per-frame audio: the listener follows the camera, footsteps are triggered by distance
+ * travelled (not by a timer) so they always match the movement, and the ambience bed is
+ * tied to the map.
+ */
+let stepAccum = 0;
+let lastFoot = { x: 0, y: 0, z: 0 };
+let respawnTimer = 0;
+
+function updateAudio(dt: number): void {
+  const audio = G.audio;
+  const cam = G.render?.camera;
+  if (!audio || !cam) return;
+
+  const p = G.player?.position;
+  if (p) {
+    const fwd = {
+      x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
+      y: -Math.sin(cam.rotation.x),
+      z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
+    };
+    const up = { x: 0, y: 1, z: 0 };
+    audio.setListener(
+      { x: cam.position.x, y: cam.position.y, z: cam.position.z },
+      fwd,
+      up,
+    );
+
+    const travelled = Math.hypot(p.x - lastFoot.x, p.z - lastFoot.z);
+    stepAccum += travelled;
+    const stride = G.player?.sprint ? 1.05 : 0.78;
+    if (stepAccum >= stride) {
+      stepAccum = 0;
+      lastFoot = { x: p.x, y: p.y, z: p.z };
+      const surface = G.physics?.surfaceAt(p) ?? 'wood';
+      audio.playOneShot('footstep:' + surface, {
+        gain: 0.42 + Math.random() * 0.14,
+        rate: 0.88 + Math.random() * 0.24,
+      });
+    }
+  }
+
+  // Respawn timer: dead players come back at the van unless this is challenge mode.
+  if (G.player?.dead && G.difficulty !== 'challenge') {
+    respawnTimer -= dt;
+    if (respawnTimer <= 0) {
+      respawnPlayer();
+    }
+  }
+}
+
+/**
+ * End the contract. The host decides the outcome and tells everyone; the results screen
+ * then returns the group to the truck for the next contract.
+ */
+function finishMatch(outcome: 'win' | 'loss', reason: string): void {
+  if (G.phase === 'post_game') return;
+  G.phase = 'post_game';
+  G.ui?.showHud(false);
+  G.ui?.setLockHint(false);
+  G.input.releaseLock();
+
+  const money = G.session ? 120 : 0;
+  const title = outcome === 'win' ? 'Contract complete' : 'Contract failed';
+  G.ui?.showResults(
+    title,
+    '<div>' + reason + '</div>' +
+      '<div>Ghost &mdash; <b>' + (G.session?.match.ghostId ?? 'unknown') + '</b></div>' +
+      '<div>Evidence collected &mdash; <b>' + G.journalEntries.length + '</b></div>' +
+      '<div class="' + (outcome === 'win' ? 'win' : 'lose') + '">' +
+      (outcome === 'win' ? 'You got out alive.' : 'The team did not make it out.') +
+      '</div>',
+  );
+  void money;
+}
+
+function respawnPlayer(): void {
+  if (!G.player || !G.level) return;
+  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+  G.player.dead = false;
+  G.player.sanity = 100;
+  G.player.stamina = 100;
+  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+  G.ui?.toast('You wake up at the truck');
+}
+
+/**
+ * Play the sounds carried by world events and keep the ambience bed in sync.
+ */
+function playWorldEvents(events: { kind: string; pos?: Vec3 }[]): void {
+  const audio = G.audio;
+  if (!audio) return;
+  for (const ev of events) {
+    const pos = ev.pos ?? G.ghostState?.pos;
+    switch (ev.kind) {
+      case 'ghostEvent':
+        if (pos) audio.playSpatial('ghostWhisper', pos, { gain: 0.8 });
+        break;
+      case 'playerDeath':
+        if (pos) audio.playSpatial('ghostScream', pos, { gain: 1 });
+        break;
+      case 'lightFlicker':
+        audio.playOneShot('lightFlicker', { gain: 0.5 });
+        break;
+      case 'objectThrow':
+        if (pos) audio.playSpatial('objectThrow', pos, { gain: 0.7 });
+        break;
+      case 'objectBreak':
+        if (pos) audio.playSpatial('objectBreak', pos, { gain: 0.8 });
+        break;
+      case 'door':
+        if (pos) audio.playSpatial('doorCreak', pos, { gain: 0.7 });
+        break;
+      case 'heartbeat':
+        audio.playOneShot('heartbeat', { gain: 0.85 });
+        break;
+      default:
+        break;
+    }
+  }
 }
 
 function handleActions(dt: number): void {
