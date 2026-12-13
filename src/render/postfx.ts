@@ -1,0 +1,112 @@
+/**
+ * Final colour-grade pass: film grain, vignette, chromatic aberration that scales with
+ * insanity, lens distortion, a desaturating hallucination warp, and a full-screen flash
+ * used for jumpscares and lightning.
+ *
+ * Runs AFTER bloom and BEFORE OutputPass, so it operates on linear HDR values.
+ */
+
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import type { PostFxParams } from '../core/types';
+
+export const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null as unknown },
+    uTime: { value: 0 },
+    uVignette: { value: 1.0 },
+    uGrain: { value: 0.045 },
+    uAberration: { value: 0.0 },
+    uHallucination: { value: 0.0 },
+    uFlash: { value: 0.0 },
+    uSaturation: { value: 1.0 },
+    uResolution: { value: [1, 1] as [number, number] },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uVignette;
+    uniform float uGrain;
+    uniform float uAberration;
+    uniform float uHallucination;
+    uniform float uFlash;
+    uniform float uSaturation;
+    uniform vec2 uResolution;
+    varying vec2 vUv;
+
+    float hash(vec2 p) {
+      p = fract(p * vec2(443.897, 441.423));
+      p += dot(p, p.yx + 19.19);
+      return fract((p.x + p.y) * p.x);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec2 centred = uv - 0.5;
+      float r2 = dot(centred, centred);
+
+      // Lens distortion: barely there normally, obvious while hallucinating.
+      float distort = 0.06 * uHallucination;
+      uv = 0.5 + centred * (1.0 + distort * r2);
+
+      // Chromatic aberration grows towards the edges and with insanity.
+      float ab = uAberration * (0.0015 + 0.010 * uHallucination);
+      vec2 dir = normalize(centred + 1e-6);
+      float amount = ab * (0.35 + r2 * 2.2);
+      vec3 colour;
+      colour.r = texture2D(tDiffuse, uv - dir * amount).r;
+      colour.g = texture2D(tDiffuse, uv).g;
+      colour.b = texture2D(tDiffuse, uv + dir * amount).b;
+
+      // Hallucination: desaturate, swirl the image, and push a sickly green cast.
+      if (uHallucination > 0.001) {
+        float swirl = sin(r2 * 42.0 - uTime * 2.4) * 0.004 * uHallucination;
+        vec2 suv = uv + vec2(swirl, -swirl);
+        vec3 warped = texture2D(tDiffuse, suv).rgb;
+        colour = mix(colour, warped, uHallucination * 0.75);
+        float lum = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+        colour = mix(colour, vec3(lum) * vec3(0.86, 1.0, 0.88), uHallucination * 0.55);
+      }
+
+      // Saturation control.
+      float lum = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+      colour = mix(vec3(lum), colour, uSaturation);
+
+      // Vignette.
+      float vig = smoothstep(0.92, 0.18, r2 * (1.6 + 0.9 * uHallucination));
+      colour *= mix(1.0, vig, uVignette);
+
+      // Animated film grain, heavier in shadow.
+      float n = hash(uv * uResolution + fract(uTime) * 137.0);
+      float shadowWeight = 1.0 - smoothstep(0.0, 0.6, lum);
+      colour += (n - 0.5) * uGrain * (0.55 + 0.85 * shadowWeight);
+
+      // Flash (lightning / jumpscare).
+      colour += uFlash;
+
+      gl_FragColor = vec4(colour, 1.0);
+    }
+  `,
+};
+
+export function createGradePass(): ShaderPass {
+  const pass = new ShaderPass(GradeShader);
+  pass.material.name = 'GradePass';
+  return pass;
+}
+
+export function applyPostFxParams(pass: ShaderPass, p: PostFxParams): void {
+  const u = pass.material.uniforms;
+  u.uTime.value = p.time;
+  u.uVignette.value = p.vignette;
+  u.uGrain.value = p.grain;
+  u.uAberration.value = p.aberration;
+  u.uHallucination.value = p.hallucination;
+  u.uFlash.value = p.flash;
+}
