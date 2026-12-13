@@ -1,0 +1,227 @@
+/**
+ * The game session: owns the transport, the match state, and the host authority.
+ *
+ * Transport-agnostic by design. The host runs the ghost simulation and the world event
+ * stream and publishes snapshots at 15 Hz; clients publish their input at 30 Hz and
+ * render interpolated snapshots. Both the P2P and the relay transport behave identically
+ * because the authority lives above the transport, not inside it.
+ */
+
+import type {
+  EvidenceId,
+  GhostSnapshot,
+  JournalEntry,
+  PlayerId,
+  PlayerInfo,
+  PlayerState,
+  ToolId,
+  WorldEvent,
+} from '../core/types';
+import { CONFIG } from '../core/config';
+import { Rng } from '../core/rng';
+import type { NetMessage, Transport } from '../net/protocol';
+import { Journal, emptyMatch, type MatchState, type Objective } from './match';
+
+export interface SessionCallbacks {
+  onState?: (state: MatchState) => void;
+  onSnapshot?: (players: PlayerState[], ghost: GhostSnapshot | null, events: WorldEvent[]) => void;
+  onJournal?: (entries: JournalEntry[]) => void;
+  onChat?: (id: PlayerId, text: string) => void;
+  onEvidence?: (entry: JournalEntry) => void;
+  onPlayersChanged?: (players: Record<string, PlayerInfo>) => void;
+}
+
+const STATE_KEY = 'match';
+const SNAPSHOT_KEY = 'snapshot';
+
+export class GameSession {
+  readonly transport: Transport;
+  readonly match: MatchState = emptyMatch();
+  readonly journal = new Journal();
+  readonly rng: Rng;
+
+  private cb: SessionCallbacks;
+  private tick = 0;
+  private snapAccum = 0;
+  private inputAccum = 0;
+  private pendingEvents: WorldEvent[] = [];
+  private unsubs: Array<() => void> = [];
+
+  constructor(transport: Transport, cb: SessionCallbacks = {}) {
+    this.transport = transport;
+    this.cb = cb;
+    this.rng = new Rng(Date.now() & 0xffffffff);
+    this.match.seed = this.rng.int(1, 0x7fffffff);
+    this.wire();
+  }
+
+  private wire(): void {
+    this.unsubs.push(
+      this.transport.on('message', ({ from, msg }) => {
+        void this.onMessage(from, msg);
+      }),
+    );
+    this.unsubs.push(
+      this.transport.onAuthoritative(STATE_KEY, (value) => {
+        if (!value || typeof value !== 'object') return;
+        Object.assign(this.match, value as MatchState);
+        this.cb.onState?.(this.match);
+        this.cb.onPlayersChanged?.(this.match.players);
+      }),
+    );
+    this.unsubs.push(
+      this.transport.onAuthoritative(SNAPSHOT_KEY, (value) => {
+        if (!value || typeof value !== 'object') return;
+        const snap = value as {
+          players: PlayerState[];
+          ghost: GhostSnapshot | null;
+          events: WorldEvent[];
+        };
+        this.cb.onSnapshot?.(snap.players, snap.ghost, snap.events ?? []);
+      }),
+    );
+    this.unsubs.push(
+      this.transport.on('peer-join', () => {
+        if (this.transport.isHost) this.publishState();
+      }),
+    );
+  }
+
+  /** Host: push the authoritative match state to everyone. */
+  publishState(): void {
+    if (!this.transport.isHost) return;
+    this.transport.setAuthoritative(STATE_KEY, {
+      phase: this.match.phase,
+      seed: this.match.seed,
+      mapId: this.match.mapId,
+      difficulty: this.match.difficulty,
+      players: this.match.players,
+      objective: this.match.objective,
+      ghostId: this.match.ghostId,
+      money: this.match.money,
+      startedAt: this.match.startedAt,
+      endedAt: this.match.endedAt,
+    });
+  }
+
+  /** Host: publish one snapshot frame. */
+  publishSnapshot(players: PlayerState[], ghost: GhostSnapshot | null): void {
+    if (!this.transport.isHost) return;
+    this.transport.setAuthoritative(SNAPSHOT_KEY, {
+      tick: this.tick,
+      players,
+      ghost,
+      events: this.pendingEvents,
+    });
+    this.pendingEvents.length = 0;
+  }
+
+  /** Queue a world event for the next snapshot (host only). */
+  emit(event: WorldEvent): void {
+    if (this.pendingEvents.length < 64) this.pendingEvents.push(event);
+  }
+
+  /** Broadcast a chat line. */
+  chat(text: string, localId: PlayerId): void {
+    this.transport.send('all', { t: 'chat', id: localId, text });
+    this.cb.onChat?.(localId, text);
+  }
+
+  /** Host: record evidence in the shared journal. */
+  recordEvidence(id: EvidenceId, tool: ToolId, value: number | string, playerId: PlayerId): void {
+    const entry: JournalEntry = {
+      evidence: id,
+      tool,
+      value,
+      tick: this.tick,
+      playerId,
+    };
+    if (!this.journal.add(entry)) return;
+    this.match.journal = this.journal.list();
+    this.cb.onEvidence?.(entry);
+    this.cb.onJournal?.(this.match.journal);
+    this.publishState();
+  }
+
+  setObjective(objective: Objective | null): void {
+    this.match.objective = objective;
+    this.publishState();
+  }
+
+  private async onMessage(from: string, msg: NetMessage): Promise<void> {
+    switch (msg.t) {
+      case 'hello': {
+        if (this.transport.isHost) {
+          this.match.players[from] = {
+            id: from,
+            name: msg.name,
+            color: msg.color,
+            isHost: false,
+            isBot: false,
+            ready: false,
+          };
+          this.cb.onPlayersChanged?.(this.match.players);
+          this.publishState();
+        }
+        break;
+      }
+      case 'chat': {
+        this.cb.onChat?.(msg.id, msg.text);
+        break;
+      }
+      case 'evidence': {
+        if (this.transport.isHost) {
+          this.recordEvidence(msg.id, msg.tool, msg.value, from);
+        }
+        break;
+      }
+      case 'act': {
+        this.onAct(from, msg.kind, msg.payload);
+        break;
+      }
+      case 'input': {
+        this.onRemoteInput(from, msg);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** Remote player input — stored for the next snapshot. */
+  remoteInputs = new Map<PlayerId, NetMessage & { t: 'input' }>();
+
+  private onRemoteInput(from: string, msg: NetMessage & { t: 'input' }): void {
+    this.remoteInputs.set(from, msg);
+  }
+
+  /** Host: dispatch a player action. */
+  private onAct(from: string, kind: string, payload: unknown): void {
+    this.cb.onEvidence?.({
+      evidence: '' as EvidenceId,
+      tool: '' as ToolId,
+      value: 0,
+      tick: this.tick,
+      playerId: from,
+    });
+    void kind;
+    void payload;
+  }
+
+  /** Host tick bookkeeping. */
+  advance(dt: number): void {
+    this.tick++;
+    this.snapAccum += dt;
+    const snapPeriod = 1 / CONFIG.net.snapshotHz;
+    while (this.snapAccum >= snapPeriod) {
+      this.snapAccum -= snapPeriod;
+    }
+    this.inputAccum += dt;
+    if (this.inputAccum >= 1 / CONFIG.net.inputHz) this.inputAccum = 0;
+  }
+
+  dispose(): void {
+    for (const u of this.unsubs) u();
+    this.unsubs.length = 0;
+  }
+}
