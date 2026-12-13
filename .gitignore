@@ -10,3 +10,5 @@ public/assets/audio
 public/assets/models
 e2e-artifacts
 *.log
+public/assets/_scratch-*
+public/assets/.tmp/
