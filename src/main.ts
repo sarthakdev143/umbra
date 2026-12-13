@@ -128,6 +128,7 @@ const G = {
   smudgeLeft: 2,
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
+  maps: [] as { id: string; name: string; subtitle: string }[],
 };
 
 /* ------------------------------------------------------------------ boot */
@@ -283,6 +284,11 @@ async function loadOptionalModules(): Promise<void> {
       name: g.name,
       evidence: g.evidence,
     }));
+    G.maps = data.MAP_SPECS.map((m: { id: string; name: string; subtitle: string }) => ({
+      id: m.id,
+      name: m.name,
+      subtitle: m.subtitle,
+    }));
   } catch (e: unknown) {
     console.warn('[main] no data module', e);
   }
@@ -408,12 +414,16 @@ function refreshLobby(): void {
   }
 }
 
+/**
+ * The locations on offer. Read from the authored map table when the data module is
+ * available, with a small fallback so the lobby is never empty.
+ */
 function listMaps(): { id: string; name: string }[] {
-  const fallback = [
-    { id: 'mansion', name: 'Bramblewood Manor' },
-    { id: 'house', name: 'Brownstone House' },
+  if (G.maps.length) return G.maps;
+  return [
+    { id: 'grafton', name: 'Grafton Farmhouse' },
+    { id: 'tanglewood', name: 'Tanglewood Drive' },
   ];
-  return fallback;
 }
 
 /* ----------------------------------------------------------- match start */
@@ -435,6 +445,13 @@ async function startMatch(): Promise<void> {
       name: g.name,
       evidence: g.evidence,
     }));
+    if (!G.maps.length) {
+      G.maps = data.MAP_SPECS.map((m: { id: string; name: string; subtitle: string }) => ({
+        id: m.id,
+        name: m.name,
+        subtitle: m.subtitle,
+      }));
+    }
     const def = roster[Math.floor(Math.random() * roster.length)];
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
@@ -501,15 +518,12 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
   // Prefer the authored map recipe when the data module provides one.
   let resolved: unknown = spec;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as DataApi;
-    const found = data.MAP_SPECS.find((m) => m.id === mapId);
-    if (found) {
-      const full = (await import('./game/data/index.js')) as unknown as {
-        MAP_SPECS: { id: string; spec: unknown }[];
-      };
-      const withSpec = full.MAP_SPECS.find((m) => m.id === mapId);
-      if (withSpec?.spec) resolved = withSpec.spec;
-    }
+    const data = (await import('./game/data/index.js')) as unknown as {
+      MAP_SPECS: { id: string; spec?: unknown; recipe?: unknown }[];
+    };
+    const match = data.MAP_SPECS.find((m) => m.id === mapId);
+    const authored = match?.spec ?? match?.recipe;
+    if (authored) resolved = authored;
   } catch (e: unknown) {
     console.warn('[main] using fallback map spec', e);
   }
