@@ -1,0 +1,240 @@
+/**
+ * Fallback transport: a plain WebSocket to the relay in server/index.mjs.
+ *
+ * The relay is a dumb pipe — it forwards envelopes between peers in a room and keeps
+ * membership. It holds no game state and runs no simulation, so the host peer remains
+ * the authority in this mode too (the first peer to join a room is the host).
+ */
+
+import type {
+  NetMessage,
+  PeerInfo,
+  Transport,
+  TransportEvent,
+  TransportEventMap,
+} from './protocol';
+
+type RelayPayload =
+  | { kind: 'msg'; msg: NetMessage }
+  | { kind: 'auth'; key: string; value: unknown }
+  | { kind: 'auth-req' }
+  | { kind: 'user'; key: string; value: unknown }
+  | { kind: 'voice'; sdp: unknown };
+
+export interface WsTransportOptions {
+  url: string;
+  room: string;
+  name?: string;
+  color?: string;
+}
+
+export class WsTransport implements Transport {
+  readonly kind = 'relay' as const;
+  selfId = '';
+  isHost = false;
+  roomId: string;
+  readonly peers = new Map<string, PeerInfo>();
+
+  private ws: WebSocket;
+  private listeners = new Map<TransportEvent, Set<(p: unknown) => void>>();
+  private authValues = new Map<string, unknown>();
+  private userValues = new Map<string, Record<string, unknown>>();
+  private userValueListeners = new Map<string, Set<(id: string, value: unknown) => void>>();
+  private closed = false;
+
+  constructor(opts: WsTransportOptions) {
+    this.roomId = opts.room;
+    this.ws = new WebSocket(opts.url);
+    this.ws.addEventListener('open', () => {
+      this.emit('status', { state: 'connected' });
+      this.ws.send(
+        JSON.stringify({
+          t: 'join',
+          room: opts.room,
+          id: this.selfId || undefined,
+          name: opts.name,
+        })
+      );
+    });
+    this.ws.addEventListener('message', (ev) => this.onMessage(String(ev.data)));
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      this.emit('status', { state: 'closed' });
+    });
+    this.ws.addEventListener('error', () => {
+      this.emit('status', { state: 'failed', detail: 'relay unreachable' });
+    });
+  }
+
+  /** The relay assigns the id; the caller must await 'peer-join'-style readiness. */
+  setSelf(id: string): void {
+    this.selfId = id;
+  }
+
+  private onMessage(raw: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    switch (msg.t) {
+      case 'joined': {
+        const peers = (msg.peers as string[]) ?? [];
+        this.selfId = String(msg.id);
+        // First peer in the list owns authority for this room.
+        this.isHost = peers.length === 0 || peers[0] === this.selfId;
+        for (const p of peers) if (p !== this.selfId) this.peers.set(p, { id: p });
+        this.emit('status', { state: 'connected' });
+        if (!this.isHost) this.send('all', { t: 'ping', ts: Date.now() });
+        break;
+      }
+      case 'peer-join': {
+        const id = String(msg.id);
+        this.peers.set(id, { id });
+        this.emit('peer-join', { id });
+        break;
+      }
+      case 'peer-leave': {
+        const id = String(msg.id);
+        this.peers.delete(id);
+        this.emit('peer-leave', { id });
+        break;
+      }
+      case 'relay': {
+        const from = String(msg.from);
+        const payload = msg.payload as RelayPayload | undefined;
+        if (!payload) return;
+        if (payload.kind === 'msg') {
+          this.emit('message', { from, msg: payload.msg });
+        } else if (payload.kind === 'auth') {
+          this.authValues.set(payload.key, payload.value);
+          this.emit('__auth__' as TransportEvent, {
+            key: payload.key,
+            value: payload.value,
+          } as never);
+        } else if (payload.kind === 'user') {
+          this.setUserValueLocal(payload.key, from, payload.value);
+        }
+        break;
+      }
+      case 'pong':
+        break;
+    }
+  }
+
+  private emit<K extends TransportEvent>(type: K, payload: TransportEventMap[K]): void {
+    const set = this.listeners.get(type);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try {
+        (fn as (p: TransportEventMap[K]) => void)(payload);
+      } catch (err) {
+        console.error('[transport]', type, err);
+      }
+    }
+  }
+
+  on<K extends TransportEvent>(type: K, cb: (payload: TransportEventMap[K]) => void): () => void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(cb as (p: unknown) => void);
+    return () => set!.delete(cb as (p: unknown) => void);
+  }
+
+  private setUserValueLocal(key: string, id: string, value: unknown): void {
+    let rec = this.userValues.get(key);
+    if (!rec) {
+      rec = {};
+      this.userValues.set(key, rec);
+    }
+    rec[id] = value;
+    const set = this.userValueListeners.get(key);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try {
+        fn(id, value);
+      } catch (err) {
+        console.error('[transport] user value', key, err);
+      }
+    }
+  }
+
+  setUserValue(key: string, value: unknown): void {
+    this.setUserValueLocal(key, this.selfId, value);
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'user', key, value } }));
+  }
+
+  onUserValue(key: string, cb: (id: string, value: unknown) => void): () => void {
+    let set = this.userValueListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.userValueListeners.set(key, set);
+    }
+    set.add(cb);
+    return () => set!.delete(cb);
+  }
+
+  getUserValues(key: string): Record<string, unknown> {
+    return { ...(this.userValues.get(key) ?? {}) };
+  }
+
+  send(target: string | 'all', msg: NetMessage): void {
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return;
+    if (target === 'all') {
+      this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'msg', msg } }));
+    } else {
+      this.ws.send(
+        JSON.stringify({
+          t: 'to',
+          payload: { kind: 'msg', msg },
+          to: target,
+        })
+      );
+    }
+  }
+
+  setAuthoritative(key: string, value: unknown): void {
+    if (!this.isHost) return;
+    this.authValues.set(key, value);
+    this.ws.send(
+      JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } })
+    );
+  }
+
+  onAuthoritative(key: string, cb: (value: unknown) => void): () => void {
+    const off = this.on('__auth__' as TransportEvent, ((p: unknown) => {
+      const rec = p as { key: string; value: unknown };
+      if (rec.key === key) cb(rec.value);
+    }) as (p: unknown) => void);
+    const current = this.authValues.get(key);
+    if (current !== undefined) cb(current);
+    return off;
+  }
+
+  requestAuthoritative(): void {
+    if (this.isHost) {
+      for (const [key, value] of this.authValues) {
+        this.ws.send(
+          JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } })
+        );
+      }
+    } else {
+      this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'auth-req' } }));
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.ws.close();
+    } catch {
+      /* already closed */
+    }
+  }
+}

@@ -1,0 +1,145 @@
+/**
+ * Network protocol and transport abstraction.
+ *
+ * Two transports implement the same interface:
+ *   - TrysteroTransport : direct WebRTC (Nostr signalling), zero servers.
+ *   - WsTransport       : relay through server/index.mjs for restricted networks.
+ *
+ * Authority model: the HOST peer owns the simulation. In a Trystero room the host's
+ * writes are signed by the 'roles' plugin (fail-closed: only verified admins may write
+ * shared state), so a late joiner can trust the host even if it never met it.
+ */
+
+import type {
+  Difficulty,
+  EvidenceId,
+  GhostSnapshot,
+  JournalEntry,
+  Phase,
+  PlayerInfo,
+  PlayerState,
+  ToolId,
+  WorldEvent,
+  WorldEventKind,
+} from '../core/types';
+
+export type ActKind =
+  | 'equip'
+  | 'use'
+  | 'drop'
+  | 'pickup'
+  | 'door'
+  | 'throw'
+  | 'interact'
+  | 'ready'
+  | 'start'
+  | 'objective'
+  | 'sanityPill'
+  | 'smudge'
+  | 'crucifix'
+  | 'light';
+
+export type NetMessage =
+  | { t: 'hello'; name: string; color: string }
+  | {
+      t: 'state';
+      phase: Phase;
+      seed: number;
+      mapId: string;
+      difficulty: Difficulty;
+      players: PlayerInfo[];
+    }
+  | {
+      t: 'snap';
+      tick: number;
+      players: PlayerState[];
+      ghost: GhostSnapshot | null;
+      events: WorldEvent[];
+    }
+  | {
+      t: 'input';
+      seq: number;
+      mx: number;
+      mz: number;
+      yaw: number;
+      pitch: number;
+      sprint: boolean;
+      crouch: boolean;
+    }
+  | { t: 'act'; kind: ActKind; payload?: unknown }
+  | { t: 'evidence'; id: EvidenceId; tool: ToolId; value: number | string }
+  | { t: 'journal'; entries: JournalEntry[] }
+  | { t: 'chat'; id: string; text: string }
+  | { t: 'event'; kind: WorldEventKind; data?: unknown }
+  | { t: 'ping'; ts: number }
+  | { t: 'pong'; ts: number };
+
+export interface PeerInfo {
+  id: string;
+  name?: string;
+  color?: string;
+}
+
+export interface TransportEventMap {
+  'peer-join': { id: string };
+  'peer-leave': { id: string };
+  message: { from: string; msg: NetMessage };
+  'host-change': { id: string };
+  voice: { id: string; stream: MediaStream };
+  status: { state: 'connecting' | 'connected' | 'failed' | 'closed'; detail?: string };
+}
+
+export type TransportEvent = keyof TransportEventMap;
+
+export interface Transport {
+  readonly kind: 'p2p' | 'relay';
+  readonly selfId: string;
+  readonly isHost: boolean;
+  /** Full room identifier. For Trystero this is 'base~hostUserId'. */
+  readonly roomId: string;
+  readonly peers: ReadonlyMap<string, PeerInfo>;
+  /** Broadcast a message, or target a single peer. */
+  send(target: string | 'all', msg: NetMessage): void;
+  /** Host-only: publish authoritative state. Non-host calls are ignored. */
+  setAuthoritative(key: string, value: unknown): void;
+  /** Subscribe to an authoritative state key. */
+  onAuthoritative(key: string, cb: (value: unknown) => void): () => void;
+  /** Write to this peer's own signed slot (e.g. its own position). */
+  setUserValue(key: string, value: unknown): void;
+  /** Subscribe to every peer's value for a user key. */
+  onUserValue(key: string, cb: (id: string, value: unknown) => void): () => void;
+  /** Current values for a user key, keyed by peer id. */
+  getUserValues(key: string): Record<string, unknown>;
+  on<K extends TransportEvent>(type: K, cb: (payload: TransportEventMap[K]) => void): () => void;
+  /** Ask the host to re-send all authoritative state (used after a late join). */
+  requestAuthoritative(): void;
+  close(): void;
+}
+
+/** 6-character human-friendly room code, e.g. 'K7QX4M'. */
+export function makeRoomCode(seed = Math.floor(Math.random() * 0xffffffff)): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let n = seed >>> 0;
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += alphabet[n % alphabet.length];
+    n = Math.floor(n / alphabet.length) + (n % 7) * 1013904223;
+    n >>>= 0;
+  }
+  return out;
+}
+
+/** True when the identifier carries the Trystero host badge ('base~userId'). */
+export function isHostRoomId(roomId: string): boolean {
+  return roomId.includes('~');
+}
+
+export function baseRoomId(roomId: string): string {
+  const i = roomId.indexOf('~');
+  return i === -1 ? roomId : roomId.slice(0, i);
+}
+
+export function hostUserId(roomId: string): string | null {
+  const i = roomId.indexOf('~');
+  return i === -1 ? null : roomId.slice(i + 1);
+}
