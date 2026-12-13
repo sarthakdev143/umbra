@@ -131,6 +131,13 @@ function handle(conn, msg) {
     const set = rooms.get(conn.roomId);
     if (!set) return;
     const data = JSON.stringify({ t: 'relay', from: conn.id, payload: msg.payload });
+    if (msg.to) {
+      // Targeted delivery (voice negotiation, direct requests).
+      for (const peer of set) {
+        if (peer.id === msg.to) peer.send(data);
+      }
+      return;
+    }
     for (const peer of set) {
       if (peer !== conn) peer.send(data);
     }

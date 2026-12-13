@@ -3,6 +3,7 @@ import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import { TrysteroTransport } from './net/trystero-transport';
+import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import { PlayerController } from './game/player/controller';
@@ -191,6 +192,40 @@ async function boot(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
+/**
+ * Transport factory.
+ *
+ * Default is Trystero: direct WebRTC, no server to run. Passing ?relay=<ws-url> switches
+ * to the relay in server/index.mjs, which is what CI uses so the multiplayer test does
+ * not depend on public signalling relays being reachable.
+ */
+async function makeTransport(code: string, host: boolean): Promise<Transport> {
+  const params = new URLSearchParams(location.search);
+  const relay = params.get('relay');
+  if (relay) {
+    const ws = new WsTransport({ url: relay, room: code, name: G.name, color: G.color });
+    await new Promise<void>((resolve) => {
+      const off = ws.on('status', (s) => {
+        if (s.state === 'connected' || s.state === 'failed') {
+          off();
+          resolve();
+        }
+      });
+      setTimeout(() => {
+        off();
+        resolve();
+      }, 6000);
+    });
+    return ws;
+  }
+  return TrysteroTransport.create({
+    baseRoomId: code.split('~')[0],
+    joinRoomId: code,
+    host,
+    maxUsers: 4,
+  });
+}
+
 async function loadOptionalModules(): Promise<void> {
   try {
     G.levelGen = (await import('./game/level/index.js')) as unknown as LevelApi;
@@ -224,7 +259,7 @@ function sleep(ms: number): Promise<void> {
 async function createRoom(solo: boolean): Promise<void> {
   const base = makeRoomCode();
   try {
-    const transport = await TrysteroTransport.create({ baseRoomId: base, host: true, maxUsers: 4 });
+    const transport = await makeTransport(base, true);
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
@@ -237,12 +272,7 @@ async function createRoom(solo: boolean): Promise<void> {
 
 async function joinRoom(code: string): Promise<void> {
   try {
-    const transport = await TrysteroTransport.create({
-      baseRoomId: code.split('~')[0],
-      joinRoomId: code,
-      host: false,
-      maxUsers: 4,
-    });
+    const transport = await makeTransport(code, false);
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
@@ -260,6 +290,11 @@ function startSession(transport: Transport): void {
       G.objective = state.objective?.label ?? 'Investigate the building';
       G.journalEntries = state.journal ?? [];
       refreshLobby();
+      if (state.phase === 'in_game' && G.phase !== 'in_game') {
+        // A client rebuilds the host's level deterministically from the shared seed.
+        void enterMatch(state.mapId, state.seed);
+      }
+      if (state.phase === 'post_game') G.phase = 'post_game';
     },
     onJournal: (entries) => { G.journalEntries = entries; },
     onEvidence: () => {},
@@ -328,16 +363,8 @@ async function startMatch(): Promise<void> {
   G.ui?.toast('Preparing the location…');
 
   const seed = G.session.match.seed || Date.now();
-  await buildLevel(G.mapId, seed);
-  if (!G.level) {
-    G.ui?.toast('Level generator unavailable');
-    return;
-  }
-
-  // Spawn the local player at the van.
-  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
-  G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
-  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+  G.session.match.mapId = G.mapId;
+  await enterMatch(G.mapId, seed);
 
   // Host creates the ghost.
   try {
@@ -355,6 +382,25 @@ async function startMatch(): Promise<void> {
   G.session.match.phase = 'in_game';
   G.session.match.startedAt = Date.now();
   G.session.publishState();
+}
+
+/**
+ * Enter the running match: build the level, spawn the player, and switch the HUD on.
+ * The host calls this directly; clients call it when the shared state says the match
+ * has started, which rebuilds the identical level from the shared seed.
+ */
+async function enterMatch(mapId: string, seed: number): Promise<void> {
+  if (G.phase === 'in_game') return;
+  await buildLevel(mapId, seed);
+  if (!G.level) {
+    G.ui?.toast('Level generator unavailable');
+    return;
+  }
+
+  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+  G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
+  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+
   G.phase = 'in_game';
   G.ui?.hide('lobby');
   G.ui?.showHud(true);
@@ -377,7 +423,23 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
     activityRooms: [],
   };
-  const level = G.levelGen.generateLevel(spec, seed);
+  // Prefer the authored map recipe when the data module provides one.
+  let resolved: unknown = spec;
+  try {
+    const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    const found = data.MAP_SPECS.find((m) => m.id === mapId);
+    if (found) {
+      const full = (await import('./game/data/index.js')) as unknown as {
+        MAP_SPECS: { id: string; spec: unknown }[];
+      };
+      const withSpec = full.MAP_SPECS.find((m) => m.id === mapId);
+      if (withSpec?.spec) resolved = withSpec.spec;
+    }
+  } catch (e: unknown) {
+    console.warn('[main] using fallback map spec', e);
+  }
+
+  const level = G.levelGen.generateLevel(resolved, seed);
   G.level = level;
   G.render?.scene.add(level.group);
   for (const c of level.colliders) {
@@ -594,5 +656,25 @@ function leaveRoom(): void {
   G.ui?.showHud(false);
   G.ui?.showMenu();
 }
+
+/**
+ * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
+ * console open) can inspect the live session.
+ */
+(window as unknown as { __umbra: unknown }).__umbra = {
+  get transport() {
+    return G.transport;
+  },
+  get session() {
+    return G.session;
+  },
+  get phase() {
+    return G.phase;
+  },
+  get player() {
+    return G.player;
+  },
+  G,
+};
 
 void boot();

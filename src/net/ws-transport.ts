@@ -41,6 +41,8 @@ export class WsTransport implements Transport {
   private userValues = new Map<string, Record<string, unknown>>();
   private userValueListeners = new Map<string, Set<(id: string, value: unknown) => void>>();
   private closed = false;
+  /** Messages sent before the relay assigns our id are held here. */
+  private pending: { target: string | 'all'; msg: NetMessage }[] = [];
 
   constructor(opts: WsTransportOptions) {
     this.roomId = opts.room;
@@ -82,11 +84,11 @@ export class WsTransport implements Transport {
       case 'joined': {
         const peers = (msg.peers as string[]) ?? [];
         this.selfId = String(msg.id);
-        // First peer in the list owns authority for this room.
+        // The first peer to join a room owns authority for it.
         this.isHost = peers.length === 0 || peers[0] === this.selfId;
         for (const p of peers) if (p !== this.selfId) this.peers.set(p, { id: p });
         this.emit('status', { state: 'connected' });
-        if (!this.isHost) this.send('all', { t: 'ping', ts: Date.now() });
+        this.flushPending();
         break;
       }
       case 'peer-join': {
@@ -183,8 +185,22 @@ export class WsTransport implements Transport {
     return { ...(this.userValues.get(key) ?? {}) };
   }
 
+  private flushPending(): void {
+    const queued = this.pending;
+    this.pending = [];
+    for (const q of queued) this.send(q.target, q.msg);
+  }
+
   send(target: string | 'all', msg: NetMessage): void {
-    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.closed) return;
+    if (!this.selfId) {
+      this.pending.push({ target, msg });
+      return;
+    }
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      this.pending.push({ target, msg });
+      return;
+    }
     if (target === 'all') {
       this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'msg', msg } }));
     } else {
