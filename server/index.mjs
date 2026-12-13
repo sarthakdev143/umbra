@@ -162,7 +162,7 @@ const server = createServer((req, res) => {
   }
   res.writeHead(404);
   res.end('not found');
-}
+});
 
 server.on('upgrade', (req, socket) => {
   if (!req.url?.startsWith(WS_PATH)) { socket.destroy(); return; }
