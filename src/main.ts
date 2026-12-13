@@ -34,6 +34,7 @@ interface LevelApi {
 interface AudioApi {
   init(): Promise<void>;
   setMasterVolume(v: number): void;
+  setAmbience(id: string, active: boolean, gain?: number): void;
   playOneShot(id: string, opts?: { gain?: number; rate?: number }): void;
   playSpatial(id: string, pos: Vec3, opts?: { gain?: number; rate?: number; loop?: boolean }): unknown;
   setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
@@ -70,7 +71,7 @@ interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
 }
 interface DataApi {
-  GHOST_ROSTER: { id: string; name: string }[];
+  GHOST_ROSTER: { id: string; name: string; evidence: string[] }[];
   EVIDENCE_DEFS: { id: string; name: string }[];
   MAP_SPECS: { id: string; name: string; subtitle: string }[];
 }
@@ -629,7 +630,7 @@ function updateAudio(dt: number): void {
     if (stepAccum >= stride) {
       stepAccum = 0;
       lastFoot = { x: p.x, y: p.y, z: p.z };
-      const surface = G.physics?.surfaceAt(p) ?? 'wood';
+      const surface = footstepSurface(G.physics?.surfaceAt(p));
       audio.playOneShot('footstep:' + surface, {
         gain: 0.42 + Math.random() * 0.14,
         rate: 0.88 + Math.random() * 0.24,
@@ -669,6 +670,31 @@ function finishMatch(outcome: 'win' | 'loss', reason: string): void {
       '</div>',
   );
   void money;
+}
+
+/**
+ * Map a level surface onto one of the audio engine's footstep surfaces.
+ * Stone, dirt and grass all read as a dull scuff rather than a distinct footstep.
+ */
+function footstepSurface(surface: string | undefined): string {
+  switch (surface) {
+    case 'tile':
+    case 'metal':
+      return 'tile';
+    case 'gravel':
+      return 'gravel';
+    case 'water':
+      return 'water';
+    case 'carpet':
+      return 'carpet';
+    case 'concrete':
+    case 'stone':
+    case 'dirt':
+    case 'grass':
+      return 'concrete';
+    default:
+      return 'wood';
+  }
 }
 
 function respawnPlayer(): void {
