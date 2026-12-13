@@ -59,6 +59,8 @@ interface EquipmentApi {
 }
 interface GhostLike {
   update(dt: number, ctx: unknown): void;
+  /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
+  readonly evidenceSignals: ReadonlyMap<string, number>;
   readonly state: {
     id: string; mode: GhostMode; pos: Vec3; yaw: number;
     visible: boolean; activity: number; targetId: string | null;
@@ -69,6 +71,12 @@ interface GhostLike {
 }
 interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
+}
+interface BotController {
+  readonly id: string;
+  readonly name: string;
+  readonly state: { id: string; pos: Vec3; yaw: number; sanity: number; dead: boolean };
+  update(dt: number, ctx: unknown): void;
 }
 interface DataApi {
   GHOST_ROSTER: { id: string; name: string; evidence: string[] }[];
@@ -100,8 +108,11 @@ const G = {
   ghostFactory: null as GhostApi | null,
   equipment: null as EquipmentLike | null,
   equipmentFactory: null as EquipmentApi | null,
+  botFactory: null as { createBot(o: unknown): BotController; botName(i: number): string } | null,
+  bots: [] as BotController[],
   avatars: new Map<string, RemoteAvatar>(),
   ghostState: null as { pos: Vec3; mode: string; visible: boolean } | null,
+  lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
   last: performance.now(),
   selfId: '',
@@ -112,6 +123,9 @@ const G = {
   objective: 'Investigate the building',
   journalEntries: [] as JournalEntry[],
   ambienceLayers: ['wind'] as string[],
+  saltLeft: 3,
+  contractComplete: false,
+  smudgeLeft: 2,
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
 };
@@ -248,6 +262,15 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no equipment module', e);
   }
   try {
+    const botMod = (await import('./bot/index.js')) as unknown as {
+      createBot(o: unknown): BotController;
+      botName(i: number): string;
+    };
+    G.botFactory = botMod;
+  } catch (e: unknown) {
+    console.warn('[main] no bot module', e);
+  }
+  try {
     G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
   } catch (e: unknown) {
     console.warn('[main] no ghost module', e);
@@ -327,6 +350,12 @@ function startSession(transport: Transport): void {
       if (ghost) G.ghostState = ghost;
       playWorldEvents(events ?? []);
       for (const p of players) {
+        // Bots arrive through the snapshot rather than through peer state.
+        if (p.id !== G.selfId) {
+          const a = ensureAvatar(p.id);
+          a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
+          a.setVisible(true);
+        }
         if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
           G.player.dead = true;
           respawnTimer = G.difficulty === 'challenge' ? Infinity : 8;
@@ -437,6 +466,13 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
   G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
 
+  // Equipment loadout.
+  G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
+  G.equipment?.equip('flashlight');
+
+  // Fill empty slots with AI investigators so a group of one is still playable.
+  spawnBots();
+
   G.phase = 'in_game';
   G.ui?.hide('lobby');
   G.ui?.showHud(true);
@@ -486,6 +522,39 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     G.physics?.addOccluder(c.pos, c.half, c.rotY);
   }
   G.render?.setFog(0x05060a, 0.035);
+}
+
+/**
+ * Fill the room with AI investigators. Only the host creates them; they are published in
+ * the snapshot exactly like human players, so every client renders them the same way.
+ */
+function spawnBots(): void {
+  G.bots = [];
+  if (!G.botFactory || !G.level) return;
+  const humans = G.transport?.peers.size ?? 0;
+  const wanted = Math.max(0, 3 - humans);
+  const spawns = G.level.spawnPoints;
+  for (let i = 0; i < wanted; i++) {
+    const at = spawns[(i + 1) % Math.max(1, spawns.length)] ?? { x: 0, y: 1, z: 0 };
+    const bot = G.botFactory.createBot({
+      id: 'bot-' + i,
+      name: G.botFactory.botName(i),
+      color: 0x6ea8fe,
+      spawn: { x: at.x, y: at.y + 0.4, z: at.z },
+    });
+    G.bots.push(bot);
+    if (G.session) {
+      G.session.match.players[bot.id] = {
+        id: bot.id,
+        name: bot.name,
+        color: '#6ea8fe',
+        isHost: false,
+        isBot: true,
+        ready: true,
+      };
+      G.session.publishState();
+    }
+  }
 }
 
 function ghostContext() {
@@ -576,6 +645,25 @@ function frame(now: number): void {
       G.session?.publishSnapshot(ctx.players, G.ghost.state);
     }
 
+    // Equipment keeps running so the EMF needle and the thermometer stay live.
+    G.equipment?.tick(dt, equipmentContext());
+
+    // AI investigators.
+    if (G.transport?.isHost) {
+      const botCtx = {
+        level: G.level,
+        dt,
+        ghostPos: G.ghostState?.pos ?? null,
+        lastGhostPos: G.lastGhostPos,
+        contractComplete: G.contractComplete,
+        vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
+        findPath: (nav: unknown, from: Vec3, to: Vec3) =>
+          G.levelGen?.findPath(nav as never, from, to) ?? null,
+        random: () => G.session?.rng.next() ?? Math.random(),
+      };
+      for (const bot of G.bots) bot.update(dt, botCtx);
+    }
+
     updateRemoteAvatars(dt);
     updateHud();
   }
@@ -654,6 +742,7 @@ function updateAudio(dt: number): void {
 function finishMatch(outcome: 'win' | 'loss', reason: string): void {
   if (G.phase === 'post_game') return;
   G.phase = 'post_game';
+  G.contractComplete = outcome === 'win';
   G.ui?.showHud(false);
   G.ui?.setLockHint(false);
   G.input.releaseLock();
@@ -748,6 +837,16 @@ function handleActions(dt: number): void {
   if (!G.player) return;
 
   if (input.consumePress('KeyF')) G.player.toggleFlashlight();
+
+  // Number keys select a tool from the loadout.
+  const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
+  const inv = G.equipment?.inventory ?? [];
+  for (let i = 0; i < slotKeys.length; i++) {
+    if (input.consumePress(slotKeys[i])) {
+      const tool = inv[i];
+      if (tool) G.equipment?.equip(tool);
+    }
+  }
   if (input.consumePress('KeyE')) {
     // Use the held tool.
     const eq = G.equipment;
@@ -773,6 +872,7 @@ function equipmentContext() {
     z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
   };
   const ghostPos = G.ghostState ? G.ghostState.pos : null;
+  const signals = G.ghost?.evidenceSignals ?? new Map<string, number>();
   const gdist = ghostPos
     ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
     : Infinity;
@@ -786,11 +886,30 @@ function equipmentContext() {
     ghostDistance: gdist,
     ghostVisible: gdist < 12,
     flashlightOn: p.flashlightOn,
+    signals,
+    sanity: p.sanity,
     lineOfSight: (pos: Vec3) => G.physics?.hasLineOfSight(p.position, pos) ?? true,
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
-    emit: () => {},
+    emit: (event: { kind: string; pos?: Vec3 }) => {
+      G.session?.emit({ kind: event.kind as never, pos: event.pos });
+    },
+    deploySalt: (pos: Vec3) => {
+      if (G.saltLeft <= 0) return false;
+      G.saltLeft--;
+      G.session?.emit({ kind: 'saltBreak', pos });
+      return true;
+    },
+    burnSmudge: (pos: Vec3) => {
+      if (G.smudgeLeft <= 0) return false;
+      G.smudgeLeft--;
+      G.session?.emit({ kind: 'smudge', pos });
+      return true;
+    },
+    extinguishCandle: (pos: Vec3) => {
+      G.session?.emit({ kind: 'lightFlicker', pos });
+    },
   };
 }
 
