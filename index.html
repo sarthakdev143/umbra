@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#07070a" />
+    <title>UMBRA — a paranormal investigation</title>
+    <style>
+      :root {
+        --bg: #07070a;
+        --bg-2: #0d0d12;
+        --panel: rgba(14, 14, 19, 0.86);
+        --line: rgba(255, 255, 255, 0.09);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --text: #e8e6e1;
+        --muted: #8d8a84;
+        --dim: #5d5a56;
+        --amber: #ffb454;
+        --amber-dim: #7a5722;
+        --red: #e5484d;
+        --red-dim: #6d2225;
+        --green: #6fcf7f;
+        --blue: #6ea8fe;
+        --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Menlo, Consolas, monospace;
+        --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0; padding: 0; height: 100%; overflow: hidden;
+        background: var(--bg); color: var(--text);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+      /* ---------- full-screen atmospherics ---------- */
+      .overlay { position: fixed; inset: 0; pointer-events: none; }
+
+      #vignette {
+        background: radial-gradient(ellipse at center, transparent 38%, rgba(0,0,0,0.55) 78%, rgba(0,0,0,0.9) 100%);
+        mix-blend-mode: multiply;
+      }
+
+      #grain {
+        opacity: 0.055;
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='0.7'/></svg>");
+        animation: grainShift 0.7s steps(4) infinite;
+      }
+      @keyframes grainShift {
+        0% { transform: translate(0,0); }
+        25% { transform: translate(-3%, 2%); }
+        50% { transform: translate(2%, -3%); }
+        75% { transform: translate(-2%, -2%); }
+        100% { transform: translate(3%, 1%); }
+      }
+
+      #scanlines {
+        opacity: 0.16;
+        background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.5) 2px 4px);
+      }
+
+      #damage {
+        background: radial-gradient(ellipse at center, transparent 45%, rgba(150, 12, 16, 0.55) 100%);
+        opacity: 0; transition: opacity 0.35s ease;
+      }
+
+      /* ---------- screens ---------- */
+      .screen {
+        position: fixed; inset: 0; display: none;
+        align-items: center; justify-content: center;
+        flex-direction: column;
+        padding: 32px;
+        z-index: 40;
+      }
+      .screen.active { display: flex; }
+      .screen.dimmed { background: rgba(4, 4, 7, 0.82); backdrop-filter: blur(7px); }
+
+      .brand {
+        font-family: var(--mono);
+        font-size: clamp(52px, 11vw, 132px);
+        letter-spacing: 0.42em;
+        margin: 0 0 6px;
+        text-indent: 0.42em;
+        font-weight: 300;
+        color: #f3f1ec;
+        text-shadow: 0 0 26px rgba(255, 180, 84, 0.14), 0 4px 40px rgba(0,0,0,0.9);
+      }
+      .tagline {
+        font-family: var(--mono);
+        font-size: 11px; letter-spacing: 0.46em; text-indent: 0.46em;
+        color: var(--muted); text-transform: uppercase; margin-bottom: 46px;
+      }
+
+      .btn {
+        appearance: none; cursor: pointer;
+        background: transparent; color: var(--text);
+        border: 1px solid var(--line-strong);
+        padding: 13px 30px; margin: 5px 0;
+        font-family: var(--mono); font-size: 12px;
+        letter-spacing: 0.24em; text-indent: 0.24em; text-transform: uppercase;
+        transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+        min-width: 290px;
+      }
+      .btn:hover { background: rgba(255, 255, 255, 0.05); border-color: var(--amber); color: #fff; }
+      .btn:active { transform: translateY(1px); }
+      .btn:focus-visible { outline: 1px solid var(--amber); outline-offset: 2px; }
+      .btn.primary { border-color: var(--amber); color: var(--amber); }
+      .btn.primary:hover { background: rgba(255, 180, 84, 0.1); color: #ffd9a0; }
+      .btn.danger:hover { border-color: var(--red); color: var(--red); }
+      .btn[disabled] { opacity: 0.35; pointer-events: none; }
+
+      .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+      .field { display: flex; flex-direction: column; gap: 7px; margin: 14px 0; }
+      .field label {
+        font-family: var(--mono); font-size: 10px; letter-spacing: 0.26em;
+        color: var(--muted); text-transform: uppercase;
+      }
+      .field input, .field select {
+        background: rgba(255,255,255,0.04); color: var(--text);
+        border: 1px solid var(--line-strong); padding: 11px 13px;
+        font-family: var(--mono); font-size: 13px; letter-spacing: 0.1em; min-width: 290px;
+      }
+      .field input:focus, .field select:focus { outline: none; border-color: var(--amber); }
+
+      .hint { font-family: var(--mono); font-size: 11px; color: var(--dim); line-height: 1.9; letter-spacing: 0.06em; }
+      .hint b { color: var(--amber); font-weight: 500; }
+      .err { color: var(--red); font-family: var(--mono); font-size: 12px; min-height: 18px; }
+
+      .panel {
+        background: var(--panel); border: 1px solid var(--line);
+        padding: 26px 30px; min-width: min(560px, 92vw); max-width: 92vw;
+      }
+      .panel h2 {
+        font-family: var(--mono); font-size: 13px; letter-spacing: 0.3em;
+        text-transform: uppercase; color: var(--amber); margin: 0 0 18px; font-weight: 400;
+      }
+
+      /* ---------- loading ---------- */
+      #loading { background: var(--bg); z-index: 90; }
+      .loadbar { width: min(430px, 76vw); height: 2px; background: rgba(255,255,255,0.1); margin-top: 26px; overflow: hidden; }
+      .loadbar > i { display: block; height: 100%; width: 0%; background: var(--amber); transition: width 0.3s ease; box-shadow: 0 0 12px var(--amber); }
+      #loadmsg { font-family: var(--mono); font-size: 10px; letter-spacing: 0.3em; color: var(--dim); margin-top: 14px; text-transform: uppercase; }
+
+      /* ---------- HUD ---------- */
+      #hud { position: fixed; inset: 0; pointer-events: none; z-index: 20; display: none; }
+      #hud.active { display: block; }
+
+      #crosshair {
+        position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+        margin: -2.5px 0 0 -2.5px; border-radius: 50%;
+        background: rgba(255,255,255,0.72); box-shadow: 0 0 4px rgba(0,0,0,0.9);
+      }
+
+      #objective {
+        position: absolute; top: 22px; left: 50%; transform: translateX(-50%);
+        font-family: var(--mono); font-size: 11px; letter-spacing: 0.22em;
+        color: var(--amber); text-transform: uppercase; text-align: center;
+        text-shadow: 0 2px 12px rgba(0,0,0,0.95);
+      }
+      #objective .sub { display: block; color: var(--muted); font-size: 10px; margin-top: 6px; letter-spacing: 0.16em; }
+
+      #stats { position: absolute; left: 26px; bottom: 26px; display: flex; align-items: flex-end; gap: 14px; }
+      .meter { width: 9px; height: 190px; background: rgba(255,255,255,0.07); border: 1px solid var(--line); position: relative; }
+      .meter > i { position: absolute; bottom: 0; left: 0; right: 0; height: 0%; transition: height 0.12s linear; }
+      #sanityFill { background: linear-gradient(to top, var(--red-dim), var(--red)); }
+      #staminaFill { background: linear-gradient(to top, #2c3d52, var(--blue)); }
+      .meterlabel {
+        font-family: var(--mono); font-size: 9px; letter-spacing: 0.2em; color: var(--dim);
+        writing-mode: vertical-rl; text-orientation: mixed; text-transform: uppercase; height: 190px;
+        display: flex; align-items: flex-end;
+      }
+      .battery { width: 9px; height: 90px; background: rgba(255,255,255,0.07); border: 1px solid var(--line); position: relative; }
+      .battery > i { position: absolute; bottom: 0; left: 0; right: 0; height: 0%; background: linear-gradient(to top, #5a4415, var(--amber)); }
+
+      #readout {
+        position: absolute; right: 30px; bottom: 34px; text-align: right;
+        font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; color: var(--amber);
+        text-shadow: 0 2px 10px rgba(0,0,0,0.9);
+      }
+      #readout .lbl { color: var(--muted); font-size: 9px; letter-spacing: 0.3em; }
+
+      #hotbar {
+        position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+        display: flex; gap: 6px;
+      }
+      .slot {
+        min-width: 46px; height: 46px; border: 1px solid var(--line);
+        background: rgba(10,10,14,0.6); display: flex; align-items: center; justify-content: center;
+        font-family: var(--mono); font-size: 17px; color: var(--muted);
+      }
+      .slot.active { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 16px rgba(255,180,84,0.18) inset; }
+
+      #prompt {
+        position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%);
+        font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em; color: var(--text);
+        text-shadow: 0 2px 10px #000; text-align: center; display: none;
+      }
+      #prompt kbd {
+        border: 1px solid var(--line-strong); padding: 2px 7px; margin: 0 3px;
+        color: var(--amber); background: rgba(0,0,0,0.5);
+      }
+
+      #evidence-hints {
+        position: absolute; right: 30px; top: 84px; width: 236px; text-align: right;
+        font-family: var(--mono); font-size: 10px; line-height: 2.1; color: var(--muted);
+        letter-spacing: 0.12em; text-shadow: 0 2px 10px #000;
+      }
+      #evidence-hints .found { color: var(--amber); }
+      #evidence-hints .title { color: var(--dim); font-size: 9px; letter-spacing: 0.3em; margin-bottom: 8px; }
+
+      #chat {
+        position: absolute; left: 26px; bottom: 240px; width: 340px;
+        font-family: var(--mono); font-size: 11px; line-height: 1.85; color: var(--muted);
+        text-shadow: 0 2px 8px #000;
+      }
+      #chat b { color: var(--amber); font-weight: 500; }
+
+      #toast {
+        position: absolute; left: 50%; top: 78px; transform: translateX(-50%);
+        font-family: var(--mono); font-size: 12px; letter-spacing: 0.16em; color: var(--text);
+        background: rgba(10,10,14,0.86); border: 1px solid var(--line);
+        padding: 10px 20px; opacity: 0; transition: opacity 0.3s ease, transform 0.3s ease;
+      }
+      #toast.show { opacity: 1; transform: translateX(-50%) translateY(-6px); }
+
+      #playerlist { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+      .prow {
+        display: flex; align-items: center; gap: 11px;
+        font-family: var(--mono); font-size: 12px; letter-spacing: 0.1em;
+        border-bottom: 1px solid var(--line); padding-bottom: 7px;
+      }
+      .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+      .prow .tag { margin-left: auto; color: var(--dim); font-size: 9px; letter-spacing: 0.24em; }
+      .prow .tag.host { color: var(--amber); }
+
+      .codebox {
+        font-family: var(--mono); font-size: 19px; letter-spacing: 0.34em;
+        color: var(--amber); background: rgba(255,180,84,0.07);
+        border: 1px solid var(--amber-dim); padding: 13px 18px; text-align: center;
+        word-break: break-all; user-select: all;
+      }
+
+      /* ---------- journal ---------- */
+      #journal .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 9px; margin-top: 16px; }
+      .ecard {
+        border: 1px solid var(--line); padding: 11px 13px; min-height: 62px;
+        font-family: var(--mono); font-size: 11px; color: var(--dim); letter-spacing: 0.1em;
+        display: flex; flex-direction: column; gap: 6px; justify-content: center;
+      }
+      .ecard.found { border-color: var(--amber-dim); color: var(--text); background: rgba(255,180,84,0.05); }
+      .ecard .who { font-size: 9px; color: var(--dim); letter-spacing: 0.16em; }
+      .ecard.found .who { color: var(--amber); }
+
+      /* ---------- results ---------- */
+      .resultline { font-family: var(--mono); font-size: 13px; letter-spacing: 0.16em; color: var(--muted); line-height: 2.2; text-align: center; }
+      .resultline b { color: var(--text); font-weight: 500; }
+      .resultline .win { color: var(--green); }
+      .resultline .lose { color: var(--red); }
+
+      #lockhint {
+        position: fixed; inset: 0; z-index: 30; display: none;
+        align-items: center; justify-content: center; flex-direction: column; gap: 16px;
+        background: rgba(4,4,7,0.72); backdrop-filter: blur(3px);
+        font-family: var(--mono); font-size: 13px; letter-spacing: 0.24em; color: var(--muted);
+        text-transform: uppercase;
+      }
+      #lockhint.active { display: flex; }
+
+      .spinner {
+        width: 26px; height: 26px; border: 2px solid rgba(255,255,255,0.14);
+        border-top-color: var(--amber); border-radius: 50%; animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      .hide { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <div class="overlay" id="vignette"></div>
+    <div class="overlay" id="scanlines"></div>
+    <div class="overlay" id="grain"></div>
+    <div class="overlay" id="damage"></div>
+
+    <!-- ============ LOADING ============ -->
+    <div class="screen active" id="loading">
+      <h1 class="brand">UMBRA</h1>
+      <div class="tagline">A paranormal investigation</div>
+      <div class="loadbar"><i id="loadfill"></i></div>
+      <div id="loadmsg">Initialising</div>
+    </div>
+
+    <!-- ============ MAIN MENU ============ -->
+    <div class="screen" id="menu">
+      <h1 class="brand">UMBRA</h1>
+      <div class="tagline">A paranormal investigation</div>
+      <div class="row">
+        <button class="btn primary" id="btn-create">Create room</button>
+        <button class="btn" id="btn-join">Join room</button>
+        <button class="btn" id="btn-solo">Play alone</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-settings">Settings</button>
+        <button class="btn" id="btn-credits">Credits</button>
+      </div>
+      <p class="hint" style="margin-top:34px;text-align:center">
+        Up to four investigators · host-authoritative netcode · no server required
+      </p>
+    </div>
+
+    <!-- ============ JOIN ============ -->
+    <div class="screen dimmed" id="joinpanel">
+      <div class="panel">
+        <h2>Join a room</h2>
+        <div class="field">
+          <label for="join-code">Invite code</label>
+          <input id="join-code" placeholder="e.g. K7QX4M~aBcDeFgHiJkLmNoPqRsTuV" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="err" id="join-err"></div>
+        <div class="row" style="justify-content:flex-start">
+          <button class="btn primary" id="btn-join-go">Connect</button>
+          <button class="btn" id="btn-join-back">Back</button>
+        </div>
+        <p class="hint" style="margin-top:18px">
+          Paste the full invite code from your host, or open their invite link.
+        </p>
+      </div>
+    </div>
+
+    <!-- ============ SETTINGS ============ -->
+    <div class="screen dimmed" id="settingspanel">
+      <div class="panel">
+        <h2>Settings</h2>
+        <div class="field">
+          <label for="set-quality">Graphics quality</label>
+          <select id="set-quality">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="ultra">Ultra</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="set-volume">Master volume</label>
+          <input id="set-volume" type="range" min="0" max="100" value="80" />
+        </div>
+        <div class="field">
+          <label for="set-sensitivity">Look sensitivity</label>
+          <input id="set-sensitivity" type="range" min="20" max="220" value="100" />
+        </div>
+        <div class="field">
+          <label for="set-fov">Field of view</label>
+          <input id="set-fov" type="range" min="60" max="100" value="72" />
+        </div>
+        <div class="row" style="justify-content:flex-start">
+          <button class="btn primary" id="btn-settings-close">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ CREDITS ============ -->
+    <div class="screen dimmed" id="creditspanel">
+      <div class="panel">
+        <h2>Credits &amp; licences</h2>
+        <p class="hint" id="credits-body">
+          Every asset used in this build is open-licensed or procedurally generated.
+          Sources are listed in <b>public/assets/CREDITS.md</b>.
+        </p>
+        <div class="row" style="justify-content:flex-start;margin-top:18px">
+          <button class="btn primary" id="btn-credits-close">Back</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ LOBBY ============ -->
+    <div class="screen dimmed" id="lobby">
+      <div class="panel">
+        <h2 id="lobby-title">Waiting for investigators</h2>
+        <p class="hint" style="margin-bottom:12px">Share this code with your friends:</p>
+        <div class="codebox" id="room-code">—</div>
+        <div class="row" style="justify-content:flex-start;margin:12px 0 22px">
+          <button class="btn" id="btn-copy-code">Copy invite code</button>
+          <button class="btn" id="btn-copy-link">Copy invite link</button>
+        </div>
+        <h2 style="margin-bottom:10px">Investigators</h2>
+        <div id="playerlist"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:24px">
+          <div class="field" style="margin:0">
+            <label for="lobby-map">Location</label>
+            <select id="lobby-map"></select>
+          </div>
+          <div class="field" style="margin:0">
+            <label for="lobby-diff">Difficulty</label>
+            <select id="lobby-diff">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="insane">Insane</option>
+              <option value="challenge">Challenge</option>
+            </select>
+          </div>
+        </div>
+        <div class="err" id="lobby-err"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:16px">
+          <button class="btn primary" id="btn-start">Begin the investigation</button>
+          <button class="btn danger" id="btn-leave">Leave room</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ HUD ============ -->
+    <div id="hud">
+      <div id="crosshair"></div>
+      <div id="objective">—<span class="sub"></span></div>
+      <div id="stats">
+        <div class="meterlabel">Sanity</div>
+        <div class="meter"><i id="sanityFill"></i></div>
+        <div class="meterlabel">Stamina</div>
+        <div class="meter"><i id="staminaFill"></i></div>
+        <div class="meterlabel">Battery</div>
+        <div class="battery"><i id="batteryFill"></i></div>
+      </div>
+      <div id="readout"><span class="lbl">Equipment</span><div id="readout-value">—</div></div>
+      <div id="evidence-hints"></div>
+      <div id="hotbar"></div>
+      <div id="prompt"></div>
+      <div id="chat"></div>
+      <div id="toast"></div>
+    </div>
+
+    <div id="lockhint">
+      <div>Click to look around</div>
+      <div class="hint">Move — WASD · Sprint — Shift · Crouch — Ctrl · Torch — F · Journal — Tab · Talk — T · Push to talk — V</div>
+    </div>
+
+    <!-- ============ JOURNAL ============ -->
+    <div class="screen dimmed" id="journal">
+      <div class="panel" style="min-width:min(760px,94vw)">
+        <h2>Evidence board</h2>
+        <div class="hint" id="journal-summary">No evidence recorded yet.</div>
+        <div class="grid" id="journal-grid"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:22px">
+          <button class="btn primary" id="btn-journal-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ RESULTS ============ -->
+    <div class="screen dimmed" id="results">
+      <div class="panel">
+        <h2 id="results-title">Investigation ended</h2>
+        <div class="resultline" id="results-body"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:24px">
+          <button class="btn primary" id="btn-again">Return to the truck</button>
+          <button class="btn" id="btn-results-close">Leave</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

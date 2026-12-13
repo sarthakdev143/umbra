@@ -1,0 +1,598 @@
+import { RenderSystem, detectQuality } from './render/renderer';
+import { PhysicsWorld } from './physics/world';
+import { InputManager } from './game/input';
+import { UIController, type Settings } from './ui/ui';
+import { TrysteroTransport } from './net/trystero-transport';
+import { makeRoomCode, type Transport } from './net/protocol';
+import { GameSession } from './game/session';
+import { PlayerController } from './game/player/controller';
+import { RemoteAvatar } from './game/player/avatar';
+import { CONFIG } from './core/config';
+import type { GhostMode, Phase, PlayerId, PlayerState, Vec3, WorldEvent } from './core/types';
+
+/* The sub-systems below are produced by parallel build agents. They are loaded at
+ * runtime so a missing module degrades gracefully instead of breaking the boot. */
+/**
+ * Structural interfaces for the optional sub-systems. main.ts stays independent of the
+ * exact module shapes so the app boots even while a sub-module is still being built.
+ */
+interface LevelLike {
+  group: import('three').Group;
+  colliders: { pos: Vec3; half: Vec3; rotY: number }[];
+  nav: unknown;
+  spawnPoints: Vec3[];
+  props: unknown[];
+  doors: unknown[];
+  lights: unknown[];
+}
+interface LevelApi {
+  generateLevel(spec: unknown, seed: number): LevelLike;
+  findPath(nav: unknown, from: Vec3, to: Vec3): Vec3[] | null;
+}
+interface AudioApi {
+  init(): Promise<void>;
+  setMasterVolume(v: number): void;
+  playOneShot(id: string, opts?: { gain?: number; rate?: number }): void;
+  playSpatial(id: string, pos: Vec3, opts?: { gain?: number; rate?: number; loop?: boolean }): unknown;
+  setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
+}
+interface AudioModuleApi {
+  createAudioEngine(): AudioApi;
+}
+interface EvidenceLike {
+  evidence: string;
+  tool: string;
+  value: number | string;
+  label: string;
+  negative?: boolean;
+}
+interface EquipmentLike {
+  use(tool: string, ctx: unknown): EvidenceLike | null;
+  equip(id: string): void;
+  tick(dt: number, ctx: unknown): void;
+  readonly carrying: string | null;
+  readonly inventory: string[];
+  readout(): { label: string; value: string; level?: number } | null;
+}
+interface EquipmentApi {
+  createEquipmentSystem(): EquipmentLike;
+}
+interface GhostLike {
+  update(dt: number, ctx: unknown): void;
+  readonly state: {
+    id: string; mode: GhostMode; pos: Vec3; yaw: number;
+    visible: boolean; activity: number; targetId: string | null;
+  };
+  setTarget(id: string | null): void;
+  forceHunt(): void;
+  onPlayerDeath(id: string): void;
+}
+interface GhostApi {
+  createGhostController(def: unknown, ctx: unknown): GhostLike;
+}
+interface DataApi {
+  GHOST_ROSTER: { id: string; name: string }[];
+  EVIDENCE_DEFS: { id: string; name: string }[];
+  MAP_SPECS: { id: string; name: string; subtitle: string }[];
+}
+
+const canvas = document.getElementById('scene') as HTMLCanvasElement;
+
+const POSE_KEY = 'pose';
+
+interface Pose {
+  x: number; y: number; z: number; yaw: number; pitch: number;
+  crouch: boolean; sprint: boolean; dead: boolean; sanity: number; stamina: number;
+}
+
+const G = {
+  render: null as RenderSystem | null,
+  physics: null as PhysicsWorld | null,
+  input: new InputManager(),
+  ui: null as UIController | null,
+  audio: null as AudioApi | null,
+  transport: null as Transport | null,
+  session: null as GameSession | null,
+  player: null as PlayerController | null,
+  level: null as LevelLike | null,
+  levelGen: null as LevelApi | null,
+  ghost: null as GhostLike | null,
+  ghostFactory: null as GhostApi | null,
+  equipment: null as EquipmentLike | null,
+  equipmentFactory: null as EquipmentApi | null,
+  avatars: new Map<string, RemoteAvatar>(),
+  ghostState: null as { pos: Vec3; mode: string; visible: boolean } | null,
+  phase: 'lobby' as Phase,
+  last: performance.now(),
+  selfId: '',
+  name: '',
+  color: '#ffb454',
+  mapId: 'mansion',
+  difficulty: 'medium' as 'easy' | 'medium' | 'insane' | 'challenge',
+  objective: 'Investigate the building',
+  journalEntries: [] as import('./core/types').JournalEntry[],
+  evidenceDefs: [] as { id: string; name: string }[],
+};
+
+/* ------------------------------------------------------------------ boot */
+
+async function boot(): Promise<void> {
+  const ui = new UIController({
+    onCreateRoom: () => void createRoom(false),
+    onSolo: () => void createRoom(true),
+    onJoinRoom: (code) => void joinRoom(code),
+    onStart: () => void startMatch(),
+    onLeave: () => leaveRoom(),
+    onOpenJournal: () => {
+      if (!G.session) return;
+      G.ui?.showJournal(G.journalEntries, G.evidenceDefs);
+    },
+    onSettings: (s: Settings) => applySettings(s),
+    onCopyCode: () => {
+      const code = G.transport?.roomId ?? '';
+      void navigator.clipboard?.writeText(code);
+      G.ui?.toast('Invite code copied');
+    },
+    onCopyLink: () => {
+      const link = location.origin + location.pathname + '?room=' +
+        encodeURIComponent(G.transport?.roomId ?? '');
+      void navigator.clipboard?.writeText(link);
+      G.ui?.toast('Invite link copied');
+    },
+    onClickWorld: () => {
+      if (G.phase === 'in_game') G.input.requestLock();
+    },
+  });
+  G.ui = ui;
+
+  ui.setLoading(6, 'Starting renderer');
+  const render = new RenderSystem();
+  await render.init(canvas, detectQuality());
+  G.render = render;
+
+  ui.setLoading(20, 'Building physics');
+  const physics = await PhysicsWorld.create();
+  G.physics = physics;
+
+  ui.setLoading(34, 'Loading audio');
+  try {
+    const audioMod = await import('./audio/index.js');
+    const engine = audioMod.createAudioEngine();
+    await engine.init();
+    G.audio = engine;
+  } catch (err) {
+    console.warn('[main] audio unavailable', err);
+  }
+
+  ui.setLoading(52, 'Loading environment');
+  await render.applyEnv('assets/hdri/moonless_golf_1k.hdr');
+
+  ui.setLoading(70, 'Preparing subsystems');
+  await loadOptionalModules();
+
+  ui.setLoading(92, 'Ready');
+  G.input.attach(canvas);
+  G.input.onLockChange = (locked) => {
+    if (G.phase === 'in_game') G.ui?.setLockHint(!locked);
+  };
+  window.addEventListener('resize', () => G.render?.resize());
+
+  ui.setLoading(100, 'Ready');
+  await sleep(320);
+  ui.showMenu();
+
+  const params = new URLSearchParams(location.search);
+  const room = params.get('room');
+  if (room) {
+    ui.toast('Joining room…');
+    await joinRoom(room);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+async function loadOptionalModules(): Promise<void> {
+  try {
+    G.levelGen = (await import('./game/level/index.js')) as unknown as LevelApi;
+  } catch (e: unknown) {
+    console.warn('[main] no level module', e);
+  }
+  try {
+    G.equipmentFactory = (await import('./game/equipment/index.js')) as unknown as EquipmentApi;
+  } catch (e: unknown) {
+    console.warn('[main] no equipment module', e);
+  }
+  try {
+    G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
+  } catch (e: unknown) {
+    console.warn('[main] no ghost module', e);
+  }
+  try {
+    const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }));
+  } catch (e: unknown) {
+    console.warn('[main] no data module', e);
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/* --------------------------------------------------------------- session */
+
+async function createRoom(solo: boolean): Promise<void> {
+  const base = makeRoomCode();
+  try {
+    const transport = await TrysteroTransport.create({ baseRoomId: base, host: true, maxUsers: 4 });
+    G.transport = transport;
+    G.selfId = transport.selfId;
+    startSession(transport);
+    G.ui?.toast(solo ? 'Solo session started' : 'Room created — share the invite code');
+  } catch (err) {
+    console.error('[main] create room failed', err);
+    G.ui?.toast('Could not create the room');
+  }
+}
+
+async function joinRoom(code: string): Promise<void> {
+  try {
+    const transport = await TrysteroTransport.create({
+      baseRoomId: code.split('~')[0],
+      joinRoomId: code,
+      host: false,
+      maxUsers: 4,
+    });
+    G.transport = transport;
+    G.selfId = transport.selfId;
+    startSession(transport);
+  } catch (err) {
+    console.error('[main] join failed', err);
+    const errEl = document.getElementById('join-err');
+    if (errEl) errEl.textContent = 'Could not reach that room. Check the code.';
+    G.ui?.toast('Could not join that room');
+  }
+}
+
+function startSession(transport: Transport): void {
+  G.session = new GameSession(transport, {
+    onState: (state) => {
+      G.objective = state.objective?.label ?? 'Investigate the building';
+      G.journalEntries = state.journal ?? [];
+      refreshLobby();
+    },
+    onJournal: (entries) => { G.journalEntries = entries; },
+    onEvidence: () => {},
+    onChat: (id, text) => G.ui?.chat(id, text),
+    onPlayersChanged: () => refreshLobby(),
+    onSnapshot: (players, ghost) => {
+      if (ghost) G.ghostState = ghost;
+    },
+  });
+
+  transport.on('peer-join', ({ id }) => {
+    transport.send(id, { t: 'hello', name: G.name, color: G.color });
+  });
+  transport.on('peer-leave', ({ id }) => {
+    G.avatars.get(id)?.dispose();
+    G.avatars.delete(id);
+  });
+  transport.onUserValue(POSE_KEY, (id) => {
+    if (id === G.selfId) return;
+    ensureAvatar(id);
+  });
+
+  transport.send('all', { t: 'hello', name: G.name, color: G.color });
+  refreshLobby();
+}
+
+function ensureAvatar(id: string): RemoteAvatar {
+  let a = G.avatars.get(id);
+  if (!a) {
+    a = new RemoteAvatar(0x8fa3b8, 'Investigator');
+    a.group.visible = false;
+    G.render?.scene.add(a.group);
+    G.avatars.set(id, a);
+  }
+  return a;
+}
+
+function refreshLobby(): void {
+  if (!G.transport || !G.session) return;
+  const maps = listMaps();
+  G.ui?.showLobby(G.transport.roomId, G.session.match.players, G.transport.isHost, maps);
+  const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
+  if (mapSel) {
+    mapSel.value = G.mapId;
+    mapSel.onchange = () => { G.mapId = mapSel.value; };
+  }
+  const diffSel = document.getElementById('lobby-diff') as HTMLSelectElement | null;
+  if (diffSel) {
+    diffSel.value = G.difficulty;
+    diffSel.onchange = () => { G.difficulty = diffSel.value as typeof G.difficulty; };
+  }
+}
+
+function listMaps(): { id: string; name: string }[] {
+  const fallback = [
+    { id: 'mansion', name: 'Bramblewood Manor' },
+    { id: 'house', name: 'Brownstone House' },
+  ];
+  return fallback;
+}
+
+/* ----------------------------------------------------------- match start */
+
+async function startMatch(): Promise<void> {
+  if (!G.transport?.isHost || !G.session) return;
+  G.ui?.toast('Preparing the location…');
+
+  const seed = G.session.match.seed || Date.now();
+  await buildLevel(G.mapId, seed);
+  if (!G.level) {
+    G.ui?.toast('Level generator unavailable');
+    return;
+  }
+
+  // Spawn the local player at the van.
+  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+  G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
+  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+
+  // Host creates the ghost.
+  try {
+    const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    const roster = data.GHOST_ROSTER;
+    const def = roster[Math.floor(Math.random() * roster.length)];
+    if (G.ghostFactory) {
+      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
+      G.session.match.ghostId = def.id;
+    }
+  } catch (err) {
+    console.warn('[main] ghost unavailable', err);
+  }
+
+  G.session.match.phase = 'in_game';
+  G.session.match.startedAt = Date.now();
+  G.session.publishState();
+  G.phase = 'in_game';
+  G.ui?.hide('lobby');
+  G.ui?.showHud(true);
+  G.ui?.setLockHint(true);
+  G.input.requestLock();
+}
+
+async function buildLevel(mapId: string, seed: number): Promise<void> {
+  if (!G.levelGen) return;
+  const spec = {
+    id: mapId,
+    name: mapId,
+    subtitle: '',
+    buildingStyle: mapId === 'house' ? ('house' as const) : ('mansion' as const),
+    rooms: [],
+    floors: 2,
+    lighting: { ambientIntensity: 0.22, ambientColor: 0x4d6b9c, moonIntensity: 0.4, flickerRate: 0.3 },
+    propDensity: 0.8,
+    ambience: ['wind'],
+    palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
+    activityRooms: [],
+  };
+  const level = G.levelGen.generateLevel(spec, seed);
+  G.level = level;
+  G.render?.scene.add(level.group);
+  for (const c of level.colliders) {
+    G.physics?.addStaticBox(c.pos, c.half, c.rotY);
+    G.physics?.addOccluder(c.pos, c.half, c.rotY);
+  }
+  G.render?.setFog(0x05060a, 0.035);
+}
+
+function ghostContext() {
+  return {
+    players: collectPlayerStates(),
+    level: G.level,
+    dt: 0,
+    time: performance.now() / 1000,
+    findPath: (from: Vec3, to: Vec3) =>
+      G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
+    emit: (e: WorldEvent) => G.session?.emit(e),
+    random: () => G.session?.rng.next() ?? Math.random(),
+  };
+}
+
+function collectPlayerStates(): PlayerState[] {
+  const states: PlayerState[] = [];
+  const local = G.player?.frame();
+  if (local) {
+    states.push({
+      id: G.selfId,
+      pos: local.pos,
+      yaw: local.yaw,
+      pitch: local.pitch,
+      crouch: local.crouch,
+      sprint: local.sprint,
+      sanity: local.sanity,
+      stamina: local.stamina,
+      flashlightOn: local.flashlightOn,
+      dead: G.player!.dead,
+      carrying: G.player!.carrying,
+    });
+  }
+  const poses = G.transport?.getUserValues(POSE_KEY) ?? {};
+  for (const [id, raw] of Object.entries(poses)) {
+    if (id === G.selfId) continue;
+    const p = raw as Pose;
+    states.push({
+      id,
+      pos: { x: p.x, y: p.y, z: p.z },
+      yaw: p.yaw,
+      pitch: p.pitch,
+      crouch: p.crouch,
+      sprint: p.sprint,
+      sanity: p.sanity,
+      stamina: p.stamina,
+      flashlightOn: true,
+      dead: p.dead,
+      carrying: null,
+    });
+  }
+  return states;
+}
+
+/* ------------------------------------------------------------------ loop */
+
+let poseAccum = 0;
+
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - G.last) / 1000);
+  G.last = now;
+
+  if (G.phase === 'in_game') {
+    G.player?.update(dt);
+    G.physics?.stepWorld(dt);
+    handleActions(dt);
+
+    // Publish our own pose so other peers can render this avatar.
+    poseAccum += dt;
+    if (poseAccum >= 1 / 20 && G.player) {
+      poseAccum = 0;
+      const f = G.player.frame();
+      G.transport?.setUserValue(POSE_KEY, {
+        x: f.pos.x, y: f.pos.y, z: f.pos.z, yaw: f.yaw, pitch: f.pitch,
+        crouch: f.crouch, sprint: f.sprint, dead: G.player.dead,
+        sanity: f.sanity, stamina: f.stamina,
+      } satisfies Pose);
+    }
+
+    // Host simulates the ghost and publishes the frame.
+    if (G.transport?.isHost && G.ghost) {
+      const ctx = ghostContext();
+      ctx.dt = dt;
+      ctx.players = collectPlayerStates();
+      G.ghost.update(dt, ctx);
+      G.session?.publishSnapshot(ctx.players, G.ghost.state);
+    }
+
+    updateRemoteAvatars(dt);
+    updateHud();
+  }
+
+  G.render?.render();
+  G.input.endFrame();
+}
+
+function updateRemoteAvatars(dt: number): void {
+  const poses = G.transport?.getUserValues(POSE_KEY) ?? {};
+  for (const [id, raw] of Object.entries(poses)) {
+    if (id === G.selfId) continue;
+    const a = ensureAvatar(id);
+    const p = raw as Pose;
+    a.setTarget(p.x, p.y, p.z, p.yaw);
+    a.setVisible(true);
+  }
+  for (const a of G.avatars.values()) a.update(dt);
+}
+
+function handleActions(dt: number): void {
+  const input = G.input;
+  if (!G.player) return;
+
+  if (input.consumePress('KeyF')) G.player.toggleFlashlight();
+  if (input.consumePress('KeyE')) {
+    // Use the held tool.
+    const eq = G.equipment;
+    if (eq && eq.carrying) {
+      const reading = eq.use(eq.carrying, equipmentContext());
+      if (reading && !reading.negative) {
+        G.transport?.send('all', {
+          t: 'evidence', id: reading.evidence, tool: reading.tool, value: reading.value,
+        });
+        G.ui?.toast(reading.label);
+      }
+    }
+  }
+  void dt;
+}
+
+function equipmentContext() {
+  const p = G.player!;
+  const cam = G.render!.camera;
+  const fwd = {
+    x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
+    y: -Math.sin(cam.rotation.x),
+    z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
+  };
+  const ghostPos = G.ghostState ? G.ghostState.pos : null;
+  const gdist = ghostPos
+    ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
+    : Infinity;
+  return {
+    playerId: G.selfId,
+    position: p.position,
+    forward: fwd,
+    dt: 1 / 60,
+    time: performance.now() / 1000,
+    ghostPos,
+    ghostDistance: gdist,
+    ghostVisible: gdist < 12,
+    flashlightOn: p.flashlightOn,
+    lineOfSight: (pos: Vec3) => G.physics?.hasLineOfSight(p.position, pos) ?? true,
+    distanceToProp: () => Infinity,
+    nearestProp: () => null,
+    random: () => G.session?.rng.next() ?? Math.random(),
+    emit: () => {},
+  };
+}
+
+function updateHud(): void {
+  const p = G.player;
+  if (!p) return;
+  const readout = G.equipment?.readout() ?? null;
+  const found = new Set(G.journalEntries.map((e) => e.evidence));
+  G.ui?.updateHud({
+    sanity: p.sanity,
+    stamina: p.stamina,
+    battery: p.battery,
+    objective: G.objective,
+    objectiveSub: G.session?.match.ghostId ? '' : 'Gather evidence to identify the ghost',
+    readout: readout ? { label: readout.label, value: readout.value } : null,
+    prompt: G.equipment?.carrying ? '<kbd>E</kbd> use ' + G.equipment.carrying : null,
+    hotbar: (G.equipment?.inventory ?? []).map((id: string) => ({
+      glyph: id.slice(0, 2).toUpperCase(),
+      active: id === G.equipment?.carrying,
+      title: id,
+    })),
+    evidence: G.evidenceDefs.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name, found: found.has(e.id) })),
+    damage: p.sanity < 25 ? (25 - p.sanity) / 25 : 0,
+  });
+}
+
+function applySettings(s: Settings): void {
+  const r = G.render;
+  r?.setQuality(s.quality);
+  if (r) {
+    r.camera.fov = s.fov;
+    r.camera.updateProjectionMatrix();
+  }
+  (G.audio as { setMasterVolume?: (v: number) => void } | null)?.setMasterVolume?.(s.volume);
+}
+
+function leaveRoom(): void {
+  G.session?.dispose();
+  G.transport?.close();
+  G.session = null;
+  G.transport = null;
+  G.player?.dispose();
+  G.player = null;
+  for (const a of G.avatars.values()) {
+    G.render?.scene.remove(a.group);
+    a.dispose();
+  }
+  G.avatars.clear();
+  G.phase = 'lobby';
+  G.ui?.showHud(false);
+  G.ui?.showMenu();
+}
+
+void boot();
