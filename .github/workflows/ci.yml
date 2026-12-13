@@ -3,6 +3,8 @@ name: Build & Deploy
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -19,7 +21,7 @@ jobs:
         with:
           node-version: '20'
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - name: Fetch and process assets
         run: node tools/fetch-assets.mjs
       - uses: actions/upload-artifact@v4
@@ -29,8 +31,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-  build:
-    needs: assets
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,13 +39,25 @@ jobs:
         with:
           node-version: '20'
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+
+  build:
+    needs: [assets, lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
           path: public/assets
-      - name: Typecheck
-        run: npm run typecheck
       - name: Build
         run: npm run build
       - uses: actions/upload-artifact@v4
@@ -62,7 +75,7 @@ jobs:
         with:
           node-version: '20'
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
@@ -72,6 +85,11 @@ jobs:
           name: dist
           path: dist
       - run: npx playwright install --with-deps chromium
+      - name: Start relay and preview server
+        run: |
+          node server/index.mjs &
+          npx vite preview --port 4173 --host 127.0.0.1 &
+          sleep 8
       - name: Multi-client smoke test
         run: npm run test:e2e
       - uses: actions/upload-artifact@v4

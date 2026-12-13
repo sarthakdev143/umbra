@@ -1,0 +1,6 @@
+dist
+node_modules
+public/assets
+e2e-artifacts
+tools/_scratch*
+package-lock.json
