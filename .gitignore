@@ -1,0 +1,10 @@
+node_modules
+dist
+.vite
+probe*.mjs
+public/assets/textures
+public/assets/hdri
+public/assets/audio
+public/assets/models
+e2e-artifacts
+*.log
