@@ -1,0 +1,660 @@
+/**
+ * Umbra — audio engine.
+ *
+ * Bus graph (everything is built lazily, once, and reused):
+ *
+ *   music   ─┐
+ *   sfx     ─┤
+ *   ambience─┼─> master ─> volume ─> compressor ─> destination
+ *   voice   ─┘
+ *
+ * Spatial sources get a pooled chain:
+ *
+ *   source ─> input gain ─> lowpass (occlusion) ─> HRTF panner ─> sfx bus
+ *
+ * Sounds are resolved in two steps: procedural generators first (the
+ * signature Phasmophobia sounds are synthesised, see synthesis.ts), then
+ * sampled files resolved through the runtime asset manifest. A missing file
+ * is a silent no-op — it never throws.
+ *
+ * Depends on nothing outside src/audio and the shared Vec3 type.
+ */
+
+import type { Vec3 } from '../core/types';
+import type { AudioBus, AudioEngine, AudioHandle } from './index';
+import { AmbienceMix } from './ambience';
+import { FootstepMachine, parseFootstepSurface } from './footsteps';
+import { getGenerator, type ProceduralVoice } from './synthesis';
+import {
+  PannerPool,
+  applyOcclusion,
+  setListenerPose,
+  setPannerPosition,
+  type OcclusionProvider,
+  type SpatialChain,
+} from './spatial';
+
+/** Buses that exist below master. */
+type SubBus = 'music' | 'sfx' | 'ambience' | 'voice';
+
+const SUB_BUSES: readonly SubBus[] = ['music', 'sfx', 'ambience', 'voice'];
+
+/** How long a continuous generator may live when triggered as a one-shot. */
+const CONTINUOUS_ONE_SHOT_MS = 4000;
+
+interface OneShotEntry {
+  voice: ProceduralVoice;
+  gain: GainNode;
+}
+
+interface SpatialEntry {
+  chain: SpatialChain;
+  gain: GainNode;
+  pos: Vec3;
+  voice: ProceduralVoice | null;
+  source: AudioBufferSourceNode | null;
+  stopped: boolean;
+}
+
+function clampGain(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return v < 0 ? 0 : v > 4 ? 4 : v;
+}
+
+/** Normalise an id into a lookup key: lower case, no extension, _ separated. */
+function normalizeId(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{2,4}$/i, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** Turn a manifest path into a URL relative to the served base path. */
+function toAssetUrl(path: string): string | null {
+  const clean = path.trim().replace(/^\.?\//, '');
+  if (!clean) return null;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  if (clean.startsWith('assets/')) return clean;
+  if (clean.startsWith('audio/')) return 'assets/' + clean;
+  return 'assets/audio/' + clean;
+}
+
+function pickString(record: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+  return null;
+}
+
+/** Playback rate including a detune in cents. */
+function rateWithDetune(rate: number, detune: number): number {
+  const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
+  const d = Number.isFinite(detune) ? detune : 0;
+  return r * Math.pow(2, d / 1200);
+}
+
+function getAudioContextConstructor(): (new (options?: AudioContextOptions) => AudioContext) | null {
+  const scope = globalThis as unknown as {
+    AudioContext?: new (options?: AudioContextOptions) => AudioContext;
+    webkitAudioContext?: new (options?: AudioContextOptions) => AudioContext;
+  };
+  return scope.AudioContext ?? scope.webkitAudioContext ?? null;
+}
+
+const DEAD_HANDLE: AudioHandle = {
+  stop: () => undefined,
+  setGain: () => undefined,
+  setPosition: () => undefined,
+};
+
+export class AudioEngineImpl implements AudioEngine {
+  private ctx: AudioContext | null = null;
+  private initPromise: Promise<void> | null = null;
+
+  private masterGain: GainNode | null = null;
+  private volumeGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private masterBase = 1;
+
+  private readonly busNodes = new Map<SubBus, GainNode>();
+  private readonly busBase = new Map<SubBus, number>();
+
+  private pool: PannerPool | null = null;
+  private ambience: AmbienceMix | null = null;
+  private readonly footsteps = new FootstepMachine();
+
+  private listenerPos: Vec3 | null = null;
+  private occlusionProvider: OcclusionProvider | null = null;
+  private lastOcclusionAt = -1;
+
+  private readonly oneShots = new Set<OneShotEntry>();
+  private readonly spatial = new Set<SpatialEntry>();
+
+  private readonly buffers = new Map<string, AudioBuffer>();
+  private readonly pending = new Map<string, Promise<AudioBuffer | null>>();
+  private readonly manifest = new Map<string, string>();
+  private readonly missing = new Set<string>();
+
+  private duckAmount = 0;
+  private readyFlag = false;
+
+  /* ------------------------------------------------------------- lifecycle */
+
+  async init(): Promise<void> {
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = this.doInit();
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<void> {
+    const Ctor = getAudioContextConstructor();
+    if (!Ctor) {
+      console.warn('[audio] Web Audio is unavailable in this environment.');
+      return;
+    }
+    try {
+      const ctx = new Ctor({ latencyHint: 'interactive' });
+      this.ctx = ctx;
+      this.buildBusGraph(ctx);
+      this.pool = new PannerPool(ctx);
+      const ambienceBus = this.busNodes.get('ambience');
+      if (ambienceBus) this.ambience = new AmbienceMix(ctx, ambienceBus);
+      await this.loadManifest();
+      try {
+        await ctx.resume();
+      } catch {
+        // Browsers keep the context suspended until a user gesture; the game
+        // calls resume() from its click handler.
+      }
+      this.readyFlag = true;
+    } catch (err) {
+      console.warn('[audio] init failed:', err);
+    }
+  }
+
+  async resume(): Promise<void> {
+    if (!this.ctx) await this.init();
+    const ctx = this.ctx;
+    if (!ctx) return;
+    try {
+      await ctx.resume();
+    } catch {
+      // Suspended context — not an error, the next gesture will resume it.
+    }
+  }
+
+  get ready(): boolean {
+    return this.readyFlag;
+  }
+
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+
+  /** Full teardown: stop everything, release the pool and close the context. */
+  dispose(): void {
+    this.stopAll();
+    this.pool?.disposeAll();
+    this.pool = null;
+    this.ambience?.dispose();
+    this.ambience = null;
+    for (const node of this.busNodes.values()) {
+      try {
+        node.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.busNodes.clear();
+    try {
+      this.masterGain?.disconnect();
+      this.volumeGain?.disconnect();
+      this.compressor?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    this.masterGain = null;
+    this.volumeGain = null;
+    this.compressor = null;
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.readyFlag = false;
+    if (ctx) {
+      void ctx.close().catch(() => undefined);
+    }
+  }
+
+  /* ------------------------------------------------------------ bus graph */
+
+  private buildBusGraph(ctx: AudioContext): void {
+    const master = ctx.createGain();
+    master.gain.value = this.masterBase;
+
+    const volume = ctx.createGain();
+    volume.gain.value = 1;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.2;
+
+    master.connect(volume);
+    volume.connect(compressor);
+    compressor.connect(ctx.destination);
+
+    this.masterGain = master;
+    this.volumeGain = volume;
+    this.compressor = compressor;
+
+    for (const name of SUB_BUSES) {
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      gain.connect(master);
+      this.busNodes.set(name, gain);
+      this.busBase.set(name, 1);
+    }
+  }
+
+  setBus(bus: AudioBus, gain: number): void {
+    const value = Math.max(0, Number.isFinite(gain) ? gain : 0);
+    const t = this.ctx?.currentTime ?? 0;
+
+    if (bus === 'master') {
+      this.masterBase = value;
+      if (this.masterGain) this.masterGain.gain.setTargetAtTime(value, t, 0.03);
+      return;
+    }
+    if (bus === 'sfx' || bus === 'music' || bus === 'ambience' || bus === 'voice') {
+      this.busBase.set(bus, value);
+      this.applyBusGains();
+    }
+  }
+
+  /** Duck the music and ambience buses (sfx and voice are untouched). */
+  duck(intensity: number): void {
+    this.duckAmount = Math.max(0, Math.min(1, Number.isFinite(intensity) ? intensity : 0));
+    this.applyBusGains();
+  }
+
+  setMasterVolume(v: number): void {
+    const value = Math.max(0, Math.min(1.5, Number.isFinite(v) ? v : 0));
+    if (this.volumeGain) {
+      this.volumeGain.gain.setTargetAtTime(value, this.ctx?.currentTime ?? 0, 0.02);
+    }
+  }
+
+  private applyBusGains(): void {
+    const t = this.ctx?.currentTime ?? 0;
+    for (const [name, node] of this.busNodes) {
+      const base = this.busBase.get(name) ?? 1;
+      const duck = name === 'music' || name === 'ambience' ? 1 - 0.8 * this.duckAmount : 1;
+      node.gain.setTargetAtTime(Math.max(0, base * duck), t, 0.06);
+    }
+  }
+
+  /* -------------------------------------------------------------- listener */
+
+  setListener(pos: Vec3, forward: Vec3, up: Vec3): void {
+    this.listenerPos = { x: pos.x, y: pos.y, z: pos.z };
+    const ctx = this.ctx;
+    if (!ctx) return;
+    setListenerPose(ctx, pos, forward, up);
+    this.updateOcclusionAll();
+  }
+
+  /** Install the game's occlusion raycast hook. */
+  setOcclusionProvider(provider: OcclusionProvider | null): void {
+    this.occlusionProvider = provider;
+    if (provider) this.updateOcclusionAll();
+  }
+
+  private updateOcclusionAll(): void {
+    const provider = this.occlusionProvider;
+    const listener = this.listenerPos;
+    if (!provider || !listener) return;
+    const now = this.ctx?.currentTime ?? 0;
+    // Occlusion changes slowly — 20 Hz is plenty and keeps the raycast cheap.
+    if (now - this.lastOcclusionAt < 0.05) return;
+    this.lastOcclusionAt = now;
+    for (const entry of this.spatial) {
+      applyOcclusion(entry.chain, provider(listener, entry.pos));
+    }
+  }
+
+  private updateOcclusionFor(entry: SpatialEntry): void {
+    const provider = this.occlusionProvider;
+    const listener = this.listenerPos;
+    if (!provider || !listener) return;
+    applyOcclusion(entry.chain, provider(listener, entry.pos));
+  }
+
+  /* ------------------------------------------------------------- playback */
+
+  playOneShot(id: string, opts: { gain?: number; rate?: number; detune?: number } = {}): void {
+    const ctx = this.ctx;
+    const bus = this.busNodes.get('sfx');
+    if (!ctx || !bus) return;
+
+    const voice = this.buildProcedural(id, opts.rate ?? 1);
+    if (voice) {
+      const gain = ctx.createGain();
+      gain.gain.value = clampGain(opts.gain ?? 1);
+      voice.output.connect(gain);
+      gain.connect(bus);
+
+      const entry: OneShotEntry = { voice, gain };
+      this.oneShots.add(entry);
+      const life = Number.isFinite(voice.duration)
+        ? voice.duration * 1000 + 150
+        : CONTINUOUS_ONE_SHOT_MS;
+      setTimeout(() => this.releaseOneShot(entry), life);
+      return;
+    }
+
+    // Sampled fallback — silent no-op when the file is missing.
+    void this.loadSample(id).then((buffer) => {
+      if (!buffer) return;
+      const live = this.ctx;
+      if (!live) return;
+      const source = live.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = rateWithDetune(opts.rate ?? 1, opts.detune ?? 0);
+      const gain = live.createGain();
+      gain.gain.value = clampGain(opts.gain ?? 1);
+      source.connect(gain);
+      gain.connect(bus);
+      source.onended = () => {
+        try {
+          source.disconnect();
+          gain.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+      source.start();
+    });
+  }
+
+  playSpatial(
+    id: string,
+    pos: Vec3,
+    opts: { gain?: number; rate?: number; loop?: boolean } = {},
+  ): AudioHandle {
+    const ctx = this.ctx;
+    const bus = this.busNodes.get('sfx');
+    if (!ctx || !bus || !this.pool) return DEAD_HANDLE;
+
+    const chain = this.pool.acquire(bus);
+    const gain = ctx.createGain();
+    gain.gain.value = clampGain(opts.gain ?? 1);
+    gain.connect(chain.input);
+    setPannerPosition(chain.panner, pos);
+
+    const entry: SpatialEntry = {
+      chain,
+      gain,
+      pos: { x: pos.x, y: pos.y, z: pos.z },
+      voice: null,
+      source: null,
+      stopped: false,
+    };
+    this.spatial.add(entry);
+
+    const voice = this.buildProcedural(id, opts.rate ?? 1);
+    if (voice) {
+      voice.output.connect(gain);
+      entry.voice = voice;
+    } else {
+      void this.loadSample(id).then((buffer) => {
+        if (!buffer || entry.stopped) return;
+        const live = this.ctx;
+        if (!live) return;
+        const source = live.createBufferSource();
+        source.buffer = buffer;
+        source.loop = opts.loop ?? false;
+        source.playbackRate.value = opts.rate ?? 1;
+        source.connect(gain);
+        source.start();
+        entry.source = source;
+      });
+    }
+
+    this.updateOcclusionFor(entry);
+
+    return {
+      stop: () => this.stopSpatial(entry),
+      setGain: (g: number) => {
+        gain.gain.setTargetAtTime(clampGain(g), ctx.currentTime, 0.02);
+      },
+      setPosition: (p: Vec3) => {
+        entry.pos = { x: p.x, y: p.y, z: p.z };
+        setPannerPosition(chain.panner, p);
+        this.updateOcclusionFor(entry);
+      },
+      setLevel: (value: number) => {
+        entry.voice?.setLevel?.(value);
+      },
+    };
+  }
+
+  setAmbience(id: string, active: boolean, gain?: number): void {
+    this.ambience?.set(id, active, gain);
+  }
+
+  stopAll(): void {
+    for (const entry of [...this.oneShots]) this.releaseOneShot(entry);
+    this.oneShots.clear();
+    for (const entry of [...this.spatial]) this.stopSpatial(entry);
+    this.spatial.clear();
+    this.ambience?.stopAll();
+  }
+
+  private releaseOneShot(entry: OneShotEntry): void {
+    if (!this.oneShots.has(entry)) return;
+    this.oneShots.delete(entry);
+    try {
+      entry.voice.dispose();
+    } catch {
+      /* ignore */
+    }
+    try {
+      entry.gain.disconnect();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private stopSpatial(entry: SpatialEntry): void {
+    if (entry.stopped) return;
+    entry.stopped = true;
+    this.spatial.delete(entry);
+
+    const t = this.ctx?.currentTime ?? 0;
+    try {
+      entry.gain.gain.cancelScheduledValues(t);
+      entry.gain.gain.setTargetAtTime(0, t, 0.02);
+    } catch {
+      /* ignore */
+    }
+
+    const stopAt = t + 0.08;
+    try {
+      entry.voice?.stop(stopAt);
+    } catch {
+      /* ignore */
+    }
+    try {
+      entry.source?.stop();
+    } catch {
+      /* ignore */
+    }
+
+    setTimeout(() => {
+      try {
+        entry.voice?.dispose();
+      } catch {
+        /* ignore */
+      }
+      try {
+        entry.source?.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        entry.gain.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.pool?.release(entry.chain);
+    }, 130);
+  }
+
+  /** Build a procedural voice for an id, or null when it has to be sampled. */
+  private buildProcedural(id: string, rate: number): ProceduralVoice | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+
+    const generator = getGenerator(id);
+    if (generator) return generator.create(ctx, { rate });
+
+    const footstep = parseFootstepSurface(id);
+    if (footstep) {
+      return this.footsteps.create(ctx, footstep.surface, { rate, intensity: 0.8 });
+    }
+    return null;
+  }
+
+  /* --------------------------------------------------------------- samples */
+
+  private async loadManifest(): Promise<void> {
+    try {
+      const res = await fetch('assets/manifest.json', { cache: 'no-cache' });
+      if (!res.ok) return;
+      const json: unknown = await res.json();
+      this.ingestManifest(json);
+    } catch {
+      // No manifest yet — the conventional paths are tried instead.
+    }
+  }
+
+  private ingestManifest(json: unknown): void {
+    if (!json || typeof json !== 'object') return;
+    const audio = (json as { audio?: unknown }).audio;
+    if (!audio) return;
+
+    if (Array.isArray(audio)) {
+      for (const item of audio) {
+        if (typeof item === 'string') {
+          this.registerPath(item, item);
+        } else if (item && typeof item === 'object') {
+          const record = item as Record<string, unknown>;
+          const path = pickString(record, ['path', 'url', 'file', 'src', 'location', 'filename']);
+          if (!path) continue;
+          const id = pickString(record, ['id', 'name', 'key', 'sound', 'slug']) ?? basename(path);
+          this.registerPath(id, path);
+        }
+      }
+      return;
+    }
+
+    if (typeof audio === 'object') {
+      for (const [key, value] of Object.entries(audio as Record<string, unknown>)) {
+        if (typeof value === 'string') {
+          this.registerPath(key, value);
+        } else if (value && typeof value === 'object') {
+          const record = value as Record<string, unknown>;
+          const path = pickString(record, ['path', 'url', 'file', 'src', 'location', 'filename']);
+          if (path) this.registerPath(key, path);
+        }
+      }
+    }
+  }
+
+  private registerPath(id: string, path: string): void {
+    const url = toAssetUrl(path);
+    if (!url) return;
+    const key = normalizeId(id);
+    if (key && !this.manifest.has(key)) this.manifest.set(key, url);
+    const base = normalizeId(basename(path));
+    if (base && !this.manifest.has(base)) this.manifest.set(base, url);
+  }
+
+  /** Conventional locations probed when the manifest has no entry. */
+  private sampleCandidates(key: string): string[] {
+    const parts = key.split('_').filter(Boolean);
+    const name = parts.length > 1 ? parts.slice(1).join('_') : key;
+    const categories: string[] = [];
+    if (parts.length > 1) {
+      categories.push(parts[0]);
+      if (parts[0].endsWith('s')) categories.push(parts[0].slice(0, -1));
+      else categories.push(parts[0] + 's');
+    } else {
+      categories.push('', 'ambience', 'sfx');
+    }
+    const urls: string[] = [];
+    for (const category of categories) {
+      for (const ext of ['.mp3', '.wav']) {
+        const url = category ? `assets/audio/${category}/${name}${ext}` : `assets/audio/${name}${ext}`;
+        if (!urls.includes(url)) urls.push(url);
+      }
+    }
+    return urls;
+  }
+
+  private loadSample(id: string): Promise<AudioBuffer | null> {
+    const key = normalizeId(id);
+    if (!key) return Promise.resolve(null);
+
+    const cached = this.buffers.get(key);
+    if (cached) return Promise.resolve(cached);
+    if (this.missing.has(key)) return Promise.resolve(null);
+
+    const inflight = this.pending.get(key);
+    if (inflight) return inflight;
+
+    const promise = this.fetchSample(key).then((buffer) => {
+      this.pending.delete(key);
+      if (buffer) this.buffers.set(key, buffer);
+      else this.missing.add(key);
+      return buffer;
+    });
+    this.pending.set(key, promise);
+    return promise;
+  }
+
+  private async fetchSample(key: string): Promise<AudioBuffer | null> {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+
+    const urls: string[] = [];
+    const fromManifest = this.manifest.get(key);
+    if (fromManifest) urls.push(fromManifest);
+    for (const url of this.sampleCandidates(key)) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const bytes = await res.arrayBuffer();
+        if (bytes.byteLength === 0) continue;
+        const buffer = await ctx.decodeAudioData(bytes);
+        if (buffer) return buffer;
+      } catch {
+        // Missing file or decode failure — try the next candidate.
+      }
+    }
+    return null;
+  }
+}

@@ -1,0 +1,95 @@
+/**
+ * Umbra — public audio API.
+ *
+ * This is the only entry point the rest of the game may import. It exposes
+ * the bus graph, one-shot and spatial playback, the listener/occlusion hooks
+ * and the ambience mixer. Nothing here depends on the renderer or the physics
+ * module.
+ *
+ * Bus graph:
+ *
+ *   music   ─┐
+ *   sfx     ─┤
+ *   ambience─┼─> master ─> volume ─> compressor ─> destination
+ *   voice   ─┘
+ */
+
+import type { Vec3 } from '../core/types';
+import { AudioEngineImpl } from './engine';
+import { FOOTSTEP_SURFACES } from './footsteps';
+
+export { FOOTSTEP_SURFACES };
+
+/** Every bus that can be mixed independently. */
+export type AudioBus = 'master' | 'music' | 'sfx' | 'ambience' | 'voice';
+
+/**
+ * Installed by the game: raycast from the listener to an emitter.
+ * Returns 0 (clear line of sight) .. 1 (fully blocked).
+ */
+export type OcclusionProbe = (from: Vec3, to: Vec3) => number;
+
+export interface AudioEngine {
+  /** Create the AudioContext, build the bus graph and load the asset manifest. */
+  init(): Promise<void>;
+  /** Resume the context — call this from a user gesture handler. */
+  resume(): Promise<void>;
+
+  /** Fire a sound on the sfx bus. Missing assets are a silent no-op. */
+  playOneShot(id: string, opts?: { gain?: number; rate?: number; detune?: number }): void;
+  /** Fire a sound at a world position (HRTF panner + occlusion filter). */
+  playSpatial(
+    id: string,
+    pos: Vec3,
+    opts?: { gain?: number; rate?: number; loop?: boolean },
+  ): AudioHandle;
+
+  /** Move the listener; call once per frame. */
+  setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
+  /** Set the gain of one bus. */
+  setBus(bus: AudioBus, gain: number): void;
+  /** Switch an ambience layer on/off and optionally set its gain. */
+  setAmbience(id: string, active: boolean, gain?: number): void;
+
+  /** Stop every playing sound. */
+  stopAll(): void;
+  /** Duck the music and ambience buses (0 = none, 1 = full). */
+  duck(intensity: number): void;
+  /** Overall output volume. */
+  setMasterVolume(v: number): void;
+
+  /** True once init() has completed. */
+  readonly ready: boolean;
+  /** The live AudioContext (null before init). */
+  readonly context: AudioContext | null;
+
+  /**
+   * Install the occlusion raycast hook. Blocked emitters get a 900 Hz
+   * low-pass and -6 dB applied per emitter.
+   */
+  setOcclusionProvider(provider: OcclusionProbe | null): void;
+
+  /** Full teardown — releases the panner pool and closes the context. */
+  dispose?(): void;
+}
+
+/** A live spatial source. */
+export interface AudioHandle {
+  /** Stop and release the source. */
+  stop(): void;
+  /** Set the source gain. */
+  setGain(g: number): void;
+  /** Move the source in world space. */
+  setPosition(p: Vec3): void;
+  /**
+   * Modulate a continuous sound in real time. The scale depends on the id:
+   * emfBuzz 0..5, heartbeat/breathing/sanityDrone/uvHum/dotsProjector 0..1,
+   * spiritBox 0 (closed) .. 1 (open).
+   */
+  setLevel?(value: number): void;
+}
+
+/** Create the audio engine. Nothing is allocated until init() is called. */
+export function createAudioEngine(): AudioEngine {
+  return new AudioEngineImpl();
+}
