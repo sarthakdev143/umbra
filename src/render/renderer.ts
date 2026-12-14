@@ -103,6 +103,8 @@ export class RenderSystem {
   readonly camera: THREE.PerspectiveCamera;
   /** The player's torch, parented to the camera. */
   readonly flashlight: THREE.SpotLight;
+  /** The spill of the torch around the investigator, parented to the camera. */
+  readonly torchSpill: THREE.PointLight;
 
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -141,6 +143,18 @@ export class RenderSystem {
     this.flashlight.position.set(0.12, -0.1, 0.05);
     this.flashlight.target.position.set(0, 0, -1);
     this.camera.add(this.flashlight.target);
+
+    // The light the torch throws back onto the investigator's own surroundings.
+    // Short range and a quick falloff, so it reads as the torch in their hand
+    // rather than as a second torch lighting the room.
+    this.torchSpill = new THREE.PointLight(
+      0xffe3b8,
+      CONFIG.flashlight.spillIntensity,
+      CONFIG.flashlight.spillDistance,
+      2,
+    );
+    this.torchSpill.position.set(0.14, -0.08, 0.1);
+    this.camera.add(this.torchSpill);
 
     // Soft moon fill so interiors stay readable without flattening the darkness.
     // A dim moonlit fill so the interior is readable without flattening the darkness.

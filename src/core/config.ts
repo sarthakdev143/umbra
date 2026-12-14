@@ -54,8 +54,18 @@ export const CONFIG = {
   flashlight: {
     batteryMax: 100,
     drainPerSec: 1.0,
-    /** Candela. three.js uses physical light units, so this reads much dimmer than 22. */
-    intensity: 2.6,
+    /**
+     * Candela. three.js uses physical light units, so this reads much dimmer than
+     * the number would suggest. It has to be bright enough to read a room several
+     * metres away without turning a wall at arm's length into a white disc.
+     */
+    intensity: 5,
+    /**
+     * The spill around the investigator, so the near field is never pitch black.
+     * Short range and quick falloff: it reads as the torch in their hand.
+     */
+    spillIntensity: 1.1,
+    spillDistance: 5,
     distance: 28,
     angleDeg: 34,
     penumbra: 0.7,
