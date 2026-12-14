@@ -58,19 +58,22 @@ restrictive networks.
 
 These are open, and each one is written down rather than glossed over:
 
-- The ghost rules cover the ghosts whose descriptions promise something the engine can act
-  on: how they sense, how fast they hunt, what stops them and what the tools do to them.
-  The rest of each description, the flavour and the numbers that only the original game
-  has, is still text.
-- A smudge only blinds the ghost when the investigator who used it is the one running the
-  contract. The crucifix and the salt travel to the host as acts, but the smoke itself
-  still does not.
+- The ghost rules now cover every ghost whose description promises something the engine
+  can act on: how they sense, how fast they hunt, what stops them, what the tools do to
+  them and how far their voice carries. The rest of each description — the flavour and
+  the numbers that only the original game has — is still text.
+- A thrown object is heard and costs the investigator its nerve, but it does not fly. The
+  level merges its furniture into one mesh per material to keep the draw call count down,
+  so a single object cannot be picked out and moved. Making it fly means keeping the
+  throwables out of that merge.
 - The ball, candle and doll tells are surfaced through the D.O.T.S. projector rather than
   as separate world events.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.
 - A departing host ends the contract rather than migrating authority to another player.
 - The frame rate on real GPU hardware has never been measured. Every number this repository
-  has produced comes from software rendering on a hosted runner.
+  has produced comes from software rendering on a hosted runner. The F3 overlay reports the
+  frame rate, the draw calls and the triangle count of the machine the game is running on,
+  so the number can be read on real hardware from inside the game.
 
 ---
 
