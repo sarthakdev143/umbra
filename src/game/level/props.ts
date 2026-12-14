@@ -745,6 +745,8 @@ function cribModel(): PropModel {
 function televisionModel(): PropModel {
   const p: PropPart[] = [];
   p.push(rboxPart('plastic', 1.12, 0.66, 0.055, 0.012, 0, 0.62, 0, 0, C.plastic));
+  // The screen is a television in a dark house, not a light box. A pale
+  // emissive panel this size read as a white rectangle standing in the room.
   p.push(
     rboxPart(
       'emissiveCool',
@@ -756,7 +758,7 @@ function televisionModel(): PropModel {
       0.62,
       0.032,
       0,
-      new THREE.Color(0x9fd0ff),
+      new THREE.Color(0x16304a),
     ),
   );
   p.push(rboxPart('metalDark', 0.28, 0.06, 0.16, 0.01, 0, 0.28, -0.02, 0, C.metal));

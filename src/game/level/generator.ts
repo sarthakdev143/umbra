@@ -495,7 +495,7 @@ function buildLightRig(
   // The moon's shadows are shapes, not cuts. At full strength every window
   // frame threw a hard black band across the room, which read as a fault in
   // the picture rather than as moonlight.
-  moon.shadow.intensity = 0.5;
+  moon.shadow.intensity = 0.32;
   group.add(moon);
   group.add(moon.target);
   lights.push({
