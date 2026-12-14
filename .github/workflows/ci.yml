@@ -184,5 +184,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+      # The artifact list the deployment reads is eventually consistent, and a
+      # hundred megabyte of assets is not always registered the instant the upload
+      # finishes. Give it a moment, and try again if the listing was still stale.
+      - name: Wait for the Pages artifact to be registered
+        run: sleep 30
       - id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Fail if the site was not published
+        if: steps.deployment.outcome == 'failure' && steps.deployment_retry.outcome == 'failure'
+        run: exit 1
