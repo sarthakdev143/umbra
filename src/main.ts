@@ -20,6 +20,7 @@ import type {
   PlayerState,
   Vec3,
   WorldEvent,
+  QualityLevel,
 } from './core/types';
 
 /* The sub-systems below are produced by parallel build agents. They are loaded at
@@ -310,6 +311,11 @@ const G = {
   ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  menuLevel: null as LevelLike | null,
+  menuMapId: '',
+  menuCam: { x: 0, y: 1.7, z: 0 },
+  menuTime: 0,
+  levelLights: [] as { light: { visible: boolean }; pos: Vec3 }[],
   contractElapsed: 0,
   entering: false,
   ghostLinger: 0,
@@ -340,6 +346,10 @@ async function boot(): Promise<void> {
     onStart: () => void startMatch(),
     onLeave: () => leaveRoom(),
     onOpenShop: () => openShop(),
+    onLeaveContract: () => {
+      void finishMatch('abort', 'You left the contract');
+      leaveRoom();
+    },
     onOpenJournal: () => {
       if (!G.session) return;
       const roster = G.ghostRoster;
@@ -411,12 +421,26 @@ async function boot(): Promise<void> {
   ui.setLoading(70, 'Preparing subsystems');
   await loadOptionalModules();
 
-  ui.setLoading(92, 'Ready');
+  ui.setLoading(88, 'Preparing the location');
+  await buildMenuScene();
+
+  ui.setLoading(96, 'Ready');
   G.input.attach(canvas);
   G.input.onLockChange = (locked) => {
     if (G.phase === 'in_game') G.ui?.setLockHint(!locked);
   };
   window.addEventListener('resize', () => G.render?.resize());
+
+  // Browsers only allow audio after a user gesture, and the first thing a player
+  // touches is a menu button, not the canvas behind it.
+  const unlockAudio = () => {
+    void G.audio?.resume();
+    G.audio?.setMasterVolume(G.ui?.settings.volume ?? 0.8);
+    window.removeEventListener('pointerdown', unlockAudio);
+    window.removeEventListener('keydown', unlockAudio);
+  };
+  window.addEventListener('pointerdown', unlockAudio);
+  window.addEventListener('keydown', unlockAudio);
 
   ui.setLoading(100, 'Ready');
   await sleep(320);
@@ -629,14 +653,17 @@ function sleep(ms: number): Promise<void> {
 
 async function createRoom(solo: boolean): Promise<void> {
   const base = makeRoomCode();
+  G.ui?.setBusy(true);
   try {
     const transport = await makeTransport(base, true);
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
+    G.ui?.setBusy(false);
     G.ui?.toast(solo ? 'Solo session started' : 'Room created — share the invite code');
   } catch (err) {
     console.error('[main] create room failed', err);
+    G.ui?.setBusy(false);
     G.ui?.toast('Could not create the room');
   }
 }
@@ -647,6 +674,7 @@ async function joinRoom(code: string): Promise<void> {
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
+    G.ui?.setBusy(false);
   } catch (err) {
     console.error('[main] join failed', err);
     const errEl = document.getElementById('join-err');
@@ -865,6 +893,38 @@ function applyDifficultyProfile(): void {
   }
 }
 
+/**
+ * Build the location that sits behind the menu.
+ *
+ * A washed-out environment image reads as a stock gradient; a dark corridor with the
+ * torch off reads as the game it is. The camera drifts slowly down it.
+ */
+async function buildMenuScene(): Promise<void> {
+  if (!G.levelGen || !G.render) return;
+  try {
+    const data = (await import('./game/data/index.js')) as unknown as {
+      MAP_SPECS: { id: string; name: string; subtitle: string; spec?: unknown }[];
+    };
+    const first = data.MAP_SPECS[0];
+    if (!first) return;
+    const spec = first.spec ?? first;
+    const level = G.levelGen.generateLevel(spec, 20251214);
+    G.menuLevel = level;
+    G.menuMapId = first.id;
+    G.render.scene.add(level.group);
+    level.group.traverse((obj) => {
+      const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
+      if (mesh.isMesh) mesh.castShadow = false;
+    });
+    const room = level.rooms[0];
+    if (room) G.menuCam = { x: room.pos.x, y: 1.72, z: room.pos.z };
+    // The menu is darker and colder than a contract.
+    G.render.setFog(0x05070c, 0.075);
+  } catch (e: unknown) {
+    console.warn('[main] menu scene unavailable', e);
+  }
+}
+
 function listMaps(): { id: string; name: string }[] {
   if (G.maps.length) return G.maps;
   return [
@@ -1067,9 +1127,41 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     console.warn('[main] using fallback map spec', e);
   }
 
-  const level = G.levelGen.generateLevel(resolved, seed);
+  let level: LevelLike;
+  if (G.menuLevel && G.menuMapId === mapId) {
+    // The menu already built this location: reuse it instead of paying for it twice.
+    level = G.menuLevel as unknown as LevelLike;
+    G.render?.scene.add(level.group);
+  } else {
+    level = G.levelGen.generateLevel(resolved, seed);
+    G.render?.scene.add(level.group);
+  }
   G.level = level;
-  G.render?.scene.add(level.group);
+  // Collect the room lights so distant ones can be culled.
+  G.levelLights = [];
+  level.group.traverse((obj) => {
+    const light = obj as unknown as {
+      isPointLight?: boolean;
+      visible: boolean;
+      position: { x: number; y: number; z: number };
+    };
+    if (light.isPointLight) {
+      G.levelLights.push({
+        light,
+        pos: { x: light.position.x, y: light.position.y, z: light.position.z },
+      });
+    }
+  });
+  // Only the torch casts shadows. Furniture casting them doubles the shadow cost
+  // for no visible gain.
+  level.group.traverse((obj) => {
+    const mesh = obj as {
+      isMesh?: boolean;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+    };
+    if (mesh.isMesh) mesh.castShadow = false;
+  });
   for (const c of level.colliders) {
     G.physics?.addStaticBox(c.pos, c.half, c.rotY);
     G.physics?.addOccluder(c.pos, c.half, c.rotY);
@@ -1432,10 +1524,88 @@ function collectPlayerStates(): PlayerState[] {
 
 let poseAccum = 0;
 
+// --- adaptive quality -------------------------------------------------------
+// If the machine cannot hold a playable frame rate, step the renderer down
+// rather than letting the game turn into a slideshow.
+const fpsWindow: number[] = [];
+let fpsWindowStart = performance.now();
+let fpsCheckAt = 0;
+let qualityStep = 0;
+const QUALITY_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
+
+/**
+ * Keep only the nearest room lights switched on.
+ *
+ * The count of visible lights is held constant so three.js never has to recompile
+ * the shaders while the player walks around.
+ */
+const MAX_LIGHTS: Record<QualityLevel, number> = {
+  low: 3,
+  medium: 6,
+  high: 10,
+  ultra: 16,
+};
+
+function cullLights(): void {
+  const lights = G.levelLights;
+  if (!lights.length) return;
+  const cam = G.render?.camera.position;
+  if (!cam) return;
+  const max = MAX_LIGHTS[G.render?.getQuality() ?? 'medium'];
+  if (lights.length <= max) {
+    for (const l of lights) l.light.visible = true;
+    return;
+  }
+  const order = lights
+    .map((l, i) => ({
+      i,
+      d: (l.pos.x - cam.x) ** 2 + (l.pos.y - cam.y) ** 2 + (l.pos.z - cam.z) ** 2,
+    }))
+    .sort((a, b) => a.d - b.d);
+  const keep = new Set(order.slice(0, max).map((o) => o.i));
+  for (let i = 0; i < lights.length; i++) {
+    lights[i].light.visible = keep.has(i);
+  }
+}
+
+function governFrameRate(dt: number): void {
+  if (dt <= 0) return;
+  const now = performance.now();
+  if (now < fpsCheckAt) return;
+  // Sample over a slice of TIME, not a number of frames, so a machine running at
+  // one frame per second is rescued in a second rather than in two minutes.
+  const elapsed = (now - fpsWindowStart) / 1000;
+  const frames = fpsWindow.length;
+  // Only reset once a sample is actually taken, otherwise the window never
+  // accumulates more than one frame on a slow machine.
+  if (frames < 2 || elapsed < 0.3) return;
+  fpsWindow.length = 0;
+  fpsWindowStart = now;
+  fpsCheckAt = now + 1500;
+  const avg = frames / elapsed;
+  if (avg >= 24) return;
+  // Step DOWN one level from whatever is running now — never up.
+  const current = G.render?.getQuality() ?? 'medium';
+  const idx = QUALITY_ORDER.indexOf(current);
+  if (idx > 0) {
+    G.render?.setQuality(QUALITY_ORDER[idx - 1]);
+    G.ui?.toast('Graphics lowered to keep the game smooth');
+    return;
+  }
+  const scale = G.render?.getRenderScale() ?? 1;
+  if (scale > 0.5) {
+    G.render?.setRenderScale(scale - 0.15);
+    G.ui?.toast('Resolution lowered to keep the game smooth');
+  }
+}
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - G.last) / 1000);
   G.last = now;
+  fpsWindow.push(dt);
+  governFrameRate(dt);
+  G.menuTime += dt;
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {
@@ -1445,7 +1615,33 @@ function frame(now: number): void {
     G.ui?.setVoice(G.voice.talking);
   }
 
-  if (G.phase === 'in_game') {
+  // Escape opens the pause menu, and the game only advances when it is closed.
+  if (G.input.escapePressed) {
+    G.input.escapePressed = false;
+    if (G.phase === 'in_game') {
+      G.ui?.togglePause();
+      if (G.ui?.isPaused()) G.input.releaseLock();
+    }
+  }
+
+  // Only the nearest room lights are lit. Every extra light costs a shading
+  // pass per pixel, and a building has a lot of them.
+  cullLights();
+
+  // The menu shows the building itself: a dark corridor the camera drifts down.
+  if (G.phase === 'lobby' && G.menuLevel && G.render) {
+    const cam = G.render.camera;
+    cam.position.set(
+      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 1.6,
+      1.72,
+      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 1.6,
+    );
+    cam.rotation.set(0, 0, 0);
+    cam.rotateY(Math.sin(G.menuTime * 0.07) * 0.55);
+    cam.rotateX(-0.04);
+  }
+
+  if (G.phase === 'in_game' && !G.ui?.isPaused()) {
     G.contractElapsed += dt;
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
@@ -1695,7 +1891,10 @@ function updateAudio(dt: number): void {
  * End the contract. The host decides the outcome and tells everyone; the results screen
  * then returns the group to the truck for the next contract.
  */
-async function finishMatch(outcome: 'win' | 'loss', reason: string): Promise<void> {
+async function finishMatch(
+  outcome: 'win' | 'loss' | 'abort',
+  reason: string,
+): Promise<void> {
   if (G.phase === 'post_game') return;
   G.phase = 'post_game';
   G.contractComplete = outcome === 'win';
@@ -1732,7 +1931,12 @@ async function finishMatch(outcome: 'win' | 'loss', reason: string): Promise<voi
     saveWallet();
   }
   const money = G.economy?.money ?? 0;
-  const title = outcome === 'win' ? 'Contract complete' : 'Contract failed';
+  const title =
+    outcome === 'win'
+      ? 'Contract complete'
+      : outcome === 'abort'
+        ? 'Contract abandoned'
+        : 'Contract failed';
   G.ui?.showResults(
     title,
     '<div>' +

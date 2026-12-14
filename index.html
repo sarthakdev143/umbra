@@ -142,19 +142,41 @@
         margin: 0 0 6px;
         text-indent: 0.42em;
         font-weight: 300;
-        color: #f3f1ec;
+        color: #f7f5f0;
         text-shadow:
-          0 0 26px rgba(255, 180, 84, 0.14),
-          0 4px 40px rgba(0, 0, 0, 0.9);
+          0 0 26px rgba(255, 180, 84, 0.18),
+          0 4px 40px rgba(0, 0, 0, 0.98),
+          0 0 90px rgba(0, 0, 0, 0.8);
       }
       .tagline {
         font-family: var(--mono);
         font-size: 11px;
         letter-spacing: 0.46em;
         text-indent: 0.46em;
-        color: var(--muted);
+        color: #d6d2c8;
         text-transform: uppercase;
         margin-bottom: 46px;
+        text-shadow:
+          0 2px 18px rgba(0, 0, 0, 0.95),
+          0 0 40px rgba(0, 0, 0, 0.8);
+      }
+
+      /* A scrim keeps the menu text readable over the environment image. */
+      #menu::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(
+          ellipse at center,
+          rgba(4, 4, 8, 0.86) 0%,
+          rgba(4, 4, 8, 0.72) 38%,
+          rgba(4, 4, 8, 0.9) 100%
+        );
+        pointer-events: none;
+      }
+      #menu > * {
+        position: relative;
+        z-index: 1;
       }
 
       .btn {
@@ -245,9 +267,10 @@
       .hint {
         font-family: var(--mono);
         font-size: 11px;
-        color: var(--dim);
+        color: #a39e94;
         line-height: 1.9;
         letter-spacing: 0.06em;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
       }
       .hint b {
         color: var(--amber);
@@ -951,6 +974,21 @@
           <button class="btn primary" id="btn-start">Begin the investigation</button>
           <button class="btn danger" id="btn-leave">Leave room</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ============ PAUSE ============ -->
+    <div class="screen dimmed" id="pause">
+      <div class="panel" style="min-width: min(420px, 92vw)">
+        <h2>Paused</h2>
+        <div class="row" style="flex-direction: column; align-items: stretch">
+          <button class="btn primary" id="btn-resume">Resume</button>
+          <button class="btn" id="btn-pause-settings">Settings</button>
+          <button class="btn danger" id="btn-leave-contract">Leave the contract</button>
+        </div>
+        <p class="hint" style="margin-top: 18px">
+          Esc resumes. Leaving ends the contract for everyone.
+        </p>
       </div>
     </div>
 

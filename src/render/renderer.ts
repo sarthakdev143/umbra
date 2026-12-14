@@ -26,6 +26,8 @@ export interface QualityProfile {
   bloom: boolean;
   anisotropy: number;
   fog: boolean;
+  /** Fraction of the canvas the scene is rendered at, then upscaled. */
+  renderScale: number;
 }
 
 const PROFILES: Record<QualityLevel, QualityProfile> = {
@@ -37,6 +39,7 @@ const PROFILES: Record<QualityLevel, QualityProfile> = {
     bloom: false,
     anisotropy: 1,
     fog: true,
+    renderScale: 0.6,
   },
   medium: {
     pixelRatioCap: 1.25,
@@ -46,6 +49,7 @@ const PROFILES: Record<QualityLevel, QualityProfile> = {
     bloom: true,
     anisotropy: 4,
     fog: true,
+    renderScale: 0.8,
   },
   high: {
     pixelRatioCap: 1.5,
@@ -55,6 +59,7 @@ const PROFILES: Record<QualityLevel, QualityProfile> = {
     bloom: true,
     anisotropy: 8,
     fog: true,
+    renderScale: 1,
   },
   ultra: {
     pixelRatioCap: 2,
@@ -64,6 +69,7 @@ const PROFILES: Record<QualityLevel, QualityProfile> = {
     bloom: true,
     anisotropy: 16,
     fog: true,
+    renderScale: 1,
   },
 };
 
@@ -80,7 +86,12 @@ export function detectQuality(): QualityLevel {
     const software = /swiftshader|llvmpipe|software|microsoft basic/i.test(renderer);
     if (software) return 'low';
     const integrated = /intel|uhd|iris|apple m1|adreno|mali/i.test(renderer);
-    if (integrated) return cores >= 8 ? 'high' : 'medium';
+    // Very old integrated parts cannot carry the post-processing chain.
+    if (/HD Graphics (\d{4})/i.test(renderer)) {
+      const gen = Number(/HD Graphics (\d{4})/i.exec(renderer)?.[1] ?? 0);
+      if (gen <= 5000) return 'low';
+    }
+    if (integrated) return cores >= 8 ? 'medium' : 'low';
     return cores >= 8 ? 'ultra' : 'high';
   } catch {
     return 'medium';
@@ -106,6 +117,8 @@ export class RenderSystem {
   private width = 1;
   private height = 1;
   private flash = 0;
+  /** Internal render scale: the scene is rendered smaller and upscaled. */
+  private renderScale = 1;
 
   constructor() {
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 220);
@@ -119,6 +132,7 @@ export class RenderSystem {
     );
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
+    this.flashlight.shadow.autoUpdate = true;
     this.flashlight.shadow.camera.near = 0.15;
     this.flashlight.shadow.camera.far = CONFIG.flashlight.distance;
     this.flashlight.shadow.bias = -0.0012;
@@ -153,7 +167,8 @@ export class RenderSystem {
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 0.85;
+    this.gradePass = null;
     this.renderer.shadowMap.enabled = this.profile.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = true;
@@ -165,6 +180,7 @@ export class RenderSystem {
   private buildComposer(): void {
     this.composer?.dispose();
     this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(1);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
     if (this.profile.ssao) {
@@ -196,9 +212,26 @@ export class RenderSystem {
     this.composer.addPass(new OutputPass());
   }
 
+  /**
+   * Render the scene at a fraction of the canvas size and let the browser upscale it.
+   * A scale of 0.7 quarters the fragment work, which is the difference between a
+   * slideshow and a playable frame rate on a weak GPU.
+   */
+  setRenderScale(scale: number): void {
+    const next = Math.max(0.4, Math.min(1, scale));
+    if (Math.abs(next - this.renderScale) < 0.01) return;
+    this.renderScale = next;
+    this.resize();
+  }
+
+  getRenderScale(): number {
+    return this.renderScale;
+  }
+
   setQuality(q: QualityLevel): void {
     this.quality = q;
     this.profile = PROFILES[q];
+    this.renderScale = this.profile.renderScale;
     if (this.renderer) {
       this.renderer.setPixelRatio(
         Math.min(window.devicePixelRatio, this.profile.pixelRatioCap),
@@ -256,8 +289,10 @@ export class RenderSystem {
 
   setPostFx(p: PostFxParams): void {
     if (!this.gradePass) return;
+    // Keep the grain fine when the frame is rendered below native and upscaled.
+    const grain = p.grain * Math.max(0.45, this.renderScale);
     this.flash = Math.max(0, p.flash - 0.02);
-    applyPostFxParams(this.gradePass, { ...p, flash: this.flash });
+    applyPostFxParams(this.gradePass, { ...p, grain, flash: this.flash });
   }
 
   resize(): void {
@@ -268,7 +303,10 @@ export class RenderSystem {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer?.setSize(this.width, this.height, false);
-    this.composer?.setSize(this.width, this.height);
+    this.composer?.setSize(
+      Math.max(1, Math.round(this.width * this.renderScale)),
+      Math.max(1, Math.round(this.height * this.renderScale)),
+    );
     const gp = this.gradePass;
     if (gp) gp.material.uniforms.uResolution.value = [this.width, this.height];
   }

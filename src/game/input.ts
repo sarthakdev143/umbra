@@ -23,6 +23,8 @@ export class InputManager {
   private enabled = true;
 
   readonly pressed = new Set<string>();
+  /** Set when Escape is pressed; the game consumes it. */
+  escapePressed = false;
 
   attach(canvas: HTMLCanvasElement): void {
     this.canvas = canvas;
@@ -48,6 +50,10 @@ export class InputManager {
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') this.escapePressed = true;
     });
 
     document.addEventListener('pointerlockchange', () => {
