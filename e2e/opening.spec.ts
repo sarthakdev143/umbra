@@ -37,6 +37,57 @@ const startSolo = async (page: Page) => {
   await page.waitForTimeout(2500);
 };
 
+/**
+ * What the physics world knows about the level in front of the player.
+ *
+ * The occluders are the boxes the cheap line-of-sight tests use, so their
+ * number says how much geometry the world is holding: one contract's worth,
+ * or two contracts' worth if the old level was never thrown away.
+ */
+const readWorld = async (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __umbra: Record<string, never> })
+      .__umbra as never as {
+      G: {
+        level: { colliders: unknown[] } | null;
+        physics: {
+          occluderCount: number;
+          firstHitDistance: (
+            a: { x: number; y: number; z: number },
+            b: { x: number; y: number; z: number },
+          ) => number;
+        } | null;
+        render: { camera: { position: { x: number; y: number; z: number } } };
+      };
+      player: {
+        yaw: number;
+        position: { x: number; y: number; z: number };
+      } | null;
+    };
+    const physics = g.G.physics;
+    const player = g.player;
+    const level = g.G.level;
+    if (!physics || !player || !level) return null;
+    const eye = {
+      x: player.position.x,
+      y: g.G.render.camera.position.y,
+      z: player.position.z,
+    };
+    // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
+    const fx = -Math.sin(player.yaw);
+    const fz = -Math.cos(player.yaw);
+    const REACH = 14;
+    const hit = physics.firstHitDistance(eye, {
+      x: eye.x + fx * REACH,
+      y: eye.y,
+      z: eye.z + fz * REACH,
+    });
+    return {
+      occluders: physics.occluderCount,
+      colliders: level.colliders.length,
+      sight: Number.isFinite(hit) ? hit : REACH,
+    };
+  });
 test.describe('the opening', () => {
   test('the investigator starts in a room with the view open', async ({ page }) => {
     test.setTimeout(480_000);
@@ -235,5 +286,92 @@ test.describe('the opening', () => {
     if (!walls) return;
     // A line out through the wall is blocked, not clear.
     expect(walls.through).toBeGreaterThan(0);
+  });
+
+  test('a second contract is built on fresh geometry', async ({ page }) => {
+    test.setTimeout(720_000);
+    await startSolo(page);
+
+    const first = await readWorld(page);
+    expect(first).not.toBeNull();
+    if (!first) return;
+    // One contract's worth of geometry: the boxes the cheap line-of-sight
+    // tests use are the level's own colliders.
+    expect(first.occluders).toBe(first.colliders);
+
+    // Leave the contract the way a player does, then start another.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#pause')).toHaveClass(/active/, { timeout: 20_000 });
+    await page.click('#btn-leave-contract');
+    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 30_000 });
+    await page.click('#btn-results-close');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2500);
+
+    const second = await readWorld(page);
+    expect(second).not.toBeNull();
+    if (!second) return;
+    // The previous contract's walls are gone: the world holds this
+    // contract's geometry and nothing else. Left in place, every line of
+    // sight crossed two walls and was blocked, so the ghost could never see
+    // a player and every sound was muffled.
+    expect(second.occluders).toBe(second.colliders);
+    // And the opening is not blocked by them.
+    expect(second.sight).toBeGreaterThan(2.2);
+  });
+
+  test('an investigator who falls out of the world is put back on their feet', async ({
+    page,
+  }) => {
+    test.setTimeout(480_000);
+    await startSolo(page);
+
+    // Drop the player through the floor.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        player: {
+          position: { x: number; y: number; z: number };
+          placeAt: (p: { x: number; y: number; z: number }) => void;
+        } | null;
+      };
+      const p = g.player;
+      if (!p) return;
+      p.placeAt({ x: p.position.x, y: -40, z: p.position.z });
+    });
+    await page.waitForTimeout(1500);
+
+    const rescued = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          spawnPoint: { x: number; y: number; z: number } | null;
+          fallRescues: number;
+          render: { camera: { position: { x: number; y: number; z: number } } };
+        };
+        player: { position: { x: number; y: number; z: number } } | null;
+      };
+      const p = g.player;
+      if (!p || !g.G.spawnPoint) return null;
+      return {
+        y: p.position.y,
+        spawnY: g.G.spawnPoint.y,
+        eyeY: g.G.render.camera.position.y,
+        rescues: g.G.fallRescues,
+      };
+    });
+
+    expect(rescued).not.toBeNull();
+    if (!rescued) return;
+    expect(rescued.rescues).toBeGreaterThan(0);
+    // The feet are on the floor: the capsule sits a foot's height above the
+    // spawn, and the camera is at eye height. The old code dropped the
+    // player half a metre, which put the camera at chest height.
+    expect(rescued.y - rescued.spawnY).toBeGreaterThan(0.9);
+    expect(rescued.eyeY).toBeGreaterThan(1.5);
+    expect(rescued.eyeY).toBeLessThan(1.8);
   });
 });
