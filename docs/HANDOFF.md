@@ -51,6 +51,10 @@ restrictive networks.
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
 - The **ghost has a body**: a pale figure that resolves when it is close, in the torch beam,
   or hunting.
+- The **building can be read**: the floor plan (M) is drawn from the level's own rooms and
+  doorways, so it is the building rather than a picture of one. It follows the floor the
+  investigator stands on and marks them, the truck, the team, the objective and the ghost
+  while it can be seen.
 
 ---
 
@@ -103,7 +107,7 @@ These are open, and each one is written down rather than glossed over:
 - `src/game/economy` — money, shop, upgrades
 - `src/game/data` — the 30-ghost roster, the evidence matrix, equipment, the 8 maps
 - `src/audio` — audio engine
-- `src/ui` — menus, HUD, shop, evidence board
+- `src/ui` — menus, HUD, shop, evidence board, floor plan
 - `src/bot` — AI investigators
 - `tools` — asset pipeline, data validator, git hooks, the contract gate
 - `server` — the WebSocket relay
