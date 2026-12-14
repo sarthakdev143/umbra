@@ -12,6 +12,7 @@
 import { build } from 'vite';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const entry = process.argv[2] ?? 'tools/inspect-level.ts';
 if (!existsSync(resolve(entry))) {
@@ -36,4 +37,6 @@ const built = resolve(
   '.tmp-inspect',
   entry.replace(/^tools\//, '').replace(/\.ts$/, '.js'),
 );
-await import(built);
+// A bare path is not a URL: on Windows node rejects it outright, so the
+// path is turned into a file URL first.
+await import(pathToFileURL(built).href);
