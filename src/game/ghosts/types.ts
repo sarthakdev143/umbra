@@ -17,6 +17,12 @@ export interface GhostContext {
   emit: (event: WorldEvent) => void;
   /** Deterministic random in [0,1). */
   random: () => number;
+  /** True when the player holds a crucifix that protects this position. */
+  protectedAt?: (pos: Vec3) => boolean;
+  /** Salt piles currently on the floor; a ghost may find and scatter them. */
+  saltPiles?: readonly Vec3[];
+  /** Equipment in the players' hands, keyed by player id. */
+  carrying?: ReadonlyMap<PlayerId, string>;
 }
 
 export interface GhostController {
