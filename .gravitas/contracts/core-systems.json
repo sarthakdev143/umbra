@@ -34,6 +34,10 @@
     {
       "id": "AC-008",
       "statement": "A crucifix raised by one investigator reaches the host, where the ghost lives, and holds it off."
+    },
+    {
+      "id": "AC-014",
+      "statement": "The game reports what a frame costs on the machine it is running on: the frame rate, the draw calls and the triangle count are readable in the game."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -60,7 +64,8 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-014"
       ],
       "timeout": 300
     },
@@ -75,7 +80,8 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-014"
       ],
       "timeout": 300
     },
@@ -90,7 +96,8 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-014"
       ],
       "timeout": 300
     },
@@ -105,7 +112,8 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-014"
       ],
       "timeout": 600
     },
@@ -140,6 +148,12 @@
         "AC-008"
       ],
       "timeout": 4200
+    },
+    {
+      "id": "VAL-008",
+      "command": ["node", "tools/gravitas-e2e.mjs", "e2e/perf.spec.ts"],
+      "criterion_ids": ["AC-014"],
+      "timeout": 1800
     }
   ],
   "required_validators": [
@@ -148,7 +162,8 @@
     "VAL-003",
     "VAL-004",
     "VAL-005",
-    "VAL-006"
+    "VAL-006",
+    "VAL-008"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
