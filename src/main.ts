@@ -9,6 +9,8 @@ import { GameSession } from './game/session';
 import { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { identifyGhost, narrowGhosts } from './game/deduction';
+import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
+import * as THREE from 'three';
 import type { Group } from 'three';
 import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } from './core/types';
 
@@ -20,16 +22,20 @@ import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } fr
  */
 interface LevelLike {
   group: Group;
+  bounds: { min: Vec3; max: Vec3 };
   colliders: { pos: Vec3; half: Vec3; rotY: number }[];
   nav: unknown;
   spawnPoints: Vec3[];
   props: unknown[];
   doors: unknown[];
   lights: unknown[];
+  rooms: { pos: Vec3; type: string; name?: string }[];
 }
 interface LevelApi {
   generateLevel(spec: unknown, seed: number): LevelLike;
   findPath(nav: unknown, from: Vec3, to: Vec3): Vec3[] | null;
+  /** Apply the level's own fog and background to the scene. */
+  applyLevelAtmosphere?: (scene: unknown, level: never) => void;
 }
 interface AudioApi {
   init(): Promise<void>;
@@ -50,6 +56,10 @@ interface EvidenceLike {
 }
 interface EquipmentLike {
   use(tool: string, ctx: unknown): EvidenceLike | null;
+  /** True when a crucifix protects this position. */
+  protectedAt?: (pos: Vec3) => boolean;
+  /** Salt piles currently on the floor. */
+  readonly saltPilePositions?: Vec3[];
   equip(id: string): void;
   tick(dt: number, ctx: unknown): void;
   readonly carrying: string | null;
@@ -73,6 +83,25 @@ interface GhostLike {
 }
 interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
+  /** Drive the ghost out of a room with a burning smudge. */
+  applySmudge?: (controller: unknown, pos: Vec3) => void;
+}
+interface EconomyLike {
+  readonly money: number;
+  readonly owned: Record<string, number>;
+  readonly upgrades: Record<string, number>;
+  buy(id: string): boolean;
+  upgrade(id: string): boolean;
+  levelOf(id: string): number;
+  priceOf(id: string): number;
+  upgradeCost(id: string): number;
+  canAfford(id: string): boolean;
+  award(amount: number): void;
+  snapshot(): { money: number; owned: Record<string, number>; upgrades: Record<string, number> };
+}
+interface EconomyModuleApi {
+  createEconomy(initial?: number): EconomyLike;
+  UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
 }
 interface BotController {
   readonly id: string;
@@ -82,6 +111,9 @@ interface BotController {
 }
 interface DataApi {
   GHOST_ROSTER: { id: string; name: string; evidence: string[] }[];
+  TOOL_DEFS: {
+    id: string; name: string; description: string; price: number; maxCarry: number;
+  }[];
   EVIDENCE_DEFS: { id: string; name: string }[];
   MAP_SPECS: { id: string; name: string; subtitle: string }[];
 }
@@ -111,6 +143,9 @@ const G = {
   equipment: null as EquipmentLike | null,
   equipmentFactory: null as EquipmentApi | null,
   botFactory: null as { createBot(o: unknown): BotController; botName(i: number): string } | null,
+  economyModule: null as EconomyModuleApi | null,
+  economy: null as EconomyLike | null,
+  objectiveKind: 'identify' as ObjectiveKind,
   bots: [] as BotController[],
   avatars: new Map<string, RemoteAvatar>(),
   ghostState: null as { pos: Vec3; mode: string; visible: boolean } | null,
@@ -124,13 +159,17 @@ const G = {
   difficulty: 'medium' as 'easy' | 'medium' | 'insane' | 'challenge',
   objective: 'Investigate the building',
   journalEntries: [] as JournalEntry[],
-  ambienceLayers: ['wind'] as string[],
+  ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  carrying: new Map<string, string>(),
   smudgeLeft: 2,
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
   maps: [] as { id: string; name: string; subtitle: string }[],
+  toolCatalogue: [] as {
+    id: string; name: string; description: string; price: number; maxCarry: number;
+  }[],
 };
 
 /* ------------------------------------------------------------------ boot */
@@ -142,6 +181,7 @@ async function boot(): Promise<void> {
     onJoinRoom: (code) => void joinRoom(code),
     onStart: () => void startMatch(),
     onLeave: () => leaveRoom(),
+    onOpenShop: () => openShop(),
     onOpenJournal: () => {
       if (!G.session) return;
       const roster = G.ghostRoster;
@@ -177,7 +217,12 @@ async function boot(): Promise<void> {
 
   ui.setLoading(6, 'Starting renderer');
   const render = new RenderSystem();
-  await render.init(canvas, detectQuality());
+  const override = new URLSearchParams(location.search).get('quality');
+  const quality =
+    override === 'low' || override === 'medium' || override === 'high' || override === 'ultra'
+      ? override
+      : detectQuality();
+  await render.init(canvas, quality);
   G.render = render;
 
   ui.setLoading(20, 'Building physics');
@@ -267,6 +312,12 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no equipment module', e);
   }
   try {
+    G.economyModule = (await import('./game/economy/index.js')) as unknown as EconomyModuleApi;
+    G.economy = G.economyModule.createEconomy(loadWallet());
+  } catch (e: unknown) {
+    console.warn('[main] no economy module', e);
+  }
+  try {
     const botMod = (await import('./bot/index.js')) as unknown as {
       createBot(o: unknown): BotController;
       botName(i: number): string;
@@ -288,6 +339,15 @@ async function loadOptionalModules(): Promise<void> {
       name: g.name,
       evidence: g.evidence,
     }));
+    G.toolCatalogue = data.TOOL_DEFS.map((t: {
+      id: string; name: string; description: string; price: number; maxCarry: number;
+    }) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description,
+      price: t.price,
+      maxCarry: t.maxCarry,
+    }));
     G.maps = data.MAP_SPECS.map((m: { id: string; name: string; subtitle: string }) => ({
       id: m.id,
       name: m.name,
@@ -298,6 +358,28 @@ async function loadOptionalModules(): Promise<void> {
     }
   } catch (e: unknown) {
     console.warn('[main] no data module', e);
+  }
+}
+
+/** The wallet survives a reload, the way it does in the real game. */
+function loadWallet(): number {
+  try {
+    const raw = localStorage.getItem('umbra.wallet');
+    const parsed = raw ? (JSON.parse(raw) as { money?: number }) : null;
+    return typeof parsed?.money === 'number' ? parsed.money : 250;
+  } catch {
+    return 250;
+  }
+}
+
+function saveWallet(): void {
+  try {
+    localStorage.setItem(
+      'umbra.wallet',
+      JSON.stringify({ money: G.economy?.money ?? 0 }),
+    );
+  } catch {
+    /* storage may be unavailable */
   }
 }
 
@@ -416,6 +498,21 @@ function refreshLobby(): void {
     mapSel.value = G.mapId;
     mapSel.onchange = () => { G.mapId = mapSel.value; };
   }
+  const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
+  if (objSel) {
+    if (!objSel.options.length) {
+      for (const [kind, label] of Object.entries(OBJECTIVE_LABELS)) {
+        const o = document.createElement('option');
+        o.value = kind;
+        o.textContent = label;
+        objSel.appendChild(o);
+      }
+    }
+    objSel.value = G.objectiveKind;
+    objSel.onchange = () => {
+      G.objectiveKind = objSel.value as ObjectiveKind;
+    };
+  }
   const diffSel = document.getElementById('lobby-diff') as HTMLSelectElement | null;
   if (diffSel) {
     diffSel.value = G.difficulty;
@@ -475,6 +572,13 @@ async function startMatch(): Promise<void> {
 
   G.session.match.phase = 'in_game';
   G.session.match.startedAt = Date.now();
+  G.session.setObjective({
+    id: G.objectiveKind,
+    kind: G.objectiveKind,
+    label: OBJECTIVE_LABELS[G.objectiveKind],
+    state: 'active',
+  });
+  G.objective = OBJECTIVE_LABELS[G.objectiveKind];
   G.session.publishState();
 }
 
@@ -491,9 +595,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     return;
   }
 
-  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+  const spawn = insideSpawn();
   G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
-  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
 
   // Equipment loadout.
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
@@ -534,8 +638,13 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
       MAP_SPECS: { id: string; spec?: unknown; recipe?: unknown }[];
     };
     const match = data.MAP_SPECS.find((m) => m.id === mapId);
-    const authored = match?.spec ?? match?.recipe;
-    if (authored) resolved = authored;
+    // A MAP_SPECS entry IS a MapSpec; some tables wrap it in a `spec` field.
+    const authored = match?.spec ?? match?.recipe ?? match;
+    if (authored) {
+      resolved = authored;
+      const ambience = (authored as { ambience?: string[] }).ambience;
+      if (ambience?.length) G.ambienceLayers = ambience;
+    }
   } catch (e: unknown) {
     console.warn('[main] using fallback map spec', e);
   }
@@ -548,12 +657,114 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     G.physics?.addOccluder(c.pos, c.half, c.rotY);
   }
   G.render?.setFog(0x05060a, 0.035);
+  G.levelGen?.applyLevelAtmosphere?.(G.render!.scene, G.level as never);
+
+  // The ground the house stands on, so the world does not end at a black void.
+  addExteriorGround();
+}
+
+/**
+ * A large ground plane under the level. Without it the player sees nothing but the
+ * building floating in the dark, and the exterior reads as a void.
+ */
+/**
+ * Where the player actually starts.
+ *
+ * The van is parked outside the building, so the first spawn point sits beyond the
+ * walls. The investigator starts in the room nearest the van instead — the entrance
+ * hall — which is where a contract begins.
+ */
+function insideSpawn(): Vec3 {
+  const level = G.level;
+  const outside = level?.spawnPoints[0];
+  if (!level || !outside) return { x: 0, y: 1, z: 0 };
+  const rooms = level.rooms ?? [];
+  if (!rooms.length) return outside;
+  let best: Vec3 = outside;
+  let bestD = Infinity;
+  for (const room of rooms) {
+    const d = Math.hypot(room.pos.x - outside.x, room.pos.z - outside.z);
+    if (d < bestD) {
+      bestD = d;
+      best = { x: room.pos.x, y: room.pos.y + 0.6, z: room.pos.z };
+    }
+  }
+  return best;
+}
+
+function addExteriorGround(): void {
+  const scene = G.render?.scene;
+  const bounds = G.level?.bounds;
+  if (!scene || !bounds) return;
+  const w = 160;
+  const cx = (bounds.min.x + bounds.max.x) / 2;
+  const cz = (bounds.min.z + bounds.max.z) / 2;
+  const geo = new THREE.PlaneGeometry(w, w, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x1b1d1a,
+    roughness: 1,
+    metalness: 0,
+  });
+  const ground = new THREE.Mesh(geo, mat);
+  ground.position.set(cx, bounds.min.y - 0.02, cz);
+  ground.receiveShadow = true;
+  ground.name = 'exterior:ground';
+  scene.add(ground);
 }
 
 /**
  * Fill the room with AI investigators. Only the host creates them; they are published in
  * the snapshot exactly like human players, so every client renders them the same way.
  */
+/**
+ * The truck shop. Prices and carry limits come from the authored equipment table and
+ * the upgrade tracks from the economy module.
+ */
+function openShop(): void {
+  const eco = G.economy;
+  if (!eco) return;
+  const catalogue = G.toolCatalogue;
+  const maxLevels = new Map<string, number>();
+  for (const u of G.economyModule?.UPGRADE_CATALOGUE ?? []) {
+    maxLevels.set(u.tool, Math.max(maxLevels.get(u.tool) ?? 0, u.level));
+  }
+  const items = catalogue.map((tool) => {
+    const level = eco.levelOf(tool.id);
+    const maxLevel = maxLevels.get(tool.id) ?? 0;
+    const cost = eco.upgradeCost(tool.id);
+    return {
+      id: tool.id,
+      name: tool.name,
+      description: tool.description,
+      price: tool.price,
+      owned: eco.owned[tool.id] ?? 0,
+      maxCarry: tool.maxCarry,
+      upgradeLevel: level,
+      maxLevel,
+      upgradeCost: cost,
+      canAfford: eco.canAfford(tool.id),
+      canUpgrade: maxLevel > 0 && level < maxLevel && eco.money >= cost,
+    };
+  });
+  G.ui?.showShop(
+    eco.money,
+    items,
+    (id) => {
+      if (G.economy?.buy(id)) {
+        saveWallet();
+        openShop();
+      }
+    },
+    (id) => {
+      if (G.economy?.upgrade(id)) {
+        saveWallet();
+        openShop();
+      }
+    },
+  );
+}
+
 function spawnBots(): void {
   G.bots = [];
   if (!G.botFactory || !G.level) return;
@@ -593,6 +804,9 @@ function ghostContext() {
       G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
     emit: (e: WorldEvent) => G.session?.emit(e),
     random: () => G.session?.rng.next() ?? Math.random(),
+    protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
+    saltPiles: G.equipment?.saltPilePositions ?? [],
+    carrying: G.carrying,
   };
 }
 
@@ -781,18 +995,26 @@ function finishMatch(outcome: 'win' | 'loss', reason: string): void {
   G.ui?.setLockHint(false);
   G.input.releaseLock();
 
-  const money = G.session ? 120 : 0;
+  // A completed contract pays out into the wallet.
+  if (outcome === 'win' && G.economy) {
+    const ghost = G.session?.match.ghostId;
+    const ghostDef = G.ghostRoster.find((g) => g.id === ghost);
+    const reward = 120 + (ghostDef ? ghostDef.evidence.length * 40 : 0);
+    G.economy.award(reward);
+    saveWallet();
+  }
+  const money = G.economy?.money ?? 0;
   const title = outcome === 'win' ? 'Contract complete' : 'Contract failed';
   G.ui?.showResults(
     title,
     '<div>' + reason + '</div>' +
       '<div>Ghost &mdash; <b>' + (G.session?.match.ghostId ?? 'unknown') + '</b></div>' +
       '<div>Evidence collected &mdash; <b>' + G.journalEntries.length + '</b></div>' +
+      '<div>Wallet &mdash; <b>$' + money + '</b></div>' +
       '<div class="' + (outcome === 'win' ? 'win' : 'lose') + '">' +
       (outcome === 'win' ? 'You got out alive.' : 'The team did not make it out.') +
       '</div>',
   );
-  void money;
 }
 
 /**
@@ -939,6 +1161,8 @@ function equipmentContext() {
       if (G.smudgeLeft <= 0) return false;
       G.smudgeLeft--;
       G.session?.emit({ kind: 'smudge', pos });
+      // A burning smudge drives the ghost out of the room.
+      G.ghostFactory?.applySmudge?.(G.ghost as never, pos);
       return true;
     },
     extinguishCandle: (pos: Vec3) => {

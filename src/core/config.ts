@@ -54,9 +54,10 @@ export const CONFIG = {
   flashlight: {
     batteryMax: 100,
     drainPerSec: 1.0,
-    intensity: 22,
+    /** Candela. three.js uses physical light units, so this reads much dimmer than 22. */
+    intensity: 48,
     distance: 26,
-    angleDeg: 26,
+    angleDeg: 30,
     penumbra: 0.55,
   },
   economy: {

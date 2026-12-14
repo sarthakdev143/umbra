@@ -136,7 +136,8 @@ export class RenderSystem {
     this.camera.add(this.flashlight.target);
 
     // Soft moon fill so interiors stay readable without flattening the darkness.
-    const hemi = new THREE.HemisphereLight(0x4d6b9c, 0x120e0a, 0.22);
+    // A dim moonlit fill so the interior is readable without flattening the darkness.
+    const hemi = new THREE.HemisphereLight(0x5f7fb5, 0x14100b, 0.85);
     this.scene.add(hemi);
     this.scene.add(this.camera);
   }
@@ -237,11 +238,18 @@ export class RenderSystem {
       this.envTexture = rt.texture;
       this.scene.environment = rt.texture;
       this.scene.environmentIntensity = 0.28;
-      this.scene.background = null;
+      // The sky is visible through the windows and around the house, kept dim so the
+      // building still reads as the brightest thing in frame.
+      this.scene.background = rt.texture;
+      this.scene.backgroundIntensity = 0.38;
+      this.scene.backgroundBlurriness = 0.35;
       tex.dispose();
     } catch (err) {
       console.warn('[render] HDRI unavailable, falling back to flat ambient', err);
       this.scene.environmentIntensity = 0;
+      // Without an HDRI the sky is a flat night gradient rather than pure black.
+      this.scene.background = new THREE.Color(0x070a12);
+      this.scene.backgroundIntensity = 1;
     }
   }
 
