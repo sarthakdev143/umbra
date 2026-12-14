@@ -206,7 +206,7 @@ export class RenderSystem {
 
     // Soft moon fill so interiors stay readable without flattening the darkness.
     // A dim moonlit fill so the interior is readable without flattening the darkness.
-    const hemi = new THREE.HemisphereLight(0x5f7fb5, 0x14100b, 1.15);
+    const hemi = new THREE.HemisphereLight(0x5f7fb5, 0x14100b, 1.35);
     this.scene.add(hemi);
     this.scene.add(this.camera);
   }
