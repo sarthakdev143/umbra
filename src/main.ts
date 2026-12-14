@@ -20,11 +20,18 @@ import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } fr
  * Structural interfaces for the optional sub-systems. main.ts stays independent of the
  * exact module shapes so the app boots even while a sub-module is still being built.
  */
+interface NavLike {
+  cell: number;
+  origin: Vec3;
+  width: number;
+  depth: number;
+  walkable: Uint8Array;
+}
 interface LevelLike {
   group: Group;
   bounds: { min: Vec3; max: Vec3 };
   colliders: { pos: Vec3; half: Vec3; rotY: number }[];
-  nav: unknown;
+  nav: NavLike;
   spawnPoints: Vec3[];
   props: unknown[];
   doors: unknown[];
@@ -162,6 +169,8 @@ const G = {
   ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  spawnPoint: null as Vec3 | null,
+  fallRescues: 0,
   carrying: new Map<string, string>(),
   smudgeLeft: 2,
   evidenceDefs: [] as { id: string; name: string }[],
@@ -596,8 +605,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   }
 
   const spawn = insideSpawn();
+  G.spawnPoint = spawn;
   G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
   G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
+  faceIntoTheBuilding(spawn);
 
   // Equipment loadout.
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
@@ -678,6 +689,55 @@ function insideSpawn(): Vec3 {
   const level = G.level;
   const outside = level?.spawnPoints[0];
   if (!level || !outside) return { x: 0, y: 1, z: 0 };
+
+  // The navigation grid knows which cells actually have a floor under them, so the
+  // investigator starts on solid ground rather than dropping through a gap.
+  const nav = level.nav;
+  if (nav && nav.walkable && nav.width && nav.depth) {
+    const cell = nav.cell;
+    const toCell = (x: number, z: number): { cx: number; cz: number; d: number } => {
+      const cx = Math.max(0, Math.min(nav.width - 1, Math.floor((x - nav.origin.x) / cell)));
+      const cz = Math.max(0, Math.min(nav.depth - 1, Math.floor((z - nav.origin.z) / cell)));
+      const wx = nav.origin.x + (cx + 0.5) * cell;
+      const wz = nav.origin.z + (cz + 0.5) * cell;
+      return { cx, cz, d: Math.hypot(wx - outside.x, wz - outside.z) };
+    };
+
+    let bestCell: { cx: number; cz: number; d: number } | null = null;
+    const start = toCell(outside.x, outside.z);
+    const radius = 14;
+    for (let r = 0; r <= radius; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const cx = start.cx + dx;
+          const cz = start.cz + dz;
+          if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) continue;
+          if (!nav.walkable[cz * nav.width + cx]) continue;
+          const openNeighbours =
+            (cx > 0 && nav.walkable[cz * nav.width + cx - 1] ? 1 : 0) +
+            (cx < nav.width - 1 && nav.walkable[cz * nav.width + cx + 1] ? 1 : 0) +
+            (cz > 0 && nav.walkable[(cz - 1) * nav.width + cx] ? 1 : 0) +
+            (cz < nav.depth - 1 && nav.walkable[(cz + 1) * nav.width + cx] ? 1 : 0);
+          if (openNeighbours < 4) continue;
+          const wx = nav.origin.x + (cx + 0.5) * cell;
+          const wz = nav.origin.z + (cz + 0.5) * cell;
+          const d = Math.hypot(wx - outside.x, wz - outside.z);
+          if (!bestCell || d < bestCell.d) bestCell = { cx, cz, d };
+        }
+      }
+      if (bestCell) break;
+    }
+    const chosen = bestCell as { cx: number; cz: number; d: number } | null;
+    if (chosen) {
+      return {
+        x: nav.origin.x + (chosen.cx + 0.5) * cell,
+        y: nav.origin.y,
+        z: nav.origin.z + (chosen.cz + 0.5) * cell,
+      };
+    }
+  }
+
   const rooms = level.rooms ?? [];
   if (!rooms.length) return outside;
   let best: Vec3 = outside;
@@ -690,6 +750,22 @@ function insideSpawn(): Vec3 {
     }
   }
   return best;
+}
+
+/**
+ * Point the investigator's initial view into the building rather than at the wall
+ * behind the van.
+ */
+function faceIntoTheBuilding(spawn: Vec3): void {
+  const bounds = G.level?.bounds;
+  if (!bounds || !G.player) return;
+  const cx = (bounds.min.x + bounds.max.x) / 2;
+  const cz = (bounds.min.z + bounds.max.z) / 2;
+  const dx = cx - spawn.x;
+  const dz = cz - spawn.z;
+  if (Math.hypot(dx, dz) < 0.5) return;
+  // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
+  G.player.yaw = Math.atan2(-dx, -dz);
 }
 
 function addExteriorGround(): void {
@@ -889,11 +965,17 @@ function frame(now: number): void {
     G.equipment?.tick(dt, equipmentContext());
 
     // Safety net: a player who falls out of the world is put back on the floor.
-    const floor = G.level?.bounds?.min?.y ?? -6;
-    if (G.player && G.player.position.y < floor - 4) {
-      const spawn = G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
-      G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
-      G.ui?.toast('You slipped through the floor');
+    if (G.player && G.spawnPoint) {
+      const p = G.player.position;
+      if (p.y < G.spawnPoint.y - 1.2) {
+        G.player.placeAt({
+          x: G.spawnPoint.x,
+          y: G.spawnPoint.y + 0.4,
+          z: G.spawnPoint.z,
+        });
+        // Rescue the player quietly; the toast would fire on every step of a gap.
+        fallRescues++;
+      }
     }
 
     // AI investigators.

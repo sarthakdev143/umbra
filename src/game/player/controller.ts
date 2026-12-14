@@ -15,6 +15,9 @@ import type { RenderSystem } from '../../render/renderer';
 import { CONFIG } from '../../core/config';
 import { clamp } from '../../core/math';
 
+const CAPSULE_HALF_HEIGHT =
+  (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
+
 export interface PlayerFrame {
   pos: { x: number; y: number; z: number };
   yaw: number;
@@ -210,7 +213,12 @@ export class PlayerController {
     const eye = this.crouch
       ? CONFIG.world.playerCrouchHeight
       : CONFIG.world.playerHeight;
-    const height = eye + CONFIG.world.eyeOffset;
+
+    // The rigid body's origin is the CENTRE of the capsule, so the feet sit a
+    // capsule-height below it. The camera must be measured from the feet, or the
+    // investigator's head ends up a metre too high — level with the ceiling.
+    const footOffset = CAPSULE_HALF_HEIGHT + CONFIG.world.playerRadius;
+    const height = eye + CONFIG.world.eyeOffset - footOffset;
 
     cam.position.set(pos.x + bobX, pos.y + height + bobY, pos.z);
     cam.rotation.set(0, 0, 0);
@@ -219,7 +227,7 @@ export class PlayerController {
     cam.rotateZ(Math.sin(this.bobPhase) * 0.006 * this.bobAmount);
 
     // Dead players slump to the floor.
-    if (this.dead) cam.position.y = pos.y + 0.28;
+    if (this.dead) cam.position.y = pos.y - CAPSULE_HALF_HEIGHT - CONFIG.world.playerRadius + 0.25;
   }
 
   private updateTorch(dt: number): void {

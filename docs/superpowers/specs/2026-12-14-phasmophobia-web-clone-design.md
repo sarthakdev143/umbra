@@ -228,11 +228,12 @@ lobby → loading → in_game → post_game.
 
 ## 6. Content scope
 
-- **22 ghost types** with full evidence tables and distinct behaviours.
+- **30 ghost types** with full evidence tables and distinct behaviours. The live game has 30, not the 22 this spec originally assumed; the roster, the evidence matrix and every ghost's behaviour were cross-checked against the wiki and two independent sources (see `docs/reference/mechanics.md`).
 - **13 equipment tools** with authentic read-out behaviour (EMF 5 levels, spirit box responses,
   thermometer drop, UV fingerprints, DOTS silhouettes, salt dispersal, crucifix burn, smudge).
-- **8 maps**: mansion, suburban house, school, prison, farm, campground, hospital, asylum —
-  procedurally assembled from room graphs with hand-tuned layout recipes and per-map props.
+- **8 maps** with their real names and room inventories: 6 Tanglewood Drive, Grafton Farmhouse,
+  Brownstone High School, Prison, Bleasdale Farmhouse, Maple Lodge Campsite, Sunny Meadows
+  Mental Institution and Point Hope — procedurally assembled from room graphs with per-map props.
 - **Challenge mode**, difficulty tiers, shop economy, journal, bots, voice chat.
 
 ## 7. Asset pipeline
