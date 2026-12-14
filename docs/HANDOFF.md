@@ -38,6 +38,11 @@ restrictive networks.
   everyone when the ghost walks over it.
 - **AI investigators** fill empty slots so solo play works; **push-to-talk voice chat** runs
   over both transports.
+- The **opening** puts the investigator in the room nearest the van, on the ground floor, on solid
+  ground, looking down the longest sightline they can find: the game never opens on a wall.
+- **Walls muffle sound**: the audio engine asks the physics world what stands between the
+  listener and a sound, and the **Myling** is only heard within twelve metres, as its own
+  description promises.
 - Difficulty tiers plus **Challenge** (permadeath, full loadout, an enraged ghost).
 - **Objective items** — the bone, urn and relic are found, carried, dropped, destroyed by the
   ghost and delivered to the van.
@@ -71,15 +76,15 @@ These are open, and each one is written down rather than glossed over:
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                                   |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                     |
-| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: colour, normal, roughness, AO, displacement)                                                                    |
-| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning and per-emitter occlusion                 |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                        |
-| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                       |
-| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game |
+| Layer     | Choice                                                                                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                                            |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                              |
+| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: colour, normal, roughness, AO, displacement)                                                                             |
+| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning, per-emitter occlusion and a per-ghost voice reach |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                 |
+| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                |
+| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game          |
 
 ---
 
@@ -114,6 +119,7 @@ npm run lint       # eslint and prettier
 npm run build      # production build
 npm run server     # the relay on :8787
 npm run test:e2e   # the browser suite (needs the relay and preview running)
+node tools/run-inspect.mjs tools/inspect-level.ts   # the level, the spawn and the sightlines, measured in node
 ```
 
 ### Heavy work belongs in CI
