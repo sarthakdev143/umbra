@@ -28,6 +28,7 @@ import { getGenerator, type ProceduralVoice } from './synthesis';
 import {
   PannerPool,
   applyOcclusion,
+  applyReachGain,
   setListenerPose,
   setPannerPosition,
   type OcclusionProvider,
@@ -54,6 +55,11 @@ interface SpatialEntry {
   voice: ProceduralVoice | null;
   source: AudioBufferSourceNode | null;
   stopped: boolean;
+}
+
+/** Distance between two points. */
+function distanceBetween(a: Vec3, b: Vec3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 function clampGain(v: number): number {
@@ -313,32 +319,40 @@ export class AudioEngineImpl implements AudioEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     setListenerPose(ctx, pos, forward, up);
-    this.updateOcclusionAll();
+    this.updateSpatialAll();
   }
 
   /** Install the game's occlusion raycast hook. */
   setOcclusionProvider(provider: OcclusionProvider | null): void {
     this.occlusionProvider = provider;
-    if (provider) this.updateOcclusionAll();
+    if (provider) this.updateSpatialAll();
   }
 
-  private updateOcclusionAll(): void {
-    const provider = this.occlusionProvider;
+  private updateSpatialAll(): void {
     const listener = this.listenerPos;
-    if (!provider || !listener) return;
+    if (!listener) return;
     const now = this.ctx?.currentTime ?? 0;
     // Occlusion changes slowly — 20 Hz is plenty and keeps the raycast cheap.
     if (now - this.lastOcclusionAt < 0.05) return;
     this.lastOcclusionAt = now;
     for (const entry of this.spatial) {
-      applyOcclusion(entry.chain, provider(listener, entry.pos));
+      this.updateSpatialFor(entry);
     }
   }
 
-  private updateOcclusionFor(entry: SpatialEntry): void {
-    const provider = this.occlusionProvider;
+  /**
+   * Bring one emitter up to date: how far it is, and how much of it gets
+   * through the walls.
+   *
+   * The reach and the occlusion are both read here, so a sound that is
+   * only heard close by is quieter inside its reach and never louder.
+   */
+  private updateSpatialFor(entry: SpatialEntry): void {
     const listener = this.listenerPos;
-    if (!provider || !listener) return;
+    if (!listener) return;
+    applyReachGain(entry.chain, distanceBetween(listener, entry.pos));
+    const provider = this.occlusionProvider;
+    if (!provider) return;
     applyOcclusion(entry.chain, provider(listener, entry.pos));
   }
 
@@ -445,7 +459,7 @@ export class AudioEngineImpl implements AudioEngine {
       });
     }
 
-    this.updateOcclusionFor(entry);
+    this.updateSpatialFor(entry);
 
     return {
       stop: () => this.stopSpatial(entry),
@@ -455,7 +469,7 @@ export class AudioEngineImpl implements AudioEngine {
       setPosition: (p: Vec3) => {
         entry.pos = { x: p.x, y: p.y, z: p.z };
         setPannerPosition(chain.panner, p);
-        this.updateOcclusionFor(entry);
+        this.updateSpatialFor(entry);
       },
       setLevel: (value: number) => {
         entry.voice?.setLevel?.(value);
