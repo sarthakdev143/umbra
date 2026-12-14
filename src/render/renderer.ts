@@ -391,6 +391,10 @@ export class RenderSystem {
   }
 
   render(): void {
+    // The composer renders several passes, and the counters reset themselves
+    // after each one, so they are turned off and the frame is counted whole.
+    this.renderer.info.autoReset = false;
+    this.renderer.info.reset();
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }

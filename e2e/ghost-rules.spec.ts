@@ -104,7 +104,7 @@ const restoreRandom = async (page: Page) => {
 };
 
 /** Put the investigator a set distance from the ghost and raise the crucifix. */
-const standAndRaise = async (page: Page, distance: number) => {
+const standAndRaise = async (page: Page, distance: number, tool?: string) => {
   await page.evaluate((gap: number) => {
     const g = (window as unknown as { __umbra: Record<string, never> })
       .__umbra as never as {
@@ -138,7 +138,7 @@ const standAndRaise = async (page: Page, distance: number) => {
     };
     hold();
     window.setInterval(hold, 16);
-    g.G.equipment?.equip('crucifix');
+    if (tool) g.G.equipment?.equip(tool);
   }, distance);
   // Raise it: the reach of the crucifix starts where the investigator stands.
   await page.keyboard.press('KeyE');
@@ -174,7 +174,7 @@ test.describe('the ghost rules', () => {
       })
       .toBeTruthy();
 
-    await standAndRaise(page, 2);
+    await standAndRaise(page, 2, 'crucifix');
     const before = await readGhost(page);
     expect(before).not.toBeNull();
 
@@ -255,6 +255,15 @@ test.describe('the ghost rules', () => {
       });
       expect(near).not.toBeNull();
 
+      // Without a camera it cannot be seen, even standing right next to it.
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() => window.__umbra.G.ghost?.state.visible ?? true),
+          { timeout: 30_000, intervals: [500] },
+        )
+        .toBe(false);
+
       // With the camera in hand it resolves.
       await page.evaluate(() => {
         const g2 = window.__umbra;
@@ -320,6 +329,49 @@ test.describe('the ghost rules', () => {
           { timeout: 60_000, intervals: [500] },
         )
         .toBeGreaterThan(0);
+
+      // And the ghost on the host is held off by it: put the ghost next to the
+      // raised crucifix and send it after the other investigator.
+      const held = await a.evaluate(() => {
+        const g2 = window.__umbra;
+        const ghost = g2.G.ghost;
+        const spot = g2.G.remoteCrucifix[0];
+        if (!ghost || !spot) return null;
+        ghost.position.x = spot.pos.x + 1;
+        ghost.position.z = spot.pos.z;
+        const players = Object.keys(g2.G.session?.match.players ?? {});
+        const other = players.find((id) => id !== g2.transport?.selfId) ?? null;
+        ghost.setTarget(other);
+        ghost.forceHunt();
+        return {
+          spot: { x: spot.pos.x, z: spot.pos.z },
+          radius: spot.radius,
+          other,
+        };
+      });
+      expect(held).not.toBeNull();
+      const raised = held as {
+        spot: { x: number; z: number };
+        radius: number;
+        other: string | null;
+      };
+      expect(raised.other).toBeTruthy();
+
+      await a.waitForTimeout(8000);
+
+      const after = await a.evaluate(() => {
+        const g2 = window.__umbra;
+        const ghost = g2.G.ghost;
+        const spot = g2.G.remoteCrucifix[0];
+        if (!ghost || !spot) return null;
+        return { x: ghost.position.x, z: ghost.position.z };
+      });
+      expect(after).not.toBeNull();
+      const moved = after as { x: number; z: number };
+      // It could not close the distance, because the crucifix was in the way.
+      expect(
+        Math.hypot(moved.x - raised.spot.x, moved.z - raised.spot.z),
+      ).toBeGreaterThan(0.8);
 
       await ctxA.close();
       await ctxB.close();
