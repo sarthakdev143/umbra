@@ -59,7 +59,7 @@ export const CONFIG = {
      * the number would suggest. It has to be bright enough to read a room several
      * metres away without turning a wall at arm's length into a white disc.
      */
-    intensity: 5,
+    intensity: 14,
     /**
      * The spill around the investigator, so the near field is never pitch black.
      * Short range and quick falloff: it reads as the torch in their hand.
@@ -73,7 +73,7 @@ export const CONFIG = {
      * Light falloff. A physically exact decay of 2 turns the near field into a flat
      * white disc; games use a gentler falloff so the beam reads as a beam.
      */
-    decay: 0.65,
+    decay: 0.7,
   },
   economy: {
     baseReward: 120,

@@ -105,6 +105,8 @@ export class RenderSystem {
   readonly flashlight: THREE.SpotLight;
   /** The spill of the torch around the investigator, parented to the camera. */
   readonly torchSpill: THREE.PointLight;
+  /** The visible cone of the torch, parented to the camera. */
+  readonly torchBeam: THREE.Mesh;
 
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -155,6 +157,52 @@ export class RenderSystem {
     );
     this.torchSpill.position.set(0.14, -0.08, 0.1);
     this.camera.add(this.torchSpill);
+
+    // The beam itself. A cone of dust hanging in the air is what makes a torch
+    // read as a torch in a dark building: one transparent draw, brightest at the
+    // lens and gone by the end of its reach.
+    const reach = 7;
+    const beam = new THREE.ConeGeometry(
+      Math.tan(THREE.MathUtils.degToRad(CONFIG.flashlight.angleDeg)) * reach,
+      reach,
+      20,
+      1,
+      true,
+    );
+    beam.translate(0, -reach / 2, 0);
+    beam.rotateX(-Math.PI / 2);
+    this.torchBeam = new THREE.Mesh(
+      beam,
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(0xffe6bc) },
+          uOpacity: { value: 0.05 },
+        },
+        vertexShader: [
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vUv = uv;',
+          '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+          '}',
+        ].join('\n'),
+        fragmentShader: [
+          'uniform vec3 uColor;',
+          'uniform float uOpacity;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  float along = clamp(vUv.y, 0.0, 1.0);',
+          '  gl_FragColor = vec4(uColor, uOpacity * along * along);',
+          '}',
+        ].join('\n'),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.torchBeam.frustumCulled = false;
+    this.torchBeam.renderOrder = 3;
+    this.camera.add(this.torchBeam);
 
     // Soft moon fill so interiors stay readable without flattening the darkness.
     // A dim moonlit fill so the interior is readable without flattening the darkness.
