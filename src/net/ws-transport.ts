@@ -12,6 +12,7 @@ import type {
   Transport,
   TransportEvent,
   TransportEventMap,
+  VoiceSignal,
 } from './protocol';
 
 type RelayPayload =
@@ -19,7 +20,7 @@ type RelayPayload =
   | { kind: 'auth'; key: string; value: unknown }
   | { kind: 'auth-req' }
   | { kind: 'user'; key: string; value: unknown }
-  | { kind: 'voice'; sdp: unknown };
+  | { kind: 'voice'; signal: VoiceSignal };
 
 export interface WsTransportOptions {
   url: string;
@@ -43,6 +44,8 @@ export class WsTransport implements Transport {
   private closed = false;
   /** Messages sent before the relay assigns our id are held here. */
   private pending: { target: string | 'all'; msg: NetMessage }[] = [];
+  /** Voice signalling sent before the relay assigns our id is held here too. */
+  private pendingVoice: { target: string | 'all'; signal: VoiceSignal }[] = [];
 
   constructor(opts: WsTransportOptions) {
     this.roomId = opts.room;
@@ -117,6 +120,8 @@ export class WsTransport implements Transport {
           } as never);
         } else if (payload.kind === 'user') {
           this.setUserValueLocal(payload.key, from, payload.value);
+        } else if (payload.kind === 'voice') {
+          this.emit('voice-signal', { id: from, signal: payload.signal });
         }
         break;
       }
@@ -189,6 +194,35 @@ export class WsTransport implements Transport {
     const queued = this.pending;
     this.pending = [];
     for (const q of queued) this.send(q.target, q.msg);
+    const voice = this.pendingVoice;
+    this.pendingVoice = [];
+    for (const q of voice) this.sendVoiceSignal(q.target, q.signal);
+  }
+
+  /* --- Voice ---------------------------------------------------------------- */
+
+  /**
+   * The relay is a dumb pipe with no media channel, so voice here is plain
+   * signalling: the peer that owns the WebRTC connection (the voice module)
+   * exchanges SDP/ICE through these targeted relay messages. The relay's
+   * '{t:"to", to:<peer>}' envelope delivers them to exactly one peer.
+   */
+  sendVoiceSignal(target: string | 'all', signal: VoiceSignal): void {
+    if (this.closed) return;
+    if (!this.selfId || this.ws.readyState !== WebSocket.OPEN) {
+      this.pendingVoice.push({ target, signal });
+      return;
+    }
+    const payload = { kind: 'voice' as const, signal };
+    if (target === 'all') {
+      this.ws.send(JSON.stringify({ t: 'to', payload }));
+    } else {
+      this.ws.send(JSON.stringify({ t: 'to', payload, to: target }));
+    }
+  }
+
+  onVoiceSignal(cb: (peerId: string, signal: VoiceSignal) => void): () => void {
+    return this.on('voice-signal', (p) => cb(p.id, p.signal));
   }
 
   send(target: string | 'all', msg: NetMessage): void {

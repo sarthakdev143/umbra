@@ -80,12 +80,41 @@ export interface PeerInfo {
   color?: string;
 }
 
+/**
+ * Metadata published next to a voice stream.
+ *
+ * It is a snapshot taken when the stream is published, so live push-to-talk
+ * state travels over the signalling channel instead (VoiceSignal 'state').
+ */
+export type VoiceStreamMeta = {
+  /** Tags the stream with its owning app so peers can ignore foreign streams. */
+  appId: string;
+  /** True when the publisher was transmitting at publish time. */
+  talking: boolean;
+  /** True when the publisher had muted themselves at publish time. */
+  muted: boolean;
+};
+
+/**
+ * Peer-to-peer signalling payload for voice.
+ *
+ * 'offer' / 'answer' / 'ice' negotiate a WebRTC connection on transports that
+ * have no media channel of their own (the relay). 'state' carries the live
+ * push-to-talk state and works on every transport.
+ */
+export type VoiceSignal =
+  | { kind: 'offer'; sdp: RTCSessionDescriptionInit }
+  | { kind: 'answer'; sdp: RTCSessionDescriptionInit }
+  | { kind: 'ice'; candidate: RTCIceCandidateInit }
+  | { kind: 'state'; talking: boolean; muted: boolean };
+
 export interface TransportEventMap {
   'peer-join': { id: string };
   'peer-leave': { id: string };
   message: { from: string; msg: NetMessage };
   'host-change': { id: string };
   voice: { id: string; stream: MediaStream };
+  'voice-signal': { id: string; signal: VoiceSignal };
   status: { state: 'connecting' | 'connected' | 'failed' | 'closed'; detail?: string };
 }
 
@@ -114,6 +143,25 @@ export interface Transport {
   /** Ask the host to re-send all authoritative state (used after a late join). */
   requestAuthoritative(): void;
   close(): void;
+
+  /* --- Voice (all optional: a transport without them simply cannot carry voice) --- */
+
+  /**
+   * Publish a local media stream to the room. Implemented by transports with a
+   * native media channel (Trystero). The stream is negotiated by the
+   * transport; the caller only hands over a MediaStream.
+   */
+  addVoiceStream?(stream: MediaStream, metadata?: VoiceStreamMeta): void;
+  /** Withdraw a stream published with addVoiceStream. */
+  removeVoiceStream?(stream: MediaStream): void;
+  /** Subscribe to media streams published by peers. */
+  onVoiceStream?(
+    cb: (peerId: string, stream: MediaStream, metadata?: VoiceStreamMeta) => void,
+  ): () => void;
+  /** Send a signalling payload to one peer, or to every peer with 'all'. */
+  sendVoiceSignal?(target: string | 'all', signal: VoiceSignal): void;
+  /** Subscribe to signalling payloads sent by peers. */
+  onVoiceSignal?(cb: (peerId: string, signal: VoiceSignal) => void): () => void;
 }
 
 /** 6-character human-friendly room code, e.g. 'K7QX4M'. */

@@ -974,7 +974,7 @@ function frame(now: number): void {
           z: G.spawnPoint.z,
         });
         // Rescue the player quietly; the toast would fire on every step of a gap.
-        fallRescues++;
+        G.fallRescues++;
       }
     }
 

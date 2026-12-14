@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  // Prefer TypeScript sources over any stray compiled .js that sits beside them.
+  resolve: { extensions: ['.ts', '.tsx', '.mjs', '.js', '.json'] },
   server: { port: 5173, host: true },
   build: {
     target: 'es2022',
