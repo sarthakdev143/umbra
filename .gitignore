@@ -27,3 +27,4 @@ reference/
 # Gravitas session state and completion receipts are per-run artefacts.
 .gravitas/sessions/
 .gravitas/proof-*.json
+.gravitas/commit-msg.txt
