@@ -196,29 +196,68 @@ await shot('torch-off');
 await page.keyboard.press('KeyF');
 await wait(2000);
 
-/** Stand next to the ghost and look straight at it. */
+/**
+ * Stand where the ghost can be seen, and look straight at it.
+ *
+ * The spot matters: standing a fixed two metres back from a ghost that is
+ * against a wall puts the investigator inside the wall, and the picture is
+ * of plaster. So the spot has solid floor under it and a clear line to the
+ * ghost, and the ghost is held where it is, because it roams fast enough to
+ * walk out of frame while the picture is taken.
+ */
 const ghost = await page.evaluate(() => {
   const g = window.__umbra;
   const ghost = g.G.ghost;
   const player = g.player;
-  if (!ghost || !player) return null;
+  const level = g.G.level;
+  const physics = g.G.physics;
+  const camera = g.G.render?.camera;
+  if (!ghost || !player || !level) return null;
   const gx = ghost.state.pos.x;
+  const gy = ghost.state.pos.y;
   const gz = ghost.state.pos.z;
   const px = player.position.x;
   const pz = player.position.z;
   const d = Math.hypot(gx - px, gz - pz);
-  if (d > 2.4) {
-    const a = Math.atan2(gx - px, gz - pz);
-    player.placeAt({
-      x: gx - Math.sin(a) * 2,
-      y: player.position.y,
-      z: gz - Math.cos(a) * 2,
-    });
+
+  const nav = level.nav;
+  const walkable = (x, z) => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return !!nav.walkable[cz * nav.width + cx];
+  };
+
+  let spot = null;
+  if (d <= 2.4 && walkable(px, pz)) {
+    spot = { x: px, z: pz };
+  } else {
+    const eyeY = camera ? camera.position.y : 1.6;
+    search: for (const r of [2, 2.8, 1.5, 3.6]) {
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const x = gx - Math.sin(a) * r;
+        const z = gz - Math.cos(a) * r;
+        if (!walkable(x, z)) continue;
+        // The ghost has to be in sight from there, or the picture is of a wall.
+        if (physics) {
+          const reach = physics.firstHitDistance(
+            { x, y: eyeY, z },
+            { x: gx, y: gy, z: gz },
+          );
+          if (reach < r - 0.3) continue;
+        }
+        spot = { x, z };
+        break search;
+      }
+    }
   }
-  player.yaw = Math.atan2(-(gx - player.position.x), -(gz - player.position.z));
-  // The ghost is held where it is. It roams at nearly a metre and a half a
-  // second, so without this it can walk out of the picture before the
-  // shutter opens, and the shot shows an empty room.
+  if (!spot) spot = { x: px, z: pz };
+
+  player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
+  player.yaw = Math.atan2(-(gx - spot.x), -(gz - spot.z));
+
+  // The ghost is held where it is, so it cannot wander out of the picture.
   const hold = () => {
     const live = window.__umbra;
     const gh = live.G.ghost;
@@ -228,11 +267,13 @@ const ghost = await page.evaluate(() => {
   };
   hold();
   window.setInterval(hold, 16);
+
   return {
     id: ghost.ghostId,
     mode: ghost.state.mode,
     visible: ghost.state.visible,
     distance: Math.round(d),
+    stood: Math.round(Math.hypot(gx - spot.x, gz - spot.z) * 10) / 10,
   };
 });
 console.log('ghost', JSON.stringify(ghost));
