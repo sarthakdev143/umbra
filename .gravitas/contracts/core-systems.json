@@ -26,6 +26,14 @@
     {
       "id": "AC-006",
       "statement": "A raised crucifix keeps a hunting ghost off, and the Demon's crucifix reaches further than the placement indicator."
+    },
+    {
+      "id": "AC-007",
+      "statement": "The ghosts follow the rules their own descriptions promise: some keep a calm and an aggressive state, some are angered by the team's tools, and Goryo can only be seen through a camera."
+    },
+    {
+      "id": "AC-008",
+      "statement": "A crucifix raised by one investigator reaches the host, where the ghost lives, and holds it off."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -44,25 +52,61 @@
     {
       "id": "VAL-001",
       "command": ["node", "node_modules/typescript/bin/tsc", "--noEmit"],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008"
+      ],
       "timeout": 300
     },
     {
       "id": "VAL-002",
       "command": ["node", "node_modules/eslint/bin/eslint.js", "."],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008"
+      ],
       "timeout": 300
     },
     {
       "id": "VAL-003",
       "command": ["node", "node_modules/prettier/bin/prettier.cjs", "--check", "."],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008"
+      ],
       "timeout": 300
     },
     {
       "id": "VAL-004",
       "command": ["node", "node_modules/vite/bin/vite.js", "build"],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005", "AC-006"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008"
+      ],
       "timeout": 600
     },
     {
@@ -86,8 +130,16 @@
         "e2e/ghost-rules.spec.ts",
         "e2e/deep.spec.ts"
       ],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-006"],
-      "timeout": 3600
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-006",
+        "AC-007",
+        "AC-008"
+      ],
+      "timeout": 4200
     }
   ],
   "required_validators": [

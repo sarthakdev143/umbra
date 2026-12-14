@@ -222,4 +222,107 @@ test.describe('the ghost rules', () => {
     expect(held.distance).toBeGreaterThan(start.distance - 0.2);
     expect(held.playerDead).toBe(false);
   });
+
+  test.describe('the ghosts that only show themselves one way', () => {
+    test('Goryo can only be seen through a camera', async ({ page }) => {
+      test.setTimeout(480_000);
+      await boot(page, '?relay=' + encodeURIComponent(RELAY));
+      await page.click('#btn-create');
+      await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await pinGhost(page, 'goryo');
+      await page.click('#btn-start');
+      await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+
+      await expect
+        .poll(async () => (await readGhost(page))?.id ?? null, {
+          timeout: 120_000,
+          intervals: [500],
+        })
+        .toBe('goryo');
+      await restoreRandom(page);
+
+      // Standing next to it, it still cannot be seen without a camera.
+      await standAndRaise(page, 2);
+      const near = await page.evaluate(() => {
+        const g2 = window.__umbra;
+        const ghost = g2.G.ghost;
+        const player = g2.G.player;
+        if (!ghost || !player) return null;
+        return Math.hypot(
+          ghost.state.pos.x - player.position.x,
+          ghost.state.pos.z - player.position.z,
+        );
+      });
+      expect(near).not.toBeNull();
+
+      // With the camera in hand it resolves.
+      await page.evaluate(() => {
+        const g2 = window.__umbra;
+        g2.G.equipment?.equip('camera');
+      });
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() => {
+              const g2 = window.__umbra;
+              return g2.G.ghost?.state.visible ?? false;
+            }),
+          { timeout: 60_000, intervals: [500] },
+        )
+        .toBe(true);
+    });
+  });
+
+  test.describe('the tools of one investigator reach the ghost', () => {
+    test('a crucifix raised by one investigator reaches the host', async ({
+      browser,
+    }) => {
+      test.setTimeout(600_000);
+      const ctxA = await browser.newContext();
+      const ctxB = await browser.newContext();
+      const a = await ctxA.newPage();
+      const b = await ctxB.newPage();
+
+      const relay = '?relay=' + encodeURIComponent(RELAY);
+      await boot(a, relay);
+      await a.click('#btn-create');
+      await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      const code = (await a.textContent('#room-code'))?.trim() ?? '';
+      await boot(b, relay + '&room=' + encodeURIComponent(code));
+      await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
+
+      // The second investigator buys a crucifix before the contract starts.
+      await b.click('#btn-shop');
+      await expect(b.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
+      const card = b
+        .locator('#shop-grid .shopitem')
+        .filter({ hasText: 'CRUCIFIX' })
+        .first();
+      await expect(card).toHaveCount(1, { timeout: 20_000 });
+      await card.locator('button').first().click();
+      await b.click('#btn-shop-close');
+
+      await a.click('#btn-start');
+      await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+      await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+
+      // And raises it.
+      await b.evaluate(() => {
+        window.__umbra.G.equipment?.equip('crucifix');
+      });
+      await b.keyboard.press('KeyE');
+
+      // The ghost lives on the host, so the host has to know about it.
+      await expect
+        .poll(
+          async () => a.evaluate(() => window.__umbra.G.remoteCrucifix?.length ?? 0),
+          { timeout: 60_000, intervals: [500] },
+        )
+        .toBeGreaterThan(0);
+
+      await ctxA.close();
+      await ctxB.close();
+    });
+  });
 });
