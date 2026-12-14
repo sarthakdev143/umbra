@@ -127,9 +127,31 @@ const best = rows[0];
 const yaw = (best.yawDeg * Math.PI) / 180;
 const fx = -Math.sin(yaw);
 const fz = -Math.cos(yaw);
+// What the building is made of: the kinds of furniture it holds, and how many
+// of them the ghost could pick up and throw.
+const counts = new Map<string, number>();
+for (const prop of level.props) {
+  counts.set(prop.kind, (counts.get(prop.kind) ?? 0) + 1);
+}
+const THROWABLE = new Set([
+  'ball',
+  'bottle',
+  'can',
+  'plate',
+  'book',
+  'shoe',
+  'cup',
+  'pan',
+]);
+let throwables = 0;
+for (const [kind, n] of counts) {
+  if (THROWABLE.has(kind)) throwables += n;
+}
+
 console.log(
   JSON.stringify(
     {
+      props: { total: level.props.length, throwables, kinds: counts.size },
       spawnRoom: {
         type: spawnRoom.type,
         x: spawnRoom.pos.x,

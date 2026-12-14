@@ -2534,8 +2534,26 @@ export function mergeWorldGeometries(items: GeoItem[]): THREE.BufferGeometry {
  * Collects level geometry per material slot and merges it into one mesh per
  * slot, which keeps a full map comfortably under a few hundred draw calls.
  */
+/**
+ * An object that keeps its own mesh instead of being merged into the level.
+ *
+ * A merged mesh is one draw call for the whole room, which is what keeps the
+ * scene cheap. An object the ghost can pick up and throw cannot be part of
+ * it, so it keeps a mesh of its own and is moved by hand.
+ */
+export interface LooseObject {
+  /** The name the object is found by in the scene. */
+  name: string;
+  /** The pieces the object is made of, in the object's own space. */
+  parts: { slot: MatSlot; geo: THREE.BufferGeometry; color?: THREE.Color }[];
+  position: THREE.Vector3;
+  rotY: number;
+  scale: number;
+}
+
 export class GeoBuilder {
   private readonly buckets = new Map<MatSlot, GeoItem[]>();
+  private readonly loose: LooseObject[] = [];
   readonly colliders: BoxCollider[] = [];
 
   /** Adds geometry that is already positioned in world space. */
@@ -2545,12 +2563,36 @@ export class GeoBuilder {
     else this.buckets.set(slot, [{ geo, color }]);
   }
 
+  /** Adds an object that keeps its own mesh and can be moved later. */
+  addLoose(obj: LooseObject): void {
+    this.loose.push(obj);
+  }
+
   addCollider(collider: BoxCollider): void {
     this.colliders.push(collider);
   }
 
   /** Merges every bucket and parents the resulting meshes to `target`. */
   build(lib: MaterialLibrary, target: THREE.Group): void {
+    for (const obj of this.loose) {
+      const group = new THREE.Group();
+      group.name = obj.name;
+      group.position.copy(obj.position);
+      group.rotation.y = obj.rotY;
+      group.scale.setScalar(obj.scale);
+      for (const part of obj.parts) {
+        const mesh = new THREE.Mesh(
+          mergeWorldGeometries([{ geo: part.geo, color: part.color }]),
+          lib.get(part.slot),
+        );
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      }
+      target.add(group);
+    }
+    this.loose.length = 0;
+
     for (const [slot, items] of this.buckets) {
       if (items.length === 0) continue;
       const merged = mergeWorldGeometries(items);
