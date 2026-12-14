@@ -219,6 +219,9 @@ const canvas = document.getElementById('scene') as HTMLCanvasElement;
 
 const POSE_KEY = 'pose';
 
+/** The ghost cannot destroy the objective in the opening moments of a contract. */
+const OBJECTIVE_GRACE_SECONDS = 25;
+
 interface Pose {
   x: number;
   y: number;
@@ -284,6 +287,8 @@ const G = {
   ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  contractElapsed: 0,
+  ghostLinger: 0,
   spawnPoint: null as Vec3 | null,
   fallRescues: 0,
   carrying: new Map<string, string>(),
@@ -494,7 +499,7 @@ async function loadOptionalModules(): Promise<void> {
   try {
     G.rulesModule =
       (await import('./game/rules/index.js')) as unknown as RulesModuleApi;
-    G.profile = G.rulesModule.getDifficultyProfile(G.difficulty);
+    applyDifficultyProfile();
   } catch (e: unknown) {
     console.warn('[main] no rules module', e);
   }
@@ -794,6 +799,7 @@ function refreshLobby(): void {
     diffSel.value = G.difficulty;
     diffSel.onchange = () => {
       G.difficulty = diffSel.value as typeof G.difficulty;
+      applyDifficultyProfile();
     };
   }
 }
@@ -802,6 +808,18 @@ function refreshLobby(): void {
  * The locations on offer. Read from the authored map table when the data module is
  * available, with a small fallback so the lobby is never empty.
  */
+/**
+ * Re-read the difficulty profile. The rules module is loaded asynchronously, so the
+ * profile is refreshed whenever the difficulty changes rather than captured once.
+ */
+function applyDifficultyProfile(): void {
+  try {
+    G.profile = G.rulesModule?.getDifficultyProfile(G.difficulty) ?? null;
+  } catch (e: unknown) {
+    console.warn('[main] difficulty profile unavailable', e);
+  }
+}
+
 function listMaps(): { id: string; name: string }[] {
   if (G.maps.length) return G.maps;
   return [
@@ -918,6 +936,8 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
   faceIntoTheBuilding(spawn);
 
+  applyDifficultyProfile();
+
   // Equipment loadout.
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
   G.equipment?.equip('flashlight');
@@ -932,6 +952,8 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   spawnBots();
 
   G.phase = 'in_game';
+  G.contractElapsed = 0;
+  G.ghostLinger = 0;
   G.ui?.hide('lobby');
   G.ui?.showHud(true);
   G.ui?.setLockHint(true);
@@ -1270,6 +1292,7 @@ function frame(now: number): void {
   }
 
   if (G.phase === 'in_game') {
+    G.contractElapsed += dt;
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
     updateAudio(dt);
@@ -1345,9 +1368,20 @@ function frame(now: number): void {
         time: performance.now() / 1000,
         vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
         ghostPos: G.ghostState?.pos ?? null,
-        ghostNear: (pos: Vec3) =>
-          !!G.ghostState &&
-          Math.hypot(G.ghostState.pos.x - pos.x, G.ghostState.pos.z - pos.z) < 1.6,
+        ghostNear: (pos: Vec3) => {
+          // The ghost must linger on the item before it breaks it, and never in the
+          // opening moments of a contract.
+          if (G.contractElapsed < OBJECTIVE_GRACE_SECONDS) return false;
+          if (
+            !G.ghostState ||
+            Math.hypot(G.ghostState.pos.x - pos.x, G.ghostState.pos.z - pos.z) > 1.6
+          ) {
+            G.ghostLinger = 0;
+            return false;
+          }
+          G.ghostLinger += dt;
+          return G.ghostLinger > 1.5;
+        },
         random: () => G.session?.rng.next() ?? Math.random(),
         emit: (event: { kind: string; pos?: Vec3 }) => {
           G.session?.emit({ kind: event.kind as never, pos: event.pos });
