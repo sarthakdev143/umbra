@@ -244,6 +244,42 @@ test.describe('the contract loop', () => {
     expect(resultText.toLowerCase()).toContain('complete');
   });
 
+  test('a photo contract can be won by photographing the ghost', async ({ page }) => {
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await page.selectOption('#lobby-objective', 'photo');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2000);
+
+    // Put the ghost in front of the investigator.
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: { ghost: { position: { x: number; y: number; z: number } } };
+            player: { position: { x: number; y: number; z: number } };
+          };
+        }
+      ).__umbra;
+      const ghost = g.G.ghost.position;
+      const player = g.player.position;
+      ghost.x = player.x + 1.5;
+      ghost.y = player.y;
+      ghost.z = player.z;
+    });
+
+    // The camera is the seventh slot of the loadout.
+    await page.keyboard.press('Digit7');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('KeyE');
+
+    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 30_000 });
+    const text = await page.locator('#results').innerText();
+    expect(text.toLowerCase()).toContain('complete');
+  });
+
   test('the ghost can kill the investigator, and they come back', async ({ page }) => {
     await startSolo(page);
 

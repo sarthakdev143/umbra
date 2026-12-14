@@ -313,6 +313,8 @@ const G = {
   ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  objectivePhotographed: false,
+  objectiveSmudged: false,
   menuLevel: null as LevelLike | null,
   menuMapId: '',
   menuCam: { x: 0, y: 1.7, z: 0 },
@@ -731,6 +733,20 @@ function startSession(transport: Transport): void {
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+      // Some objectives are completed by an act rather than by evidence.
+      if (event.kind === 'photograph') {
+        G.objectivePhotographed = true;
+      } else if (event.kind === 'smudge') {
+        const ghost = G.ghostState?.pos;
+        if (
+          ghost &&
+          event.pos &&
+          Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
+        ) {
+          G.objectiveSmudged = true;
+        }
+      }
+
       // A tell the player actually witnessed is evidence.
       const witnessed = TELL_EVIDENCE[event.kind];
       if (witnessed) {
@@ -753,10 +769,13 @@ function startSession(transport: Transport): void {
     onEvidence: () => {
       // Host only: the moment the evidence identifies the ghost, the contract is done.
       if (!G.transport?.isHost) return;
-      const found = new Set(G.journalEntries.map((e) => e.evidence));
-      const solved = identifyGhost(G.ghostRoster, found);
-      if (solved && G.phase === 'in_game') {
-        void finishMatch('win', 'You identified ' + solved.name);
+      if (G.phase !== 'in_game') return;
+      if (G.objectiveKind === 'identify') {
+        const found = new Set(G.journalEntries.map((e) => e.evidence));
+        const solved = identifyGhost(G.ghostRoster, found);
+        if (solved) {
+          void finishMatch('win', 'You identified ' + solved.name);
+        }
       }
     },
     onChat: (id, text) => G.ui?.chat(id, text),
@@ -1098,6 +1117,8 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.phase = 'in_game';
   G.contractElapsed = 0;
   G.ghostLinger = 0;
+  G.objectivePhotographed = false;
+  G.objectiveSmudged = false;
   G.ui?.hide('lobby');
   G.ui?.showHud(true);
   G.ui?.setLockHint(true);
@@ -1814,11 +1835,8 @@ function frame(now: number): void {
 
       if (G.objectives.destroyed() && G.phase === 'in_game') {
         void finishMatch('loss', 'The ghost destroyed the objective');
-      } else if (
-        G.objectives.carrierId === G.selfId &&
-        G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
-      ) {
-        void finishMatch('win', 'You got the objective out of the building');
+      } else if (G.phase === 'in_game' && objectiveComplete()) {
+        void finishMatch('win', objectiveWonText());
       }
     }
 
@@ -1973,6 +1991,62 @@ function updateAudio(dt: number): void {
  * End the contract. The host decides the outcome and tells everyone; the results screen
  * then returns the group to the truck for the next contract.
  */
+/**
+ * Whether the contract's objective has been met.
+ *
+ * Every objective the lobby offers must be winnable, otherwise a player can pick one
+ * and be unable to finish it.
+ */
+function objectiveComplete(): boolean {
+  const kind = G.objectiveKind;
+  if (kind === 'identify') {
+    const found = new Set(G.journalEntries.map((e) => e.evidence));
+    return identifyGhost(G.ghostRoster, found) !== null;
+  }
+  if (kind === 'bone' || kind === 'urn' || kind === 'relic') {
+    return (
+      !!G.objectives &&
+      G.objectives.carrierId === G.selfId &&
+      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
+    );
+  }
+  if (kind === 'photo' || kind === 'hunt') {
+    return G.objectivePhotographed;
+  }
+  if (kind === 'smudge') {
+    return G.objectiveSmudged;
+  }
+  if (kind === 'escape') {
+    // Getting out of the building with the objective done.
+    return (
+      !!G.objectives &&
+      G.objectives.carrierId === G.selfId &&
+      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
+    );
+  }
+  return false;
+}
+
+/** The line on the results screen for the objective that was completed. */
+function objectiveWonText(): string {
+  switch (G.objectiveKind) {
+    case 'bone':
+    case 'urn':
+    case 'relic':
+      return 'You got the objective out of the building';
+    case 'photo':
+      return 'You photographed the ghost';
+    case 'hunt':
+      return 'You captured the ghost';
+    case 'smudge':
+      return 'You drove the ghost out with a smudge';
+    case 'escape':
+      return 'You got out of the building';
+    default:
+      return 'You identified the ghost';
+  }
+}
+
 async function finishMatch(
   outcome: 'win' | 'loss' | 'abort',
   reason: string,
