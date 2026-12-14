@@ -34,6 +34,7 @@ export interface UiHandlers {
   onStart?: () => void;
   onLeave?: () => void;
   onOpenJournal?: () => void;
+  onOpenShop?: () => void;
   onSettings?: (s: Settings) => void;
   onCopyCode?: () => void;
   onCopyLink?: () => void;
@@ -99,6 +100,8 @@ export class UIController {
     on('btn-copy-code', () => this.h.onCopyCode?.());
     on('btn-copy-link', () => this.h.onCopyLink?.());
     on('btn-journal-close', () => this.hide('journal'));
+    on('btn-shop-close', () => this.hide('shop'));
+    on('btn-shop', () => this.h.onOpenShop?.());
     on('btn-again', () => this.h.onLeave?.());
     on('btn-results-close', () => this.h.onLeave?.());
 
@@ -278,6 +281,92 @@ export class UIController {
       ? entries.length + ' piece(s) of evidence recorded.'
       : 'No evidence recorded yet.';
     this.show('journal');
+  }
+
+  /**
+   * Render the truck shop. Each item shows its price, how many are owned, and the
+   * upgrade track with the cost of the next level.
+   */
+  showShop(
+    money: number,
+    items: {
+      id: string;
+      name: string;
+      description: string;
+      price: number;
+      owned: number;
+      maxCarry: number;
+      upgradeLevel: number;
+      maxLevel: number;
+      upgradeCost: number;
+      canAfford: boolean;
+      canUpgrade: boolean;
+    }[],
+    onBuy: (id: string) => void,
+    onUpgrade: (id: string) => void,
+  ): void {
+    const moneyEl = document.getElementById('shop-money');
+    if (moneyEl) moneyEl.textContent = '$' + money;
+    const grid = document.getElementById('shop-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    for (const item of items) {
+      const card = document.createElement('div');
+      card.className = 'shopitem';
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.innerHTML =
+        '<span class="price">$' + item.price + '</span><span>' +
+        (item.owned >= item.maxCarry
+          ? '<span class="max">MAX ' + item.owned + '/' + item.maxCarry + '</span>'
+          : '<span>' + item.owned + '/' + item.maxCarry + '</span>') +
+        '</span>';
+      card.appendChild(meta);
+
+      const name = document.createElement('div');
+      name.className = 'nm';
+      name.textContent = item.name;
+      card.appendChild(name);
+
+      const desc = document.createElement('div');
+      desc.className = 'ds';
+      desc.textContent = item.description;
+      card.appendChild(desc);
+
+      const btns = document.createElement('div');
+      btns.className = 'shopbtns';
+
+      const buy = document.createElement('button');
+      buy.textContent = item.owned >= item.maxCarry ? 'Maxed' : 'Buy';
+      buy.disabled = !item.canAfford || item.owned >= item.maxCarry;
+      buy.addEventListener('click', () => onBuy(item.id));
+      btns.appendChild(buy);
+
+      const up = document.createElement('button');
+      up.textContent =
+        item.upgradeLevel >= item.maxLevel
+          ? 'Upgrade max'
+          : 'Upgrade $' + item.upgradeCost;
+      up.disabled = !item.canUpgrade;
+      up.addEventListener('click', () => onUpgrade(item.id));
+      btns.appendChild(up);
+
+      card.appendChild(btns);
+
+      const lvl = document.createElement('div');
+      lvl.className = 'meta';
+      lvl.innerHTML =
+        '<span>Upgrade level</span><span class="lvl">' +
+        item.upgradeLevel + ' / ' + item.maxLevel +
+        '</span>';
+      card.appendChild(lvl);
+
+      grid.appendChild(card);
+    }
+
+    this.show('shop');
   }
 
   /* ------------------------------------------------------------------ HUD */
