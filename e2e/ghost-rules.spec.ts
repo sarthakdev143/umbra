@@ -380,5 +380,97 @@ test.describe('the ghost rules', () => {
       await ctxA.close();
       await ctxB.close();
     });
+
+    test('the Myling is only heard within twelve metres', async ({ page }) => {
+      test.setTimeout(480_000);
+      await boot(page, '?relay=' + encodeURIComponent(RELAY));
+      await page.click('#btn-create');
+      await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await pinGhost(page, 'myling');
+      await page.click('#btn-start');
+      await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+
+      await expect
+        .poll(async () => (await readGhost(page))?.id ?? null, {
+          timeout: 120_000,
+          intervals: [500],
+        })
+        .toBe('myling');
+      await restoreRandom(page);
+
+      // Stand next to the ghost, hold it there, and watch what the audio
+      // engine is asked to play.
+      await page.evaluate(() => {
+        const g = (window as unknown as { __umbra: Record<string, never> })
+          .__umbra as never as {
+          G: {
+            ghost: { position: { x: number; z: number } } | null;
+            player: { position: { x: number; y: number; z: number } } | null;
+            audio: {
+              playSpatial: (
+                id: string,
+                pos: unknown,
+                opts?: { maxDistance?: number },
+              ) => unknown;
+            } | null;
+          };
+        };
+        const ghost = g.G.ghost;
+        const player = g.G.player;
+        if (ghost && player) {
+          const gx = ghost.position.x;
+          const gz = ghost.position.z;
+          player.placeAt({ x: gx + 2, y: player.position.y, z: gz });
+          // The ghost is held where it is, so it cannot wander out of earshot
+          // while the test watches.
+          const hold = () => {
+            const live = (window as unknown as { __umbra: Record<string, never> })
+              .__umbra as never as {
+              G: { ghost: { position: { x: number; z: number } } | null };
+            };
+            const gh = live.G.ghost;
+            if (!gh) return;
+            gh.position.x = gx;
+            gh.position.z = gz;
+          };
+          hold();
+          window.setInterval(hold, 16);
+        }
+        const w = window as unknown as {
+          __spatialCalls?: { id: string; maxDistance?: number }[];
+        };
+        w.__spatialCalls = [];
+        const audio = g.G.audio;
+        if (!audio) return;
+        const original = audio.playSpatial.bind(audio);
+        audio.playSpatial = (
+          id: string,
+          pos: unknown,
+          opts?: { maxDistance?: number },
+        ) => {
+          w.__spatialCalls?.push({ id, maxDistance: opts?.maxDistance });
+          return original(id, pos, opts);
+        };
+      });
+
+      // The ghost's presence is a breathing sound every ten seconds or so. The
+      // Myling's own voice carries twelve metres and no further.
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(
+              () =>
+                (
+                  window as unknown as {
+                    __spatialCalls?: { id: string; maxDistance?: number }[];
+                  }
+                ).__spatialCalls ?? [],
+            ),
+          { timeout: 60_000, intervals: [1000] },
+        )
+        .toEqual(
+          expect.arrayContaining([expect.objectContaining({ maxDistance: 12 })]),
+        );
+    });
   });
 });

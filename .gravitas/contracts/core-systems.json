@@ -34,9 +34,16 @@
     {
       "id": "AC-008",
       "statement": "A crucifix raised by one investigator reaches the host, where the ghost lives, and holds it off."
+    },
+    {
+      "id": "AC-013",
+      "statement": "A ghost whose description promises a short voice is only heard within that distance: the Myling's own sounds carry twelve metres."
     }
   ],
-  "non_goals": ["No new ghost types.", "No change to the map generator."],
+  "non_goals": [
+    "No new ghost types.",
+    "No change to the map generator."
+  ],
   "risk_level": "medium",
   "policy": {
     "action_risk": "scoped-write",
@@ -44,14 +51,28 @@
     "uncertainty": "medium",
     "blast_radius": "subsystem",
     "verification_depth": "full",
-    "reason_codes": ["shared-module", "multiple-files", "netcode"]
+    "reason_codes": [
+      "shared-module",
+      "multiple-files",
+      "netcode"
+    ]
   },
   "budget_profile": "balanced",
-  "allowed_write_scope": ["src", "e2e", "tools", ".github", ".gravitas/contracts"],
+  "allowed_write_scope": [
+    "src",
+    "e2e",
+    "tools",
+    ".github",
+    ".gravitas/contracts"
+  ],
   "validators": [
     {
       "id": "VAL-001",
-      "command": ["node", "node_modules/typescript/bin/tsc", "--noEmit"],
+      "command": [
+        "node",
+        "node_modules/typescript/bin/tsc",
+        "--noEmit"
+      ],
       "criterion_ids": [
         "AC-001",
         "AC-002",
@@ -60,13 +81,18 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-013"
       ],
       "timeout": 300
     },
     {
       "id": "VAL-002",
-      "command": ["node", "node_modules/eslint/bin/eslint.js", "."],
+      "command": [
+        "node",
+        "node_modules/eslint/bin/eslint.js",
+        "."
+      ],
       "criterion_ids": [
         "AC-001",
         "AC-002",
@@ -75,13 +101,19 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-013"
       ],
       "timeout": 300
     },
     {
       "id": "VAL-003",
-      "command": ["node", "node_modules/prettier/bin/prettier.cjs", "--check", "."],
+      "command": [
+        "node",
+        "node_modules/prettier/bin/prettier.cjs",
+        "--check",
+        "."
+      ],
       "criterion_ids": [
         "AC-001",
         "AC-002",
@@ -90,13 +122,18 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-013"
       ],
       "timeout": 300
     },
     {
       "id": "VAL-004",
-      "command": ["node", "node_modules/vite/bin/vite.js", "build"],
+      "command": [
+        "node",
+        "node_modules/vite/bin/vite.js",
+        "build"
+      ],
       "criterion_ids": [
         "AC-001",
         "AC-002",
@@ -105,7 +142,8 @@
         "AC-005",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-013"
       ],
       "timeout": 600
     },
@@ -118,7 +156,12 @@
         "e2e/features.spec.ts",
         "e2e/multiplayer.spec.ts"
       ],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-005"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-005"
+      ],
       "timeout": 1500
     },
     {
@@ -137,7 +180,8 @@
         "AC-004",
         "AC-006",
         "AC-007",
-        "AC-008"
+        "AC-008",
+        "AC-013"
       ],
       "timeout": 4200
     }
