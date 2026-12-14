@@ -121,6 +121,8 @@ export class RenderSystem {
   private width = 1;
   private height = 1;
   private flash = 0;
+  /** How frightened the investigator is, 0 .. 1. */
+  private dread = 0;
   /** Internal render scale: the scene is rendered smaller and upscaled. */
   private renderScale = 1;
 
@@ -368,12 +370,59 @@ export class RenderSystem {
     this.scene.fog = new THREE.FogExp2(color, density);
   }
 
+  /**
+   * The grade the game asked for, or null when the grade follows the fear.
+   */
+  private gradeOverride: PostFxParams | null = null;
+
   setPostFx(p: PostFxParams): void {
-    if (!this.gradePass) return;
-    // Keep the grain fine when the frame is rendered below native and upscaled.
-    const grain = p.grain * Math.max(0.45, this.renderScale);
-    this.flash = Math.max(0, p.flash - 0.02);
-    applyPostFxParams(this.gradePass, { ...p, grain, flash: this.flash });
+    this.gradeOverride = p;
+  }
+
+  /**
+   * How frightened the investigator is, 0 (steady) .. 1 (terrified).
+   *
+   * The whole colour grade follows it: the corners close in, the colours
+   * bleed apart and the picture warps as the sanity goes.
+   */
+  setDread(value: number): void {
+    const v = Number.isFinite(value) ? value : 0;
+    this.dread = v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  /** A flash of light: a jumpscare, or lightning. */
+  triggerFlash(amount = 0.4): void {
+    this.flash = Math.min(1, this.flash + Math.max(0, amount));
+  }
+
+  /**
+   * Bring the colour grade up to date.
+   *
+   * The pass used to sit at its defaults for the whole session: the grain
+   * was frozen and the sanity never reached it, so the screen looked like it
+   * had dirt on the lens and the investigator's fear never showed.
+   */
+  private updateGrade(): void {
+    const pass = this.gradePass;
+    if (!pass) return;
+    this.flash = Math.max(0, this.flash - 0.02);
+    const override = this.gradeOverride;
+    const dread = this.dread;
+    // The grain is finer when the frame is rendered below native and upscaled.
+    const grain =
+      (override ? override.grain : 0.016 + 0.045 * dread) *
+      Math.max(0.45, this.renderScale);
+    applyPostFxParams(pass, {
+      sanity: override ? override.sanity : 1 - dread,
+      time: override ? override.time : performance.now() / 1000,
+      vignette: override ? override.vignette : 0.88 + 0.55 * dread,
+      grain,
+      aberration: override ? override.aberration : 0.18 + 1.1 * dread,
+      hallucination: override
+        ? override.hallucination
+        : Math.max(0, (dread - 0.55) / 0.45) * 0.7,
+      flash: this.flash,
+    });
   }
 
   resize(): void {
@@ -397,6 +446,7 @@ export class RenderSystem {
     // after each one, so they are turned off and the frame is counted whole.
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
+    this.updateGrade();
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
