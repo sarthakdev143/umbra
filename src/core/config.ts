@@ -59,7 +59,7 @@ export const CONFIG = {
      * the number would suggest. It has to be bright enough to read a room several
      * metres away without turning a wall at arm's length into a white disc.
      */
-    intensity: 14,
+    intensity: 8,
     /**
      * The spill around the investigator, so the near field is never pitch black.
      * Short range and quick falloff: it reads as the torch in their hand.
@@ -67,8 +67,13 @@ export const CONFIG = {
     spillIntensity: 1.1,
     spillDistance: 5,
     distance: 28,
-    angleDeg: 34,
-    penumbra: 0.7,
+    /**
+     * The width of the beam. A narrow cone shows less of the room and is
+     * harder to read, so it is wide enough to light a doorway and the wall
+     * around it.
+     */
+    angleDeg: 44,
+    penumbra: 0.55,
     /**
      * Light falloff. A physically exact decay of 2 turns the near field into a flat
      * white disc; games use a gentler falloff so the beam reads as a beam.
