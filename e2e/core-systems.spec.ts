@@ -97,12 +97,29 @@ test.describe('the core systems', () => {
 
   test('every tool in the loadout can be selected', async ({ page }) => {
     test.setTimeout(240_000);
-    await startSolo(page);
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    // Buy a tenth tool, so the loadout is longer than the keys alone reach.
+    await page.click('#btn-shop');
+    await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
+    const card = page
+      .locator('#shop-grid .shopitem')
+      .filter({ hasText: 'CRUCIFIX' })
+      .first();
+    await expect(card).toHaveCount(1, { timeout: 20_000 });
+    await card.locator('button').first().click();
+    await page.click('#btn-shop-close');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2000);
 
     const before = await read(page);
-    // The standard kit is nine tools: the ghost book is the ninth.
-    expect(before.inventory.length).toBeGreaterThanOrEqual(9);
+    // The standard kit is nine tools: the ghost book is the ninth, and the
+    // crucifix the shop sold is the tenth.
+    expect(before.inventory.length).toBeGreaterThanOrEqual(10);
     expect(before.inventory).toContain('book');
+    expect(before.inventory[9]).toBe('crucifix');
 
     // The ninth slot has to be reachable, or the ghost book can never be used.
     await page.keyboard.press('Digit9');
@@ -120,7 +137,7 @@ test.describe('the core systems', () => {
         timeout: 20_000,
         intervals: [250],
       })
-      .toBe(before.inventory[9] ?? before.inventory[0]);
+      .toBe('crucifix');
 
     // And the wheel walks through everything that is left.
     const carried = (await read(page)).carrying;

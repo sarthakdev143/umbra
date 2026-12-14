@@ -109,7 +109,10 @@ const standAndRaise = async (page: Page, distance: number) => {
     const g = (window as unknown as { __umbra: Record<string, never> })
       .__umbra as never as {
       G: {
-        ghost: { state: { pos: { x: number; z: number } } } | null;
+        ghost: {
+          state: { pos: { x: number; z: number } };
+          position: { x: number; z: number };
+        } | null;
         player: { position: { x: number; y: number; z: number } } | null;
         equipment: { equip(id: string): void } | null;
       };
@@ -119,14 +122,22 @@ const standAndRaise = async (page: Page, distance: number) => {
     if (!ghost || !player) return;
     const gx = ghost.state.pos.x;
     const gz = ghost.state.pos.z;
-    const angle = Math.atan2(player.position.x - gx, player.position.z - gz);
-    player.position.x = gx + Math.sin(angle) * gap;
-    player.position.z = gz + Math.cos(angle) * gap;
-    player.placeAt({
-      x: player.position.x,
-      y: player.position.y,
-      z: player.position.z,
-    });
+    // The investigator stands a fixed distance from the ghost.
+    player.placeAt({ x: gx + gap, y: player.position.y, z: gz });
+    // And the ghost is held where it is, so it cannot wander out of the reach of
+    // the crucifix while the test watches.
+    const hold = () => {
+      const live = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: { ghost: { position: { x: number; z: number } } | null };
+      };
+      const gh = live.G.ghost;
+      if (!gh) return;
+      gh.position.x = gx;
+      gh.position.z = gz;
+    };
+    hold();
+    window.setInterval(hold, 16);
     g.G.equipment?.equip('crucifix');
   }, distance);
   // Raise it: the reach of the crucifix starts where the investigator stands.
