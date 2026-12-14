@@ -6,7 +6,15 @@ export const CONFIG = {
     playerRadius: 0.32,
     playerHeight: 1.7,
     playerCrouchHeight: 1.05,
-    eyeOffset: 0.16,
+    /**
+     * How far below the crown of the head the eye sits, in metres.
+     *
+     * The eye was level with the top of the head, which put the camera at
+     * 1.86 m in a room with a 2.8 m ceiling: the ceiling filled the top of
+     * the screen and the floor never appeared. Just under the crown puts it
+     * at 1.66 m, where a person actually looks from.
+     */
+    eyeOffset: -0.04,
     walkSpeed: 2.6,
     sprintSpeed: 4.6,
     crouchSpeed: 1.35,
@@ -59,7 +67,7 @@ export const CONFIG = {
      * the number would suggest. It has to be bright enough to read a room several
      * metres away without turning a wall at arm's length into a white disc.
      */
-    intensity: 8,
+    intensity: 10,
     /**
      * The spill around the investigator, so the near field is never pitch black.
      * Short range and quick falloff: it reads as the torch in their hand.
@@ -75,10 +83,14 @@ export const CONFIG = {
     angleDeg: 44,
     penumbra: 0.55,
     /**
-     * Light falloff. A physically exact decay of 2 turns the near field into a flat
-     * white disc; games use a gentler falloff so the beam reads as a beam.
+     * Light falloff.
+     *
+     * A slow falloff lights the wall in front of the investigator almost as
+     * brightly as the room, so the opening frame was a white plaster surface.
+     * Between 1 and 2 the beam still reaches across a room but the near wall
+     * keeps its texture, which is what makes the torch read as a torch.
      */
-    decay: 0.7,
+    decay: 1.5,
   },
   economy: {
     baseReward: 120,
