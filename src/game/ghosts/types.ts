@@ -26,6 +26,8 @@ export interface GhostContext {
   random: () => number;
   /** True when the player holds a crucifix that protects this position. */
   protectedAt?: (pos: Vec3) => boolean;
+  /** The reach of the raised crucifix, in metres. */
+  protectedRadius?: number;
   /** Salt piles currently on the floor; a ghost may find and scatter them. */
   saltPiles?: readonly { pos: Vec3; radius: number }[];
   /**

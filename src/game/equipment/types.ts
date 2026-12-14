@@ -83,6 +83,8 @@ export interface EquipmentSystem {
   equip(id: ToolId): void;
   /** Move the selection along the loadout, wrapping at the ends. */
   cycleSelection(delta: number): void;
+  /** The reach of the raised crucifix, in metres. */
+  readonly protectionRadius: number;
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */

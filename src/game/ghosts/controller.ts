@@ -55,6 +55,7 @@ import {
   steerTo,
 } from './util.js';
 import { createTellRuntime, tickTells, type TellRuntime } from './tells.js';
+import { ruleFor, senseRangeFor, type GhostRule } from './rules.js';
 
 /** How close a player has to be before the ghost starts stalking them. */
 const STALK_RANGE = 12;
@@ -98,6 +99,8 @@ export function createGhostController(
 class GhostBrain implements GhostController {
   readonly def: GhostDef;
   readonly ghostId: GhostId;
+  /** The rules that make this ghost behave unlike the others. */
+  private readonly rule: GhostRule;
 
   private mode: GhostMode = 'roam';
   private resumeMode: GhostMode = 'roam';
@@ -174,6 +177,7 @@ class GhostBrain implements GhostController {
   constructor(def: GhostDef, ctx: GhostContext) {
     this.def = def;
     this.ghostId = def.id;
+    this.rule = ruleFor(def.id);
     this.snapshot.id = def.id;
     this.ctx = ctx;
 
@@ -234,7 +238,8 @@ class GhostBrain implements GhostController {
       } else if (
         this.mode !== 'retreat' &&
         this.huntCooldown <= 0 &&
-        this.teamSanity01(ctx) <= this.def.huntSanityThreshold
+        this.teamSanity01(ctx) <= this.huntThreshold(ctx) &&
+        this.canStartHunt(ctx)
       ) {
         this.beginHunt(ctx, null);
       }
@@ -335,7 +340,7 @@ class GhostBrain implements GhostController {
   /** Incense blinds the ghost for a moment. */
   blind(pos: Vec3, seconds = 6): void {
     pulseEvidence(this.evidence, 'smudge', 4);
-    this.stunTimer = seconds;
+    this.stunTimer = seconds * (this.rule.smudgeResist ?? 1);
     this.mode = 'frozen';
     this.resumeMode = 'roam';
     this.path = EMPTY_PATH;
@@ -371,11 +376,13 @@ class GhostBrain implements GhostController {
       break;
     }
 
-    for (const pile of ctx.saltPiles ?? []) {
-      const d = Math.hypot(this.pos.x - pile.pos.x, this.pos.z - pile.pos.z);
-      if (d > pile.radius) continue;
-      this.slow = 0.45;
-      break;
+    if (!this.rule.saltImmune) {
+      for (const pile of ctx.saltPiles ?? []) {
+        const d = Math.hypot(this.pos.x - pile.pos.x, this.pos.z - pile.pos.z);
+        if (d > pile.radius) continue;
+        this.slow = 0.45;
+        break;
+      }
     }
   }
 
@@ -383,8 +390,8 @@ class GhostBrain implements GhostController {
 
   private tickRoam(dt: number, ctx: GhostContext): void {
     // A player within reach becomes the ghost's target.
-    const near = this.env.nearest;
-    if (near && this.env.nearestDist <= STALK_RANGE && !this.killed.has(near.id)) {
+    const near = this.noticedPlayer(ctx);
+    if (near && !this.killed.has(near.id)) {
       this.targetId = near.id;
       this.mode = 'stalk';
       return;
@@ -434,9 +441,12 @@ class GhostBrain implements GhostController {
     }
 
     const d = dist3D(this.pos, target.pos);
-    if (canMove) {
+    // A raised crucifix holds the ghost off: it cannot close the distance and
+    // it cannot kill.
+    const held = this.heldByCrucifix(ctx);
+    if (canMove && !held) {
       this.repathIfNeeded(dt, ctx, target.pos, 0.3);
-      this.moveAlongPath(dt, ctx, this.huntSpeed() * this.slow);
+      this.moveAlongPath(dt, ctx, this.huntSpeed(ctx, target) * this.slow);
     }
 
     // The hunt has to be heard: heartbeats that speed up with the distance.
@@ -467,7 +477,7 @@ class GhostBrain implements GhostController {
       performEvent('objectThrow', this.def, ctx, this.pos, this.evidence, target);
     }
 
-    if (d <= CONFIG.ghost.killRange) {
+    if (!held && d <= CONFIG.ghost.killRange) {
       this.kill(ctx, target);
       return;
     }
@@ -562,11 +572,17 @@ class GhostBrain implements GhostController {
         if (p.id === this.targetId && !p.dead) return p;
       }
     }
-    return this.env.nearest;
+    return this.noticedPlayer(ctx);
   }
 
   /** The player the hunt chases: the lowest sanity first, then the closest. */
   private pickHuntTarget(ctx: GhostContext): PlayerId | null {
+    // Some ghosts pick one investigator and leave the rest of the team alone.
+    if (this.rule.onlyTargetsOne && this.targetId !== null) {
+      for (const p of ctx.players) {
+        if (p.id === this.targetId && !p.dead) return this.targetId;
+      }
+    }
     let best: PlayerState | null = null;
     for (const p of ctx.players) {
       if (p.dead) continue;
@@ -653,14 +669,126 @@ class GhostBrain implements GhostController {
   }
 
   /**
-   * Hunt speed. The base is the shared hunt speed; aggression and difficulty
-   * push it past what a sprinting player can do.
+   * Hunt speed.
+   *
+   * The base is the shared hunt speed; aggression and difficulty push it past
+   * what a sprinting player can do. Some ghosts keep their own pace instead,
+   * and each of those numbers comes from its own description.
    */
-  private huntSpeed(): number {
+  private huntSpeed(ctx: GhostContext, target: PlayerState | null): number {
+    const rule = this.rule;
+    const general = this.generalHuntSpeed();
+    if (rule.huntSpeed === 'fixed') {
+      // A ghost that keeps one pace slows down while its victim stands still.
+      if (rule.nearSpeed !== undefined && target && !target.sprint && !target.crouch) {
+        return rule.nearSpeed;
+      }
+      return rule.huntSpeedValue ?? general;
+    }
+    if (rule.huntSpeed === 'split') {
+      const d = target ? dist3D(this.pos, target.pos) : Infinity;
+      const near = d <= (rule.closeRange ?? 3);
+      return near ? (rule.nearSpeed ?? general) : (rule.farSpeed ?? general);
+    }
+    if (rule.huntSpeed === 'sanity') {
+      // It hunts faster the lower the team's sanity is.
+      const s = this.teamSanity01(ctx);
+      return general * (0.6 + 0.8 * (1 - s));
+    }
+    return general;
+  }
+
+  /** The hunt speed every ghost shares, before its own rules change it. */
+  private generalHuntSpeed(): number {
     const base = CONFIG.ghost.huntSpeed;
     const scale = 1 + 0.55 * this.def.aggression;
     const tier = 0.95 + 0.05 * this.def.difficulty;
     return base * scale * tier;
+  }
+
+  /** The sanity at which this ghost starts hunting. */
+  private huntThreshold(ctx: GhostContext): number {
+    // Some ghosts hunt harder in a lit room.
+    if (this.rule.huntThresholdInLight !== undefined && this.env.areaLit) {
+      return this.rule.huntThresholdInLight;
+    }
+    // Some ghosts hunt at any sanity once enough investigators have died.
+    const after = this.rule.huntsAtAnySanityAfterDeaths;
+    if (after !== undefined) {
+      let dead = 0;
+      for (const p of ctx.players) if (p.dead) dead += 1;
+      if (dead >= after) return 1;
+    }
+    return this.def.huntSanityThreshold;
+  }
+
+  /** What holds this ghost back from starting a hunt. */
+  private canStartHunt(ctx: GhostContext): boolean {
+    // A lit flame close by holds some ghosts off.
+    const flame = this.rule.blockedByFlame;
+    if (flame !== undefined) {
+      for (const light of ctx.level.lights) {
+        if (light.intensity <= 0.05) continue;
+        const d = Math.hypot(light.pos.x - this.pos.x, light.pos.z - this.pos.z);
+        if (d <= flame) return false;
+      }
+    }
+    // Some ghosts will not hunt a room that has somebody in it.
+    if (this.rule.cannotHuntSameRoom && this.playerInSameRoom(ctx)) return false;
+    return true;
+  }
+
+  /** True when an investigator shares the ghost's room. */
+  private playerInSameRoom(ctx: GhostContext): boolean {
+    const room = roomAt(ctx.level, this.pos);
+    if (!room) return false;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const other = roomAt(ctx.level, p.pos);
+      if (other && other.id === room.id) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The investigator the ghost has noticed.
+   *
+   * A ghost that hunts by sound hears a sprinting player much further away than
+   * a crouching one, so the closest investigator is not always the one it goes
+   * for.
+   */
+  private noticedPlayer(ctx: GhostContext): PlayerState | null {
+    if (!this.rule.sense || this.rule.sense === 'sight') return this.env.nearest;
+    let best: PlayerState | null = null;
+    let bestDist = Infinity;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const d = dist3D(this.pos, p.pos);
+      if (d > senseRangeFor(this.rule, p)) continue;
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * True when a raised crucifix covers the ghost.
+   *
+   * The crucifix is the one tool that stops a ghost outright: it cannot come
+   * any closer, and it cannot kill.
+   */
+  private heldByCrucifix(ctx: GhostContext): boolean {
+    if (!ctx.protectedAt) return false;
+    const factor = this.rule.crucifixRadiusFactor ?? 1;
+    const player = ctx.playerPos;
+    const radius = ctx.protectedRadius;
+    if (factor !== 1 && player && radius !== undefined && radius > 0) {
+      const d = Math.hypot(player.x - this.pos.x, player.z - this.pos.z);
+      return d <= radius * factor;
+    }
+    return ctx.protectedAt(this.pos);
   }
 
   private maxHuntTime(): number {

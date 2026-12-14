@@ -737,6 +737,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
     return d <= radius;
   }
 
+  /** The reach of the raised crucifix, in metres. */
+  get protectionRadius(): number {
+    return this.stat('crucifix', 'protectionRadius');
+  }
+
   /** Salt piles currently on the floor. */
   get saltPilePositions(): { x: number; y: number; z: number }[] {
     return this.saltPiles.filter((p) => !p.broken).map((p) => p.pos);
