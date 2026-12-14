@@ -1,5 +1,0 @@
-docs: record what the ghost rules cover and what they do not
-
-The rules cover the ghosts whose descriptions promise something the engine can act on.
-The rest of each description, and the local reach of the crucifix and the salt another
-investigator used, are still open, and the handoff says so.
