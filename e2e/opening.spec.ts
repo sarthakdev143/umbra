@@ -1,0 +1,208 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * The opening:
+ *
+ *   1. the investigator starts on the ground floor, in a room, with the
+ *      furniture clear of the spot they stand on,
+ *   2. the first frame has depth in it, so the game does not open on a wall,
+ *   3. the camera sits at a height a person could actually look from,
+ *   4. the torch beam points away from the lens rather than behind it,
+ *   5. the physics world reports walls, so the audio can be muffled by them.
+ *
+ * The runner renders in software, so the timeouts are generous.
+ */
+
+const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
+const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
+
+const boot = async (page: Page, query = '') => {
+  await page.goto(BASE + '/' + query, {
+    waitUntil: 'domcontentloaded',
+    timeout: 90_000,
+  });
+  await page.waitForFunction(
+    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
+    { timeout: 90_000 },
+  );
+};
+
+/** Start a solo contract and wait for the HUD. */
+const startSolo = async (page: Page) => {
+  await boot(page, '?relay=' + encodeURIComponent(RELAY));
+  await page.click('#btn-create');
+  await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+  await page.click('#btn-start');
+  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+  await page.waitForTimeout(2500);
+};
+
+test.describe('the opening', () => {
+  test('the investigator starts in a room with the view open', async ({ page }) => {
+    test.setTimeout(480_000);
+    await startSolo(page);
+
+    const opening = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          level: {
+            rooms: { pos: { x: number; z: number }; type: string; floor?: number }[];
+            nav: {
+              cell: number;
+              origin: { x: number; y: number; z: number };
+              width: number;
+              depth: number;
+              walkable: Uint8Array;
+            };
+          } | null;
+          physics: {
+            firstHitDistance: (
+              a: { x: number; y: number; z: number },
+              b: { x: number; y: number; z: number },
+            ) => number;
+          } | null;
+          render: { camera: { position: { x: number; y: number; z: number } } };
+        };
+        player: {
+          yaw: number;
+          position: { x: number; y: number; z: number };
+        } | null;
+      };
+
+      const level = g.G.level;
+      const player = g.player;
+      if (!level || !player) return null;
+
+      const eye = {
+        x: player.position.x,
+        y: g.G.render.camera.position.y,
+        z: player.position.z,
+      };
+      // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
+      const fx = -Math.sin(player.yaw);
+      const fz = -Math.cos(player.yaw);
+      const REACH = 14;
+      const hit = g.G.physics
+        ? g.G.physics.firstHitDistance(eye, {
+            x: eye.x + fx * REACH,
+            y: eye.y,
+            z: eye.z + fz * REACH,
+          })
+        : 0;
+      const sight = Number.isFinite(hit) ? hit : REACH;
+
+      // Which room is the investigator standing in?
+      let room: { type: string; floor?: number; d: number } | null = null;
+      for (const r of level.rooms) {
+        const d = Math.hypot(r.pos.x - eye.x, r.pos.z - eye.z);
+        if (!room || d < room.d) room = { type: r.type, floor: r.floor, d };
+      }
+
+      // Is the spot under the investigator's feet solid ground?
+      const nav = level.nav;
+      const cx = Math.floor((eye.x - nav.origin.x) / nav.cell);
+      const cz = Math.floor((eye.z - nav.origin.z) / nav.cell);
+      const walkable =
+        cx >= 0 && cz >= 0 && cx < nav.width && cz < nav.depth
+          ? !!nav.walkable[cz * nav.width + cx]
+          : false;
+
+      return {
+        room: room ? { type: room.type, floor: room.floor, d: room.d } : null,
+        sight,
+        eyeY: eye.y,
+        walkable,
+      };
+    });
+
+    expect(opening).not.toBeNull();
+    if (!opening) return;
+
+    // A room, on the ground floor, and the investigator is in it.
+    expect(opening.room).not.toBeNull();
+    expect(opening.room?.floor).toBe(0);
+    expect(opening.room?.d).toBeLessThan(4);
+
+    // The feet are on solid ground.
+    expect(opening.walkable).toBe(true);
+
+    // The first frame has depth: the view is not a wall at arm's length.
+    expect(opening.sight).toBeGreaterThan(3.5);
+
+    // The camera is at the height a person looks from.
+    expect(opening.eyeY).toBeGreaterThan(1.5);
+    expect(opening.eyeY).toBeLessThan(1.8);
+  });
+
+  test('the torch beam points away from the lens', async ({ page }) => {
+    test.setTimeout(480_000);
+    await startSolo(page);
+
+    const beam = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          render: {
+            camera: { position: { x: number; y: number; z: number } };
+            torchBeam: {
+              geometry: { boundingBox: { min: { z: number }; max: { z: number } } };
+              updateWorldMatrix: (a: boolean, b: boolean) => void;
+            };
+          };
+        };
+      };
+      const mesh = g.G.render.torchBeam;
+      mesh.updateWorldMatrix(true, false);
+      const box = mesh.geometry.boundingBox;
+      if (!box) return null;
+      // The camera looks down -Z, so a beam in front of it has negative Z.
+      return { minZ: box.min.z, maxZ: box.max.z };
+    });
+
+    expect(beam).not.toBeNull();
+    if (!beam) return;
+    expect(beam.maxZ).toBeLessThanOrEqual(0);
+  });
+
+  test('the walls stop a line of sight and a sound', async ({ page }) => {
+    test.setTimeout(480_000);
+    await startSolo(page);
+
+    const walls = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          level: { colliders: unknown[] } | null;
+          physics: {
+            occlusion: (
+              a: { x: number; y: number; z: number },
+              b: { x: number; y: number; z: number },
+            ) => number;
+          } | null;
+        };
+        player: { position: { x: number; y: number; z: number } } | null;
+      };
+      const physics = g.G.physics;
+      const player = g.player;
+      if (!physics || !player) return null;
+      const eye = {
+        x: player.position.x,
+        y: player.position.y,
+        z: player.position.z,
+      };
+      // A line that leaves the room and comes back through a wall.
+      const through = physics.occlusion(eye, {
+        x: eye.x + 40,
+        y: eye.y,
+        z: eye.z + 40,
+      });
+      return { through };
+    });
+
+    expect(walls).not.toBeNull();
+    if (!walls) return;
+    // A line out through the wall is blocked, not clear.
+    expect(walls.through).toBeGreaterThan(0);
+  });
+});
