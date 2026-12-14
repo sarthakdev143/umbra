@@ -34,6 +34,7 @@ export interface UiHandlers {
   onStart?: () => void;
   onLeave?: () => void;
   onOpenJournal?: () => void;
+  onCloseMap?: () => void;
   onOpenShop?: () => void;
   onLeaveContract?: () => void;
   onSettings?: (s: Settings) => void;
@@ -79,6 +80,16 @@ export class UIController {
     el.classList.toggle('active');
   }
 
+  /** True when the floor plan is open. */
+  isMapOpen(): boolean {
+    return this.isVisible('map');
+  }
+
+  /** Show or hide the floor plan. */
+  setMapOpen(open: boolean): void {
+    document.getElementById('map')?.classList.toggle('active', open);
+  }
+
   /* ------------------------------------------------------------- binding */
 
   private bind(): void {
@@ -113,6 +124,7 @@ export class UIController {
     on('btn-copy-code', () => this.h.onCopyCode?.());
     on('btn-copy-link', () => this.h.onCopyLink?.());
     on('btn-journal-close', () => this.hide('journal'));
+    on('btn-map-close', () => this.h.onCloseMap?.());
     on('btn-shop-close', () => this.hide('shop'));
     on('btn-resume', () => this.hide('pause'));
     on('btn-pause-settings', () => this.show('settingspanel'));
@@ -225,6 +237,7 @@ export class UIController {
     this.hide('loading');
     this.hide('lobby');
     this.hide('journal');
+    this.hide('map');
     this.hide('results');
     this.hide('joinpanel');
     this.show('menu');
