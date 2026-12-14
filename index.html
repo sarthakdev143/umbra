@@ -228,6 +228,40 @@
       #toast.show { opacity: 1; transform: translateX(-50%) translateY(-6px); }
 
       #playerlist { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+
+      .shophead {
+        display: flex; justify-content: space-between; align-items: baseline;
+        font-family: var(--mono); font-size: 11px; letter-spacing: 0.22em;
+        color: var(--muted); text-transform: uppercase; margin: 4px 0 16px;
+        border-bottom: 1px solid var(--line); padding-bottom: 12px;
+      }
+      .shophead .amt { color: var(--amber); font-size: 20px; letter-spacing: 0.1em; }
+
+      #shop .panel { max-height: 88vh; overflow-y: auto; }
+      .shopgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 10px; }
+      .shopitem {
+        border: 1px solid var(--line); padding: 13px 15px;
+        display: flex; flex-direction: column; gap: 9px; min-height: 178px;
+      }
+      .shopitem .nm { font-family: var(--mono); font-size: 12px; letter-spacing: 0.16em; color: var(--text); text-transform: uppercase; }
+      .shopitem .ds { font-size: 10px; color: var(--dim); line-height: 1.75; flex: 1; }
+      .shopitem .meta {
+        display: flex; justify-content: space-between; align-items: center;
+        font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; color: var(--muted);
+      }
+      .shopitem .price { color: var(--amber); }
+      .shopitem .lvl { color: var(--green); }
+      .shopitem .max { color: var(--dim); }
+      .shopitem button {
+        appearance: none; cursor: pointer; background: transparent;
+        border: 1px solid var(--line-strong); color: var(--text);
+        font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em;
+        padding: 8px 10px; text-transform: uppercase;
+        transition: border-color 0.15s ease, color 0.15s ease;
+      }
+      .shopitem button:hover:not([disabled]) { border-color: var(--amber); color: var(--amber); }
+      .shopitem button[disabled] { opacity: 0.3; cursor: default; }
+      .shopbtns { display: flex; gap: 6px; }
       .prow {
         display: flex; align-items: center; gap: 11px;
         font-family: var(--mono); font-size: 12px; letter-spacing: 0.1em;
@@ -405,7 +439,14 @@
           </div>
         </div>
         <div class="err" id="lobby-err"></div>
+        <div class="row" style="justify-content:flex-start;margin:16px 0 22px">
+          <div class="field" style="margin:0">
+            <label for="lobby-objective">Objective</label>
+            <select id="lobby-objective"></select>
+          </div>
+        </div>
         <div class="row" style="justify-content:flex-start;margin-top:16px">
+          <button class="btn" id="btn-shop">Equipment shop</button>
           <button class="btn primary" id="btn-start">Begin the investigation</button>
           <button class="btn danger" id="btn-leave">Leave room</button>
         </div>
@@ -445,6 +486,21 @@
         <div class="grid" id="journal-grid"></div>
         <div class="row" style="justify-content:flex-start;margin-top:22px">
           <button class="btn primary" id="btn-journal-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ SHOP ============ -->
+    <div class="screen dimmed" id="shop">
+      <div class="panel" style="min-width:min(880px,94vw)">
+        <h2>Truck shop</h2>
+        <div class="shophead">
+          <span>Funds available</span>
+          <span class="amt" id="shop-money">$0</span>
+        </div>
+        <div class="shopgrid" id="shop-grid"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:22px">
+          <button class="btn primary" id="btn-shop-close">Close shop</button>
         </div>
       </div>
     </div>
