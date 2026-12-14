@@ -19,6 +19,9 @@ tools/qa-shots
 public/assets/_scratch-*
 public/assets/.tmp/
 
+# The output of tools/run-inspect.mjs, which bundles a TypeScript inspector.
+.tmp-inspect/
+
 # The Gravitas runtime: a study checkout of the upstream reliability harness.
 # It is a nested Git repository, which breaks the contract gate's worktree
 # snapshot, so it never enters the tree.

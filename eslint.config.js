@@ -93,6 +93,7 @@ export default tseslint.config(
       'tools/_scratch*',
       'tools/scratch-*',
       'probe*.mjs',
+      '.tmp-inspect/**',
       'reference/**',
     ],
   },
