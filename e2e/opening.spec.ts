@@ -172,13 +172,18 @@ test.describe('the opening', () => {
           render: {
             camera: { position: { x: number; y: number; z: number } };
             torchBeam: {
-              geometry: { boundingBox: { min: { z: number }; max: { z: number } } };
+              geometry: {
+                boundingBox: { min: { z: number }; max: { z: number } } | null;
+                computeBoundingBox: () => void;
+              };
               updateWorldMatrix: (a: boolean, b: boolean) => void;
             };
           };
         };
       };
       const mesh = g.G.render.torchBeam;
+      // The bounding box is not computed until it is asked for.
+      mesh.geometry.computeBoundingBox();
       mesh.updateWorldMatrix(true, false);
       const box = mesh.geometry.boundingBox;
       if (!box) return null;
