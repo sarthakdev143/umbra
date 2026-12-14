@@ -201,10 +201,7 @@ export type GhostEventKind =
   | 'lightFlicker'
   | 'door'
   | 'writing'
-  | 'ball'
-  | 'candle'
   | 'saltSteal'
-  | 'doll'
   | 'spiritbox'
   | 'scream';
 
@@ -215,10 +212,7 @@ export const GHOST_EVENT_POOL: GhostEventKind[] = [
   'lightFlicker',
   'door',
   'writing',
-  'ball',
-  'candle',
   'saltSteal',
-  'doll',
   'spiritbox',
   'scream',
 ];
@@ -234,9 +228,7 @@ const THROWABLE_KINDS = [
   'pan',
 ];
 const MOVABLE_KINDS = ['ball', 'shoe', 'book', 'plate', 'cup', 'can', 'bottle'];
-const CANDLE_KINDS = ['candle', 'candles', 'campfire', 'fire'];
 const SALT_KINDS = ['salt', 'salt_pile', 'saltpile'];
-const DOLL_KINDS = ['doll', 'voodoo', 'voodoo_doll'];
 
 /**
  * Fills `pool` with the events this ghost can actually perform from where it
@@ -260,12 +252,9 @@ export function fillEventPool(
   if (nearestLight(level, pos, 18)) pool[n++] = 'lightFlicker';
   if (nearestDoor(level, pos, 18)) pool[n++] = 'door';
   if (has('writing')) pool[n++] = 'writing';
-  if (nearestProp(level, ['ball', 'ghost_orb', 'orb'], pos, 14)) pool[n++] = 'ball';
-  if (nearestProp(level, CANDLE_KINDS, pos, 10)) pool[n++] = 'candle';
   if (def.abilities.stealsSalt === true && nearestProp(level, SALT_KINDS, pos, 10)) {
     pool[n++] = 'saltSteal';
   }
-  if (has('doll') && nearestProp(level, DOLL_KINDS, pos, 12)) pool[n++] = 'doll';
   if (def.abilities.hideFromSpiritBox !== true) pool[n++] = 'spiritbox';
   pool[n++] = 'scream';
 
@@ -340,31 +329,6 @@ export function performEvent(
       });
       return true;
     }
-    case 'ball': {
-      const prop = nearestProp(level, ['ball', 'ghost_orb', 'orb'], pos, 14);
-      if (!prop) return false;
-      prop.pos.x += (ctx.random() - 0.5) * 1.2;
-      prop.pos.z += (ctx.random() - 0.5) * 1.2;
-      ctx.emit({
-        kind: 'ghostEvent',
-        pos: prop.pos,
-        id: prop.id,
-        data: { type: 'ball', propId: prop.id, ghost: def.id },
-      });
-      return true;
-    }
-    case 'candle': {
-      const prop = nearestProp(level, CANDLE_KINDS, pos, 10);
-      if (!prop) return false;
-      ctx.emit({
-        kind: 'ghostEvent',
-        pos: prop.pos,
-        id: prop.id,
-        data: { type: 'candle', propId: prop.id, ghost: def.id },
-      });
-      pulseEvidence(rt, 'candle', 2);
-      return true;
-    }
     case 'saltSteal': {
       const prop = nearestProp(level, SALT_KINDS, pos, 10);
       if (!prop) return false;
@@ -377,17 +341,6 @@ export function performEvent(
         id: prop.id,
         data: { propId: prop.id, ghost: def.id, stolen: true },
       });
-      return true;
-    }
-    case 'doll': {
-      const prop = nearestProp(level, DOLL_KINDS, pos, 12);
-      ctx.emit({
-        kind: 'ghostEvent',
-        pos: prop ? prop.pos : pos,
-        id: prop?.id,
-        data: { type: 'doll', propId: prop?.id ?? null, ghost: def.id },
-      });
-      pulseEvidence(rt, 'doll', 3);
       return true;
     }
     case 'spiritbox': {

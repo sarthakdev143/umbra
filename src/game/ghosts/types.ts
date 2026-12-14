@@ -30,6 +30,17 @@ export interface GhostContext {
   saltPiles?: readonly Vec3[];
   /** Equipment in the players' hands, keyed by player id. */
   carrying?: ReadonlyMap<PlayerId, string>;
+  /**
+   * The player the view follows. The ghost measures itself against them:
+   * how far away they are decides whether it can be seen at all.
+   */
+  playerPos?: Vec3;
+  /** True when that player holds a working torch. */
+  playerFlashlightOn?: boolean;
+  /** True when the player's torch is pointed at the ghost. */
+  torchOnGhost?: boolean;
+  /** Lights near the ghost, e.g. a lamp or candle. */
+  nearLight?: boolean;
 }
 
 export interface GhostController {

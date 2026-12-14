@@ -233,6 +233,17 @@ const POSE_KEY = 'pose';
 /** The ghost cannot destroy the objective in the opening moments of a contract. */
 const OBJECTIVE_GRACE_SECONDS = 25;
 
+/**
+ * The ghost's tells are things the player witnesses rather than reads off a tool.
+ * Seeing one of them is the evidence.
+ */
+const TELL_EVIDENCE: Record<string, string> = {
+  ghostBall: 'ball',
+  ghostCandle: 'candle',
+  ghostDoll: 'doll',
+  lightFlicker: 'light',
+};
+
 interface Pose {
   x: number;
   y: number;
@@ -674,6 +685,19 @@ function startSession(transport: Transport): void {
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+      // A tell the player actually witnessed is evidence.
+      const witnessed = TELL_EVIDENCE[event.kind];
+      if (witnessed) {
+        const pos = event.pos ?? G.ghostState?.pos;
+        const near =
+          !pos ||
+          !G.player ||
+          Math.hypot(pos.x - G.player.position.x, pos.z - G.player.position.z) < 7;
+        if (near) {
+          G.session?.recordEvidence(witnessed, 'dots', 1, G.selfId);
+          G.ui?.toast('You saw it: ' + witnessed);
+        }
+      }
       // The host never receives its own snapshot, so its own death is applied here.
       if (event.kind === 'playerDeath' && event.id === G.selfId) {
         killLocalPlayer();

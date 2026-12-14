@@ -48,11 +48,13 @@ import {
   advancePath,
   dist3D,
   hasLineOfSight,
+  nearestLight,
   normaliseRoomType,
   roomAt,
   roomCentre,
   steerTo,
 } from './util.js';
+import { createTellRuntime, tickTells, type TellRuntime } from './tells.js';
 
 /** How close a player has to be before the ghost starts stalking them. */
 const STALK_RANGE = 12;
@@ -64,6 +66,10 @@ const STALK_HOLD = 8;
 const LOS_SPEED_BOOST = 1.65;
 /** The ghost keeps still for a moment after the torch moves off it. */
 const FREEZE_HOLD = 0.4;
+/** Close enough to spot the ghost out of the corner of your eye, in metres. */
+const NEAR_SIGHT = 4;
+/** Close enough to a lamp for the light to give the ghost away, in metres. */
+const NEAR_LIGHT = 4;
 /** Reusable empty path so clearing the path never allocates. */
 const EMPTY_PATH: readonly Vec3[] = [];
 /** Scratch positions used when the ghost looks for somewhere to hide. */
@@ -110,6 +116,10 @@ class GhostBrain implements GhostController {
   };
 
   private readonly evidence: EvidenceRuntime = createEvidenceRuntime();
+  /** Cooldown state for the three witnessed tells. */
+  private readonly tells: TellRuntime = createTellRuntime();
+  /** The context of the current frame; it carries what the player can see. */
+  private ctx: GhostContext;
   private readonly env: GhostEnvironment = {
     observed: false,
     watched: false,
@@ -153,10 +163,7 @@ class GhostBrain implements GhostController {
     'lightFlicker',
     'door',
     'writing',
-    'ball',
-    'candle',
     'saltSteal',
-    'doll',
     'spiritbox',
     'scream',
   ];
@@ -166,6 +173,7 @@ class GhostBrain implements GhostController {
     this.def = def;
     this.ghostId = def.id;
     this.snapshot.id = def.id;
+    this.ctx = ctx;
 
     // The ghost materialises in a room of the building.
     const rooms = ctx.level.rooms;
@@ -192,6 +200,7 @@ class GhostBrain implements GhostController {
   update(dt: number, ctx: GhostContext): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     this.time += dt;
+    this.ctx = ctx;
 
     this.trackVisits(ctx);
     evaluateEnvironment(ctx, this.pos, this.env);
@@ -251,6 +260,16 @@ class GhostBrain implements GhostController {
     }
 
     this.tickAbilities(dt, ctx);
+
+    // The witnessed tells: the ghost works the world over when it is not busy.
+    tickTells(
+      dt,
+      ctx,
+      this.def,
+      this.pos,
+      this.tells,
+      this.mode !== 'hunt' && this.mode !== 'frozen',
+    );
 
     const nearest = this.env.nearest;
     updateEvidence(
@@ -823,11 +842,51 @@ class GhostBrain implements GhostController {
 
   /* -------------------------------------------------------------- snapshot */
 
+  /**
+   * Can the player see the ghost?
+   *
+   * The rules that make a ghost frightening:
+   *   - the torch beam catches it,
+   *   - it is close enough to spot out of the corner of your eye,
+   *   - it is hunting, so it is coming for you,
+   *   - it is standing right next to a light.
+   *
+   * In the dark, at range, it simply is not there. The game supplies the
+   * player's torch and the lights around the ghost; when it does not, the
+   * ghost falls back on what it can work out about the world itself.
+   */
   private computeVisible(): boolean {
+    // A hunting ghost is never hidden.
     if (this.mode === 'hunt') return true;
-    if (this.env.litOn) return true;
-    if (this.env.observed && this.env.areaLit) return true;
+
+    const ctx = this.ctx;
+
+    // The torch beam catches it. A torch that is switched off catches nothing.
+    const torchLive = ctx.playerFlashlightOn !== false;
+    const beam = ctx.torchOnGhost ?? this.env.litOn;
+    if (torchLive && beam) return true;
+
+    // Close enough to see out of the corner of your eye.
+    if (this.distanceToPlayer() <= NEAR_SIGHT) return true;
+
+    // Standing right next to a lamp or a candle.
+    if (this.nearLight()) return true;
+
     return false;
+  }
+
+  /** Distance from the ghost to the player the view follows. */
+  private distanceToPlayer(): number {
+    const player = this.ctx.playerPos;
+    if (player !== undefined) return dist3D(this.pos, player);
+    return this.env.nearestDist;
+  }
+
+  /** True when a lit lamp or candle is within reach of the ghost. */
+  private nearLight(): boolean {
+    const flag = this.ctx.nearLight;
+    if (flag !== undefined) return flag;
+    return nearestLight(this.ctx.level, this.pos, NEAR_LIGHT) !== null;
   }
 
   private computeActivity(): number {
