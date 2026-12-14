@@ -14,12 +14,13 @@
  * a no-op, and no source is ever created per frame: the layers are persistent
  * and are released the moment they stop being needed.
  *
- * Depends only on src/audio/index.ts, the shared Vec3 type and the two
- * sibling modules.
+ * Depends only on src/audio/index.ts, the shared Vec3 type, the ghost rules
+ * and the two sibling modules.
  */
 
 import type { AudioEngine, AudioHandle } from '../../audio/index.js';
 import type { Vec3 } from '../../core/types.js';
+import { ruleFor } from '../ghosts/rules.js';
 import {
   eventPosition,
   normalizeSurface,
@@ -57,6 +58,13 @@ export interface DirectorContext {
   };
   /** The ghost, or null when it is not present. */
   ghost: {
+    /**
+     * The ghost's id, so its own sounds can be limited to its voice range.
+     *
+     * It is optional because the caller may not know it; without it the
+     * ghost's sounds carry as far as any other sound.
+     */
+    id?: string;
     pos: Vec3;
     mode: string;
     distance: number;
@@ -95,6 +103,45 @@ const PRESENCE_FIRST_DELAY = 4;
 /** Range the presence sound is spaced over, in seconds. */
 const PRESENCE_MIN = 9;
 const PRESENCE_MAX = 15;
+
+/**
+ * The world events whose sound is the ghost's own: the noises the ghost
+ * makes itself, not the sounds of the world it acts on. A door it opens and
+ * a prop it throws are the world's sounds, and a player's death cry is the
+ * player's — only the ghost's own noises answer to its voice range.
+ */
+const GHOST_VOICE_EVENTS = new Set(['ghostEvent', 'footstep', 'ghostDeath']);
+
+/**
+ * How far a ghost's own sounds carry, in metres.
+ *
+ * A ghost whose description promises a shorter reach carries its own sounds
+ * no further than that. A ghost with no rule of its own carries as far as it
+ * always did.
+ */
+function voiceRangeOf(ghost: string | undefined): number | undefined {
+  if (!ghost) return undefined;
+  const range = ruleFor(ghost).voiceRange;
+  if (typeof range !== 'number' || !Number.isFinite(range) || range <= 0) {
+    return undefined;
+  }
+  return range;
+}
+
+/**
+ * How far the ghost that made a sound can be heard, in metres.
+ *
+ * Only the ghost's own sounds answer to its voice range: the noises it makes
+ * itself. Any other sound carries as far as it always did.
+ */
+function voiceRangeFor(ev: {
+  kind: string;
+  data?: Record<string, unknown>;
+}): number | undefined {
+  if (!GHOST_VOICE_EVENTS.has(ev.kind)) return undefined;
+  const ghost = ev.data?.ghost;
+  return typeof ghost === 'string' ? voiceRangeOf(ghost) : undefined;
+}
 
 /** Seconds before the first hunt sound. */
 const HUNT_FIRST_DELAY = 0.5;
@@ -242,7 +289,14 @@ class AudioDirectorImpl implements AudioDirector {
       this.presenceTimer -= dt;
       if (this.presenceTimer <= 0) {
         this.presenceTimer = this.jitter.range(PRESENCE_MIN, PRESENCE_MAX);
-        this.playSpatial('breathing_creature', ghost.pos, { gain: 0.45 }, 3.5);
+        // The ghost's own noises are limited to the range its rule gives.
+        const range = voiceRangeOf(ghost.id);
+        this.playSpatial(
+          'breathing_creature',
+          ghost.pos,
+          { gain: 0.45, maxDistance: range },
+          3.5,
+        );
         this.playOneShot('breathing', { gain: 0.2 });
       }
     } else {
@@ -253,8 +307,19 @@ class AudioDirectorImpl implements AudioDirector {
       this.huntTimer -= dt;
       if (this.huntTimer <= 0) {
         this.huntTimer = HUNT_COOLDOWN;
-        this.playSpatial('scream_monster', ghost.pos, { gain: 0.7 }, 2.5);
-        this.playSpatial('staticBurst', ghost.pos, { gain: 0.2, rate: 1.2 }, 0.6);
+        const range = voiceRangeOf(ghost.id);
+        this.playSpatial(
+          'scream_monster',
+          ghost.pos,
+          { gain: 0.7, maxDistance: range },
+          2.5,
+        );
+        this.playSpatial(
+          'staticBurst',
+          ghost.pos,
+          { gain: 0.2, rate: 1.2, maxDistance: range },
+          0.6,
+        );
       }
     } else {
       this.huntTimer = HUNT_FIRST_DELAY;
@@ -271,12 +336,15 @@ class AudioDirectorImpl implements AudioDirector {
         const sounds = resolveEventSounds(ev.kind, ev.data);
         if (sounds.length === 0) continue;
         const pos = eventPosition(ev.pos, ctx.ghost?.pos, ctx.player.pos);
+        // A ghost that is only heard close by carries its own sounds no
+        // further than that.
+        const maxDistance = voiceRangeFor(ev);
         for (const sound of sounds) {
           if (sound.space === 'spatial') {
             this.playSpatial(
               sound.id,
               pos,
-              { gain: sound.gain, rate: sound.rate },
+              { gain: sound.gain, rate: sound.rate, maxDistance },
               sound.duration,
             );
           } else {
@@ -317,7 +385,7 @@ class AudioDirectorImpl implements AudioDirector {
   private playSpatial(
     id: string,
     pos: Vec3,
-    opts?: { gain?: number; rate?: number },
+    opts?: { gain?: number; rate?: number; maxDistance?: number },
     duration = 2,
   ): void {
     const audio = this.audio;

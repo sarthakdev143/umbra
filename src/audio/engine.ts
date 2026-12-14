@@ -395,13 +395,22 @@ export class AudioEngineImpl implements AudioEngine {
   playSpatial(
     id: string,
     pos: Vec3,
-    opts: { gain?: number; rate?: number; loop?: boolean } = {},
+    opts: {
+      gain?: number;
+      rate?: number;
+      loop?: boolean;
+      maxDistance?: number;
+    } = {},
   ): AudioHandle {
     const ctx = this.ctx;
     const bus = this.busNodes.get('sfx');
     if (!ctx || !bus || !this.pool) return DEAD_HANDLE;
 
-    const chain = this.pool.acquire(bus);
+    const reach = opts.maxDistance ?? 0;
+    const chain = this.pool.acquire(
+      bus,
+      Number.isFinite(reach) && reach > 0 ? reach : 0,
+    );
     const gain = ctx.createGain();
     gain.gain.value = clampGain(opts.gain ?? 1);
     gain.connect(chain.input);

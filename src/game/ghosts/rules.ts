@@ -78,6 +78,8 @@ export interface GhostRule {
   speedWithLineOfSight?: number;
   /** It always throws objects during a hunt. */
   alwaysThrows?: boolean;
+  /** How far away the ghost can be heard, in metres. */
+  voiceRange?: number;
 }
 
 /**
@@ -123,6 +125,9 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // Hunts faster the lower the team's sanity is, and incense blinds it for
   // half as long again.
   moroi: { huntSpeed: 'sanity', smudgeResist: 1.5 },
+  // Its footsteps and vocalisations are only audible within 12 m instead of
+  // the usual 20 m.
+  myling: { voiceRange: 12 },
   // Alternates between a calm state (1.445 m/s, hunts at 10 percent sanity) and
   // an aggressive one (1.955 m/s, hunts at 65 percent sanity).
   obambo: {

@@ -39,6 +39,11 @@ export interface SpatialChain {
   readonly panner: PannerNode;
   /** Bus the chain currently feeds, or null while pooled. */
   bus: AudioNode | null;
+  /**
+   * The distance past which this emitter falls silent, in metres. Zero means
+   * the emitter is heard as far as the pool's own model allows.
+   */
+  maxDistance: number;
 }
 
 /** Legacy-style listener/panner interface (pre AudioParam positions). */
@@ -194,11 +199,16 @@ export class PannerPool {
     input.connect(filter);
     filter.connect(panner);
 
-    return { input, filter, panner, bus: null };
+    return { input, filter, panner, bus: null, maxDistance: 0 };
   }
 
-  /** Take a chain and connect it to a bus. */
-  acquire(bus: AudioNode): SpatialChain {
+  /**
+   * Take a chain and connect it to a bus.
+   *
+   * `maxDistance` is how far this emitter carries, in metres. Zero keeps the
+   * pool's own reach.
+   */
+  acquire(bus: AudioNode, maxDistance = 0): SpatialChain {
     const chain = this.free.pop() ?? this.build();
     if (!chain.bus) {
       chain.panner.connect(bus);
@@ -208,6 +218,9 @@ export class PannerPool {
     chain.input.gain.value = 1;
     chain.filter.frequency.value = OCCLUSION_OPEN_HZ;
     chain.filter.gain.value = 0;
+    // A reused chain keeps the last emitter's reach, so it is set every time.
+    chain.maxDistance = maxDistance;
+    this.applyReach(chain);
     return chain;
   }
 
@@ -232,6 +245,34 @@ export class PannerPool {
       // Pool is full — drop the chain entirely instead of growing forever.
       this.destroy(chain);
     }
+  }
+
+  /**
+   * Point a chain's panner at its reach.
+   *
+   * The pool's own reach uses the inverse distance model: a sound fades with
+   * distance but is never cut off. An emitter with a reach of its own has to
+   * be silent past it, and only the linear model reaches zero at
+   * `maxDistance` — so a ranged emitter is pointed at the linear model and
+   * the pool's own reach is left exactly as it was.
+   */
+  private applyReach(chain: SpatialChain): void {
+    const reach = chain.maxDistance;
+    const panner = chain.panner;
+    if (reach > 0) {
+      // The linear model reaches zero at `maxDistance`, so the reach is the
+      // distance the emitter is silent from. Its reference distance is kept
+      // below the reach, or the model has no room to fall off in.
+      panner.distanceModel = 'linear';
+      panner.rolloffFactor = 1;
+      panner.refDistance = Math.min(this.options.refDistance, reach / 2);
+      panner.maxDistance = reach;
+      return;
+    }
+    panner.distanceModel = 'inverse';
+    panner.rolloffFactor = this.options.rolloffFactor;
+    panner.refDistance = this.options.refDistance;
+    panner.maxDistance = this.options.maxDistance;
   }
 
   /** Disconnect and forget every chain (full teardown). */
