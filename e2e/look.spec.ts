@@ -95,20 +95,23 @@ test.describe('the look of the game', () => {
     const calm = await readGrade(page);
 
     // The fear turns the picture: the corners close in, the colours bleed
-    // apart and the image warps.
-    await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: Record<string, never> })
-        .__umbra as never as {
-        G: { render: { setDread: (v: number) => void } };
-      };
-      g.G.render.setDread(1);
-    });
-
+    // apart and the image warps. The grade follows the investigator's
+    // sanity, so the sanity is what the test takes away.
     await expect
-      .poll(async () => (await readGrade(page)).grain, {
-        timeout: 60_000,
-        intervals: [500],
-      })
+      .poll(
+        async () => {
+          await page.evaluate(() => {
+            const g = (window as unknown as { __umbra: Record<string, never> })
+              .__umbra as never as {
+              G: { player: { sanity: number } | null };
+            };
+            // Low, but not zero: at zero the investigator dies.
+            if (g.G.player) g.G.player.sanity = 10;
+          });
+          return (await readGrade(page)).grain;
+        },
+        { timeout: 90_000, intervals: [500] },
+      )
       .toBeGreaterThan(calm.grain);
 
     const afraid = await readGrade(page);
