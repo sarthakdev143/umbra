@@ -9,6 +9,9 @@ import { test, expect, type Page } from '@playwright/test';
  *
  * The grade used to sit at its defaults for the whole session: the grain was
  * frozen and the sanity never reached it.
+ *
+ * The runner renders in software at about a frame a second, so the test waits
+ * for the picture to change rather than for a number of milliseconds.
  */
 
 const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
@@ -43,63 +46,75 @@ interface Grade {
   hallucination: number;
 }
 
+const readGrade = async (page: Page): Promise<Grade> =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __umbra: Record<string, never> })
+      .__umbra as never as {
+      G: {
+        render: {
+          gradePass: {
+            material: {
+              uniforms: {
+                uTime: { value: number };
+                uGrain: { value: number };
+                uVignette: { value: number };
+                uAberration: { value: number };
+                uHallucination: { value: number };
+              };
+            };
+          };
+          setDread: (v: number) => void;
+        };
+      };
+    };
+    const u = g.G.render.gradePass.material.uniforms;
+    return {
+      time: u.uTime.value,
+      grain: u.uGrain.value,
+      vignette: u.uVignette.value,
+      aberration: u.uAberration.value,
+      hallucination: u.uHallucination.value,
+    };
+  });
+
 test.describe('the look of the game', () => {
   test('the colour grade moves and answers the fear', async ({ page }) => {
     test.setTimeout(480_000);
     await startSolo(page);
 
-    const read = async (): Promise<Grade> =>
-      page.evaluate(() => {
-        const g = (window as unknown as { __umbra: Record<string, never> })
-          .__umbra as never as {
-          G: {
-            render: {
-              gradePass: {
-                material: {
-                  uniforms: {
-                    uTime: { value: number };
-                    uGrain: { value: number };
-                    uVignette: { value: number };
-                    uAberration: { value: number };
-                    uHallucination: { value: number };
-                  };
-                };
-              };
-              setDread: (v: number) => void;
-            };
-          };
-        };
-        const u = g.G.render.gradePass.material.uniforms;
-        return {
-          time: u.uTime.value,
-          grain: u.uGrain.value,
-          vignette: u.uVignette.value,
-          aberration: u.uAberration.value,
-          hallucination: u.uHallucination.value,
-        };
-      });
-
-    const first = await read();
-    await page.waitForTimeout(1500);
-    const second = await read();
+    const first = await readGrade(page);
 
     // The grain moves. A frozen grain reads as dirt on the lens.
-    expect(second.time).toBeGreaterThan(first.time);
+    await expect
+      .poll(async () => (await readGrade(page)).time, {
+        timeout: 60_000,
+        intervals: [500],
+      })
+      .toBeGreaterThan(first.time);
+
+    const calm = await readGrade(page);
 
     // The fear turns the picture: the corners close in, the colours bleed
     // apart and the image warps.
     await page.evaluate(() => {
       const g = (window as unknown as { __umbra: Record<string, never> })
-        .__umbra as never as { G: { render: { setDread: (v: number) => void } } };
+        .__umbra as never as {
+        G: { render: { setDread: (v: number) => void } };
+      };
       g.G.render.setDread(1);
     });
-    await page.waitForTimeout(800);
-    const afraid = await read();
 
-    expect(afraid.grain).toBeGreaterThan(second.grain);
-    expect(afraid.vignette).toBeGreaterThan(second.vignette);
-    expect(afraid.aberration).toBeGreaterThan(second.aberration);
-    expect(afraid.hallucination).toBeGreaterThan(second.hallucination);
+    await expect
+      .poll(async () => (await readGrade(page)).grain, {
+        timeout: 60_000,
+        intervals: [500],
+      })
+      .toBeGreaterThan(calm.grain);
+
+    const afraid = await readGrade(page);
+    expect(afraid.vignette).toBeGreaterThan(calm.vignette);
+    expect(afraid.aberration).toBeGreaterThan(calm.aberration);
+    expect(afraid.hallucination).toBeGreaterThan(calm.hallucination);
   });
 
   test('the prompt tells the truth about the torch', async ({ page }) => {
@@ -116,9 +131,9 @@ test.describe('the look of the game', () => {
 
     // Switch the torch off and the prompt asks for the other thing.
     await page.keyboard.press('KeyF');
-    await page.waitForTimeout(900);
+    await expect.poll(prompt, { timeout: 60_000, intervals: [500] }).not.toBe(before);
+
     const after = await prompt();
     expect(after.toLowerCase()).toContain('torch');
-    expect(after).not.toBe(before);
   });
 });
