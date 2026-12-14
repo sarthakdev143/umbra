@@ -364,8 +364,11 @@ class GhostBrain implements GhostController {
       const dz = this.pos.z - s.pos.z;
       const d = Math.hypot(dx, dz);
       if (d > s.radius) continue;
-      // Inside the smoke the ghost cannot see, and it cannot stay there.
-      this.blind(s.pos, Math.max(2, s.secondsLeft));
+      // Inside the smoke the ghost cannot see, and it cannot stay there. The
+      // blindness is refreshed while it is in the smoke rather than lasting for
+      // the whole burn, so the smoke on the floor keeps it out without freezing
+      // the ghost for a minute after it has left.
+      this.blind(s.pos, 1.5);
       const push = s.radius - d + 0.25;
       if (d > 0.001) {
         this.pos.x += (dx / d) * push;
@@ -758,12 +761,18 @@ class GhostBrain implements GhostController {
    * for.
    */
   private noticedPlayer(ctx: GhostContext): PlayerState | null {
-    if (!this.rule.sense || this.rule.sense === 'sight') return this.env.nearest;
+    const reach = this.rule.stalkRange ?? STALK_RANGE;
+    if (!this.rule.sense || this.rule.sense === 'sight') {
+      const near = this.env.nearest;
+      if (!near) return null;
+      return dist3D(this.pos, near.pos) <= reach ? near : null;
+    }
     let best: PlayerState | null = null;
     let bestDist = Infinity;
     for (const p of ctx.players) {
       if (p.dead) continue;
       const d = dist3D(this.pos, p.pos);
+      if (d > reach) continue;
       if (d > senseRangeFor(this.rule, p)) continue;
       if (d < bestDist) {
         bestDist = d;

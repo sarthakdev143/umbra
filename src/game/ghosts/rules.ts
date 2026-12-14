@@ -23,6 +23,8 @@ export interface GhostRule {
   sense?: Sense;
   /** The ranges it notices a player at, by how loudly the player moves. */
   senseRange?: { moving: number; walking: number; crouching: number };
+  /** How far away it will start to follow an investigator. */
+  stalkRange?: number;
   /** How the hunt speed is worked out. */
   huntSpeed?: HuntSpeed;
   /** The speed it keeps, for a ghost that always hunts at the same pace. */
@@ -73,6 +75,7 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // right on top of its victim.
   deogen: {
     sense: 'always',
+    stalkRange: 40,
     huntSpeed: 'split',
     farSpeed: 3,
     nearSpeed: 0.4,
@@ -89,6 +92,7 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   kormos: {
     sense: 'sound',
     senseRange: { moving: 30, walking: 15, crouching: 10 },
+    stalkRange: 30,
   },
   // Hunts at 60 percent sanity in the dark and 40 percent in the light.
   mare: { huntThresholdInLight: 0.4 },
