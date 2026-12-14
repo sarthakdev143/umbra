@@ -1402,36 +1402,34 @@ function insideSpawn(): Vec3 {
  * behind the van.
  */
 function faceIntoTheBuilding(spawn: Vec3): void {
-  const level = G.level;
-  const bounds = level?.bounds;
-  if (!level || !bounds || !G.player) return;
+  if (!G.player) return;
 
   // The first thing the investigator sees decides what they think of the game,
-  // so the view has to go somewhere. The centre of the building is often inside
-  // a wall, which is why the first build opened on a plaster surface: the room
-  // the investigator stands in has no far wall in that direction.
+  // so the view is searched for rather than guessed at. The middle of the
+  // building is often inside a wall, which is why the first build opened on a
+  // plaster surface: the room the investigator stands in has no far wall in
+  // that direction.
   const eye = { x: spawn.x, y: spawn.y + 1.2, z: spawn.z };
-  let target: Vec3 | null = null;
-  let bestD = 0;
-  for (const room of level.rooms ?? []) {
-    const d = Math.hypot(room.pos.x - spawn.x, room.pos.z - spawn.z);
-    if (d <= bestD) continue;
-    if (G.physics && !G.physics.hasLineOfSight(eye, room.pos)) continue;
-    bestD = d;
-    target = room.pos;
+  const physics = G.physics;
+  let bestYaw = 0;
+  let bestScore = -1;
+  for (let i = 0; i < 24; i += 1) {
+    const yaw = (i / 24) * Math.PI * 2;
+    // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    let score = 0;
+    for (const reach of [3, 6, 10, 14, 20]) {
+      const probe = { x: eye.x + fx * reach, y: eye.y, z: eye.z + fz * reach };
+      if (!physics || physics.hasLineOfSight(eye, probe)) score += reach;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestYaw = yaw;
+    }
   }
-  const aim = target ?? {
-    x: (bounds.min.x + bounds.max.x) / 2,
-    y: spawn.y,
-    z: (bounds.min.z + bounds.max.z) / 2,
-  };
-  const dx = aim.x - spawn.x;
-  const dz = aim.z - spawn.z;
-  if (Math.hypot(dx, dz) < 0.5) return;
-  // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
-  G.player.yaw = Math.atan2(-dx, -dz);
+  G.player.yaw = bestYaw;
 }
-
 /**
  * Put the object behind a witnessed tell into the world: the doll the ghost manifests,
  * the candle it puts out, the ball it pushes.
