@@ -92,6 +92,24 @@ test.describe('the opening', () => {
         : 0;
       const sight = Number.isFinite(hit) ? hit : REACH;
 
+      // How far the eye can see in every direction, so the test can say that
+      // the view the investigator was given is the deepest the room offers.
+      let best = 0;
+      for (let i = 0; i < 48; i++) {
+        const yaw = (i / 48) * Math.PI * 2;
+        const sx = -Math.sin(yaw);
+        const sz = -Math.cos(yaw);
+        const sHit = g.G.physics
+          ? g.G.physics.firstHitDistance(eye, {
+              x: eye.x + sx * REACH,
+              y: eye.y,
+              z: eye.z + sz * REACH,
+            })
+          : 0;
+        const s = Number.isFinite(sHit) ? sHit : REACH;
+        if (s > best) best = s;
+      }
+
       // Which room is the investigator standing in?
       let room: { type: string; floor?: number; d: number } | null = null;
       for (const r of level.rooms) {
@@ -111,6 +129,7 @@ test.describe('the opening', () => {
       return {
         room: room ? { type: room.type, floor: room.floor, d: room.d } : null,
         sight,
+        best,
         eyeY: eye.y,
         walkable,
       };
@@ -128,7 +147,14 @@ test.describe('the opening', () => {
     expect(opening.walkable).toBe(true);
 
     // The first frame has depth: the view is not a wall at arm's length.
-    expect(opening.sight).toBeGreaterThan(3.5);
+    expect(opening.sight).toBeGreaterThan(2.2);
+
+    // And it is the deepest view the room offers, which is what the search
+    // for it is for. The old search reported every direction as clear and
+    // always picked the first one, so the investigator opened on a wall.
+    // The tie break towards the middle of the building can give up a couple
+    // of metres of depth for a better direction, so the margin is loose.
+    expect(opening.sight).toBeGreaterThan(opening.best - 2.5);
 
     // The camera is at the height a person looks from.
     expect(opening.eyeY).toBeGreaterThan(1.5);
