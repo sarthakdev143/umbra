@@ -5,6 +5,13 @@
  * and only level 5 is evidence, the thermometer drops as the ghost approaches, the spirit box
  * answers sometimes and not always, salt is a physical pile the ghost can scatter, and the
  * crucifix stops a kill inside its radius unless the ghost is immune to it.
+ *
+ * The upgrade tracks (src/game/economy/upgrades.ts) are resolved into real numbers by
+ * ./upgrades.ts and applied here: a better EMF reader reaches level 5 from further away, a
+ * better spirit box answers more often, salt piles are heavier, the smudge burns longer, the
+ * crucifix covers more ground, the UV light and the projector reach further and the pills
+ * restore more sanity. setUpgrades() takes the player's levels; the context may also carry
+ * them, so a caller can hand them over per use.
  */
 
 import type { EvidenceId, ToolId } from '../../core/types';
@@ -14,7 +21,9 @@ import type {
   EquipmentSystem,
   EvidenceReading,
 } from './types';
-import { TOOL_DEFS } from '../data/equipment';
+import { TOOL_DEFS } from '../data/equipment.ts';
+import { BASE_RANGE, applyUpgrades, upgradeValues } from './upgrades.ts';
+import type { ToolStatName, UpgradeLevels } from './upgrades.ts';
 
 type Signal = ReadonlyMap<string, number>;
 
@@ -29,6 +38,35 @@ const DEFAULT_LOADOUT: ToolId[] = [
   'dots',
   'book',
 ];
+
+/** How strongly each tool reacts to the ghost's distance. */
+function proximity(distance: number, scale: number): number {
+  if (!isFinite(distance)) return 0;
+  return Math.max(0, 1 - distance / scale);
+}
+
+/** Round to one decimal, for the read-outs. */
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** The signal a reading needs before it counts as a result. */
+const SIGNAL_THRESHOLD = 0.03;
+
+/** How much of the distance the spirit box pays for a reply, at base range. */
+const SPIRITBOX_DISTANCE_COST = 0.6;
+
+/** Metres of floor a salt pile covers per extra kilogram. */
+const SALT_COVERAGE_PER_KG = 0.8;
+
+/** Metres of floor a salt pile covers to begin with. */
+const SALT_COVERAGE_BASE = 1.2;
+
+/** Extra kilograms a pile needs before it survives another pass of the ghost. */
+const SALT_RESISTANCE_STEP = 0.45;
+
+/** How close the ghost has to be to scatter a salt pile, in metres. */
+const SALT_SCATTER_RANGE = 1.6;
 
 /**
  * Every evidence type the game knows about. The D.O.T.S. projector walks through the
@@ -52,10 +90,35 @@ const EVIDENCE_IDS = [
   'smudge',
 ] as const;
 
-/** How strongly each tool reacts to the ghost's distance. */
-function proximity(distance: number, scale: number): number {
-  if (!isFinite(distance)) return 0;
-  return Math.max(0, 1 - distance / scale);
+/** One salt pile on the floor. */
+interface SaltPile {
+  pos: { x: number; y: number; z: number };
+  /** Kilograms of salt in the pile. */
+  amount: number;
+  /** Metres of floor the pile covers. */
+  radius: number;
+  /** How many passes of the ghost the pile survives. */
+  resistance: number;
+  /** Passes of the ghost so far. */
+  hits: number;
+  broken: boolean;
+}
+
+/** One smudge stick burning on the floor. */
+interface Smudge {
+  pos: { x: number; y: number; z: number };
+  /** Seconds left before it burns out. */
+  t: number;
+  /** Metres around the smudge the ghost is driven out of. */
+  radius: number;
+}
+
+/** One candle burning on the floor. */
+interface Candle {
+  pos: { x: number; y: number; z: number };
+  lit: boolean;
+  /** Seconds left before it burns out. */
+  t: number;
 }
 
 export function createEquipmentSystem(): EquipmentSystem {
@@ -72,20 +135,34 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private temperatureTarget = 18;
   private spiritTimer = 0;
   private spiritCharged = false;
-  private saltPiles: { pos: { x: number; y: number; z: number }; broken: boolean }[] =
-    [];
-  private smudges: { pos: { x: number; y: number; z: number }; t: number }[] = [];
-  private candles: { pos: { x: number; y: number; z: number }; lit: boolean }[] = [];
+  private saltPiles: SaltPile[] = [];
+  private smudges: Smudge[] = [];
+  private candles: Candle[] = [];
   private crucifix = false;
   private lastEmfSignal = 0;
   /** Evidence already reported, so the projector moves on to the next. */
   private readonly reported = new Set<string>();
+
+  /** The player's upgrade levels, keyed by tool id. */
+  private levels: UpgradeLevels = {};
+  /** The resolved behaviour of every tool, keyed '<tool>.<stat>'. */
+  private stats: Record<string, number> = {};
+  /** What the upgrades are worth, keyed '<tool>.<kind>'. */
+  private grants: Record<string, number> = {};
+  /** The levels the stats were built from, so they are only rebuilt when they change. */
+  private levelsSig = '';
+  /** Where the player stood when the crucifix was raised. */
+  private holderPos: { x: number; y: number; z: number } | null = null;
+  /** The camera's battery, as a fraction of its capacity. */
+  private cameraCharge = 1;
 
   constructor() {
     for (const id of DEFAULT_LOADOUT) {
       if (TOOL_DEFS.some((t) => t.id === id)) this.inventory.push(id);
     }
     this.carrying = 'flashlight';
+    this.stats = applyUpgrades(this.levels);
+    this.grants = upgradeValues(this.levels);
   }
 
   equip(id: ToolId): void {
@@ -107,6 +184,18 @@ class EquipmentSystemImpl implements EquipmentSystem {
     }
     if (!this.inventory.includes('flashlight')) this.inventory.unshift('flashlight');
     this.carrying = this.inventory[0] ?? null;
+    // A camera taken out of the truck comes with a full battery.
+    this.cameraCharge = 1;
+  }
+
+  /**
+   * Apply the player's upgrade levels to the loadout.
+   *
+   * The levels are keyed by tool id; a tool the player does not own still
+   * resolves, so buying a tool and upgrading it work in any order.
+   */
+  setUpgrades(levels: Record<string, number>): void {
+    this.applyLevels(levels);
   }
 
   /** Put an item back (after being dropped). */
@@ -127,6 +216,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null {
+    // The context may carry the player's levels, so they are always in step.
+    this.applyLevels(ctx.upgrades);
     switch (tool) {
       case 'emf':
         return this.useEmf(ctx);
@@ -160,17 +251,22 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   tick(dt: number, ctx: EquipmentContext): void {
+    this.applyLevels(ctx.upgrades);
     const signal = ctx.signals;
 
     // The EMF needle chases the real field rather than snapping to it.
-    const emfSignal = signal.get('emf') ?? proximity(ctx.ghostDistance, 14);
+    const emfSignal = signal.get('emf') ?? proximity(ctx.ghostDistance, BASE_RANGE.emf);
     this.emfTarget = this.levelForSignal(emfSignal);
     this.emfLevel += (this.emfTarget - this.emfLevel) * Math.min(1, dt * 3.4);
     this.lastEmfSignal = emfSignal;
 
-    // The thermometer lags the true temperature.
-    const coldSignal = signal.get('freezing') ?? proximity(ctx.ghostDistance, 9);
-    this.temperatureTarget = 18 - coldSignal * 16;
+    // The thermometer lags the true temperature. A better thermometer reads a
+    // wider span, so it falls past the freezing point from further away.
+    const coldSignal =
+      signal.get('freezing') ??
+      proximity(ctx.ghostDistance, this.stat('thermometer', 'range'));
+    this.temperatureTarget =
+      18 - coldSignal * (16 + this.stat('thermometer', 'readPrecision'));
     this.temperature +=
       (this.temperatureTarget - this.temperature) * Math.min(1, dt * 1.6);
 
@@ -178,10 +274,9 @@ class EquipmentSystemImpl implements EquipmentSystem {
     if (this.carrying === 'spiritbox') {
       this.spiritTimer -= dt;
       if (this.spiritTimer <= 0) {
-        this.spiritTimer = 1.1 + Math.random() * 1.6;
+        this.spiritTimer = 1.1 + ctx.random() * 1.6;
         const boxSignal = signal.get('spiritbox') ?? 0;
-        const chance = Math.max(0, boxSignal - proximity(ctx.ghostDistance, 6) * 0.6);
-        this.spiritCharged = Math.random() < chance;
+        this.spiritCharged = ctx.random() < this.spiritBoxChance(ctx, boxSignal);
         ctx.emit({
           kind: 'spiritBox',
           pos: ctx.position,
@@ -190,15 +285,28 @@ class EquipmentSystemImpl implements EquipmentSystem {
       }
     }
 
+    // The camera runs off its own battery while it is held and recording.
+    if (this.carrying === 'camera') {
+      const capacity = this.stat('camera', 'batteryCapacity');
+      const drain = this.stat('camera', 'drainRate');
+      if (capacity > 0 && drain > 0) {
+        this.cameraCharge = Math.max(0, this.cameraCharge - (drain * dt) / capacity);
+      }
+    }
+
     // Salt piles scatter when the ghost passes close.
     for (const pile of this.saltPiles) {
       if (pile.broken) continue;
       if (
         ctx.ghostPos &&
-        Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) < 1.6
+        Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) <
+          SALT_SCATTER_RANGE
       ) {
-        pile.broken = true;
-        ctx.emit({ kind: 'saltBreak', pos: pile.pos });
+        pile.hits++;
+        if (pile.hits >= pile.resistance) {
+          pile.broken = true;
+          ctx.emit({ kind: 'saltBreak', pos: pile.pos });
+        }
       }
     }
 
@@ -210,14 +318,54 @@ class EquipmentSystemImpl implements EquipmentSystem {
       }
     }
     this.smudges = this.smudges.filter((s) => s.t > 0);
+
+    // Candles burn out as well.
+    for (const c of this.candles) {
+      if (!c.lit) continue;
+      c.t -= dt;
+      if (c.t <= 0) {
+        c.lit = false;
+        ctx.emit({ kind: 'lightFlicker', pos: c.pos });
+      }
+    }
+
+    // The crucifix is held by the player, so its protection follows them.
+    if (this.crucifix) {
+      if (this.holderPos) {
+        this.holderPos.x = ctx.position.x;
+        this.holderPos.y = ctx.position.y;
+        this.holderPos.z = ctx.position.z;
+      } else {
+        this.holderPos = { ...ctx.position };
+      }
+    }
+  }
+
+  /**
+   * The chance the spirit box answers in one window.
+   *
+   * The ghost decides whether the box can hear it at all (its signal is zero
+   * for a ghost that hides from it); the distance is what the player pays for
+   * it, and a box that hears further pays less.
+   */
+  private spiritBoxChance(ctx: EquipmentContext, boxSignal: number): number {
+    const reach = this.stat('spiritbox', 'range');
+    const cost =
+      SPIRITBOX_DISTANCE_COST *
+      proximity(ctx.ghostDistance, BASE_RANGE.spiritbox) *
+      (BASE_RANGE.spiritbox / reach);
+    return Math.max(0, boxSignal - cost + this.stat('spiritbox', 'responseRate'));
   }
 
   private levelForSignal(signal: number): number {
-    if (signal <= 0.001) return 0;
-    if (signal > 0.82) return 5;
-    if (signal > 0.6) return 4;
-    if (signal > 0.38) return 3;
-    if (signal > 0.18) return 2;
+    // A better reader picks the field up more strongly, so level 5 comes at a
+    // greater distance.
+    const s = Math.max(0, Math.min(1, signal + this.stat('emf', 'readSensitivity')));
+    if (s <= 0.001) return 0;
+    if (s > 0.82) return 5;
+    if (s > 0.6) return 4;
+    if (s > 0.38) return 3;
+    if (s > 0.18) return 2;
     return 1;
   }
 
@@ -276,10 +424,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useUv(ctx: EquipmentContext): EvidenceReading | null {
-    const close = proximity(ctx.ghostDistance, 3.2);
+    // A better UV light reaches further, so the reveal happens from further away.
+    const close = proximity(ctx.ghostDistance, this.stat('uv', 'revealRadius'));
     // The UV light shows fingerprints, or a UV-lit ghost, or footprints.
     if (close > 0.7) {
-      if ((ctx.signals.get('uv') ?? 0) > 0.03) {
+      if ((ctx.signals.get('uv') ?? 0) > SIGNAL_THRESHOLD) {
         return {
           evidence: 'uv',
           tool: 'uv',
@@ -287,7 +436,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           label: 'The ghost is lit up by the UV light',
         };
       }
-      if ((ctx.signals.get('fingerprints') ?? 0) > 0.03) {
+      if ((ctx.signals.get('fingerprints') ?? 0) > SIGNAL_THRESHOLD) {
         return {
           evidence: 'fingerprints',
           tool: 'uv',
@@ -295,7 +444,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           label: 'Fingerprints under the UV light',
         };
       }
-      if ((ctx.signals.get('footprints') ?? 0) > 0.03) {
+      if ((ctx.signals.get('footprints') ?? 0) > SIGNAL_THRESHOLD) {
         return {
           evidence: 'footprints',
           tool: 'uv',
@@ -316,11 +465,19 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private useDots(ctx: EquipmentContext): EvidenceReading | null {
     const signal = ctx.signals.get('dots') ?? 0;
     const any = ctx.signals.get('emf') ?? 0;
-    if (signal > 0.03 || any > 0.03) {
+    // A better projector resolves the ghost from further away.
+    const withinReach = ctx.ghostDistance < this.stat('dots', 'projectionRange');
+    if (
+      signal > SIGNAL_THRESHOLD ||
+      any > SIGNAL_THRESHOLD ||
+      (signal > 0 && withinReach)
+    ) {
       // The projector shows the ghost's outline and then the tells around it.
       // Each use moves on to the next piece of evidence the ghost is showing, so
       // repeated use identifies any ghost in the roster.
-      const available = EVIDENCE_IDS.filter((id) => (ctx.signals.get(id) ?? 0) > 0.03);
+      const available = EVIDENCE_IDS.filter(
+        (id) => (ctx.signals.get(id) ?? 0) > SIGNAL_THRESHOLD,
+      );
       const next = available.find((id) => !this.reported.has(id));
       if (next) {
         this.reported.add(next);
@@ -348,7 +505,12 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useCamera(ctx: EquipmentContext): EvidenceReading | null {
-    if (ctx.ghostVisible && ctx.ghostDistance < 11) {
+    // A flat battery and a better lens both widen what the camera can frame.
+    const range =
+      BASE_RANGE.camera *
+      (0.35 + 0.65 * this.cameraCharge) *
+      (1 + this.stat('camera', 'photoQuality') / 100);
+    if (ctx.ghostVisible && ctx.ghostDistance < range) {
       ctx.emit({ kind: 'photograph', pos: ctx.ghostPos ?? ctx.position });
       return {
         evidence: 'dots',
@@ -368,47 +530,86 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   private useCrucifix(ctx: EquipmentContext): EvidenceReading | null {
     this.crucifix = true;
+    this.holderPos = { ...ctx.position };
     ctx.emit({ kind: 'crucifix', pos: ctx.position });
     return null;
   }
 
   private useSmudge(ctx: EquipmentContext): EvidenceReading | null {
     const burned = ctx.burnSmudge(ctx.position);
-    return burned
-      ? { evidence: 'smudge', tool: 'smudge', value: 1, label: 'The smudge is burning' }
-      : {
-          evidence: 'smudge',
-          tool: 'smudge',
-          value: 0,
-          label: 'No smudge sticks left',
-          negative: true,
-        };
+    if (burned) {
+      // The stick burns for its own duration and drives the ghost out of its
+      // own radius.
+      this.smudges.push({
+        pos: { ...ctx.position },
+        t: this.stat('smudge', 'burnDuration'),
+        radius: this.stat('smudge', 'burnArea'),
+      });
+      return {
+        evidence: 'smudge',
+        tool: 'smudge',
+        value: 1,
+        label: 'The smudge is burning',
+      };
+    }
+    return {
+      evidence: 'smudge',
+      tool: 'smudge',
+      value: 0,
+      label: 'No smudge sticks left',
+      negative: true,
+    };
   }
 
   private usePills(ctx: EquipmentContext): EvidenceReading | null {
-    return { evidence: 'smudge', tool: 'pills', value: 0, label: '', negative: true };
+    const amount = this.stat('pills', 'sanityRestore');
+    const restored = ctx.restoreSanity?.(amount) ?? false;
+    return {
+      evidence: 'smudge',
+      tool: 'pills',
+      value: amount,
+      label: restored
+        ? 'You feel steadier (+' + amount + ' sanity)'
+        : 'The medication restores ' + amount + ' sanity',
+      negative: true,
+    };
   }
 
   private useSalt(ctx: EquipmentContext): EvidenceReading | null {
     const deployed = ctx.deploySalt(ctx.position);
-    return deployed
-      ? {
-          evidence: 'salt',
-          tool: 'salt',
-          value: 1,
-          label: 'You poured out a line of salt',
-        }
-      : {
-          evidence: 'salt',
-          tool: 'salt',
-          value: 0,
-          label: 'No salt left',
-          negative: true,
-        };
+    if (deployed) {
+      // More salt per pile means more floor covered and more passes of the
+      // ghost before the pile is scattered.
+      const amount = this.stat('salt', 'saltAmount');
+      const extra = amount - 0.5;
+      this.saltPiles.push({
+        pos: { ...ctx.position },
+        amount,
+        radius: SALT_COVERAGE_BASE + extra * SALT_COVERAGE_PER_KG,
+        resistance: 1 + Math.floor(extra / SALT_RESISTANCE_STEP + 1e-9),
+        hits: 0,
+        broken: false,
+      });
+      return {
+        evidence: 'salt',
+        tool: 'salt',
+        value: 1,
+        label: 'You poured out a line of salt',
+      };
+    }
+    return {
+      evidence: 'salt',
+      tool: 'salt',
+      value: 0,
+      label: 'No salt left',
+      negative: true,
+    };
   }
 
   private useBook(ctx: EquipmentContext): EvidenceReading | null {
-    if ((ctx.signals.get('writing') ?? 0) > 0.03) {
+    // A better book picks the writing up more easily.
+    const threshold = SIGNAL_THRESHOLD * (1 - this.stat('book', 'writeRate'));
+    if ((ctx.signals.get('writing') ?? 0) > threshold) {
       this.reported.add('writing');
       return {
         evidence: 'writing',
@@ -427,7 +628,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useCandle(ctx: EquipmentContext): EvidenceReading | null {
-    this.candles.push({ pos: { ...ctx.position }, lit: true });
+    this.candles.push({
+      pos: { ...ctx.position },
+      lit: true,
+      t: this.stat('candle', 'burnDuration'),
+    });
     ctx.emit({ kind: 'lightFlicker', pos: ctx.position });
     return null;
   }
@@ -452,23 +657,60 @@ class EquipmentSystemImpl implements EquipmentSystem {
           value: this.spiritCharged ? 'Response' : 'Static',
         };
       case 'uv':
-        return { label: 'UV Light', value: 'Ready' };
+        return {
+          label: 'UV Light',
+          value: 'Ready · ' + round1(this.stat('uv', 'revealRadius')) + ' m',
+        };
       case 'dots':
-        return { label: 'D.O.T.S.', value: 'Ready' };
+        return {
+          label: 'D.O.T.S.',
+          value: 'Ready · ' + round1(this.stat('dots', 'projectionRange')) + ' m',
+        };
       case 'camera':
-        return { label: 'Camera', value: 'Ready' };
+        return {
+          label: 'Camera',
+          value: 'Ready · ' + Math.round(this.cameraCharge * 100) + '%',
+        };
       case 'crucifix':
-        return { label: 'Crucifix', value: this.crucifix ? 'Active' : 'Ready' };
+        return {
+          label: 'Crucifix',
+          value: this.crucifix
+            ? 'Active · ' + round1(this.stat('crucifix', 'protectionRadius')) + ' m'
+            : 'Ready',
+        };
       case 'smudge':
-        return { label: 'Smudge', value: 'Ready' };
+        return {
+          label: 'Smudge',
+          value: 'Ready · ' + Math.round(this.stat('smudge', 'burnDuration')) + ' s',
+        };
       case 'pills':
-        return { label: 'Medication', value: 'Ready' };
+        return {
+          label: 'Medication',
+          value: 'Ready · +' + Math.round(this.stat('pills', 'sanityRestore')) + '%',
+        };
       case 'salt':
-        return { label: 'Salt', value: 'Ready' };
+        return {
+          label: 'Salt',
+          value: 'Ready · ' + round1(this.stat('salt', 'saltAmount')) + ' kg',
+        };
       case 'candle':
-        return { label: 'Firelight', value: 'Ready' };
+        return {
+          label: 'Firelight',
+          value: 'Ready · ' + Math.round(this.stat('candle', 'burnDuration')) + ' s',
+        };
+      case 'book':
+        return {
+          label: 'Ghost Book',
+          value: 'Ready · +' + Math.round(this.stat('book', 'writeRate') * 100) + '%',
+        };
       case 'flashlight':
-        return { label: 'Flashlight', value: 'In hand' };
+        return {
+          label: 'Flashlight',
+          value:
+            'In hand · ' +
+            Math.round(this.stat('flashlight', 'batteryCapacity')) +
+            ' s',
+        };
       default:
         return null;
     }
@@ -476,13 +718,82 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   /** True when a crucifix is held up near a position (used by the ghost to check protection). */
   protectedAt(pos: { x: number; y: number; z: number }): boolean {
-    return this.crucifix;
+    if (!this.crucifix || !this.holderPos) return false;
+    const radius = this.stat('crucifix', 'protectionRadius');
+    const d = Math.hypot(pos.x - this.holderPos.x, pos.z - this.holderPos.z);
+    return d <= radius;
   }
 
   /** Salt piles currently on the floor. */
   get saltPilePositions(): { x: number; y: number; z: number }[] {
     return this.saltPiles.filter((p) => !p.broken).map((p) => p.pos);
   }
+
+  /** The salt piles on the floor, with the mass of each one. */
+  get saltPileStates(): readonly SaltPile[] {
+    return this.saltPiles;
+  }
+
+  /** The smudges burning on the floor, with the radius each one covers. */
+  get smudgeStates(): readonly Smudge[] {
+    return this.smudges;
+  }
+
+  /** The candles burning on the floor. */
+  get candleStates(): readonly Candle[] {
+    return this.candles;
+  }
+
+  /** The upgrade levels currently applied. */
+  get upgradeLevels(): Readonly<Record<string, number>> {
+    return this.levels;
+  }
+
+  /** The resolved behaviour of every tool, keyed '<tool>.<stat>'. */
+  get appliedValues(): Readonly<Record<string, number>> {
+    return this.stats;
+  }
+
+  /** What the upgrades are worth, keyed '<tool>.<kind>'. */
+  get appliedUpgrades(): Readonly<Record<string, number>> {
+    return this.grants;
+  }
+
+  /** The camera's battery, as a fraction of its capacity. */
+  get cameraBattery(): number {
+    return this.cameraCharge;
+  }
+
+  /* ------------------------------------------------- internals (not in the API) */
+
+  /** The resolved value of one stat of one tool. */
+  private stat(tool: string, name: ToolStatName): number {
+    return this.stats[tool + '.' + name] ?? 0;
+  }
+
+  /**
+   * Take new upgrade levels and rebuild the resolved stats.
+   *
+   * The stats are only rebuilt when the levels actually changed, so the
+   * equipment system can be ticked every frame.
+   */
+  private applyLevels(levels: UpgradeLevels | undefined): void {
+    if (!levels) return;
+    const sig = levelsSignature(levels);
+    if (sig === this.levelsSig) return;
+    this.levelsSig = sig;
+    this.levels = { ...levels };
+    this.stats = applyUpgrades(this.levels);
+    this.grants = upgradeValues(this.levels);
+  }
+}
+
+/** A stable signature of a set of upgrade levels, for change detection. */
+function levelsSignature(levels: UpgradeLevels): string {
+  return Object.keys(levels)
+    .sort()
+    .map((toolId) => toolId + ':' + levels[toolId])
+    .join('|');
 }
 
 export type { EvidenceId, Signal };

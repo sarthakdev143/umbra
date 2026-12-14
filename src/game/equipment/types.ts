@@ -42,6 +42,10 @@ export interface EquipmentContext {
   signals: ReadonlyMap<string, number>;
   /** The player's current sanity, 0..100. */
   sanity: number;
+  /** The player's upgrade levels, keyed by tool id. */
+  upgrades?: Record<string, number>;
+  /** Restore sanity, e.g. when the player takes a sanity pill. */
+  restoreSanity?: (amount: number) => boolean;
   /** Is there line of sight to a world point? */
   lineOfSight: (pos: Vec3) => boolean;
   /** Distance to the nearest interactive prop of a kind, or Infinity. */
@@ -75,6 +79,8 @@ export interface EquipmentSystem {
   equip(id: ToolId): void;
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
+  /** Apply the player's upgrade levels to the loadout. */
+  setUpgrades(levels: Record<string, number>): void;
   /** Continuous behaviour (EMF needle, spirit box noise, battery drain). */
   tick(dt: number, ctx: EquipmentContext): void;
   readonly carrying: ToolId | null;
