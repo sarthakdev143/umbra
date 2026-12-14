@@ -1,0 +1,10 @@
+feat(render): give the torch the reach the reference games use
+
+Open source browser horror games put the torch at sixty to eighty candela with a
+gentle falloff, so the beam reads across a room. This one was at five, which is
+why the building the generator built never appeared on screen: the investigator
+saw a wall and then blackness.
+
+The beam now reaches fourteen candela and carries a cone of dust hanging in the
+air, which is what makes a torch read as a torch in a dark building rather than
+as a bright patch on whatever is directly in front of the investigator.
