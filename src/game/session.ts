@@ -34,6 +34,11 @@ export interface SessionCallbacks {
   onEvidence?: (entry: JournalEntry) => void;
   /** An event raised on this machine, so the host hears its own world too. */
   onEvent?: (event: WorldEvent) => void;
+  /**
+   * A player action the host has to apply, e.g. a smudge that has to blind the
+   * ghost. The ghost lives on the host, so the act has to travel there.
+   */
+  onAct?: (from: PlayerId, kind: string, payload: unknown) => void;
   onPlayersChanged?: (players: Record<string, PlayerInfo>) => void;
 }
 
@@ -212,15 +217,7 @@ export class GameSession {
 
   /** Host: dispatch a player action. */
   private onAct(from: string, kind: string, payload: unknown): void {
-    this.cb.onEvidence?.({
-      evidence: '' as EvidenceId,
-      tool: '' as ToolId,
-      value: 0,
-      tick: this.tick,
-      playerId: from,
-    });
-    void kind;
-    void payload;
+    this.cb.onAct?.(from, kind, payload);
   }
 
   /** Host tick bookkeeping. */

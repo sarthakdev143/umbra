@@ -63,11 +63,15 @@ export interface EquipmentContext {
   }) => void;
   /**
    * Deploy a salt pile at a position. The ghost may find and scatter it.
-   * Returns false when there is no salt left.
+   * Returns false when there is no salt left. The radius is the floor the pile
+   * covers, so the ghost slows over a wider stretch with a better pile.
    */
-  deploySalt: (pos: Vec3) => boolean;
-  /** Burn a smudge at a position, forcing the ghost out. */
-  burnSmudge: (pos: Vec3) => boolean;
+  deploySalt: (pos: Vec3, radius: number) => boolean;
+  /**
+   * Burn a smudge at a position, forcing the ghost out. The seconds are how long
+   * the stick burns, which is how long the ghost stays blind.
+   */
+  burnSmudge: (pos: Vec3, seconds: number) => boolean;
   /** Scatter the candle flame (the ghost can extinguish it). */
   extinguishCandle: (pos: Vec3) => void;
 }
@@ -77,6 +81,8 @@ export interface EquipmentSystem {
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null;
   /** Equip a tool from the inventory. */
   equip(id: ToolId): void;
+  /** Move the selection along the loadout, wrapping at the ends. */
+  cycleSelection(delta: number): void;
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */
