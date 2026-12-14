@@ -14,7 +14,7 @@
  * them, so a caller can hand them over per use.
  */
 
-import type { EvidenceId, ToolId } from '../../core/types';
+import type { EvidenceId, ToolId, Vec3 } from '../../core/types';
 import type {
   EquipmentContext,
   EquipmentReading,
@@ -749,6 +749,20 @@ class EquipmentSystemImpl implements EquipmentSystem {
   /** Salt piles currently on the floor. */
   get saltPilePositions(): { x: number; y: number; z: number }[] {
     return this.saltPiles.filter((p) => !p.broken).map((p) => p.pos);
+  }
+
+  /**
+   * The ghost walked over this pile, so the salt is gone.
+   *
+   * The ghost lives on the host, so the host is the one that says so.
+   */
+  scatterSaltAt(pos: Vec3): void {
+    for (const pile of this.saltPiles) {
+      if (pile.broken) continue;
+      if (Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) > 0.25) continue;
+      pile.broken = true;
+      return;
+    }
   }
 
   /** The salt piles on the floor, with the mass of each one. */

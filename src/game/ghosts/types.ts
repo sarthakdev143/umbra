@@ -29,7 +29,14 @@ export interface GhostContext {
   /** The reach of the raised crucifix, in metres. */
   protectedRadius?: number;
   /** Salt piles currently on the floor; a ghost may find and scatter them. */
-  saltPiles?: readonly { pos: Vec3; radius: number }[];
+  saltPiles?: readonly { pos: Vec3; radius: number; remote?: boolean }[];
+  /**
+   * The crucifixes raised by the investigators, wherever they are standing.
+   * The ghost is held off by any of them, not only by the one it can see.
+   */
+  protectedSpots?: readonly { pos: Vec3; radius: number }[];
+  /** Mark a salt pile as scattered. */
+  scatterSalt?: (pos: Vec3) => void;
   /**
    * Smudges burning on the floor. A ghost that walks into one is blinded and
    * pushed back out, for as long as the smudge keeps burning.

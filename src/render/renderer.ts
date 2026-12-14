@@ -314,6 +314,23 @@ export class RenderSystem {
     }
   }
 
+  /**
+   * What the last frame cost.
+   *
+   * The draw calls are the number that decides whether a browser can hold a
+   * frame rate, and they are the same on every machine, so they are worth
+   * measuring even where the renderer is in software.
+   */
+  stats(): { calls: number; triangles: number; points: number; textures: number } {
+    const info = this.renderer.info;
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      textures: info.memory.textures,
+    };
+  }
+
   getQuality(): QualityLevel {
     return this.quality;
   }

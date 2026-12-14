@@ -85,6 +85,8 @@ export interface EquipmentSystem {
   cycleSelection(delta: number): void;
   /** The reach of the raised crucifix, in metres. */
   readonly protectionRadius: number;
+  /** The ghost walked over a pile: the salt is gone. */
+  scatterSaltAt(pos: Vec3): void;
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */
