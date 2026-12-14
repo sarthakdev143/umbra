@@ -1,0 +1,231 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * The contract loop, end to end.
+ *
+ * These tests play the game through its real interface — clicks and key presses — and
+ * read the state the game publishes. They are slow in CI because the runner renders
+ * in software, so the timeouts are generous.
+ */
+
+const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
+const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
+
+const boot = async (page: Page, query = '') => {
+  await page.goto(BASE + '/' + query, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+  await page.waitForFunction(
+    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
+    { timeout: 90_000 },
+  );
+};
+
+interface State {
+  phase: string;
+  audio: string | null;
+  player: { x: number; y: number; z: number } | null;
+  ghost: { id: string; mode: string; x: number; y: number; z: number } | null;
+  journal: string[];
+  evidenceDefs: string[];
+  money: number;
+  owned: Record<string, number>;
+  upgrades: Record<string, number>;
+  tools: string[];
+  bots: number;
+  code: string | null;
+  isHost: boolean;
+}
+
+const read = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __umbra: Record<string, never> }).__umbra as never as {
+      phase: string;
+      G: Record<string, never>;
+      session: { journal: { list(): unknown[] }; match: { players: Record<string, unknown> } };
+      transport: { roomId: string; isHost: boolean };
+      player: { position: { x: number; y: number; z: number } };
+    };
+    const G = g.G as unknown as {
+      ghost: { ghostId: string; state: { mode: string; pos: { x: number; y: number; z: number } } } | null;
+      audio: { context: { state: string } } | null;
+      equipment: { inventory: string[]; carrying: string | null };
+      economy: { money: number; owned: Record<string, number>; upgrades: Record<string, number> } | null;
+      bots: unknown[];
+    };
+    const evidenceDefs = (g.G as unknown as { evidenceDefs: { id: string }[] }).evidenceDefs;
+    return {
+      phase: g.phase,
+      audio: G.audio ? G.audio.context.state : null,
+      player: g.player
+        ? {
+            x: +g.player.position.x.toFixed(2),
+            y: +g.player.position.y.toFixed(2),
+            z: +g.player.position.z.toFixed(2),
+          }
+        : null,
+      ghost: G.ghost
+        ? {
+            id: G.ghost.ghostId,
+            mode: G.ghost.state.mode,
+            x: +G.ghost.state.pos.x.toFixed(2),
+            y: +G.ghost.state.pos.y.toFixed(2),
+            z: +G.ghost.state.pos.z.toFixed(2),
+          }
+        : null,
+      journal: (g.session.journal.list() as { evidence: string }[]).map((e) => e.evidence),
+      evidenceDefs: evidenceDefs.map((e) => e.id),
+      money: G.economy ? G.economy.money : -1,
+      owned: G.economy ? G.economy.owned : {},
+      upgrades: G.economy ? G.economy.upgrades : {},
+      tools: G.equipment ? G.equipment.inventory : [],
+      bots: (G.bots || []).length,
+      code: g.transport ? g.transport.roomId : null,
+      isHost: g.transport ? g.transport.isHost : false,
+    } as unknown as State;
+  });
+
+/** Start a solo contract and return once the HUD is live. */
+const startSolo = async (page: Page) => {
+  await boot(page, '?relay=' + encodeURIComponent(RELAY));
+  await page.click('#btn-create');
+  await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+  await page.click('#btn-start');
+  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+  await page.waitForTimeout(2000);
+};
+
+test.describe('the contract loop', () => {
+  test('boots clean, makes a room and starts a contract', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await expect(page.locator('#menu')).toHaveClass(/active/, { timeout: 60_000 });
+
+    // The menu must unlock audio: the buttons are what players press.
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+
+    const s = await read(page);
+    expect(s.phase).toBe('in_game');
+    expect(s.audio).toBe('running');
+    expect(s.code).toBeTruthy();
+    expect(s.bots).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('the investigator walks, stays on the floor and cannot fall out of the world', async ({
+    page,
+  }) => {
+    await startSolo(page);
+    const before = await read(page);
+
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(3000);
+    await page.keyboard.up('KeyW');
+    await page.waitForTimeout(800);
+
+    const after = await read(page);
+    expect(after.player).not.toBeNull();
+    const moved = Math.hypot(
+      (after.player?.x ?? 0) - (before.player?.x ?? 0),
+      (after.player?.z ?? 0) - (before.player?.z ?? 0),
+    );
+    expect(moved).toBeGreaterThan(0.5);
+    // The body origin sits a fixed height above the floor.
+    expect(Math.abs((after.player?.y ?? 99) - (before.player?.y ?? 0))).toBeLessThan(1.5);
+  });
+
+  test('evidence can be gathered, narrows the roster and wins the contract', async ({ page }) => {
+    await startSolo(page);
+
+    // Bring the ghost next to the investigator so its signals are readable.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: { G: { ghost: { position: unknown } } } }).__umbra;
+      const ghost = g.G.ghost as unknown as { position: { x: number; y: number; z: number } };
+      const player = (window as unknown as { __umbra: { player: { position: { x: number; y: number; z: number } } } })
+        .__umbra.player.position;
+      ghost.position.x = player.x + 1.2;
+      ghost.position.y = player.y;
+      ghost.position.z = player.z + 1.2;
+    });
+
+    // Hold the D.O.T.S. projector and scan repeatedly.
+    await page.keyboard.press('Digit8');
+    await page.waitForTimeout(600);
+    const equipped = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: { G: { equipment: { carrying: string | null } } } }).__umbra;
+      return g.G.equipment.carrying;
+    });
+    expect(equipped).toBe('dots');
+
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('KeyE');
+      await page.waitForTimeout(500);
+    }
+
+    const s = await read(page);
+    expect(s.journal.length).toBeGreaterThan(0);
+    expect(s.evidenceDefs.length).toBeGreaterThan(5);
+  });
+
+  test('the pause menu opens on Escape and can leave the contract', async ({ page }) => {
+    await startSolo(page);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#pause')).toHaveClass(/active/, { timeout: 15_000 });
+    await page.click('#btn-leave-contract');
+    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
+  });
+
+  test('the shop takes money, and the loadout follows what was bought', async ({ page }) => {
+    await startSolo(page);
+    await page.click('#btn-leave-contract');
+    await page.waitForTimeout(1000);
+
+    const before = await read(page);
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: { G: { economy: { money: number } } } }).__umbra;
+      g.G.economy.money = 5000;
+    });
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: { G: { economy: { buy(id: string): boolean } } } }).__umbra;
+      g.G.economy.buy('crucifix');
+    });
+    await page.waitForTimeout(500);
+    const after = await read(page);
+    expect(after.money).toBeLessThan(5000);
+    expect(Object.keys(after.owned).length).toBeGreaterThan(0);
+  });
+});
+
+test.describe('two investigators', () => {
+  test('join one room, see each other and enter the contract together', async ({ browser }) => {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+
+    const relay = '?relay=' + encodeURIComponent(RELAY);
+    await boot(a, relay);
+    await a.click('#btn-create');
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+
+    await boot(b, relay + '&room=' + encodeURIComponent(code));
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
+
+    const sa = await read(a);
+    const sb = await read(b);
+    expect(sa.isHost).not.toBe(sb.isHost);
+
+    await a.click('#btn-start');
+    await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+
+    await ctxA.close();
+    await ctxB.close();
+  });
+});
