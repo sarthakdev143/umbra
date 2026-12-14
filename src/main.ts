@@ -12,7 +12,7 @@ import { GameSession } from './game/session';
 import { PlayerController, PLAYER_FOOT_OFFSET } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
-import { identifyGhost, narrowGhosts } from './game/deduction';
+import { identifyGhost, narrowGhosts, usefulEvidence } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
 import type { SpawnableProp } from './game/props';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
@@ -426,12 +426,17 @@ async function boot(): Promise<void> {
         id: 'ghost:' + g.id,
         name: g.name,
       }));
+      // What to look for next: the readings that would rule the most ghosts out.
+      const hints = usefulEvidence(roster, found)
+        .slice(0, 3)
+        .map((id) => G.evidenceDefs.find((e) => e.id === id)?.name ?? id);
       G.ui?.showJournal(
         G.journalEntries,
         G.evidenceDefs,
         extra,
         solved?.id ?? null,
         roster.length,
+        hints,
       );
       if (solved) G.ui?.toast('You have identified the ghost: ' + solved.name);
     },

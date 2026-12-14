@@ -313,6 +313,7 @@ export class UIController {
     candidates: { id: string; name: string }[],
     solvedId: string | null = null,
     totalGhosts = candidates.length,
+    hints: string[] = [],
   ): void {
     const found = new Set(entries.map((e) => e.evidence));
     const grid = q('journal-grid');
@@ -350,6 +351,12 @@ export class UIController {
       ? entries.length +
         ' piece(s) of evidence recorded. The board narrows with every reading.'
       : 'No evidence recorded yet. Every ghost is still possible.';
+
+    // What to look for next: the readings that would rule the most ghosts out.
+    const hint = document.getElementById('journal-hints');
+    if (hint) {
+      hint.textContent = hints.length ? 'Look for: ' + hints.join(' \u00b7 ') : '';
+    }
     this.show('journal');
   }
 
