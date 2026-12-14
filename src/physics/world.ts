@@ -130,26 +130,53 @@ export class PhysicsWorld {
     this.occluders.length = 0;
   }
 
-  /** Segment-vs-AABB occlusion. Returns 0 (clear) .. 1 (fully blocked). */
+  /**
+   * How much of the line between two points is blocked by solid geometry.
+   *
+   * The measure is the number of walls the line passes through: nothing in the
+   * way is 0, one wall muffles a sound, two or more block it outright.
+   *
+   * The old version divided the hit point by the length of the line, which
+   * made every answer tiny. Every line of sight passed and every sound came
+   * through the walls, so the torch pointed at the first thing it saw and the
+   * directional audio had no walls in it at all.
+   */
   occlusion(from: Vec3, to: Vec3): number {
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const dz = to.z - from.z;
-    const len = Math.hypot(dx, dy, dz);
+    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    if (len < 1e-4) return 0;
+    let walls = 0;
+    for (const box of this.occluders) {
+      const span = segmentAabbSpan(from, to, box);
+      if (!span) continue;
+      // A graze is not a wall: the line has to swallow some of it.
+      if ((span.t1 - span.t0) * len < 0.05) continue;
+      walls += 1;
+    }
+    if (walls === 0) return 0;
+    return walls >= 2 ? 1 : 0.5;
+  }
+
+  /** True when nothing solid sits between the two points. */
+  hasLineOfSight(from: Vec3, to: Vec3): boolean {
+    return this.occlusion(from, to) === 0;
+  }
+
+  /**
+   * How far the line reaches before it meets something solid, in metres.
+   *
+   * Infinity when nothing is in the way. The opening view is chosen by looking
+   * for the direction with the most room in it, and that needs a distance
+   * rather than a yes or no.
+   */
+  firstHitDistance(from: Vec3, to: Vec3): number {
+    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
     if (len < 1e-4) return 0;
     let best = Infinity;
     for (const box of this.occluders) {
       const t = segmentAabbT(from, to, box);
       if (t !== null && t < best) best = t;
     }
-    if (!isFinite(best)) return 0;
-    // A blocker very close to the source counts as fully blocked.
-    return Math.min(1, best / Math.max(len, 1e-3));
-  }
-
-  /** True when nothing solid sits between the two points. */
-  hasLineOfSight(from: Vec3, to: Vec3): boolean {
-    return this.occlusion(from, to) < 0.98;
+    return best === Infinity ? Infinity : best * len;
   }
 
   /** Create a dynamic prop that can be grabbed and thrown. */
@@ -230,10 +257,14 @@ function quatY(yaw: number): { x: number; y: number; z: number; w: number } {
 }
 
 /**
- * Parametric t of the first intersection between a segment and an AABB, or null.
- * Uses the slab method.
+ * The parametric interval of a segment that lies inside an AABB, or null when
+ * the segment misses the box. Uses the slab method.
  */
-export function segmentAabbT(from: Vec3, to: Vec3, box: Aabb): number | null {
+export function segmentAabbSpan(
+  from: Vec3,
+  to: Vec3,
+  box: Aabb,
+): { t0: number; t1: number } | null {
   const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
   let tmin = 0;
   let tmax = 1;
@@ -264,5 +295,14 @@ export function segmentAabbT(from: Vec3, to: Vec3, box: Aabb): number | null {
     void axis2;
     void o2;
   }
-  return tmin;
+  return { t0: tmin, t1: tmax };
+}
+
+/**
+ * Parametric t of the first intersection between a segment and an AABB, or null.
+ * Uses the slab method.
+ */
+export function segmentAabbT(from: Vec3, to: Vec3, box: Aabb): number | null {
+  const span = segmentAabbSpan(from, to, box);
+  return span ? span.t0 : null;
 }
