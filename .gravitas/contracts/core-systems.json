@@ -1,7 +1,7 @@
 {
   "task_id": "umbra-core-systems",
   "mode": "implement",
-  "objective": "Make the investigator's core systems work together: the host must see its own authoritative state on the relay transport, every tool in the loadout must be reachable from the hotbar, and equipment bought in the truck shop must survive a page reload.",
+  "objective": "Make the investigator's core systems work together: the host must see its own authoritative state on the relay transport, every tool in the loadout must be reachable, and equipment bought in the truck shop must survive a page reload.",
   "acceptance_criteria": [
     {
       "id": "AC-001",
@@ -18,6 +18,10 @@
     {
       "id": "AC-004",
       "statement": "A burned smudge drives a hunting ghost away, and an upgraded smudge or salt pile measurably changes how the ghost is affected."
+    },
+    {
+      "id": "AC-005",
+      "statement": "The evidence board fits on the screen and can be closed again with the same key that opened it."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -36,30 +40,59 @@
     {
       "id": "VAL-001",
       "command": ["node", "node_modules/typescript/bin/tsc", "--noEmit"],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"],
+      "timeout": 300
     },
     {
       "id": "VAL-002",
       "command": ["node", "node_modules/eslint/bin/eslint.js", "."],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"],
+      "timeout": 300
     },
     {
       "id": "VAL-003",
       "command": ["node", "node_modules/prettier/bin/prettier.cjs", "--check", "."],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"],
+      "timeout": 300
     },
     {
       "id": "VAL-004",
       "command": ["node", "node_modules/vite/bin/vite.js", "build"],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-005"],
+      "timeout": 600
     },
     {
       "id": "VAL-005",
-      "command": ["node", "tools/gravitas-e2e.mjs"],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+      "command": [
+        "node",
+        "tools/gravitas-e2e.mjs",
+        "e2e/contract.spec.ts",
+        "e2e/features.spec.ts",
+        "e2e/multiplayer.spec.ts"
+      ],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-005"],
+      "timeout": 1500
+    },
+    {
+      "id": "VAL-006",
+      "command": [
+        "node",
+        "tools/gravitas-e2e.mjs",
+        "e2e/core-systems.spec.ts",
+        "e2e/deep.spec.ts"
+      ],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"],
+      "timeout": 2400
     }
   ],
-  "required_validators": ["VAL-001", "VAL-002", "VAL-003", "VAL-004", "VAL-005"],
+  "required_validators": [
+    "VAL-001",
+    "VAL-002",
+    "VAL-003",
+    "VAL-004",
+    "VAL-005",
+    "VAL-006"
+  ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
     "The browser suite ran on a hosted runner; no claim rests on a local browser."
