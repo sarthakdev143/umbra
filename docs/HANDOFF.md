@@ -25,6 +25,12 @@ restrictive networks.
   ghost is identifiable from its first three.
 - Earn money, spend it in the **truck shop** on tools and per-tool upgrades, then take the
   next contract at a higher difficulty.
+- **The tools fight back**: a raised crucifix holds a hunting ghost off, a burning smudge
+  blinds it and drives it out of the smoke, and a salt pile slows it over the floor it
+  covers. Every one of those is worth more when it is upgraded.
+- **The ghosts play differently**: each one has the rules its own description promises, so
+  some hear a sprinting investigator from thirty metres, some know exactly where the
+  player is, and some cannot hunt with a lit flame close by.
 - **AI investigators** fill empty slots so solo play works; **push-to-talk voice chat** runs
   over both transports.
 - Difficulty tiers plus **Challenge** (permadeath, full loadout, an enraged ghost).
@@ -42,8 +48,13 @@ restrictive networks.
 
 These are open, and each one is written down rather than glossed over:
 
-- The ghost roster describes per-ghost abilities, but the behaviour engine does not yet
-  implement most of them. Only Goryo's rule is real today.
+- The ghost rules cover the ghosts whose descriptions promise something the engine can act
+  on: how they sense, how fast they hunt, what stops them and what the tools do to them.
+  The rest of each description, the flavour and the numbers that only the original game
+  has, is still text.
+- A smudge and a salt pile only reach the ghost when the investigator who used them is the
+  one running the contract. Another investigator's crucifix and salt travel to the host as
+  acts, but the local reach of those tools is still per-machine.
 - The ball, candle and doll tells are surfaced through the D.O.T.S. projector rather than
   as separate world events.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.

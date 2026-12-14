@@ -1,13 +1,5 @@
-fix(ghost): correct the blindness and the reach of the new rules
+docs: record what the ghost rules cover and what they do not
 
-Two mistakes in the rules pass, found by reading it back:
-
-- The blindness a smudge causes was set to the whole burn, so a stick that burns
-  for a minute left the ghost frozen for a minute. The stick burns for a long
-  time, but the blindness it causes is short; it is the smoke left on the floor
-  that keeps the ghost out of the room, and that is now refreshed only while
-  the ghost is actually standing in it.
-- The ghost followed any investigator it noticed, at any distance, because the
-  reach of its senses was dropped when the sense model went in. A ghost now
-  follows as far as it can sense, and the two that hear or always know are given
-  the reach their descriptions promise.
+The rules cover the ghosts whose descriptions promise something the engine can act on.
+The rest of each description, and the local reach of the crucifix and the salt another
+investigator used, are still open, and the handoff says so.
