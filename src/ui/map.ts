@@ -37,11 +37,25 @@ export interface PlanDoor {
   open: boolean;
 }
 
+/** The walkable grid the corridors are drawn from. */
+export interface PlanNav {
+  /** The size of a cell, in metres. */
+  cell: number;
+  /** The world position of the grid's corner. */
+  origin: { x: number; y: number; z: number };
+  width: number;
+  depth: number;
+  /** One byte per cell: 1 when the cell can be walked on. */
+  walkable: Uint8Array;
+}
+
 /** The part of a level the plan is drawn from. */
 export interface PlanLevel {
   rooms: PlanRoom[];
   doors: PlanDoor[];
   vanSpawn: Vec3;
+  /** The walkable grid, when the level has one. */
+  nav?: PlanNav;
 }
 
 /** What a mark on the plan is. */
@@ -66,9 +80,11 @@ export interface MapState {
 const INK = {
   ground: '#0a0e13',
   grid: 'rgba(120, 170, 210, 0.07)',
-  room: '#18222c',
-  roomEdge: 'rgba(150, 195, 230, 0.45)',
-  roomText: 'rgba(196, 219, 238, 0.62)',
+  room: '#223140',
+  roomEdge: 'rgba(165, 205, 238, 0.6)',
+  roomText: 'rgba(206, 226, 244, 0.78)',
+  corridor: '#161f28',
+  corridorEdge: 'rgba(150, 195, 230, 0.22)',
   door: 'rgba(232, 205, 140, 0.85)',
   doorClosed: 'rgba(232, 205, 140, 0.38)',
   player: '#7fd4ff',
@@ -194,6 +210,10 @@ export class FloorPlanMap {
 
     this.drawGrid(ctx, width, height, scale);
 
+    // The walkable floor, so the plan reads as a building and not as a set of
+    // boxes with doorways floating between them.
+    this.drawFloor(ctx, state.floor, X, Z, scale);
+
     // The rooms, in the order they were placed, so the halls sit under the
     // rooms that open onto them.
     for (const room of rooms) {
@@ -207,14 +227,15 @@ export class FloorPlanMap {
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
 
-      // The name, when the room is big enough to hold it.
+      // The name, at the top of the room, so the marks in the middle of it
+      // never sit on the lettering.
       if (w > 54 && h > 22) {
         ctx.fillStyle = INK.roomText;
         ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.textBaseline = 'top';
         const label = (room.name || room.type).toUpperCase();
-        ctx.fillText(label, x + w / 2, y + h / 2, w - 8);
+        ctx.fillText(label, x + w / 2, y + 5, w - 8);
       }
     }
 
@@ -235,6 +256,41 @@ export class FloorPlanMap {
     // The marks.
     for (const marker of state.markers) {
       this.drawMarker(ctx, marker, X, Z, scale);
+    }
+  }
+
+  /**
+   * The walkable floor of the building, drawn row by row.
+   *
+   * Only the ground floor carries a walkable grid, so upstairs the plan is
+   * the rooms alone.
+   */
+  private drawFloor(
+    ctx: CanvasRenderingContext2D,
+    floor: number,
+    X: (x: number) => number,
+    Z: (z: number) => number,
+    scale: number,
+  ): void {
+    const nav = this.level?.nav;
+    if (!nav || !nav.walkable || floor !== 0) return;
+    const cell = nav.cell > 0 ? nav.cell : 0.4;
+    ctx.fillStyle = INK.corridor;
+    for (let cz = 0; cz < nav.depth; cz++) {
+      let run = -1;
+      for (let cx = 0; cx <= nav.width; cx++) {
+        const walkable = cx < nav.width && nav.walkable[cz * nav.width + cx] === 1;
+        if (walkable) {
+          if (run < 0) run = cx;
+          continue;
+        }
+        if (run < 0) continue;
+        const x0 = nav.origin.x + run * cell;
+        const x1 = nav.origin.x + cx * cell;
+        const z0 = nav.origin.z + cz * cell;
+        ctx.fillRect(X(x0), Z(z0), (x1 - x0) * scale, cell * scale);
+        run = -1;
+      }
     }
   }
 

@@ -1395,6 +1395,15 @@ function planLevel(level: LevelLike): PlanLevel {
       open: d.open,
     })),
     vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
+    nav: level.nav
+      ? {
+          cell: level.nav.cell,
+          origin: level.nav.origin,
+          width: level.nav.width,
+          depth: level.nav.depth,
+          walkable: level.nav.walkable,
+        }
+      : undefined,
   };
 }
 
