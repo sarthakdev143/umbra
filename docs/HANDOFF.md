@@ -28,14 +28,14 @@ relays. A relay fallback ((rel) => root + "\\" + relserver/index.mjs(rel) => roo
 
 ## Architecture
 
-| Layer | Choice |
-|---|---|
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity |
-| Physics | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types |
-| Textures | ambientCG + Poly Haven photogrammetry PBR (16 sets: Colour/Normal/Roughness/AO/Displacement) |
-| Audio | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning and per-emitter occlusion |
-| Netcode | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback |
-| Levels | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door/window openings, stairs, 0.4 m nav grid with A* across floors |
+| Layer     | Choice                                                                                                                                              |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                   |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                     |
+| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: Colour/Normal/Roughness/AO/Displacement)                                                        |
+| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning and per-emitter occlusion |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                        |
+| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door/window openings, stairs, 0.4 m nav grid with A* across floors           |
 
 ---
 
