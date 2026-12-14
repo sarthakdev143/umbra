@@ -34,7 +34,10 @@ const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
 const python = process.env.UMBRA_PYTHON ?? 'python';
 const probe = spawnSync(
   python,
-  ['-c', 'import gravitas_cli; print(gravitas_cli.__file__)'],
+  [
+    '-c',
+    'import gravitas_cli; print(gravitas_cli.__file__); print(gravitas_cli.SCRIPTS)',
+  ],
   {
     cwd: repo,
     encoding: 'utf8',
@@ -48,7 +51,13 @@ if (probe.status !== 0) {
   console.error(probe.stderr ?? '');
   process.exit(2);
 }
-const gravitasCli = probe.stdout.trim();
+const [gravitasCli, scriptsDir] = probe.stdout.trim().split(/\r?\n/);
+/**
+ * The validator runner owns the execution and the evidence record. The console
+ * script wraps it without a way to set the wall-clock bound, and the browser
+ * suite needs longer than the default, so the runner is called directly.
+ */
+const validatorRunner = join(scriptsDir, 'validator_runner.py');
 
 const sessionDir = join(repo, '.gravitas', 'sessions', contract.task_id);
 rmSync(sessionDir, { recursive: true, force: true });
@@ -109,12 +118,15 @@ if (declared.length === 0) {
 let failed = 0;
 for (const validator of declared) {
   const run = [
-    gravitasCli,
-    'validator',
+    validatorRunner,
     '--session-dir',
     sessionDir,
     '--validator-id',
     validator.id,
+    '--cwd',
+    repo,
+    '--timeout',
+    String(validator.timeout ?? 300),
   ];
   for (const criterion of validator.criterion_ids ?? [])
     run.push('--criterion-id', criterion);
