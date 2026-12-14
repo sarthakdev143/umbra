@@ -39,7 +39,7 @@ import {
   planBuilding,
 } from './rooms';
 import { buildDoor, buildStaircase, buildWindow, toPlacement } from './doors';
-import { buildNavGrid, type NavBlocker } from './navgrid';
+import { buildNavGrid, getFloorNavGrid, type NavBlocker } from './navgrid';
 
 const SURFACE_SLOT: Record<
   SurfaceKind,
@@ -746,6 +746,9 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     doorways: doorKeepClear,
     stairs: stairData,
   });
+  // The navigation grid of every floor, so the floor plan can draw the
+  // corridors upstairs as well as down.
+  const navFloors = plan.floors.map((_, f) => getFloorNavGrid(nav, f));
 
   // Merge geometry into one mesh per material slot.
   geo.build(lib, group);
@@ -782,6 +785,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     group,
     colliders: geo.colliders,
     nav,
+    navFloors,
     spawnPoints,
     vanSpawn,
     props,
