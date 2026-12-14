@@ -473,4 +473,90 @@ test.describe('the ghost rules', () => {
         );
     });
   });
+  test('the object the ghost throws flies across the room', async ({ page }) => {
+    test.setTimeout(480_000);
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await pinGhost(page, 'poltergeist');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await restoreRandom(page);
+
+    // The level keeps the objects the ghost can throw out of the merged
+    // furniture, so each one is an object of its own.
+    const thrown = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: { render: { scene: { traverse: (f: (o: unknown) => void) => void } } };
+      };
+      const names: string[] = [];
+      g.G.render.scene.traverse((o: unknown) => {
+        const mesh = o as { name?: string };
+        if (mesh.name && mesh.name.startsWith('prop:')) names.push(mesh.name);
+      });
+      return names;
+    });
+    expect(thrown.length).toBeGreaterThan(0);
+
+    // The ghost throws the object at the investigator.
+    const propId = thrown[0].slice('prop:'.length);
+    await page.evaluate((id: string) => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          pendingEvents: { kind: string; pos?: unknown; data?: unknown }[];
+          selfId: string;
+          player: { position: { x: number; y: number; z: number } } | null;
+        };
+      };
+      const player = g.G.player;
+      if (!player) return;
+      g.G.pendingEvents.push({
+        kind: 'objectThrow',
+        pos: player.position,
+        data: { propId: id, targetId: g.G.selfId, ghost: 'poltergeist' },
+      });
+    }, propId);
+
+    // It leaves where it stood and lands somewhere else.
+    const moved = await page.evaluate(async (id: string) => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          render: {
+            scene: {
+              getObjectByName: (name: string) => {
+                position: { x: number; y: number; z: number };
+              } | null;
+            };
+          };
+        };
+      };
+      const object = g.G.render.scene.getObjectByName('prop:' + id);
+      if (!object) return null;
+      const start = {
+        x: object.position.x,
+        y: object.position.y,
+        z: object.position.z,
+      };
+      const deadline = Date.now() + 60_000;
+      let best = 0;
+      while (Date.now() < deadline) {
+        const d = Math.hypot(
+          object.position.x - start.x,
+          object.position.y - start.y,
+          object.position.z - start.z,
+        );
+        if (d > best) best = d;
+        if (best > 0.3) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      return { start, best };
+    }, propId);
+
+    expect(moved).not.toBeNull();
+    if (!moved) return;
+    expect(moved.best).toBeGreaterThan(0.3);
+  });
 });
