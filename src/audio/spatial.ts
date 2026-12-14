@@ -40,8 +40,10 @@ export interface SpatialChain {
   /** Bus the chain currently feeds, or null while pooled. */
   bus: AudioNode | null;
   /**
-   * The distance past which this emitter falls silent, in metres. Zero means
-   * the emitter is heard as far as the pool's own model allows.
+   * The distance past which this emitter falls silent, in metres.
+   *
+   * It is always a real distance: an emitter with no reach of its own falls
+   * back to the pool's, so no sound is heard further than the roster says.
    */
   maxDistance: number;
 }
@@ -81,7 +83,9 @@ export interface SpatialOptions {
 
 const DEFAULTS: Required<SpatialOptions> = {
   refDistance: 1.5,
-  maxDistance: 40,
+  // The reach a sound carries when nothing says otherwise: the roster's
+  // "the usual 20 m".
+  maxDistance: 20,
   rolloffFactor: 1.4,
   maxChains: 48,
 };
@@ -155,6 +159,42 @@ export function applyOcclusion(
   chain.filter.gain.setTargetAtTime(gainDb, t, smoothing);
 }
 
+/**
+ * The gain an emitter carries at a distance.
+ *
+ * A sound is heard as far as its reach says and is silent past it, so the
+ * gain falls to zero over the reach. This is an envelope on top of the
+ * panner's own distance model: the model shapes the sound on the way and
+ * this decides where it stops.
+ *
+ * A shorter reach is quieter at every distance inside it, never louder.
+ */
+export function reachGain(distance: number, reach: number): number {
+  if (!Number.isFinite(reach) || reach <= 0) return 1;
+  const d = Number.isFinite(distance) && distance > 0 ? distance : 0;
+  if (d >= reach) return 0;
+  return 1 - d / reach;
+}
+
+/**
+ * Apply an emitter's reach to its chain.
+ *
+ * The chain's input gain carries the envelope, so the sound keeps the
+ * panner's own falloff and simply stops at the reach.
+ */
+export function applyReachGain(
+  chain: SpatialChain,
+  distance: number,
+  smoothing = 0.04,
+): void {
+  const t = chain.panner.context.currentTime;
+  chain.input.gain.setTargetAtTime(
+    reachGain(distance, chain.maxDistance),
+    t,
+    smoothing,
+  );
+}
+
 /** Creates and recycles spatial chains. */
 export class PannerPool {
   private readonly ctx: AudioContext;
@@ -219,7 +259,12 @@ export class PannerPool {
     chain.filter.frequency.value = OCCLUSION_OPEN_HZ;
     chain.filter.gain.value = 0;
     // A reused chain keeps the last emitter's reach, so it is set every time.
-    chain.maxDistance = maxDistance;
+    // An emitter with no reach of its own falls back to the pool's, so no
+    // sound is ever heard further than the roster says it can be.
+    chain.maxDistance =
+      Number.isFinite(maxDistance) && maxDistance > 0
+        ? maxDistance
+        : this.options.maxDistance;
     this.applyReach(chain);
     return chain;
   }
@@ -250,25 +295,16 @@ export class PannerPool {
   /**
    * Point a chain's panner at its reach.
    *
-   * The pool's own reach uses the inverse distance model: a sound fades with
-   * distance but is never cut off. An emitter with a reach of its own has to
-   * be silent past it, and only the linear model reaches zero at
-   * `maxDistance` — so a ranged emitter is pointed at the linear model and
-   * the pool's own reach is left exactly as it was.
+   * Every chain uses the same inverse distance model, so a sound that
+   * carries less far is quieter rather than louder: the reach is an
+   * envelope on the chain's input gain, not a different curve.
+   *
+   * The old version put a ranged emitter on the linear model, which is
+   * louder than the inverse model everywhere inside the reach. A ghost that
+   * is only heard close by came out louder than every other ghost.
    */
   private applyReach(chain: SpatialChain): void {
-    const reach = chain.maxDistance;
     const panner = chain.panner;
-    if (reach > 0) {
-      // The linear model reaches zero at `maxDistance`, so the reach is the
-      // distance the emitter is silent from. Its reference distance is kept
-      // below the reach, or the model has no room to fall off in.
-      panner.distanceModel = 'linear';
-      panner.rolloffFactor = 1;
-      panner.refDistance = Math.min(this.options.refDistance, reach / 2);
-      panner.maxDistance = reach;
-      return;
-    }
     panner.distanceModel = 'inverse';
     panner.rolloffFactor = this.options.rolloffFactor;
     panner.refDistance = this.options.refDistance;

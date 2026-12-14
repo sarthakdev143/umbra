@@ -85,9 +85,25 @@ function rec(id: string, opts: SoundOptions = {}): EventSound {
 export interface EventRule {
   /** The sound the event makes by default. */
   readonly sounds: readonly EventSound[];
-  /** Overrides keyed by `data.variant` (ghost events) or `data.state` (doors). */
+  /** Overrides keyed by the flavour of the event. */
   readonly variants?: Readonly<Record<string, readonly EventSound[]>>;
 }
+
+/**
+ * The sound a ghost makes, by the event it makes it on.
+ *
+ * The ghost names the event it is performing — 'writing', 'scream',
+ * 'teleport' — and the event table names the sounds. The two never met, so
+ * every ghost noise came out as the spirit box's response.
+ */
+const GHOST_EVENT_SOUNDS: Readonly<Record<string, string>> = {
+  writing: 'whisper',
+  spiritbox: 'whisper',
+  teleport: 'footsteps',
+  objectMove: 'footsteps',
+  huntStart: 'shout',
+  scream: 'shout',
+};
 
 /**
  * The mapping table.
@@ -322,13 +338,25 @@ export function resolveEventSounds(
   const rule = EVENT_TABLE[canonical];
   if (!rule) return NO_SOUNDS;
 
-  const variant =
-    typeof data?.variant === 'string'
-      ? data.variant
-      : typeof data?.state === 'string'
-        ? data.state
-        : '';
-  return rule.variants?.[variant] ?? rule.sounds;
+  return rule.variants?.[variantOf(canonical, data)] ?? rule.sounds;
+}
+
+/**
+ * The flavour of a sound, from the event that raised it.
+ *
+ * A ghost names the event it is performing and a door names the state it was
+ * left in; both are turned into the flavour of the sound the table holds.
+ */
+function variantOf(kind: string, data?: Record<string, unknown>): string {
+  if (typeof data?.variant === 'string') return data.variant;
+  if (typeof data?.state === 'string') return data.state;
+  if (kind === 'door' && typeof data?.open === 'boolean') {
+    return data.open ? 'open' : 'close';
+  }
+  if (typeof data?.type === 'string') {
+    return GHOST_EVENT_SOUNDS[data.type] ?? '';
+  }
+  return '';
 }
 
 /**
