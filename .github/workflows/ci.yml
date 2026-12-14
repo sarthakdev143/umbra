@@ -115,6 +115,16 @@ jobs:
         with:
           name: dist
           path: dist
+      # Pages refuses an artifact that contains symlinks or hard links, which the
+      # zip extraction on the runner can introduce. Copying with -L dereferences
+      # them and leaves plain files.
+      - name: Flatten the site tree
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -rL dist/. _site/
+          rm -rf dist
+          mv _site dist
       - uses: actions/configure-pages@v5
       # The Pages deploy action consumes an artifact literally named
       # 'github-pages'. Uploading it directly (with overwrite) is reliable across
