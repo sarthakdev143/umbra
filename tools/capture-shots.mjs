@@ -78,6 +78,36 @@ await active('#hud');
 await wait(7000);
 await shot('hud');
 
+/**
+ * What a frame costs, and how long a frame really takes.
+ *
+ * The draw calls are the number that decides whether a browser can hold a frame
+ * rate, and they do not depend on the machine. The frame time does, and the
+ * runner renders in software, so it is only ever a lower bound.
+ */
+const cost = await page.evaluate(async () => {
+  const g = window.__umbra;
+  const stats = g.G.render?.stats?.() ?? null;
+  const frames = [];
+  await new Promise((resolve) => {
+    let last = performance.now();
+    let count = 0;
+    const tick = () => {
+      const now = performance.now();
+      frames.push(now - last);
+      last = now;
+      count += 1;
+      if (count >= 90) resolve(undefined);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  frames.sort((a, b) => a - b);
+  const median = frames[Math.floor(frames.length / 2)] ?? 0;
+  return { stats, medianFrameMs: Math.round(median * 10) / 10 };
+});
+console.log('render cost', JSON.stringify(cost));
+
 /** The camera looks down -Z, so facing a target is atan2(-dx, -dz). */
 const face = async (tx, tz) => {
   await page.evaluate(
