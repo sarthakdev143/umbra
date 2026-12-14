@@ -37,7 +37,7 @@ export class GhostAvatar {
     this.faceMaterial = new THREE.MeshStandardMaterial({
       color,
       emissive: 0x6d8296,
-      emissiveIntensity: 0.4,
+      emissiveIntensity: 0.28,
       transparent: true,
       opacity: 0.9,
       roughness: 0.6,
@@ -88,14 +88,46 @@ export class GhostAvatar {
     this.body.add(eyeL, eyeR);
 
     // A faint glow so the ghost reads as wrong, not just dark.
+    //
+    // The glow is a rim and not a ball. A plain sphere of light is a solid
+    // disc of colour with a hard circular edge, which put a bubble around the
+    // ghost and hid the figure inside it. The rim catches the light at the
+    // edge of the shape and leaves the middle dark, so the ghost reads as a
+    // silhouette with a cold outline.
     this.halo = new THREE.Mesh(
-      new THREE.SphereGeometry(0.55, 12, 10),
-      new THREE.MeshBasicMaterial({
-        color: 0x8fbde8,
+      new THREE.SphereGeometry(0.62, 20, 14),
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(0x8fbde8) },
+          uOpacity: { value: 0.5 },
+        },
+        vertexShader: [
+          'varying vec3 vNormal;',
+          'varying vec3 vView;',
+          'void main() {',
+          '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+          '  vNormal = normalize(normalMatrix * normal);',
+          '  vView = normalize(-mv.xyz);',
+          '  gl_Position = projectionMatrix * mv;',
+          '}',
+        ].join('\n'),
+        fragmentShader: [
+          'uniform vec3 uColor;',
+          'uniform float uOpacity;',
+          'varying vec3 vNormal;',
+          'varying vec3 vView;',
+          'void main() {',
+          '  float rim = pow(',
+          '    1.0 - abs(dot(normalize(vNormal), normalize(vView))),',
+          '    2.2',
+          '  );',
+          '  gl_FragColor = vec4(uColor, uOpacity * rim);',
+          '}',
+        ].join('\n'),
         transparent: true,
-        opacity: 0.07,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
       }),
     );
     this.halo.position.y = 1.2;
@@ -124,7 +156,9 @@ export class GhostAvatar {
     this.material.opacity = next;
     this.faceMaterial.opacity = next;
     this.eyeMaterial.opacity = next * (hunting ? 0.95 : 0.12);
-    (this.halo.material as THREE.MeshBasicMaterial).opacity = visible ? 0.14 : 0.02;
+    (this.halo.material as THREE.ShaderMaterial).uniforms.uOpacity.value = visible
+      ? 0.5
+      : 0.05;
     this.group.visible = next > 0.03;
 
     // It turns to face whoever is looking at it.
