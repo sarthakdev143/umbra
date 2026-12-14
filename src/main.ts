@@ -43,7 +43,7 @@ interface LevelLike {
   spawnPoints: Vec3[];
   props: unknown[];
   doors: unknown[];
-  lights: unknown[];
+  lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
   rooms: { pos: Vec3; type: string; name?: string }[];
 }
 interface LevelApi {
@@ -76,6 +76,8 @@ interface EvidenceLike {
 interface EquipmentLike {
   use(tool: string, ctx: unknown): EvidenceLike | null;
   setLoadout(items: string[]): void;
+  /** Apply the player's upgrade levels to the loadout. */
+  setUpgrades(levels: Record<string, number>): void;
   /** True when a crucifix protects this position. */
   protectedAt?: (pos: Vec3) => boolean;
   /** Salt piles currently on the floor. */
@@ -967,6 +969,12 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   if (owned.length) G.equipment?.setLoadout(owned as string[]);
   else G.equipment?.equip('flashlight');
 
+  // The player's upgrade levels change how the tools behave.
+  const levels = G.economy?.upgrades ?? {};
+  if (Object.keys(levels).length) {
+    G.equipment?.setUpgrades(levels as Record<string, number>);
+  }
+
   // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
   // heartbeat, breathing, the sanity drone) and the world-event sounds.
   if (!G.director && G.directorFactory && G.audio) {
@@ -1297,9 +1305,45 @@ function ghostContext() {
     emit: (e: WorldEvent) => G.session?.emit(e),
     random: () => G.session?.rng.next() ?? Math.random(),
     protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
+    playerPos: G.player?.position,
+    playerFlashlightOn: G.player?.flashlightOn ?? false,
+    torchOnGhost: torchOnGhost(),
+    nearLight: nearLightAtGhost(),
     saltPiles: G.equipment?.saltPilePositions ?? [],
     carrying: G.carrying,
   };
+}
+
+/**
+ * True when the player's torch is pointed at the ghost: the beam catches it.
+ */
+function torchOnGhost(): boolean {
+  const p = G.player;
+  const g = G.ghostState;
+  if (!p || !g || !p.flashlightOn) return false;
+  const cam = G.render?.camera;
+  if (!cam) return false;
+  const dx = g.pos.x - cam.position.x;
+  const dz = g.pos.z - cam.position.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.001) return true;
+  const fx = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
+  const fz = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
+  const dot = (dx / len) * fx + (dz / len) * fz;
+  // Roughly the width of the torch cone.
+  return dot > 0.9 && len < 18;
+}
+
+/** True when a lit lamp or candle is close to the ghost. */
+function nearLightAtGhost(): boolean {
+  const g = G.ghostState;
+  if (!g) return false;
+  for (const light of G.level?.lights ?? []) {
+    if (light.intensity <= 0) continue;
+    const d = Math.hypot(light.pos.x - g.pos.x, light.pos.z - g.pos.z);
+    if (d < 4) return true;
+  }
+  return false;
 }
 
 function collectPlayerStates(): PlayerState[] {
@@ -1503,18 +1547,34 @@ function frame(now: number): void {
 
     // AI investigators.
     if (G.transport?.isHost) {
-      const botCtx = {
-        level: G.level,
-        dt,
-        ghostPos: G.ghostState?.pos ?? null,
-        lastGhostPos: G.lastGhostPos,
-        contractComplete: G.contractComplete,
-        vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
-        findPath: (nav: unknown, from: Vec3, to: Vec3) =>
-          G.levelGen?.findPath(nav as never, from, to) ?? null,
-        random: () => G.session?.rng.next() ?? Math.random(),
-      };
-      for (const bot of G.bots) bot.update(dt, botCtx);
+      for (const bot of G.bots) {
+        const botCtx = {
+          level: G.level,
+          dt,
+          ghostPos: G.ghostState?.pos ?? null,
+          lastGhostPos: G.lastGhostPos,
+          contractComplete: G.contractComplete,
+          vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
+          findPath: (nav: unknown, from: Vec3, to: Vec3) =>
+            G.levelGen?.findPath(nav as never, from, to) ?? null,
+          random: () => G.session?.rng.next() ?? Math.random(),
+          // A bot uses a tool where it stands and records what it learns.
+          useTool: (toolId: string) => {
+            const eq = G.equipment;
+            if (!eq) return;
+            const reading = eq.use(toolId, equipmentContextAt(bot.state.pos));
+            if (reading && !reading.negative) {
+              G.session?.recordEvidence(
+                reading.evidence,
+                reading.tool,
+                reading.value,
+                bot.id,
+              );
+            }
+          },
+        };
+        bot.update(dt, botCtx);
+      }
     }
 
     updateRemoteAvatars(dt);
@@ -1802,6 +1862,43 @@ function handleActions(dt: number): void {
     }
   }
   void dt;
+}
+
+/** The equipment context for a position other than the player's own. */
+function equipmentContextAt(pos: Vec3) {
+  const cam = G.render?.camera;
+  const fwd = cam
+    ? {
+        x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
+        y: -Math.sin(cam.rotation.x),
+        z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
+      }
+    : { x: 0, y: 0, z: -1 };
+  const ghostPos = G.ghostState?.pos ?? null;
+  const gdist = ghostPos
+    ? Math.hypot(ghostPos.x - pos.x, ghostPos.z - pos.z)
+    : Infinity;
+  return {
+    playerId: G.selfId,
+    position: pos,
+    forward: fwd,
+    dt: 1 / 60,
+    time: performance.now() / 1000,
+    ghostPos,
+    ghostDistance: gdist,
+    ghostVisible: gdist < 12,
+    flashlightOn: G.player?.flashlightOn ?? false,
+    signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+    sanity: G.player?.sanity ?? 100,
+    lineOfSight: (to: Vec3) => G.physics?.hasLineOfSight(pos, to) ?? true,
+    distanceToProp: () => Infinity,
+    nearestProp: () => null,
+    random: () => G.session?.rng.next() ?? Math.random(),
+    emit: () => {},
+    deploySalt: () => false,
+    burnSmudge: () => false,
+    extinguishCandle: () => {},
+  };
 }
 
 function equipmentContext() {
