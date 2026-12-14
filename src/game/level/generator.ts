@@ -496,6 +496,8 @@ function buildLightRig(
   // frame threw a hard black band across the room, which read as a fault in
   // the picture rather than as moonlight.
   moon.shadow.intensity = 0.32;
+  // The moonlight through a window frame is a soft band, not a blade.
+  moon.shadow.radius = 3;
   group.add(moon);
   group.add(moon.target);
   lights.push({
