@@ -173,7 +173,9 @@ test.describe('the core systems', () => {
     // The page comes back empty, and the wallet has to bring the purchase with it.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
-      () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
+      () =>
+        (window as unknown as { __umbra?: { ready?: boolean } }).__umbra?.ready ===
+        true,
       { timeout: 90_000 },
     );
     await page.waitForTimeout(2000);
