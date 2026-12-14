@@ -89,6 +89,7 @@ export default tseslint.config(
       'test-results/**',
       'playwright-report/**',
       'tools/diag-shots/**',
+      'tools/qa-shots/**',
       'tools/_scratch*',
       'tools/scratch-*',
     ],

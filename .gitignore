@@ -14,6 +14,7 @@ e2e-artifacts
 test-results
 playwright-report
 tools/diag-shots
+tools/qa-shots
 *.log
 public/assets/_scratch-*
 public/assets/.tmp/
