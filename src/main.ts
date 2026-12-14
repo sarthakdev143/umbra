@@ -1919,7 +1919,10 @@ function updateRemoteAvatars(dt: number): void {
  */
 let stepAccum = 0;
 let lastFoot = { x: 0, y: 0, z: 0 };
-let respawnTimer = 0;
+/** Wall-clock time at which a dead investigator returns, or 0 when they are up. */
+let respawnAt = 0;
+/** How long an investigator stays down before returning to the truck. */
+const RESPAWN_MS = 8000;
 
 function updateAudio(dt: number): void {
   const audio = G.audio;
@@ -1955,11 +1958,16 @@ function updateAudio(dt: number): void {
   }
 
   // Respawn timer: dead players come back at the van unless this is challenge mode.
+  // It runs on the wall clock: on a slow machine a frame-clamped timer would keep the
+  // investigator dead for minutes.
   if (G.player?.dead && G.difficulty !== 'challenge') {
-    respawnTimer -= dt;
-    if (respawnTimer <= 0) {
+    if (respawnAt === 0) respawnAt = performance.now() + RESPAWN_MS;
+    if (performance.now() >= respawnAt) {
+      respawnAt = 0;
       respawnPlayer();
     }
+  } else {
+    respawnAt = 0;
   }
 }
 
@@ -2064,7 +2072,10 @@ function footstepSurface(surface: string | undefined): string {
 function killLocalPlayer(): void {
   if (!G.player || G.player.dead) return;
   G.player.dead = true;
-  respawnTimer = G.difficulty === 'challenge' || G.profile?.permadeath ? Infinity : 8;
+  respawnAt =
+    G.difficulty === 'challenge' || G.profile?.permadeath
+      ? 0
+      : performance.now() + RESPAWN_MS;
   G.ui?.toast('The ghost took you');
   if (G.profile?.permadeath) {
     void finishMatch('loss', 'The ghost caught the last investigator');
@@ -2073,6 +2084,7 @@ function killLocalPlayer(): void {
 
 function respawnPlayer(): void {
   if (!G.player || !G.level) return;
+  respawnAt = 0;
   const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
   G.player.dead = false;
   G.player.sanity = 100;

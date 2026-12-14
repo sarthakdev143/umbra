@@ -298,7 +298,7 @@ test.describe('the contract loop', () => {
                 }
               ).__umbra.player.dead,
           ),
-        { timeout: 60_000, intervals: [1000] },
+        { timeout: 120_000, intervals: [1000] },
       )
       .toBe(false);
   });
