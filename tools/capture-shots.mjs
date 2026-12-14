@@ -315,7 +315,17 @@ const inFrame = await page.evaluate(() => {
 });
 console.log('inframe', JSON.stringify(inFrame));
 
-/** The evidence board. */
+/** The evidence board, with something on it. */
+await page.evaluate(() => {
+  const g = window.__umbra;
+  const session = g.G.session;
+  if (!session) return;
+  // Two readings that a good many ghosts share, so the board has something to
+  // say without giving the ghost away.
+  session.recordEvidence('uv', 'uv', 1, g.G.selfId);
+  session.recordEvidence('writing', 'book', 1, g.G.selfId);
+});
+await wait(1500);
 await page.keyboard.press('Tab');
 await wait(2000);
 await shot('journal');
