@@ -72,10 +72,9 @@ These are open, and each one is written down rather than glossed over:
   can act on: how they sense, how fast they hunt, what stops them, what the tools do to
   them and how far their voice carries. The rest of each description — the flavour and
   the numbers that only the original game has — is still text.
-- A thrown object is heard and costs the investigator its nerve, but it does not fly. The
-  level merges its furniture into one mesh per material to keep the draw call count down,
-  so a single object cannot be picked out and moved. Making it fly means keeping the
-  throwables out of that merge.
+- The ghost's throws are heard and cost the investigator their nerve, and the object flies
+  across the room and stays where it lands. The level keeps its throwables out of the
+  merged furniture so they can be moved, which costs a handful of draw calls.
 - The ball, candle and doll tells are surfaced through the D.O.T.S. projector rather than
   as separate world events.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.
