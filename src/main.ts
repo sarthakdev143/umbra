@@ -1248,6 +1248,17 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
 
 async function buildLevel(mapId: string, seed: number): Promise<void> {
   if (!G.levelGen) return;
+  // The physics world is built once and reused, so the previous contract's
+  // geometry has to go before this one's is measured against it. Left in
+  // place, the old walls made every line of sight cross two walls and
+  // blocked it, so the ghost could never see a player and every sound was
+  // muffled.
+  G.physics?.clearLevel();
+  // The previous contract's building is still in the scene. It has to go
+  // before this one's is added, or the two stand inside each other.
+  if (G.level?.group) {
+    G.render?.scene.remove(G.level.group);
+  }
   const spec = {
     id: mapId,
     name: mapId,
@@ -1563,6 +1574,13 @@ function addExteriorGround(): void {
   const scene = G.render?.scene;
   const bounds = G.level?.bounds;
   if (!scene || !bounds) return;
+  // A second contract must not stack a second ground on the first.
+  const previous = scene.getObjectByName('exterior:ground') as THREE.Mesh | undefined;
+  if (previous) {
+    scene.remove(previous);
+    previous.geometry.dispose();
+    (previous.material as THREE.Material).dispose();
+  }
   const w = 160;
   const cx = (bounds.min.x + bounds.max.x) / 2;
   const cz = (bounds.min.z + bounds.max.z) / 2;
@@ -2131,7 +2149,7 @@ function frame(now: number): void {
       if (p.y < floor - 1.2 || p.y < G.spawnPoint.y - 3) {
         G.player.placeAt({
           x: G.spawnPoint.x,
-          y: G.spawnPoint.y + 0.4,
+          y: G.spawnPoint.y + PLAYER_FOOT_OFFSET,
           z: G.spawnPoint.z,
         });
         // Rescue the player quietly; the toast would fire on every step of a gap.
