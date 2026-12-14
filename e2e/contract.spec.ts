@@ -12,7 +12,10 @@ const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
 const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
 
 const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+  await page.goto(BASE + '/' + query, {
+    waitUntil: 'domcontentloaded',
+    timeout: 90_000,
+  });
   await page.waitForFunction(
     () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
     { timeout: 90_000 },
@@ -37,21 +40,33 @@ interface State {
 
 const read = (page: Page) =>
   page.evaluate(() => {
-    const g = (window as unknown as { __umbra: Record<string, never> }).__umbra as never as {
+    const g = (window as unknown as { __umbra: Record<string, never> })
+      .__umbra as never as {
       phase: string;
       G: Record<string, never>;
-      session: { journal: { list(): unknown[] }; match: { players: Record<string, unknown> } };
+      session: {
+        journal: { list(): unknown[] };
+        match: { players: Record<string, unknown> };
+      };
       transport: { roomId: string; isHost: boolean };
       player: { position: { x: number; y: number; z: number } };
     };
     const G = g.G as unknown as {
-      ghost: { ghostId: string; state: { mode: string; pos: { x: number; y: number; z: number } } } | null;
+      ghost: {
+        ghostId: string;
+        state: { mode: string; pos: { x: number; y: number; z: number } };
+      } | null;
       audio: { context: { state: string } } | null;
       equipment: { inventory: string[]; carrying: string | null };
-      economy: { money: number; owned: Record<string, number>; upgrades: Record<string, number> } | null;
+      economy: {
+        money: number;
+        owned: Record<string, number>;
+        upgrades: Record<string, number>;
+      } | null;
       bots: unknown[];
     };
-    const evidenceDefs = (g.G as unknown as { evidenceDefs: { id: string }[] }).evidenceDefs;
+    const evidenceDefs = (g.G as unknown as { evidenceDefs: { id: string }[] })
+      .evidenceDefs;
     return {
       phase: g.phase,
       audio: G.audio ? G.audio.context.state : null,
@@ -71,7 +86,9 @@ const read = (page: Page) =>
             z: +G.ghost.state.pos.z.toFixed(2),
           }
         : null,
-      journal: (g.session.journal.list() as { evidence: string }[]).map((e) => e.evidence),
+      journal: (g.session.journal.list() as { evidence: string }[]).map(
+        (e) => e.evidence,
+      ),
       evidenceDefs: evidenceDefs.map((e) => e.id),
       money: G.economy ? G.economy.money : -1,
       owned: G.economy ? G.economy.owned : {},
@@ -134,18 +151,29 @@ test.describe('the contract loop', () => {
     );
     expect(moved).toBeGreaterThan(0.5);
     // The body origin sits a fixed height above the floor.
-    expect(Math.abs((after.player?.y ?? 99) - (before.player?.y ?? 0))).toBeLessThan(1.5);
+    expect(Math.abs((after.player?.y ?? 99) - (before.player?.y ?? 0))).toBeLessThan(
+      1.5,
+    );
   });
 
-  test('evidence can be gathered, narrows the roster and wins the contract', async ({ page }) => {
+  test('evidence can be gathered, narrows the roster and wins the contract', async ({
+    page,
+  }) => {
     await startSolo(page);
 
     // Bring the ghost next to the investigator so its signals are readable.
     await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: { G: { ghost: { position: unknown } } } }).__umbra;
-      const ghost = g.G.ghost as unknown as { position: { x: number; y: number; z: number } };
-      const player = (window as unknown as { __umbra: { player: { position: { x: number; y: number; z: number } } } })
-        .__umbra.player.position;
+      const g = (
+        window as unknown as { __umbra: { G: { ghost: { position: unknown } } } }
+      ).__umbra;
+      const ghost = g.G.ghost as unknown as {
+        position: { x: number; y: number; z: number };
+      };
+      const player = (
+        window as unknown as {
+          __umbra: { player: { position: { x: number; y: number; z: number } } };
+        }
+      ).__umbra.player.position;
       ghost.position.x = player.x + 1.2;
       ghost.position.y = player.y;
       ghost.position.z = player.z + 1.2;
@@ -155,7 +183,11 @@ test.describe('the contract loop', () => {
     await page.keyboard.press('Digit8');
     await page.waitForTimeout(600);
     const equipped = await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: { G: { equipment: { carrying: string | null } } } }).__umbra;
+      const g = (
+        window as unknown as {
+          __umbra: { G: { equipment: { carrying: string | null } } };
+        }
+      ).__umbra;
       return g.G.equipment.carrying;
     });
     expect(equipped).toBe('dots');
@@ -170,7 +202,9 @@ test.describe('the contract loop', () => {
     expect(s.evidenceDefs.length).toBeGreaterThan(5);
   });
 
-  test('the pause menu opens on Escape and can leave the contract', async ({ page }) => {
+  test('the pause menu opens on Escape and can leave the contract', async ({
+    page,
+  }) => {
     await startSolo(page);
     await page.keyboard.press('Escape');
     await expect(page.locator('#pause')).toHaveClass(/active/, { timeout: 15_000 });
@@ -178,18 +212,26 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
   });
 
-  test('the shop takes money, and the loadout follows what was bought', async ({ page }) => {
+  test('the shop takes money, and the loadout follows what was bought', async ({
+    page,
+  }) => {
     await startSolo(page);
     await page.click('#btn-leave-contract');
     await page.waitForTimeout(1000);
 
     const before = await read(page);
     await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: { G: { economy: { money: number } } } }).__umbra;
+      const g = (
+        window as unknown as { __umbra: { G: { economy: { money: number } } } }
+      ).__umbra;
       g.G.economy.money = 5000;
     });
     await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: { G: { economy: { buy(id: string): boolean } } } }).__umbra;
+      const g = (
+        window as unknown as {
+          __umbra: { G: { economy: { buy(id: string): boolean } } };
+        }
+      ).__umbra;
       g.G.economy.buy('crucifix');
     });
     await page.waitForTimeout(500);
@@ -200,7 +242,9 @@ test.describe('the contract loop', () => {
 });
 
 test.describe('two investigators', () => {
-  test('join one room, see each other and enter the contract together', async ({ browser }) => {
+  test('join one room, see each other and enter the contract together', async ({
+    browser,
+  }) => {
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     const a = await ctxA.newPage();
