@@ -1,0 +1,59 @@
+/**
+ * How far a sound carries.
+ *
+ * Every sound is shaped by the same distance model, and a sound that is
+ * meant to carry a shorter way has to be quieter inside its reach, not
+ * louder. This checks the envelope that does it and the reach the roster
+ * promises.
+ *
+ * Run it with: node tools/run-inspect.mjs tools/inspect-audio.ts
+ */
+
+import { reachGain } from '../src/audio/spatial';
+import { GHOST_RULES } from '../src/game/ghosts/rules';
+
+/** The reach a sound carries when nothing says otherwise: "the usual 20 m". */
+const USUAL_REACH = 20;
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failures.push(label);
+}
+
+// A sound stops at its reach.
+check('a sound is silent at its reach', reachGain(USUAL_REACH, USUAL_REACH) === 0);
+check(
+  'a sound is silent beyond its reach',
+  reachGain(USUAL_REACH + 5, USUAL_REACH) === 0,
+);
+check('a sound is full strength at the listener', reachGain(0, USUAL_REACH) === 1);
+
+// A shorter reach is quieter at every distance inside it.
+for (const d of [1, 3, 6, 9, 11]) {
+  const shorter = reachGain(d, 12);
+  const usual = reachGain(d, USUAL_REACH);
+  check(
+    `a shorter reach is quieter at ${d} m`,
+    shorter < usual,
+    `${shorter.toFixed(3)} against ${usual.toFixed(3)}`,
+  );
+}
+
+// The Myling's rule says twelve metres.
+const myling = GHOST_RULES.myling?.voiceRange;
+check('the Myling carries twelve metres', myling === 12, `${myling} m`);
+check('the Myling is silent at twelve metres', reachGain(12, myling ?? 0) === 0);
+check(
+  'the Myling is quieter than an ordinary sound inside its reach',
+  reachGain(3, myling ?? 0) < reachGain(3, USUAL_REACH),
+  `${reachGain(3, myling ?? 0).toFixed(3)} against ${reachGain(3, USUAL_REACH).toFixed(3)}`,
+);
+
+if (failures.length) {
+  console.error(`\n${failures.length} check(s) failed:`);
+  for (const f of failures) console.error('  - ' + f);
+  process.exit(1);
+}
+console.log('\nEvery reach check passed.');
