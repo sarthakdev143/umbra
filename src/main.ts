@@ -1,4 +1,5 @@
 import { RenderSystem, detectQuality } from './render/renderer';
+import { CONFIG } from './core/config';
 import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
@@ -6,7 +7,7 @@ import { TrysteroTransport } from './net/trystero-transport';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
-import { PlayerController } from './game/player/controller';
+import { PlayerController, PLAYER_FOOT_OFFSET } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
 import { identifyGhost, narrowGhosts } from './game/deduction';
@@ -47,7 +48,7 @@ interface LevelLike {
   props: unknown[];
   doors: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
-  rooms: { pos: Vec3; type: string; name?: string }[];
+  rooms: { pos: Vec3; type: string; name?: string; floor?: number }[];
 }
 interface LevelApi {
   generateLevel(spec: unknown, seed: number): LevelLike;
@@ -457,6 +458,10 @@ async function boot(): Promise<void> {
     const engine = audioMod.createAudioEngine();
     await engine.init();
     G.audio = engine;
+    // The audio engine asks the physics world what stands between the listener
+    // and a sound, so a voice through a wall is muffled and one in the same
+    // room is not. Without this the directional audio has no walls in it.
+    engine.setOcclusionProvider((from, to) => G.physics?.occlusion(from, to) ?? 0);
   } catch (err) {
     console.warn('[main] audio unavailable', err);
   }
@@ -1177,7 +1182,11 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   const spawn = insideSpawn();
   G.spawnPoint = spawn;
   G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
-  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.6, z: spawn.z });
+  G.player.placeAt({
+    x: spawn.x,
+    y: spawn.y + PLAYER_FOOT_OFFSET,
+    z: spawn.z,
+  });
   faceIntoTheBuilding(spawn);
 
   applyDifficultyProfile();
@@ -1354,7 +1363,11 @@ function insideSpawn(): Vec3 {
     // The middle of the room the investigator walks into is a better place to
     // start than the nearest walkable cell to the van, which is almost always
     // pressed against a wall.
-    const rooms = level.rooms ?? [];
+    //
+    // Only the ground floor counts. Every floor shares the same plan, so a
+    // room upstairs has the same footprint as the room beneath it, and
+    // starting there put the investigator inside the wall below.
+    const rooms = (level.rooms ?? []).filter((room) => room.floor === 0);
     let roomBest: Vec3 | null = null;
     let roomBestD = Infinity;
     for (const room of rooms) {
@@ -1412,7 +1425,7 @@ function insideSpawn(): Vec3 {
     }
   }
 
-  const rooms = level.rooms ?? [];
+  const rooms = (level.rooms ?? []).filter((room) => room.floor === 0);
   if (!rooms.length) return outside;
   let best: Vec3 = outside;
   let bestD = Infinity;
@@ -1434,30 +1447,58 @@ function faceIntoTheBuilding(spawn: Vec3): void {
   if (!G.player) return;
 
   // The first thing the investigator sees decides what they think of the game,
-  // so the view is searched for rather than guessed at. The middle of the
-  // building is often inside a wall, which is why the first build opened on a
-  // plaster surface: the room the investigator stands in has no far wall in
-  // that direction.
-  const eye = { x: spawn.x, y: spawn.y + 1.2, z: spawn.z };
+  // so the view is searched for rather than guessed at.
+  //
+  // The eye, not the feet: it is the view the player judges the game by. And
+  // the search asks how far the eye can actually see, because the old test
+  // reported every direction as clear and the investigator always opened on
+  // the wall in front of them.
+  const eye = {
+    x: spawn.x,
+    y: spawn.y + CONFIG.world.playerHeight + CONFIG.world.eyeOffset,
+    z: spawn.z,
+  };
   const physics = G.physics;
+  const bounds = G.level?.bounds;
+  const centre = bounds
+    ? {
+        x: (bounds.min.x + bounds.max.x) / 2,
+        z: (bounds.min.z + bounds.max.z) / 2,
+      }
+    : { x: spawn.x, z: spawn.z };
+  const toCentreX = centre.x - eye.x;
+  const toCentreZ = centre.z - eye.z;
+  const toCentreLen = Math.hypot(toCentreX, toCentreZ) || 1;
+
+  const REACH = 14;
   let bestYaw = 0;
-  let bestScore = -1;
-  for (let i = 0; i < 24; i += 1) {
-    const yaw = (i / 24) * Math.PI * 2;
+  let bestScore = -Infinity;
+  for (let i = 0; i < 48; i += 1) {
+    const yaw = (i / 48) * Math.PI * 2;
     // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
-    let score = 0;
-    for (const reach of [3, 6, 10, 14, 20]) {
-      const probe = { x: eye.x + fx * reach, y: eye.y, z: eye.z + fz * reach };
-      if (!physics || physics.hasLineOfSight(eye, probe)) score += reach;
+    // How far the eye can see in this direction.
+    let reach = 0;
+    if (physics) {
+      const probe = { x: eye.x + fx * REACH, y: eye.y, z: eye.z + fz * REACH };
+      const hit = physics.firstHitDistance(eye, probe);
+      reach = Number.isFinite(hit) ? hit : REACH;
     }
+    // Depth first, then the pull towards the middle of the building, so two
+    // directions with the same view are settled by the one that looks into
+    // the house rather than out of a window.
+    const align = (fx * toCentreX + fz * toCentreZ) / toCentreLen;
+    const score = reach + align * 2;
     if (score > bestScore) {
       bestScore = score;
       bestYaw = yaw;
     }
   }
   G.player.yaw = bestYaw;
+  // A little downward tilt, so the floor of the room is in the first frame
+  // instead of a strip of ceiling.
+  G.player.pitch = -0.08;
 }
 /**
  * Put the object behind a witnessed tell into the world: the doll the ghost manifests,
@@ -2353,7 +2394,11 @@ function respawnPlayer(): void {
   G.player.dead = false;
   G.player.sanity = 100;
   G.player.stamina = 100;
-  G.player.placeAt({ x: spawn.x, y: spawn.y + 0.4, z: spawn.z });
+  G.player.placeAt({
+    x: spawn.x,
+    y: spawn.y + PLAYER_FOOT_OFFSET,
+    z: spawn.z,
+  });
   G.ui?.toast('You wake up at the truck');
 }
 
