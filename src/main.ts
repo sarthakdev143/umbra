@@ -46,6 +46,8 @@ interface LevelLike {
   bounds: { min: Vec3; max: Vec3 };
   colliders: { pos: Vec3; half: Vec3; rotY: number }[];
   nav: NavLike;
+  /** The walkable navigation grid of every floor, ground floor first. */
+  navFloors?: NavLike[];
   spawnPoints: Vec3[];
   props: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
@@ -1399,15 +1401,13 @@ function planLevel(level: LevelLike): PlanLevel {
       open: d.open,
     })),
     vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
-    nav: level.nav
-      ? {
-          cell: level.nav.cell,
-          origin: level.nav.origin,
-          width: level.nav.width,
-          depth: level.nav.depth,
-          walkable: level.nav.walkable,
-        }
-      : undefined,
+    navs: (level.navFloors ?? (level.nav ? [level.nav] : [])).map((nav) => ({
+      cell: nav.cell,
+      origin: nav.origin,
+      width: nav.width,
+      depth: nav.depth,
+      walkable: nav.walkable,
+    })),
   };
 }
 

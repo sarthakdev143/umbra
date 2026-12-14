@@ -68,6 +68,8 @@ export interface LevelData {
   colliders: BoxCollider[];
   /** Walkable navigation grid (ground floor). */
   nav: NavGrid;
+  /** The walkable navigation grid of every floor, ground floor first. */
+  navFloors?: NavGrid[];
   /** Where players spawn in the van. */
   spawnPoints: Vec3[];
   /** Van anchor position. */

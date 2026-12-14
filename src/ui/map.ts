@@ -54,8 +54,8 @@ export interface PlanLevel {
   rooms: PlanRoom[];
   doors: PlanDoor[];
   vanSpawn: Vec3;
-  /** The walkable grid, when the level has one. */
-  nav?: PlanNav;
+  /** The walkable grid of each floor, ground floor first. */
+  navs?: PlanNav[];
 }
 
 /** What a mark on the plan is. */
@@ -272,8 +272,8 @@ export class FloorPlanMap {
     Z: (z: number) => number,
     scale: number,
   ): void {
-    const nav = this.level?.nav;
-    if (!nav || !nav.walkable || floor !== 0) return;
+    const nav = this.level?.navs?.[floor];
+    if (!nav || !nav.walkable) return;
     const cell = nav.cell > 0 ? nav.cell : 0.4;
     ctx.fillStyle = INK.corridor;
     for (let cz = 0; cz < nav.depth; cz++) {
