@@ -83,6 +83,8 @@ interface EquipmentLike {
   setUpgrades(levels: Record<string, number>): void;
   /** True when a crucifix protects this position. */
   protectedAt?: (pos: Vec3) => boolean;
+  /** The reach of the raised crucifix, in metres. */
+  readonly protectionRadius?: number;
   /** Salt piles currently on the floor. */
   readonly saltPilePositions?: Vec3[];
   /** The salt piles on the floor, with the mass and the floor each one covers. */
@@ -1581,6 +1583,7 @@ function ghostContext() {
     emit: (e: WorldEvent) => G.session?.emit(e),
     random: () => G.session?.rng.next() ?? Math.random(),
     protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
+    protectedRadius: G.equipment?.protectionRadius ?? 0,
     playerPos: G.player?.position,
     playerFlashlightOn: G.player?.flashlightOn ?? false,
     torchOnGhost: torchOnGhost(),
