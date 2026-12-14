@@ -1530,7 +1530,6 @@ let poseAccum = 0;
 const fpsWindow: number[] = [];
 let fpsWindowStart = performance.now();
 let fpsCheckAt = 0;
-let qualityStep = 0;
 const QUALITY_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
 
 /**
