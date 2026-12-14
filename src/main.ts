@@ -1870,13 +1870,55 @@ function governFrameRate(dt: number): void {
   }
 }
 
+/**
+ * The performance overlay.
+ *
+ * The frame rate has never been measured on real hardware: every number this
+ * repository has produced came from software rendering on a hosted runner.
+ * The overlay lets a player read the real ones, and the draw call and
+ * triangle counts are the numbers that decide whether a browser can hold a
+ * frame rate at all.
+ */
+let perfOn = false;
+const perfFrames: number[] = [];
+let perfAt = 0;
+
+function updatePerf(raw: number, now: number): void {
+  perfFrames.push(raw);
+  if (perfFrames.length > 90) perfFrames.shift();
+  if (now - perfAt < 250) return;
+  perfAt = now;
+  const total = perfFrames.reduce((a, b) => a + b, 0);
+  const avg = total / Math.max(perfFrames.length, 1);
+  const fps = avg > 0 ? 1 / avg : 0;
+  const stats = G.render?.stats();
+  G.ui?.setPerf(
+    [
+      `${fps.toFixed(0)} fps  ${(avg * 1000).toFixed(1)} ms`,
+      `${stats?.calls ?? 0} draw calls  ${((stats?.triangles ?? 0) / 1000).toFixed(1)}k tris`,
+      `quality ${G.render?.getQuality() ?? '-'}  scale ${(G.render?.getRenderScale() ?? 1).toFixed(2)}`,
+    ].join('\n'),
+  );
+}
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - G.last) / 1000);
+  // The raw frame time, before it is clamped for the simulation, is what the
+  // overlay reports.
+  const raw = (now - G.last) / 1000;
+  const dt = Math.min(0.05, raw);
   G.last = now;
   fpsWindow.push(dt);
   governFrameRate(dt);
   G.menuTime += dt;
+
+  // F3 shows what a frame actually costs on this machine.
+  if (G.input.consumePress('F3')) {
+    perfOn = !perfOn;
+    perfFrames.length = 0;
+    G.ui?.setPerf(perfOn ? 'measuring' : null);
+  }
+  if (perfOn) updatePerf(raw, now);
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {
