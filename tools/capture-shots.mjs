@@ -79,6 +79,40 @@ await wait(7000);
 await shot('hud');
 
 /**
+ * How much room the opening view has, in metres.
+ *
+ * The first frame decides what the player thinks of the game, so the capture
+ * records how far the investigator can see before a wall stops them, and how
+ * high the camera is standing.
+ */
+const opening = await page.evaluate(() => {
+  const g = window.__umbra;
+  const physics = g.G.physics;
+  const camera = g.G.render?.camera;
+  if (!physics || !camera) return null;
+  const yaw = g.player?.yaw ?? 0;
+  const eye = {
+    x: camera.position.x,
+    y: camera.position.y,
+    z: camera.position.z,
+  };
+  // The camera looks down -Z, so forward = (-sin(yaw), 0, -cos(yaw)).
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const REACH = 14;
+  const hit = physics.firstHitDistance(eye, {
+    x: eye.x + fx * REACH,
+    y: eye.y,
+    z: eye.z + fz * REACH,
+  });
+  return {
+    sight: Number.isFinite(hit) ? Math.round(hit * 10) / 10 : REACH,
+    eyeY: Math.round(camera.position.y * 100) / 100,
+  };
+});
+console.log('opening', JSON.stringify(opening));
+
+/**
  * What a frame costs, and how long a frame really takes.
  *
  * The draw calls are the number that decides whether a browser can hold a frame
