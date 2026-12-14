@@ -1,0 +1,153 @@
+/**
+ * Contract payout.
+ *
+ * The breakdown is the same contract the match layer already pays out, split
+ * into readable parts. The total is identical to payout() in src/game/match.ts
+ * and to contractPayout() in src/game/economy: the base is scaled by the
+ * difficulty, then by the objective, then by the ghost's own difficulty rating.
+ *
+ * The parts are increments, not factors, so the total is always exactly the
+ * sum of the breakdown:
+ *
+ *   total = base + difficulty + objective + ghost + survival
+ *
+ * The survival part is the bonus for finishing a contract with the team intact.
+ * It scales with how many players are still standing, so a half-wiped team
+ * earns a part of the bonus.
+ *
+ * Pure arithmetic: no state, no randomness, no side effects.
+ */
+
+import type { Difficulty } from '../../core/types.js';
+import { CHALLENGE_RULES } from './challenge.js';
+
+/**
+ * The objective kinds a contract can have. Mirrors ObjectiveKind in
+ * src/game/match.ts; it is redeclared here because the rules layer only depends
+ * on src/core and src/game/data.
+ */
+export type RewardObjective =
+  | 'identify'
+  | 'photo'
+  | 'smudge'
+  | 'hunt'
+  | 'bone'
+  | 'urn'
+  | 'relic'
+  | 'escape';
+
+export interface RewardBreakdown {
+  /** The base award of the contract. */
+  base: number;
+  /** What the difficulty tier adds on top of the base. */
+  difficulty: number;
+  /** What the objective adds on top of the difficulty-scaled base. */
+  objective: number;
+  /** What the ghost's own difficulty adds on top of the objective. */
+  ghost: number;
+  /** The bonus for surviving with the team intact. */
+  survival: number;
+  /** The whole payout: base + difficulty + objective + ghost + survival. */
+  total: number;
+}
+
+/**
+ * The base award of a contract.
+ *
+ * Mirrors CONFIG.economy.baseReward. The rules layer deliberately does not
+ * import src/core/config.ts, so the two must be kept in step.
+ */
+export const BASE_REWARD = 120;
+
+/** How many players a full team has, used to scale the survival bonus. */
+export const TEAM_SIZE = 4;
+
+/** The difficulty multipliers, matching CONFIG.economy.difficultyMultiplier. */
+const DIFFICULTY_MULTIPLIER: Record<Difficulty, number> = {
+  easy: 0.7,
+  medium: 1,
+  insane: 1.6,
+  challenge: 2.1,
+};
+
+/**
+ * The survival bonus per tier, as a fraction of the base award.
+ * Challenge pays the most: permadeath contracts are worth finishing intact.
+ */
+const SURVIVAL_RATE: Record<Difficulty, number> = {
+  easy: 0.1,
+  medium: 0.15,
+  insane: 0.25,
+  challenge: CHALLENGE_RULES.survivalBonus,
+};
+
+/** The objective multiplier, matching payout() in src/game/match.ts. */
+function objectiveMultiplier(objective: RewardObjective): number {
+  if (objective === 'identify') return 1;
+  if (objective === 'bone' || objective === 'urn') return 1.45;
+  return 1.2;
+}
+
+/** The ghost term: the harder the ghost, the bigger the contract. */
+function ghostTerm(ghostDifficulty: number): number {
+  const rating = clamp(ghostDifficulty, 0, 5);
+  return 0.8 + rating * 0.1;
+}
+
+/** How much of the survival bonus the standing team has earned. */
+function aliveFraction(playersAlive: number): number {
+  return clamp(playersAlive / TEAM_SIZE, 0, 1);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+/**
+ * The payout of one contract, split into its parts.
+ *
+ * @param difficulty      The tier the contract was played on.
+ * @param objective       The objective that was completed.
+ * @param ghostDifficulty The ghost's own difficulty rating (1..5).
+ * @param survived        True when the contract was won.
+ * @param playersAlive    How many players were still standing at the end.
+ * @param base            The base award; defaults to BASE_REWARD.
+ */
+export function contractReward(
+  difficulty: Difficulty,
+  objective: RewardObjective,
+  ghostDifficulty: number,
+  survived: boolean,
+  playersAlive: number,
+  base: number = BASE_REWARD,
+): RewardBreakdown {
+  const baseAward = Math.max(0, Math.round(base));
+
+  const scaled = baseAward * DIFFICULTY_MULTIPLIER[difficulty];
+  const withObjective = scaled * objectiveMultiplier(objective);
+  const withGhost = withObjective * ghostTerm(ghostDifficulty);
+
+  // Each part is the increase the step adds, so the parts always sum back up.
+  // The difficulty part is negative on Easy: that tier pays less than the base
+  // award, and the breakdown says so instead of hiding it in the multiplier.
+  const difficultyPart = Math.round(scaled) - baseAward;
+  const objectivePart = Math.round(withObjective) - Math.round(scaled);
+  const ghostPart = Math.round(withGhost) - Math.round(withObjective);
+
+  const survivalPart = survived
+    ? Math.round(baseAward * SURVIVAL_RATE[difficulty] * aliveFraction(playersAlive))
+    : 0;
+
+  return {
+    base: baseAward,
+    difficulty: difficultyPart,
+    objective: objectivePart,
+    ghost: ghostPart,
+    survival: survivalPart,
+    total:
+      baseAward + difficultyPart + objectivePart + ghostPart + survivalPart,
+  };
+}
