@@ -12,7 +12,14 @@ import { identifyGhost, narrowGhosts } from './game/deduction';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
-import type { GhostMode, JournalEntry, Phase, PlayerState, Vec3, WorldEvent } from './core/types';
+import type {
+  GhostMode,
+  JournalEntry,
+  Phase,
+  PlayerState,
+  Vec3,
+  WorldEvent,
+} from './core/types';
 
 /* The sub-systems below are produced by parallel build agents. They are loaded at
  * runtime so a missing module degrades gracefully instead of breaking the boot. */
@@ -51,7 +58,11 @@ interface AudioApi {
   setMasterVolume(v: number): void;
   setAmbience(id: string, active: boolean, gain?: number): void;
   playOneShot(id: string, opts?: { gain?: number; rate?: number }): void;
-  playSpatial(id: string, pos: Vec3, opts?: { gain?: number; rate?: number; loop?: boolean }): unknown;
+  playSpatial(
+    id: string,
+    pos: Vec3,
+    opts?: { gain?: number; rate?: number; loop?: boolean },
+  ): unknown;
   setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
 }
 interface EvidenceLike {
@@ -81,8 +92,13 @@ interface GhostLike {
   /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
   readonly evidenceSignals: ReadonlyMap<string, number>;
   readonly state: {
-    id: string; mode: GhostMode; pos: Vec3; yaw: number;
-    visible: boolean; activity: number; targetId: string | null;
+    id: string;
+    mode: GhostMode;
+    pos: Vec3;
+    yaw: number;
+    visible: boolean;
+    activity: number;
+    targetId: string | null;
   };
   setTarget(id: string | null): void;
   forceHunt(): void;
@@ -104,7 +120,11 @@ interface EconomyLike {
   upgradeCost(id: string): number;
   canAfford(id: string): boolean;
   award(amount: number): void;
-  snapshot(): { money: number; owned: Record<string, number>; upgrades: Record<string, number> };
+  snapshot(): {
+    money: number;
+    owned: Record<string, number>;
+    upgrades: Record<string, number>;
+  };
 }
 interface EconomyModuleApi {
   createEconomy(initial?: number): EconomyLike;
@@ -119,7 +139,11 @@ interface BotController {
 interface DataApi {
   GHOST_ROSTER: { id: string; name: string; evidence: string[] }[];
   TOOL_DEFS: {
-    id: string; name: string; description: string; price: number; maxCarry: number;
+    id: string;
+    name: string;
+    description: string;
+    price: number;
+    maxCarry: number;
   }[];
   EVIDENCE_DEFS: { id: string; name: string }[];
   MAP_SPECS: { id: string; name: string; subtitle: string }[];
@@ -130,8 +154,16 @@ const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const POSE_KEY = 'pose';
 
 interface Pose {
-  x: number; y: number; z: number; yaw: number; pitch: number;
-  crouch: boolean; sprint: boolean; dead: boolean; sanity: number; stamina: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  crouch: boolean;
+  sprint: boolean;
+  dead: boolean;
+  sanity: number;
+  stamina: number;
 }
 
 const G = {
@@ -149,7 +181,10 @@ const G = {
   ghostFactory: null as GhostApi | null,
   equipment: null as EquipmentLike | null,
   equipmentFactory: null as EquipmentApi | null,
-  botFactory: null as { createBot(o: unknown): BotController; botName(i: number): string } | null,
+  botFactory: null as {
+    createBot(o: unknown): BotController;
+    botName(i: number): string;
+  } | null,
   economyModule: null as EconomyModuleApi | null,
   economy: null as EconomyLike | null,
   objectiveKind: 'identify' as ObjectiveKind,
@@ -177,7 +212,11 @@ const G = {
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
   maps: [] as { id: string; name: string; subtitle: string }[],
   toolCatalogue: [] as {
-    id: string; name: string; description: string; price: number; maxCarry: number;
+    id: string;
+    name: string;
+    description: string;
+    price: number;
+    maxCarry: number;
   }[],
 };
 
@@ -211,7 +250,10 @@ async function boot(): Promise<void> {
       G.ui?.toast('Invite code copied');
     },
     onCopyLink: () => {
-      const link = location.origin + location.pathname + '?room=' +
+      const link =
+        location.origin +
+        location.pathname +
+        '?room=' +
         encodeURIComponent(G.transport?.roomId ?? '');
       void navigator.clipboard?.writeText(link);
       G.ui?.toast('Invite link copied');
@@ -228,7 +270,10 @@ async function boot(): Promise<void> {
   const render = new RenderSystem();
   const override = new URLSearchParams(location.search).get('quality');
   const quality =
-    override === 'low' || override === 'medium' || override === 'high' || override === 'ultra'
+    override === 'low' ||
+    override === 'medium' ||
+    override === 'high' ||
+    override === 'ultra'
       ? override
       : detectQuality();
   await render.init(canvas, quality);
@@ -286,7 +331,12 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
   const params = new URLSearchParams(location.search);
   const relay = params.get('relay');
   if (relay) {
-    const ws = new WsTransport({ url: relay, room: code, name: G.name, color: G.color });
+    const ws = new WsTransport({
+      url: relay,
+      room: code,
+      name: G.name,
+      color: G.color,
+    });
     await new Promise<void>((resolve) => {
       const off = ws.on('status', (s) => {
         if (s.state === 'connected' || s.state === 'failed') {
@@ -316,12 +366,14 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no level module', e);
   }
   try {
-    G.equipmentFactory = (await import('./game/equipment/index.js')) as unknown as EquipmentApi;
+    G.equipmentFactory =
+      (await import('./game/equipment/index.js')) as unknown as EquipmentApi;
   } catch (e: unknown) {
     console.warn('[main] no equipment module', e);
   }
   try {
-    G.economyModule = (await import('./game/economy/index.js')) as unknown as EconomyModuleApi;
+    G.economyModule =
+      (await import('./game/economy/index.js')) as unknown as EconomyModuleApi;
     G.economy = G.economyModule.createEconomy(loadWallet());
   } catch (e: unknown) {
     console.warn('[main] no economy module', e);
@@ -342,26 +394,39 @@ async function loadOptionalModules(): Promise<void> {
   }
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
-    G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }));
-    G.ghostRoster = data.GHOST_ROSTER.map((g: { id: string; name: string; evidence: string[] }) => ({
-      id: g.id,
-      name: g.name,
-      evidence: g.evidence,
+    G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({
+      id: e.id,
+      name: e.name,
     }));
-    G.toolCatalogue = data.TOOL_DEFS.map((t: {
-      id: string; name: string; description: string; price: number; maxCarry: number;
-    }) => ({
-      id: t.id,
-      name: t.name,
-      description: t.description,
-      price: t.price,
-      maxCarry: t.maxCarry,
-    }));
-    G.maps = data.MAP_SPECS.map((m: { id: string; name: string; subtitle: string }) => ({
-      id: m.id,
-      name: m.name,
-      subtitle: m.subtitle,
-    }));
+    G.ghostRoster = data.GHOST_ROSTER.map(
+      (g: { id: string; name: string; evidence: string[] }) => ({
+        id: g.id,
+        name: g.name,
+        evidence: g.evidence,
+      }),
+    );
+    G.toolCatalogue = data.TOOL_DEFS.map(
+      (t: {
+        id: string;
+        name: string;
+        description: string;
+        price: number;
+        maxCarry: number;
+      }) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        price: t.price,
+        maxCarry: t.maxCarry,
+      }),
+    );
+    G.maps = data.MAP_SPECS.map(
+      (m: { id: string; name: string; subtitle: string }) => ({
+        id: m.id,
+        name: m.name,
+        subtitle: m.subtitle,
+      }),
+    );
     if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
       G.mapId = G.maps[0].id;
     }
@@ -438,7 +503,9 @@ function startSession(transport: Transport): void {
       }
       if (state.phase === 'post_game') G.phase = 'post_game';
     },
-    onJournal: (entries) => { G.journalEntries = entries; },
+    onJournal: (entries) => {
+      G.journalEntries = entries;
+    },
     onEvidence: () => {
       // Host only: the moment the evidence identifies the ghost, the contract is done.
       if (!G.transport?.isHost) return;
@@ -501,11 +568,18 @@ function refreshLobby(): void {
   // During a match the lobby is replaced by the HUD.
   if (G.phase === 'in_game' || G.phase === 'post_game') return;
   const maps = listMaps();
-  G.ui?.showLobby(G.transport.roomId, G.session.match.players, G.transport.isHost, maps);
+  G.ui?.showLobby(
+    G.transport.roomId,
+    G.session.match.players,
+    G.transport.isHost,
+    maps,
+  );
   const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
   if (mapSel) {
     mapSel.value = G.mapId;
-    mapSel.onchange = () => { G.mapId = mapSel.value; };
+    mapSel.onchange = () => {
+      G.mapId = mapSel.value;
+    };
   }
   const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
   if (objSel) {
@@ -525,7 +599,9 @@ function refreshLobby(): void {
   const diffSel = document.getElementById('lobby-diff') as HTMLSelectElement | null;
   if (diffSel) {
     diffSel.value = G.difficulty;
-    diffSel.onchange = () => { G.difficulty = diffSel.value as typeof G.difficulty; };
+    diffSel.onchange = () => {
+      G.difficulty = diffSel.value as typeof G.difficulty;
+    };
   }
 }
 
@@ -555,17 +631,21 @@ async function startMatch(): Promise<void> {
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
     const roster = data.GHOST_ROSTER;
-    G.ghostRoster = roster.map((g: { id: string; name: string; evidence: string[] }) => ({
-      id: g.id,
-      name: g.name,
-      evidence: g.evidence,
-    }));
+    G.ghostRoster = roster.map(
+      (g: { id: string; name: string; evidence: string[] }) => ({
+        id: g.id,
+        name: g.name,
+        evidence: g.evidence,
+      }),
+    );
     if (!G.maps.length) {
-      G.maps = data.MAP_SPECS.map((m: { id: string; name: string; subtitle: string }) => ({
-        id: m.id,
-        name: m.name,
-        subtitle: m.subtitle,
-      }));
+      G.maps = data.MAP_SPECS.map(
+        (m: { id: string; name: string; subtitle: string }) => ({
+          id: m.id,
+          name: m.name,
+          subtitle: m.subtitle,
+        }),
+      );
     }
     if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
       G.mapId = G.maps[0].id;
@@ -636,7 +716,12 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     buildingStyle: mapId === 'house' ? ('house' as const) : ('mansion' as const),
     rooms: [],
     floors: 2,
-    lighting: { ambientIntensity: 0.22, ambientColor: 0x4d6b9c, moonIntensity: 0.4, flickerRate: 0.3 },
+    lighting: {
+      ambientIntensity: 0.22,
+      ambientColor: 0x4d6b9c,
+      moonIntensity: 0.4,
+      flickerRate: 0.3,
+    },
     propDensity: 0.8,
     ambience: ['wind'],
     palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
@@ -696,8 +781,14 @@ function insideSpawn(): Vec3 {
   if (nav && nav.walkable && nav.width && nav.depth) {
     const cell = nav.cell;
     const toCell = (x: number, z: number): { cx: number; cz: number; d: number } => {
-      const cx = Math.max(0, Math.min(nav.width - 1, Math.floor((x - nav.origin.x) / cell)));
-      const cz = Math.max(0, Math.min(nav.depth - 1, Math.floor((z - nav.origin.z) / cell)));
+      const cx = Math.max(
+        0,
+        Math.min(nav.width - 1, Math.floor((x - nav.origin.x) / cell)),
+      );
+      const cz = Math.max(
+        0,
+        Math.min(nav.depth - 1, Math.floor((z - nav.origin.z) / cell)),
+      );
       const wx = nav.origin.x + (cx + 0.5) * cell;
       const wz = nav.origin.z + (cz + 0.5) * cell;
       return { cx, cz, d: Math.hypot(wx - outside.x, wz - outside.z) };
@@ -946,9 +1037,16 @@ function frame(now: number): void {
       poseAccum = 0;
       const f = G.player.frame();
       G.transport?.setUserValue(POSE_KEY, {
-        x: f.pos.x, y: f.pos.y, z: f.pos.z, yaw: f.yaw, pitch: f.pitch,
-        crouch: f.crouch, sprint: f.sprint, dead: G.player.dead,
-        sanity: f.sanity, stamina: f.stamina,
+        x: f.pos.x,
+        y: f.pos.y,
+        z: f.pos.z,
+        yaw: f.yaw,
+        pitch: f.pitch,
+        crouch: f.crouch,
+        sprint: f.sprint,
+        dead: G.player.dead,
+        sanity: f.sanity,
+        stamina: f.stamina,
       } satisfies Pose);
     }
 
@@ -1089,11 +1187,21 @@ function finishMatch(outcome: 'win' | 'loss', reason: string): void {
   const title = outcome === 'win' ? 'Contract complete' : 'Contract failed';
   G.ui?.showResults(
     title,
-    '<div>' + reason + '</div>' +
-      '<div>Ghost &mdash; <b>' + (G.session?.match.ghostId ?? 'unknown') + '</b></div>' +
-      '<div>Evidence collected &mdash; <b>' + G.journalEntries.length + '</b></div>' +
-      '<div>Wallet &mdash; <b>$' + money + '</b></div>' +
-      '<div class="' + (outcome === 'win' ? 'win' : 'lose') + '">' +
+    '<div>' +
+      reason +
+      '</div>' +
+      '<div>Ghost &mdash; <b>' +
+      (G.session?.match.ghostId ?? 'unknown') +
+      '</b></div>' +
+      '<div>Evidence collected &mdash; <b>' +
+      G.journalEntries.length +
+      '</b></div>' +
+      '<div>Wallet &mdash; <b>$' +
+      money +
+      '</b></div>' +
+      '<div class="' +
+      (outcome === 'win' ? 'win' : 'lose') +
+      '">' +
       (outcome === 'win' ? 'You got out alive.' : 'The team did not make it out.') +
       '</div>',
   );
@@ -1177,7 +1285,16 @@ function handleActions(dt: number): void {
   if (input.consumePress('KeyF')) G.player.toggleFlashlight();
 
   // Number keys select a tool from the loadout.
-  const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
+  const slotKeys = [
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'Digit5',
+    'Digit6',
+    'Digit7',
+    'Digit8',
+  ];
   const inv = G.equipment?.inventory ?? [];
   for (let i = 0; i < slotKeys.length; i++) {
     if (input.consumePress(slotKeys[i])) {
@@ -1192,7 +1309,10 @@ function handleActions(dt: number): void {
       const reading = eq.use(eq.carrying, equipmentContext());
       if (reading && !reading.negative) {
         G.transport?.send('all', {
-          t: 'evidence', id: reading.evidence, tool: reading.tool, value: reading.value,
+          t: 'evidence',
+          id: reading.evidence,
+          tool: reading.tool,
+          value: reading.value,
         });
         G.ui?.toast(reading.label);
       }
@@ -1263,7 +1383,9 @@ function updateHud(): void {
     stamina: p.stamina,
     battery: p.battery,
     objective: G.objective,
-    objectiveSub: G.session?.match.ghostId ? '' : 'Gather evidence to identify the ghost',
+    objectiveSub: G.session?.match.ghostId
+      ? ''
+      : 'Gather evidence to identify the ghost',
     readout: readout ? { label: readout.label, value: readout.value } : null,
     prompt: G.equipment?.carrying ? '<kbd>E</kbd> use ' + G.equipment.carrying : null,
     hotbar: (G.equipment?.inventory ?? []).map((id: string) => ({
@@ -1271,7 +1393,11 @@ function updateHud(): void {
       active: id === G.equipment?.carrying,
       title: id,
     })),
-    evidence: G.evidenceDefs.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name, found: found.has(e.id) })),
+    evidence: G.evidenceDefs.map((e: { id: string; name: string }) => ({
+      id: e.id,
+      name: e.name,
+      found: found.has(e.id),
+    })),
     damage: p.sanity < 25 ? (25 - p.sanity) / 25 : 0,
   });
 }
@@ -1283,7 +1409,9 @@ function applySettings(s: Settings): void {
     r.camera.fov = s.fov;
     r.camera.updateProjectionMatrix();
   }
-  (G.audio as { setMasterVolume?: (v: number) => void } | null)?.setMasterVolume?.(s.volume);
+  (G.audio as { setMasterVolume?: (v: number) => void } | null)?.setMasterVolume?.(
+    s.volume,
+  );
 }
 
 function leaveRoom(): void {

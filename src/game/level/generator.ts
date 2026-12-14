@@ -11,8 +11,22 @@
 import * as THREE from 'three';
 import { Rng, hashSeed } from '../../core/rng';
 import type { Vec3 } from '../../core/types';
-import type { BoxCollider, DoorDef, LightInstance, MapSpec, PropInstance } from '../data/schema';
-import type { BuildingPlan, FloorPlan, LevelData, PlacedRoom, Rect, SurfaceKind, WallRun } from './types';
+import type {
+  BoxCollider,
+  DoorDef,
+  LightInstance,
+  MapSpec,
+  PropInstance,
+} from '../data/schema';
+import type {
+  BuildingPlan,
+  FloorPlan,
+  LevelData,
+  PlacedRoom,
+  Rect,
+  SurfaceKind,
+  WallRun,
+} from './types';
 import { createMaterialLibrary } from './materials';
 import { GeoBuilder, boxGeometry, buildProp, getArchetype } from './props';
 import {
@@ -27,7 +41,10 @@ import {
 import { buildDoor, buildStaircase, buildWindow, toPlacement } from './doors';
 import { buildNavGrid, type NavBlocker } from './navgrid';
 
-const SURFACE_SLOT: Record<SurfaceKind, 'floorWood' | 'floorTile' | 'floorCarpet' | 'floorConcrete'> = {
+const SURFACE_SLOT: Record<
+  SurfaceKind,
+  'floorWood' | 'floorTile' | 'floorCarpet' | 'floorConcrete'
+> = {
   wood: 'floorWood',
   carpet: 'floorCarpet',
   tile: 'floorTile',
@@ -37,15 +54,34 @@ const SURFACE_SLOT: Record<SurfaceKind, 'floorWood' | 'floorTile' | 'floorCarpet
   water: 'floorTile',
 };
 
-const CONCRETE_STYLES = new Set(['school', 'prison', 'hospital', 'asylum', 'camp', 'farm']);
+const CONCRETE_STYLES = new Set([
+  'school',
+  'prison',
+  'hospital',
+  'asylum',
+  'camp',
+  'farm',
+]);
 
 /** Footstep surface for a furniture prop. */
 function propSurface(kind: string): SurfaceKind {
   if (kind === 'rug') return 'carpet';
-  if (kind === 'sink' || kind === 'toilet' || kind === 'bathtub' || kind === 'shower' || kind === 'sink_basin') {
+  if (
+    kind === 'sink' ||
+    kind === 'toilet' ||
+    kind === 'bathtub' ||
+    kind === 'shower' ||
+    kind === 'sink_basin'
+  ) {
     return 'tile';
   }
-  if (kind === 'fridge' || kind === 'stove' || kind === 'washer' || kind === 'locker' || kind === 'shelf') {
+  if (
+    kind === 'fridge' ||
+    kind === 'stove' ||
+    kind === 'washer' ||
+    kind === 'locker' ||
+    kind === 'shelf'
+  ) {
     return 'metal';
   }
   return 'wood';
@@ -68,7 +104,12 @@ function greedyRects(mask: Uint8Array, width: number, depth: number): Rect[] {
       const i = z * width + x;
       if (mask[i] === 0 || used[i] === 1) continue;
       let w = 0;
-      while (x + w < width && mask[z * width + x + w] === 1 && used[z * width + x + w] === 0) w++;
+      while (
+        x + w < width &&
+        mask[z * width + x + w] === 1 &&
+        used[z * width + x + w] === 0
+      )
+        w++;
       let h = 1;
       grow: while (z + h < depth) {
         for (let k = 0; k < w; k++) {
@@ -95,7 +136,11 @@ function greedyRects(mask: Uint8Array, width: number, depth: number): Rect[] {
 function floorPatches(floor: FloorPlan, corridorSurface: SurfaceKind): FloorPatch[] {
   const out: FloorPatch[] = [];
   for (let i = 0; i < floor.rooms.length; i++) {
-    out.push({ rect: floor.rooms[i].rect, surface: floor.rooms[i].surface, roomIndex: i });
+    out.push({
+      rect: floor.rooms[i].rect,
+      surface: floor.rooms[i].surface,
+      roomIndex: i,
+    });
   }
   const mask = new Uint8Array(floor.width * floor.depth);
   for (let i = 0; i < mask.length; i++) mask[i] = floor.cells[i] === 2 ? 1 : 0;
@@ -155,7 +200,11 @@ function buildShell(
         const z0 = stair.gz * CELL;
         const z1 = (stair.gz + stair.cellsZ) * CELL;
         const roof = boxGeometry(x1 - x0, CEIL_THICKNESS, z1 - z0);
-        roof.translate((x0 + x1) / 2, floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2, (z0 + z1) / 2);
+        roof.translate(
+          (x0 + x1) / 2,
+          floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2,
+          (z0 + z1) / 2,
+        );
         geo.add('ceiling', roof);
       }
     }
@@ -234,7 +283,8 @@ function buildWallRun(geo: GeoBuilder, run: WallRun, tint: THREE.Color): void {
     const max = run.start + opening.offset + opening.width / 2;
     if (opening.sill > 0) place(min, max, run.baseY, opening.sill, run.thickness);
     const top = opening.sill + opening.height;
-    if (top < run.height - 1e-3) place(min, max, run.baseY + top, run.height - top, run.thickness);
+    if (top < run.height - 1e-3)
+      place(min, max, run.baseY + top, run.height - top, run.thickness);
   }
 }
 
@@ -266,8 +316,11 @@ function buildProps(
         density,
       });
 
-      const roomDoors = doorways.filter((d) => d.floor === floor.floor && d.roomIndex === r);
-      const taken: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+      const roomDoors = doorways.filter(
+        (d) => d.floor === floor.floor && d.roomIndex === r,
+      );
+      const taken: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> =
+        [];
       const key = `${floor.floor}:${r}`;
 
       for (const blueprint of blueprints) {
@@ -396,7 +449,11 @@ function buildLightRig(
   );
 
   // Ambient fill.
-  const hemi = new THREE.HemisphereLight(spec.lighting.ambientColor, 0x0a0c10, spec.lighting.ambientIntensity);
+  const hemi = new THREE.HemisphereLight(
+    spec.lighting.ambientColor,
+    0x0a0c10,
+    spec.lighting.ambientIntensity,
+  );
   hemi.name = 'level:hemi';
   hemi.position.set(centre.x, 6, centre.z);
   group.add(hemi);
@@ -431,7 +488,12 @@ function buildLightRig(
     if (!prop.light || lampBudget <= 0) continue;
     if (prop.kind !== 'ceiling_lamp') continue;
     lampBudget--;
-    const light = new THREE.PointLight(prop.light.color, prop.light.intensity, prop.light.distance, 1.8);
+    const light = new THREE.PointLight(
+      prop.light.color,
+      prop.light.intensity,
+      prop.light.distance,
+      1.8,
+    );
     light.name = `level:lamp:${prop.id}`;
     light.position.set(prop.pos.x, prop.pos.y, prop.pos.z);
     light.userData.baseIntensity = prop.light.intensity;
@@ -445,22 +507,38 @@ function buildLightRig(
   }
 
   // A flickering fluorescent in one room.
-  const flickerRoom = plan.floors[0]?.rooms[Math.min(1, (plan.floors[0]?.rooms.length ?? 1) - 1)];
+  const flickerRoom =
+    plan.floors[0]?.rooms[Math.min(1, (plan.floors[0]?.rooms.length ?? 1) - 1)];
   if (flickerRoom) {
     const tube = new THREE.BoxGeometry(1.2, 0.06, 0.16);
-    tube.translate(flickerRoom.pos.x, flickerRoom.baseY + WALL_HEIGHT - 0.12, flickerRoom.pos.z);
-    const tubeMesh = new THREE.Mesh(tube, new THREE.MeshBasicMaterial({ color: 0xdfe6ee }));
+    tube.translate(
+      flickerRoom.pos.x,
+      flickerRoom.baseY + WALL_HEIGHT - 0.12,
+      flickerRoom.pos.z,
+    );
+    const tubeMesh = new THREE.Mesh(
+      tube,
+      new THREE.MeshBasicMaterial({ color: 0xdfe6ee }),
+    );
     tubeMesh.name = 'level:fluorescent';
     group.add(tubeMesh);
 
     const flicker = new THREE.PointLight(0xd8e4f0, 2.2, 6.5, 1.6);
     flicker.name = 'level:flicker';
-    flicker.position.set(flickerRoom.pos.x, flickerRoom.baseY + WALL_HEIGHT - 0.25, flickerRoom.pos.z);
+    flicker.position.set(
+      flickerRoom.pos.x,
+      flickerRoom.baseY + WALL_HEIGHT - 0.25,
+      flickerRoom.pos.z,
+    );
     flicker.userData.baseIntensity = 2.2;
     flicker.userData.flickerRate = spec.lighting.flickerRate || 6;
     group.add(flicker);
     lights.push({
-      pos: { x: flickerRoom.pos.x, y: flickerRoom.baseY + WALL_HEIGHT - 0.25, z: flickerRoom.pos.z },
+      pos: {
+        x: flickerRoom.pos.x,
+        y: flickerRoom.baseY + WALL_HEIGHT - 0.25,
+        z: flickerRoom.pos.z,
+      },
       color: 0xd8e4f0,
       intensity: 2.2,
       distance: 6.5,
@@ -484,7 +562,9 @@ function buildLightRig(
   }
 
   // Moon shafts through the windows.
-  const windowRuns = plan.walls.filter((run) => run.openings.some((o) => o.kind === 'window'));
+  const windowRuns = plan.walls.filter((run) =>
+    run.openings.some((o) => o.kind === 'window'),
+  );
   const shafts = Math.min(3, windowRuns.length);
   for (let i = 0; i < shafts; i++) {
     const run = windowRuns[Math.floor((i / Math.max(1, shafts)) * windowRuns.length)];
@@ -497,7 +577,11 @@ function buildLightRig(
     const inwardZ = run.axis === 'x' ? Math.sign(centre.z - z) || 1 : 0;
     const beam = new THREE.SpotLight(0x9fb8e0, 1.1, 14, 0.7, 0.75, 1.2);
     beam.name = `level:moonbeam:${i}`;
-    beam.position.set(x + inward * 0.9, run.baseY + opening.sill + opening.height, z + inwardZ * 0.9);
+    beam.position.set(
+      x + inward * 0.9,
+      run.baseY + opening.sill + opening.height,
+      z + inwardZ * 0.9,
+    );
     beam.target.position.set(x + inward * 4, run.baseY - 1.5, z + inwardZ * 4);
     group.add(beam);
     group.add(beam.target);
@@ -543,14 +627,26 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     return new THREE.Color(room ? room.tint : 0xffffff);
   };
 
-  const corridorSurface: SurfaceKind = CONCRETE_STYLES.has(spec.buildingStyle) ? 'concrete' : 'wood';
+  const corridorSurface: SurfaceKind = CONCRETE_STYLES.has(spec.buildingStyle)
+    ? 'concrete'
+    : 'wood';
   buildShell(plan, geo, corridorSurface, tintOf);
 
   // Staircases.
-  const stairData: Array<{ plan: BuildingPlan['stairs'][number]; bottom: Vec3; top: Vec3; flight: Vec3[] }> = [];
+  const stairData: Array<{
+    plan: BuildingPlan['stairs'][number];
+    bottom: Vec3;
+    top: Vec3;
+    flight: Vec3[];
+  }> = [];
   for (const stair of plan.stairs) {
     const built = buildStaircase(geo, stair, rng);
-    stairData.push({ plan: stair, bottom: built.bottom, top: built.top, flight: built.flight });
+    stairData.push({
+      plan: stair,
+      bottom: built.bottom,
+      top: built.top,
+      flight: built.flight,
+    });
   }
 
   // Doors and windows.
@@ -602,7 +698,13 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
 
   // Furniture.
-  const { props, blockers } = buildProps(plan, geo, rng, spec.propDensity, doorwayMarks);
+  const { props, blockers } = buildProps(
+    plan,
+    geo,
+    rng,
+    spec.propDensity,
+    doorwayMarks,
+  );
 
   // Light rig.
   const lights = buildLightRig(plan, group, rng, spec, props);
@@ -615,7 +717,12 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     const pad = 0.75;
     return { minX: cx - pad, maxX: cx + pad, minZ: cz - pad, maxZ: cz + pad };
   });
-  const nav = buildNavGrid({ plan, blockers, doorways: doorKeepClear, stairs: stairData });
+  const nav = buildNavGrid({
+    plan,
+    blockers,
+    doorways: doorKeepClear,
+    stairs: stairData,
+  });
 
   // Merge geometry into one mesh per material slot.
   geo.build(lib, group);
@@ -628,7 +735,11 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
   const vanSpawn: Vec3 = entrance
     ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
-    : { x: (plan.bounds.min.x + plan.bounds.max.x) / 2, y: 0, z: plan.bounds.min.z - 4 };
+    : {
+        x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
+        y: 0,
+        z: plan.bounds.min.z - 4,
+      };
   const spawnPoints: Vec3[] = [
     { x: vanSpawn.x - 0.8, y: 0, z: vanSpawn.z },
     { x: vanSpawn.x + 0.8, y: 0, z: vanSpawn.z },

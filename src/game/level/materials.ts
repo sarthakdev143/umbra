@@ -294,7 +294,12 @@ function normaliseTexture(raw: unknown, fallbackId: string): ManifestTexture | n
         if (k.toLowerCase() === lower && typeof v === 'string') return v;
       }
       for (const [k, v] of Object.entries(flat)) {
-        if (k.toLowerCase() === lower && typeof v === 'string' && k.toLowerCase() !== 'id') return v;
+        if (
+          k.toLowerCase() === lower &&
+          typeof v === 'string' &&
+          k.toLowerCase() !== 'id'
+        )
+          return v;
       }
     }
     return undefined;
@@ -312,7 +317,8 @@ function normaliseTexture(raw: unknown, fallbackId: string): ManifestTexture | n
 
 /** Resolves a manifest-relative path against the manifest location. */
 function resolveAssetUrl(manifestUrl: string, path: string): string {
-  if (/^https?:\/\//i.test(path) || path.startsWith('/') || path.startsWith('data:')) return path;
+  if (/^https?:\/\//i.test(path) || path.startsWith('/') || path.startsWith('data:'))
+    return path;
   const base = manifestUrl.replace(/[^/]*$/, '');
   return base + path.replace(/^\.\//, '');
 }
@@ -321,7 +327,10 @@ function resolveAssetUrl(manifestUrl: string, path: string): string {
  * Chooses the manifest texture that best matches a slot. Returns undefined when
  * the slot has no candidate — the caller then keeps the flat colour fallback.
  */
-function findManifestTexture(textures: ManifestTexture[], spec: SlotSpec): ManifestTexture | undefined {
+function findManifestTexture(
+  textures: ManifestTexture[],
+  spec: SlotSpec,
+): ManifestTexture | undefined {
   for (const group of spec.match) {
     let best: ManifestTexture | undefined;
     for (const tex of textures) {
@@ -384,12 +393,17 @@ export class MaterialLibrary {
     }
   }
 
-  private async fetchManifest(): Promise<{ url: string; manifest: AssetManifest } | null> {
+  private async fetchManifest(): Promise<{
+    url: string;
+    manifest: AssetManifest;
+  } | null> {
     const candidates = [...MANIFEST_PATHS];
     try {
       const base = import.meta.env?.BASE_URL;
       if (typeof base === 'string' && base && typeof document !== 'undefined') {
-        candidates.unshift(new URL(base + 'assets/manifest.json', document.baseURI).toString());
+        candidates.unshift(
+          new URL(base + 'assets/manifest.json', document.baseURI).toString(),
+        );
       }
     } catch {
       /* not running in a browser */
@@ -446,7 +460,12 @@ export class MaterialLibrary {
     return mat;
   }
 
-  private async upgrade(slot: MatSlot, spec: SlotSpec, tex: ManifestTexture, manifestUrl: string): Promise<void> {
+  private async upgrade(
+    slot: MatSlot,
+    spec: SlotSpec,
+    tex: ManifestTexture,
+    manifestUrl: string,
+  ): Promise<void> {
     const mat = this.get(slot);
     const tile = tex.tile ?? spec.tile;
     const loader = new THREE.TextureLoader();
@@ -470,7 +489,10 @@ export class MaterialLibrary {
         );
       });
 
-    const need = (url: string | undefined, srgb: boolean): Promise<THREE.Texture | null> => {
+    const need = (
+      url: string | undefined,
+      srgb: boolean,
+    ): Promise<THREE.Texture | null> => {
       if (!url) return Promise.resolve(null);
       const key = `${slot}|${url}|${srgb ? 's' : 'l'}`;
       if (this.loaded.has(key)) return Promise.resolve(null);
@@ -532,6 +554,9 @@ export function ensureUv1(geometry: THREE.BufferGeometry): void {
   const uv1 = geometry.getAttribute('uv1');
   if (uv1 && uv1.count === uv.count) return;
   const source = uv.array;
-  const copy = source instanceof Float32Array ? new Float32Array(source) : Float32Array.from(source as ArrayLike<number>);
+  const copy =
+    source instanceof Float32Array
+      ? new Float32Array(source)
+      : Float32Array.from(source as ArrayLike<number>);
   geometry.setAttribute('uv1', new THREE.BufferAttribute(copy, 2));
 }

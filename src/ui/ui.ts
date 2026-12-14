@@ -110,10 +110,16 @@ export class UIController {
       if (e.key === 'Enter') q<HTMLButtonElement>('btn-join-go').click();
     });
 
-    q<HTMLInputElement>('set-volume').addEventListener('input', () => this.pushSettings());
-    q<HTMLInputElement>('set-sensitivity').addEventListener('input', () => this.pushSettings());
+    q<HTMLInputElement>('set-volume').addEventListener('input', () =>
+      this.pushSettings(),
+    );
+    q<HTMLInputElement>('set-sensitivity').addEventListener('input', () =>
+      this.pushSettings(),
+    );
     q<HTMLInputElement>('set-fov').addEventListener('input', () => this.pushSettings());
-    q<HTMLSelectElement>('set-quality').addEventListener('change', () => this.pushSettings());
+    q<HTMLSelectElement>('set-quality').addEventListener('change', () =>
+      this.pushSettings(),
+    );
 
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') {
@@ -154,8 +160,12 @@ export class UIController {
       /* ignore corrupt storage */
     }
     q<HTMLSelectElement>('set-quality').value = this.settings.quality;
-    q<HTMLInputElement>('set-volume').value = String(Math.round(this.settings.volume * 100));
-    q<HTMLInputElement>('set-sensitivity').value = String(Math.round(this.settings.sensitivity * 100));
+    q<HTMLInputElement>('set-volume').value = String(
+      Math.round(this.settings.volume * 100),
+    );
+    q<HTMLInputElement>('set-sensitivity').value = String(
+      Math.round(this.settings.sensitivity * 100),
+    );
     q<HTMLInputElement>('set-fov').value = String(this.settings.fov);
   }
 
@@ -240,7 +250,9 @@ export class UIController {
       sel.appendChild(o);
     }
     if (current) sel.value = current;
-    (q<HTMLButtonElement>('btn-start') as HTMLButtonElement).style.display = isHost ? '' : 'none';
+    (q<HTMLButtonElement>('btn-start') as HTMLButtonElement).style.display = isHost
+      ? ''
+      : 'none';
   }
 
   showHud(on: boolean): void {
@@ -258,10 +270,7 @@ export class UIController {
     q('results-body').innerHTML = bodyHtml;
   }
 
-  showJournal(
-    entries: JournalEntry[],
-    all: { id: EvidenceId; name: string }[],
-  ): void {
+  showJournal(entries: JournalEntry[], all: { id: EvidenceId; name: string }[]): void {
     const found = new Set(entries.map((e) => e.evidence));
     const grid = q('journal-grid');
     grid.innerHTML = '';
@@ -318,7 +327,9 @@ export class UIController {
       const meta = document.createElement('div');
       meta.className = 'meta';
       meta.innerHTML =
-        '<span class="price">$' + item.price + '</span><span>' +
+        '<span class="price">$' +
+        item.price +
+        '</span><span>' +
         (item.owned >= item.maxCarry
           ? '<span class="max">MAX ' + item.owned + '/' + item.maxCarry + '</span>'
           : '<span>' + item.owned + '/' + item.maxCarry + '</span>') +
@@ -359,7 +370,9 @@ export class UIController {
       lvl.className = 'meta';
       lvl.innerHTML =
         '<span>Upgrade level</span><span class="lvl">' +
-        item.upgradeLevel + ' / ' + item.maxLevel +
+        item.upgradeLevel +
+        ' / ' +
+        item.maxLevel +
         '</span>';
       card.appendChild(lvl);
 
@@ -397,7 +410,8 @@ export class UIController {
     }
 
     const dmg = document.getElementById('damage');
-    if (dmg) (dmg as HTMLElement).style.opacity = String(Math.max(0, Math.min(1, m.damage)));
+    if (dmg)
+      (dmg as HTMLElement).style.opacity = String(Math.max(0, Math.min(1, m.damage)));
 
     this.buildHotbar(m.hotbar);
 
@@ -418,7 +432,9 @@ export class UIController {
     }
   }
 
-  private buildHotbar(slots: { glyph: string; active: boolean; title: string }[]): void {
+  private buildHotbar(
+    slots: { glyph: string; active: boolean; title: string }[],
+  ): void {
     const bar = document.getElementById('hotbar');
     if (!bar) return;
     bar.innerHTML = '';
@@ -453,11 +469,16 @@ export class UIController {
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => {
     switch (c) {
-      case '&': return '&amp;';
-      case '<': return '&lt;';
-      case '>': return '&gt;';
-      case '"': return '&quot;';
-      default: return '&#39;';
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
     }
   });
 }

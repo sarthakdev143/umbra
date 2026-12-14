@@ -74,8 +74,7 @@ const TOOL_LIST = [
   {
     id: 'uv',
     name: 'UV Light',
-    description:
-      'Reveals fingerprints, handprints and footprints left by the ghost.',
+    description: 'Reveals fingerprints, handprints and footprints left by the ghost.',
     price: 35,
     maxCarry: 2,
     glyph: 'UV',

@@ -47,7 +47,8 @@ export interface SynthOptions {
 }
 
 /** Surfaces the footstep generator understands. */
-export type FootstepSurface = 'wood' | 'carpet' | 'tile' | 'concrete' | 'gravel' | 'water' | 'metal';
+export type FootstepSurface =
+  'wood' | 'carpet' | 'tile' | 'concrete' | 'gravel' | 'water' | 'metal';
 
 /* -------------------------------------------------------------------------- */
 /* small helpers                                                               */
@@ -58,7 +59,13 @@ export function clamp(v: number, lo: number, hi: number): number {
 }
 
 /** Schedule a percussive attack/decay envelope on an AudioParam. */
-export function envelope(param: AudioParam, t: number, peak: number, attack: number, decay: number): void {
+export function envelope(
+  param: AudioParam,
+  t: number,
+  peak: number,
+  attack: number,
+  decay: number,
+): void {
   const p = Math.max(0.0001, peak);
   param.cancelScheduledValues(t);
   param.setValueAtTime(0.0001, t);
@@ -79,7 +86,13 @@ function fillNoise(out: Float32Array, kind: NoiseKind): void {
   }
   if (kind === 'pink') {
     // Paul Kellet's economy pink-noise filter.
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    let b0 = 0,
+      b1 = 0,
+      b2 = 0,
+      b3 = 0,
+      b4 = 0,
+      b5 = 0,
+      b6 = 0;
     for (let i = 0; i < out.length; i++) {
       const w = Math.random() * 2 - 1;
       b0 = 0.99886 * b0 + w * 0.0555179;
@@ -109,7 +122,11 @@ function fillNoise(out: Float32Array, kind: NoiseKind): void {
  * buffer is cross-faded against that tail, so when the source loops the
  * wrap-around is continuous instead of clicking.
  */
-function createSeamlessNoise(ctx: BaseAudioContext, kind: NoiseKind, seconds: number): AudioBuffer {
+function createSeamlessNoise(
+  ctx: BaseAudioContext,
+  kind: NoiseKind,
+  seconds: number,
+): AudioBuffer {
   const sr = ctx.sampleRate;
   const n = Math.max(1, Math.floor(seconds * sr));
   const fade = Math.max(1, Math.min(Math.floor(sr * 0.75), Math.floor(n / 4)));
@@ -129,7 +146,11 @@ function createSeamlessNoise(ctx: BaseAudioContext, kind: NoiseKind, seconds: nu
 }
 
 /** Cached, seamless noise buffer for a context / kind / length triple. */
-export function getNoiseBuffer(ctx: BaseAudioContext, kind: NoiseKind, seconds: number): AudioBuffer {
+export function getNoiseBuffer(
+  ctx: BaseAudioContext,
+  kind: NoiseKind,
+  seconds: number,
+): AudioBuffer {
   let map = noiseCache.get(ctx);
   if (!map) {
     map = new Map();
@@ -285,7 +306,10 @@ export class VoiceBuilder {
 }
 
 /** Wrap a voice so its output is routed through an extra node (e.g. a panner). */
-export function retargetVoice(voice: ProceduralVoice, output: AudioNode): ProceduralVoice {
+export function retargetVoice(
+  voice: ProceduralVoice,
+  output: AudioNode,
+): ProceduralVoice {
   return {
     output,
     duration: voice.duration,
@@ -458,7 +482,10 @@ export function spiritBox(ctx: AudioContext, opts: SynthOptions = {}): Procedura
 }
 
 /** One discrete "yes" whisper burst. */
-export function spiritBoxResponse(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function spiritBoxResponse(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
   const gain = b.gain(opts.gain ?? 1);
   b.connect(gain, b.output);
@@ -500,7 +527,13 @@ export function heartbeat(ctx: AudioContext, opts: SynthOptions = {}): Procedura
     osc.frequency.setValueAtTime(96, at);
     osc.frequency.exponentialRampToValueAtTime(38 - intensity * 8, at + 0.11);
     // Intensity drives both the weight and the urgency of the thump.
-    envelope(env.gain, at, amp * (0.45 + 0.55 * intensity), 0.008, 0.2 - intensity * 0.05);
+    envelope(
+      env.gain,
+      at,
+      amp * (0.45 + 0.55 * intensity),
+      0.008,
+      0.2 - intensity * 0.05,
+    );
     b.start(osc, at);
     b.setTimer(
       () => {
@@ -601,7 +634,10 @@ export function breathing(ctx: AudioContext, opts: SynthOptions = {}): Procedura
 /* 5. Sanity drone — two detuned saws through a lowpass                        */
 /* -------------------------------------------------------------------------- */
 
-export function sanityDrone(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function sanityDrone(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const rate = opts.rate ?? 1;
   const b = new VoiceBuilder(ctx);
 
@@ -663,7 +699,10 @@ export function sanityDrone(ctx: AudioContext, opts: SynthOptions = {}): Procedu
 /* 6. Static burst — short broadband noise                                     */
 /* -------------------------------------------------------------------------- */
 
-export function staticBurst(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function staticBurst(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
   const src = b.noise('white', 1.2);
   const hp = b.filter('highpass', 1500, 0.7);
@@ -698,11 +737,20 @@ export function staticBurst(ctx: AudioContext, opts: SynthOptions = {}): Procedu
 /* 7. Camera shutter — two clicks + a tiny noise transient                      */
 /* -------------------------------------------------------------------------- */
 
-export function cameraShutter(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function cameraShutter(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
   const g = opts.gain ?? 1;
 
-  const click = (at: number, freq: number, q: number, peak: number, len: number): void => {
+  const click = (
+    at: number,
+    freq: number,
+    q: number,
+    peak: number,
+    len: number,
+  ): void => {
     const src = b.noise('white', 0.6);
     const bp = b.filter('bandpass', freq, q);
     const env = b.gain(0.0001);
@@ -793,7 +841,10 @@ export function uvHum(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoi
 /* 9. DOTS projector — filtered noise shimmer with a slow tremolo               */
 /* -------------------------------------------------------------------------- */
 
-export function dotsProjector(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function dotsProjector(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
   const rate = opts.rate ?? 1;
 
@@ -848,7 +899,10 @@ export function dotsProjector(ctx: AudioContext, opts: SynthOptions = {}): Proce
 /* 10. Crucifix burn — filtered noise hiss with a downward sweep                */
 /* -------------------------------------------------------------------------- */
 
-export function crucifixBurn(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+export function crucifixBurn(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
   const g = opts.gain ?? 1;
 
@@ -987,13 +1041,75 @@ interface SurfaceSpec {
 }
 
 export const FOOTSTEP_SURFACE_SPEC: Record<FootstepSurface, SurfaceSpec> = {
-  wood: { band: 320, q: 3, dur: 0.16, thump: 92, thumpGain: 0.55, noiseGain: 0.5, lp: 2600 },
-  carpet: { band: 240, q: 0.9, dur: 0.13, thump: 70, thumpGain: 0.28, noiseGain: 0.35, lp: 900 },
-  tile: { band: 4200, q: 6, dur: 0.08, thump: 0, thumpGain: 0, noiseGain: 0.7, hp: 1800, lp: 9000 },
-  concrete: { band: 1100, q: 1.4, dur: 0.12, thump: 84, thumpGain: 0.4, noiseGain: 0.55, lp: 5200 },
-  gravel: { band: 3200, q: 0.8, dur: 0.22, thump: 0, thumpGain: 0, noiseGain: 0.85, hp: 1400, lp: 11000, jitter: 900 },
-  water: { band: 1200, q: 0.7, dur: 0.3, thump: 60, thumpGain: 0.3, noiseGain: 0.7, lp: 6000, sweep: 900 },
-  metal: { band: 2600, q: 5, dur: 0.12, thump: 0, thumpGain: 0, noiseGain: 0.5, hp: 900, lp: 12000, ring: [620, 930, 1450] },
+  wood: {
+    band: 320,
+    q: 3,
+    dur: 0.16,
+    thump: 92,
+    thumpGain: 0.55,
+    noiseGain: 0.5,
+    lp: 2600,
+  },
+  carpet: {
+    band: 240,
+    q: 0.9,
+    dur: 0.13,
+    thump: 70,
+    thumpGain: 0.28,
+    noiseGain: 0.35,
+    lp: 900,
+  },
+  tile: {
+    band: 4200,
+    q: 6,
+    dur: 0.08,
+    thump: 0,
+    thumpGain: 0,
+    noiseGain: 0.7,
+    hp: 1800,
+    lp: 9000,
+  },
+  concrete: {
+    band: 1100,
+    q: 1.4,
+    dur: 0.12,
+    thump: 84,
+    thumpGain: 0.4,
+    noiseGain: 0.55,
+    lp: 5200,
+  },
+  gravel: {
+    band: 3200,
+    q: 0.8,
+    dur: 0.22,
+    thump: 0,
+    thumpGain: 0,
+    noiseGain: 0.85,
+    hp: 1400,
+    lp: 11000,
+    jitter: 900,
+  },
+  water: {
+    band: 1200,
+    q: 0.7,
+    dur: 0.3,
+    thump: 60,
+    thumpGain: 0.3,
+    noiseGain: 0.7,
+    lp: 6000,
+    sweep: 900,
+  },
+  metal: {
+    band: 2600,
+    q: 5,
+    dur: 0.12,
+    thump: 0,
+    thumpGain: 0,
+    noiseGain: 0.5,
+    hp: 900,
+    lp: 12000,
+    ring: [620, 930, 1450],
+  },
 };
 
 export function footstep(
@@ -1030,7 +1146,10 @@ export function footstep(
   const at = ctx.currentTime + 0.005;
   if (spec.sweep) {
     bp.frequency.setValueAtTime(spec.band * rate, at);
-    bp.frequency.exponentialRampToValueAtTime((spec.band + spec.sweep) * rate, at + spec.dur * 0.35);
+    bp.frequency.exponentialRampToValueAtTime(
+      (spec.band + spec.sweep) * rate,
+      at + spec.dur * 0.35,
+    );
     bp.frequency.exponentialRampToValueAtTime(spec.band * rate, at + spec.dur);
   }
   envelope(env.gain, at, spec.noiseGain * g, 0.003, spec.dur);
@@ -1084,8 +1203,16 @@ const registry: Record<string, GeneratorEntry> = {
   emfbuzz: { kind: 'continuous', duration: 4, create: (c, o) => emfBuzz(c, o) },
   emf: { kind: 'continuous', duration: 4, create: (c, o) => emfBuzz(c, o) },
   spiritbox: { kind: 'continuous', duration: 4, create: (c, o) => spiritBox(c, o) },
-  spiritboxresponse: { kind: 'oneshot', duration: 0.75, create: (c, o) => spiritBoxResponse(c, o) },
-  response: { kind: 'oneshot', duration: 0.75, create: (c, o) => spiritBoxResponse(c, o) },
+  spiritboxresponse: {
+    kind: 'oneshot',
+    duration: 0.75,
+    create: (c, o) => spiritBoxResponse(c, o),
+  },
+  response: {
+    kind: 'oneshot',
+    duration: 0.75,
+    create: (c, o) => spiritBoxResponse(c, o),
+  },
   heartbeat: { kind: 'continuous', duration: 4, create: (c, o) => heartbeat(c, o) },
   heart: { kind: 'continuous', duration: 4, create: (c, o) => heartbeat(c, o) },
   breathing: { kind: 'continuous', duration: 4, create: (c, o) => breathing(c, o) },
@@ -1094,12 +1221,20 @@ const registry: Record<string, GeneratorEntry> = {
   drone: { kind: 'continuous', duration: 4, create: (c, o) => sanityDrone(c, o) },
   staticburst: { kind: 'oneshot', duration: 0.35, create: (c, o) => staticBurst(c, o) },
   static: { kind: 'oneshot', duration: 0.35, create: (c, o) => staticBurst(c, o) },
-  camerashutter: { kind: 'oneshot', duration: 0.3, create: (c, o) => cameraShutter(c, o) },
+  camerashutter: {
+    kind: 'oneshot',
+    duration: 0.3,
+    create: (c, o) => cameraShutter(c, o),
+  },
   camera: { kind: 'oneshot', duration: 0.3, create: (c, o) => cameraShutter(c, o) },
   shutter: { kind: 'oneshot', duration: 0.3, create: (c, o) => cameraShutter(c, o) },
   uvhum: { kind: 'continuous', duration: 4, create: (c, o) => uvHum(c, o) },
   uv: { kind: 'continuous', duration: 4, create: (c, o) => uvHum(c, o) },
-  dotsprojector: { kind: 'continuous', duration: 4, create: (c, o) => dotsProjector(c, o) },
+  dotsprojector: {
+    kind: 'continuous',
+    duration: 4,
+    create: (c, o) => dotsProjector(c, o),
+  },
   dots: { kind: 'continuous', duration: 4, create: (c, o) => dotsProjector(c, o) },
   crucifixburn: { kind: 'oneshot', duration: 2, create: (c, o) => crucifixBurn(c, o) },
   crucifix: { kind: 'oneshot', duration: 2, create: (c, o) => crucifixBurn(c, o) },

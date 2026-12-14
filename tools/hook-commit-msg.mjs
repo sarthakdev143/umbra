@@ -7,7 +7,18 @@ if (!file) process.exit(0);
 const msg = readFileSync(file, 'utf8').trim();
 const subject = msg.split('\n')[0];
 
-const TYPES = ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'build', 'ci', 'perf', 'revert'];
+const TYPES = [
+  'feat',
+  'fix',
+  'chore',
+  'docs',
+  'refactor',
+  'test',
+  'build',
+  'ci',
+  'perf',
+  'revert',
+];
 const pattern = '^(' + TYPES.join('|') + ')(!)?(\\([a-z0-9\\-]+\\))?: .+';
 const re = new RegExp(pattern);
 

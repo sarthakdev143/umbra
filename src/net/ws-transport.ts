@@ -40,7 +40,10 @@ export class WsTransport implements Transport {
   private listeners = new Map<TransportEvent, Set<(p: unknown) => void>>();
   private authValues = new Map<string, unknown>();
   private userValues = new Map<string, Record<string, unknown>>();
-  private userValueListeners = new Map<string, Set<(id: string, value: unknown) => void>>();
+  private userValueListeners = new Map<
+    string,
+    Set<(id: string, value: unknown) => void>
+  >();
   private closed = false;
   /** Messages sent before the relay assigns our id are held here. */
   private pending: { target: string | 'all'; msg: NetMessage }[] = [];
@@ -58,7 +61,7 @@ export class WsTransport implements Transport {
           room: opts.room,
           id: this.selfId || undefined,
           name: opts.name,
-        })
+        }),
       );
     });
     this.ws.addEventListener('message', (ev) => this.onMessage(String(ev.data)));
@@ -114,10 +117,13 @@ export class WsTransport implements Transport {
           this.emit('message', { from, msg: payload.msg });
         } else if (payload.kind === 'auth') {
           this.authValues.set(payload.key, payload.value);
-          this.emit('__auth__' as TransportEvent, {
-            key: payload.key,
-            value: payload.value,
-          } as never);
+          this.emit(
+            '__auth__' as TransportEvent,
+            {
+              key: payload.key,
+              value: payload.value,
+            } as never,
+          );
         } else if (payload.kind === 'user') {
           this.setUserValueLocal(payload.key, from, payload.value);
         } else if (payload.kind === 'voice') {
@@ -142,7 +148,10 @@ export class WsTransport implements Transport {
     }
   }
 
-  on<K extends TransportEvent>(type: K, cb: (payload: TransportEventMap[K]) => void): () => void {
+  on<K extends TransportEvent>(
+    type: K,
+    cb: (payload: TransportEventMap[K]) => void,
+  ): () => void {
     let set = this.listeners.get(type);
     if (!set) {
       set = new Set();
@@ -243,7 +252,7 @@ export class WsTransport implements Transport {
           t: 'to',
           payload: { kind: 'msg', msg },
           to: target,
-        })
+        }),
       );
     }
   }
@@ -251,16 +260,17 @@ export class WsTransport implements Transport {
   setAuthoritative(key: string, value: unknown): void {
     if (!this.isHost) return;
     this.authValues.set(key, value);
-    this.ws.send(
-      JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } })
-    );
+    this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } }));
   }
 
   onAuthoritative(key: string, cb: (value: unknown) => void): () => void {
-    const off = this.on('__auth__' as TransportEvent, ((p: unknown) => {
-      const rec = p as { key: string; value: unknown };
-      if (rec.key === key) cb(rec.value);
-    }) as (p: unknown) => void);
+    const off = this.on(
+      '__auth__' as TransportEvent,
+      ((p: unknown) => {
+        const rec = p as { key: string; value: unknown };
+        if (rec.key === key) cb(rec.value);
+      }) as (p: unknown) => void,
+    );
     const current = this.authValues.get(key);
     if (current !== undefined) cb(current);
     return off;
@@ -270,7 +280,7 @@ export class WsTransport implements Transport {
     if (this.isHost) {
       for (const [key, value] of this.authValues) {
         this.ws.send(
-          JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } })
+          JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } }),
         );
       }
     } else {

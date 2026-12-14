@@ -139,7 +139,10 @@ export interface Transport {
   onUserValue(key: string, cb: (id: string, value: unknown) => void): () => void;
   /** Current values for a user key, keyed by peer id. */
   getUserValues(key: string): Record<string, unknown>;
-  on<K extends TransportEvent>(type: K, cb: (payload: TransportEventMap[K]) => void): () => void;
+  on<K extends TransportEvent>(
+    type: K,
+    cb: (payload: TransportEventMap[K]) => void,
+  ): () => void;
   /** Ask the host to re-send all authoritative state (used after a late join). */
   requestAuthoritative(): void;
   close(): void;

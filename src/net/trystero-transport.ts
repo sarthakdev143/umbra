@@ -12,11 +12,7 @@
  */
 
 import { joinRoom, roles } from 'trystero';
-import type {
-  MessageAction,
-  SharedState,
-  UserState,
-} from 'trystero';
+import type { MessageAction, SharedState, UserState } from 'trystero';
 import type {
   NetMessage,
   PeerInfo,
@@ -59,7 +55,10 @@ export class TrysteroTransport implements Transport {
   private voiceAction: MessageAction<VoiceSignal> | null = null;
   private states = new Map<string, SharedState<unknown>>();
   private userStates = new Map<string, UserState<unknown>>();
-  private userValueListeners = new Map<string, Set<(id: string, value: unknown) => void>>();
+  private userValueListeners = new Map<
+    string,
+    Set<(id: string, value: unknown) => void>
+  >();
   private closed = false;
 
   private constructor(room: Room, isHost: boolean) {
@@ -120,7 +119,10 @@ export class TrysteroTransport implements Transport {
     }
   }
 
-  on<K extends TransportEvent>(type: K, cb: (payload: TransportEventMap[K]) => void): () => void {
+  on<K extends TransportEvent>(
+    type: K,
+    cb: (payload: TransportEventMap[K]) => void,
+  ): () => void {
     let set = this.listeners.get(type);
     if (!set) {
       set = new Set();
@@ -145,7 +147,10 @@ export class TrysteroTransport implements Transport {
   private state(key: string): SharedState<unknown> {
     let s = this.states.get(key);
     if (!s) {
-      s = this.room.makeState(key, null as unknown as null) as unknown as SharedState<unknown>;
+      s = this.room.makeState(
+        key,
+        null as unknown as null,
+      ) as unknown as SharedState<unknown>;
       this.states.set(key, s);
     }
     return s;
@@ -275,7 +280,10 @@ export class TrysteroTransport implements Transport {
 
   sendVoiceSignal(target: string | 'all', signal: VoiceSignal): void {
     if (this.closed) return;
-    void this.voiceWire().send(signal, target === 'all' ? { target: null } : { target });
+    void this.voiceWire().send(
+      signal,
+      target === 'all' ? { target: null } : { target },
+    );
   }
 
   onVoiceSignal(cb: (peerId: string, signal: VoiceSignal) => void): () => void {

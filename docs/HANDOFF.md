@@ -1,6 +1,6 @@
 # Handoff — Umbra (hyperreal multiplayer Phasmophobia clone)
 
-**Repo:** https://github.com/sarthakdev143/umbra  (public, branch = `main`)
+**Repo:** https://github.com/sarthakdev143/umbra (public, branch = `main`)
 **Local path:** `D:\Sarthak\Coding\My Codes\Vibe-coding\umbra\umbra-codebase`
 **Spec:** `docs/superpowers/specs/2026-12-14-phasmophobia-web-clone-design.md`
 
@@ -8,15 +8,15 @@
 
 ## Status at handoff
 
-| Area | State |
-|---|---|
-| Design spec + shared contracts | DONE |
-| GitHub repo + CI pipeline (assets → build → e2e verify → Pages deploy) | DONE |
-| WS relay fallback server (`server/index.mjs`) | DONE (dependency-free RFC6455 impl) |
-| Asset pipeline (`tools/fetch-assets.mjs`, `tools/gen-textures.mjs`) | IN PROGRESS by agent |
-| Render / physics / player / net / match systems | NOT STARTED — next |
-| Game data tables (ghosts, equipment, evidence, maps) | NOT STARTED |
-| Level generator, audio engine, UI | NOT STARTED |
+| Area                                                                   | State                               |
+| ---------------------------------------------------------------------- | ----------------------------------- |
+| Design spec + shared contracts                                         | DONE                                |
+| GitHub repo + CI pipeline (assets → build → e2e verify → Pages deploy) | DONE                                |
+| WS relay fallback server (`server/index.mjs`)                          | DONE (dependency-free RFC6455 impl) |
+| Asset pipeline (`tools/fetch-assets.mjs`, `tools/gen-textures.mjs`)    | IN PROGRESS by agent                |
+| Render / physics / player / net / match systems                        | NOT STARTED — next                  |
+| Game data tables (ghosts, equipment, evidence, maps)                   | NOT STARTED                         |
+| Level generator, audio engine, UI                                      | NOT STARTED                         |
 
 ---
 

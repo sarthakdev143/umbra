@@ -68,7 +68,8 @@ for (const ghost of GHOST_ROSTER) {
   }
   const seen = new Set();
   for (const id of ev) {
-    if (!evidenceIds.has(id)) fail(`ghost "${ghost.id}" references unknown evidence "${id}"`);
+    if (!evidenceIds.has(id))
+      fail(`ghost "${ghost.id}" references unknown evidence "${id}"`);
     if (seen.has(id)) fail(`ghost "${ghost.id}" lists evidence "${id}" twice`);
     seen.add(id);
     if (producers.has(id)) producers.get(id).push(ghost.id);
@@ -89,9 +90,15 @@ for (const ghost of GHOST_ROSTER) {
     fail(`ghost "${ghost.id}" has aggression ${ghost.aggression} outside 0..1`);
   }
   if (ghost.huntSanityThreshold < 0 || ghost.huntSanityThreshold > 1) {
-    fail(`ghost "${ghost.id}" has huntSanityThreshold ${ghost.huntSanityThreshold} outside 0..1`);
+    fail(
+      `ghost "${ghost.id}" has huntSanityThreshold ${ghost.huntSanityThreshold} outside 0..1`,
+    );
   }
-  if (!Number.isInteger(ghost.difficulty) || ghost.difficulty < 1 || ghost.difficulty > 5) {
+  if (
+    !Number.isInteger(ghost.difficulty) ||
+    ghost.difficulty < 1 ||
+    ghost.difficulty > 5
+  ) {
     fail(`ghost "${ghost.id}" has difficulty ${ghost.difficulty} (expected 1-5)`);
   }
   if (!ghost.sound || !ghost.sound.idle || !ghost.sound.hunt || !ghost.sound.event) {
@@ -107,7 +114,8 @@ for (const [id, list] of producers) {
 
 const evidenceToolUse = new Map();
 for (const ev of EVIDENCE_DEFS) {
-  if (!toolIds.has(ev.tool)) fail(`evidence "${ev.id}" points at unknown tool "${ev.tool}"`);
+  if (!toolIds.has(ev.tool))
+    fail(`evidence "${ev.id}" points at unknown tool "${ev.tool}"`);
   if (!evidenceToolUse.has(ev.tool)) evidenceToolUse.set(ev.tool, []);
   evidenceToolUse.get(ev.tool).push(ev.id);
 }
@@ -152,7 +160,9 @@ for (const map of MAP_SPECS) {
     }
     for (const target of room.connects ?? []) {
       if (!roomTypeSet.has(target)) {
-        fail(`map "${map.id}" room "${room.type}" connects to unknown room type "${target}"`);
+        fail(
+          `map "${map.id}" room "${room.type}" connects to unknown room type "${target}"`,
+        );
       }
     }
   }
@@ -163,7 +173,8 @@ for (const map of MAP_SPECS) {
 }
 
 for (const type of ROOM_TYPES) {
-  if (!usedRoomTypes.has(type)) notes.push(`room type "${type}" is never used by a map`);
+  if (!usedRoomTypes.has(type))
+    notes.push(`room type "${type}" is never used by a map`);
 }
 
 // Every building style must resolve through getMap(), and each style must be
@@ -172,12 +183,18 @@ const styleSeen = new Map();
 for (const map of MAP_SPECS) {
   const resolved = getMap(map.buildingStyle);
   if (!resolved) {
-    fail(`building style "${map.buildingStyle}" of map "${map.id}" does not resolve through getMap()`);
+    fail(
+      `building style "${map.buildingStyle}" of map "${map.id}" does not resolve through getMap()`,
+    );
   } else if (resolved.id !== map.id) {
-    fail(`building style "${map.buildingStyle}" resolves to map "${resolved.id}", not "${map.id}"`);
+    fail(
+      `building style "${map.buildingStyle}" resolves to map "${resolved.id}", not "${map.id}"`,
+    );
   }
   if (styleSeen.has(map.buildingStyle)) {
-    fail(`building style "${map.buildingStyle}" is used by both "${styleSeen.get(map.buildingStyle)}" and "${map.id}"`);
+    fail(
+      `building style "${map.buildingStyle}" is used by both "${styleSeen.get(map.buildingStyle)}" and "${map.id}"`,
+    );
   }
   styleSeen.set(map.buildingStyle, map.id);
 }
@@ -188,10 +205,14 @@ try {
   const doc = await readFile(DOC_PATH, 'utf8');
   const missing = ROOM_TYPES.filter((t) => !doc.includes(`\`${t}\``));
   if (missing.length > 0) {
-    failures.push(`docs/reference/mechanics.md does not document room types: ${missing.join(', ')}`);
+    failures.push(
+      `docs/reference/mechanics.md does not document room types: ${missing.join(', ')}`,
+    );
   }
 } catch {
-  notes.push('docs/reference/mechanics.md not found - room type vocabulary not cross-checked');
+  notes.push(
+    'docs/reference/mechanics.md not found - room type vocabulary not cross-checked',
+  );
 }
 
 /* ---------------------------------------------------------------- report */
@@ -223,14 +244,22 @@ out.push('');
 out.push('Evidence producers');
 out.push('-------------------');
 for (const ev of EVIDENCE_DEFS) {
-  out.push(line(ev.id, `${pad(ev.name, 22)} tool=${pad(ev.tool, 12)} ghosts=${producers.get(ev.id).join(', ')}`));
+  out.push(
+    line(
+      ev.id,
+      `${pad(ev.name, 22)} tool=${pad(ev.tool, 12)} ghosts=${producers.get(ev.id).join(', ')}`,
+    ),
+  );
 }
 out.push('');
 out.push('Tool coverage');
 out.push('-------------');
 for (const tool of TOOL_DEFS) {
   const produced = evidenceToolUse.get(tool.id) ?? [];
-  const tag = produced.length === 0 ? 'no identifying evidence (real game accurate)' : produced.join(', ');
+  const tag =
+    produced.length === 0
+      ? 'no identifying evidence (real game accurate)'
+      : produced.join(', ');
   out.push(line(`${tool.id} $${tool.price}`, `max=${tool.maxCarry} ${pad(tag, 60)}`));
 }
 out.push('');
@@ -238,7 +267,9 @@ out.push('Map rooms');
 out.push('---------');
 for (const map of MAP_SPECS) {
   const total = map.rooms.reduce((n, r) => n + (r.count ?? 1), 0);
-  const kinds = map.rooms.map((r) => `${r.type}${(r.count ?? 1) > 1 ? ' x' + r.count : ''}`).join(', ');
+  const kinds = map.rooms
+    .map((r) => `${r.type}${(r.count ?? 1) > 1 ? ' x' + r.count : ''}`)
+    .join(', ');
   out.push(line(map.id, `${pad(map.name, 26)} floors=${map.floors} rooms=${total}`));
   out.push(`      ${kinds}`);
 }

@@ -18,7 +18,13 @@
 import { doorCreak, getNoiseBuffer, type ProceduralVoice } from './synthesis';
 
 /** Identifiers of the ambience layers the engine understands. */
-export const AMBIENCE_LAYERS = ['roomTone', 'wind', 'rain', 'creaks', 'thunder'] as const;
+export const AMBIENCE_LAYERS = [
+  'roomTone',
+  'wind',
+  'rain',
+  'creaks',
+  'thunder',
+] as const;
 
 export type AmbienceLayerId = (typeof AMBIENCE_LAYERS)[number];
 
@@ -57,7 +63,13 @@ export class AmbienceMix {
     this.out = out;
 
     for (const id of AMBIENCE_LAYERS) {
-      this.layers.set(id, { id, baseGain: 1, active: false, runtime: null, fadeTimer: null });
+      this.layers.set(id, {
+        id,
+        baseGain: 1,
+        active: false,
+        runtime: null,
+        fadeTimer: null,
+      });
     }
 
     this.builders.set('roomTone', buildRoomTone);
@@ -116,7 +128,11 @@ export class AmbienceMix {
 
   /** All layer states. */
   states(): AmbienceLayerState[] {
-    return [...this.layers.values()].map((l) => ({ id: l.id, active: l.active, gain: l.baseGain }));
+    return [...this.layers.values()].map((l) => ({
+      id: l.id,
+      active: l.active,
+      gain: l.baseGain,
+    }));
   }
 
   /** Stop every layer and release its nodes. */
@@ -157,15 +173,12 @@ export class AmbienceMix {
     runtime.gain.gain.cancelScheduledValues(t);
     runtime.gain.gain.setTargetAtTime(0, t, 0.12);
     if (layer.fadeTimer !== null) clearTimeout(layer.fadeTimer);
-    layer.fadeTimer = setTimeout(
-      () => {
-        layer.fadeTimer = null;
-        if (layer.active) return; // re-activated while fading
-        runtime.stop();
-        if (layer.runtime === runtime) layer.runtime = null;
-      },
-      800,
-    );
+    layer.fadeTimer = setTimeout(() => {
+      layer.fadeTimer = null;
+      if (layer.active) return; // re-activated while fading
+      runtime.stop();
+      if (layer.runtime === runtime) layer.runtime = null;
+    }, 800);
   }
 }
 
@@ -374,32 +387,26 @@ function buildCreaks(ctx: AudioContext, out: GainNode): LayerRuntime {
         voice.output.connect(panner);
         panner.connect(gain);
         live.push(voice);
-        setTimeout(
-          () => {
-            const idx = live.indexOf(voice);
-            if (idx >= 0) live.splice(idx, 1);
-            try {
-              panner.disconnect();
-            } catch {
-              /* ignore */
-            }
-            voice.dispose();
-          },
-          2200,
-        );
+        setTimeout(() => {
+          const idx = live.indexOf(voice);
+          if (idx >= 0) live.splice(idx, 1);
+          try {
+            panner.disconnect();
+          } catch {
+            /* ignore */
+          }
+          voice.dispose();
+        }, 2200);
       } else {
         // settling thud
         const voice = doorCreak(ctx, { gain: 0.08, rate: 0.55 });
         voice.output.connect(gain);
         live.push(voice);
-        setTimeout(
-          () => {
-            const idx = live.indexOf(voice);
-            if (idx >= 0) live.splice(idx, 1);
-            voice.dispose();
-          },
-          1800,
-        );
+        setTimeout(() => {
+          const idx = live.indexOf(voice);
+          if (idx >= 0) live.splice(idx, 1);
+          voice.dispose();
+        }, 1800);
       }
       schedule();
     }, delay);
@@ -444,15 +451,18 @@ function buildThunder(ctx: AudioContext, out: GainNode): LayerRuntime {
 
   const timers: Array<ReturnType<typeof setTimeout>> = [];
   const schedule = (): void => {
-    const id = setTimeout(() => {
-      timers.splice(timers.indexOf(id), 1);
-      const at = ctx.currentTime;
-      rumble.gain.cancelScheduledValues(at);
-      rumble.gain.setValueAtTime(0.0001, at);
-      rumble.gain.exponentialRampToValueAtTime(0.5, at + 0.8);
-      rumble.gain.exponentialRampToValueAtTime(0.0001, at + 5.5);
-      schedule();
-    }, 45000 + Math.random() * 65000);
+    const id = setTimeout(
+      () => {
+        timers.splice(timers.indexOf(id), 1);
+        const at = ctx.currentTime;
+        rumble.gain.cancelScheduledValues(at);
+        rumble.gain.setValueAtTime(0.0001, at);
+        rumble.gain.exponentialRampToValueAtTime(0.5, at + 0.8);
+        rumble.gain.exponentialRampToValueAtTime(0.0001, at + 5.5);
+        schedule();
+      },
+      45000 + Math.random() * 65000,
+    );
     timers.push(id);
   };
   schedule();

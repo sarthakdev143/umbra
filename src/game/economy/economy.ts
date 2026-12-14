@@ -129,14 +129,7 @@ export interface Economy {
  * depend on src/core and src/game/data.
  */
 export type EconomyObjective =
-  | 'identify'
-  | 'photo'
-  | 'smudge'
-  | 'hunt'
-  | 'bone'
-  | 'urn'
-  | 'relic'
-  | 'escape';
+  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
 
 /**
  * Contract payout, in the same shape as payout() in src/game/match.ts.
@@ -152,7 +145,11 @@ export function contractPayout(
 ): number {
   const mult = CONFIG.economy.difficultyMultiplier[difficulty];
   const objBonus =
-    objective === 'identify' ? 1 : objective === 'bone' || objective === 'urn' ? 1.45 : 1.2;
+    objective === 'identify'
+      ? 1
+      : objective === 'bone' || objective === 'urn'
+        ? 1.45
+        : 1.2;
   return Math.round(base * mult * objBonus * (0.8 + ghostDifficulty * 0.1));
 }
 
@@ -254,7 +251,11 @@ class EconomyImpl implements Economy {
   }
 
   snapshot(): EconomySnapshot {
-    return { money: this.cash, owned: copyCounts(this.stock), upgrades: copyCounts(this.ranks) };
+    return {
+      money: this.cash,
+      owned: copyCounts(this.stock),
+      upgrades: copyCounts(this.ranks),
+    };
   }
 
   applyPurchase(toolId: string): boolean {
@@ -269,7 +270,10 @@ class EconomyImpl implements Economy {
 
   /** Load a saved state. Values outside the legal range are clamped. */
   restore(snapshot: EconomySnapshot): void {
-    this.cash = Math.max(0, Math.round(Number.isFinite(snapshot.money) ? snapshot.money : 0));
+    this.cash = Math.max(
+      0,
+      Math.round(Number.isFinite(snapshot.money) ? snapshot.money : 0),
+    );
     for (const key of Object.keys(this.stock)) delete this.stock[key];
     for (const key of Object.keys(this.ranks)) delete this.ranks[key];
     for (const [id, count] of Object.entries(snapshot.owned ?? {})) {

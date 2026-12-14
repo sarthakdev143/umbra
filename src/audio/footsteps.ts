@@ -11,7 +11,12 @@
  * Depends only on src/audio/synthesis.ts.
  */
 
-import { footstep, retargetVoice, type FootstepSurface, type ProceduralVoice } from './synthesis';
+import {
+  footstep,
+  retargetVoice,
+  type FootstepSurface,
+  type ProceduralVoice,
+} from './synthesis';
 
 /** Every surface the footstep synthesiser understands. */
 export const FOOTSTEP_SURFACES = [

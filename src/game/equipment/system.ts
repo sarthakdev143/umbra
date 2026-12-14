@@ -48,7 +48,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private temperatureTarget = 18;
   private spiritTimer = 0;
   private spiritCharged = false;
-  private saltPiles: { pos: { x: number; y: number; z: number }; broken: boolean }[] = [];
+  private saltPiles: { pos: { x: number; y: number; z: number }; broken: boolean }[] =
+    [];
   private smudges: { pos: { x: number; y: number; z: number }; t: number }[] = [];
   private candles: { pos: { x: number; y: number; z: number }; lit: boolean }[] = [];
   private crucifix = false;
@@ -126,7 +127,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
     // The thermometer lags the true temperature.
     const coldSignal = signal.get('freezing') ?? proximity(ctx.ghostDistance, 9);
     this.temperatureTarget = 18 - coldSignal * 16;
-    this.temperature += (this.temperatureTarget - this.temperature) * Math.min(1, dt * 1.6);
+    this.temperature +=
+      (this.temperatureTarget - this.temperature) * Math.min(1, dt * 1.6);
 
     // The spirit box spits out noise continuously and answers periodically.
     if (this.carrying === 'spiritbox') {
@@ -136,14 +138,21 @@ class EquipmentSystemImpl implements EquipmentSystem {
         const boxSignal = signal.get('spiritbox') ?? 0;
         const chance = Math.max(0, boxSignal - proximity(ctx.ghostDistance, 6) * 0.6);
         this.spiritCharged = Math.random() < chance;
-        ctx.emit({ kind: 'spiritBox', pos: ctx.position, data: { response: this.spiritCharged } });
+        ctx.emit({
+          kind: 'spiritBox',
+          pos: ctx.position,
+          data: { response: this.spiritCharged },
+        });
       }
     }
 
     // Salt piles scatter when the ghost passes close.
     for (const pile of this.saltPiles) {
       if (pile.broken) continue;
-      if (ctx.ghostPos && Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) < 1.6) {
+      if (
+        ctx.ghostPos &&
+        Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) < 1.6
+      ) {
         pile.broken = true;
         ctx.emit({ kind: 'saltBreak', pos: pile.pos });
       }
@@ -170,10 +179,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   private useEmf(ctx: EquipmentContext): EvidenceReading | null {
     const level = Math.round(this.emfLevel);
-    const label =
-      level <= 0
-        ? 'EMF Reader: no reading'
-        : 'EMF Reader: Level ' + level;
+    const label = level <= 0 ? 'EMF Reader: no reading' : 'EMF Reader: Level ' + level;
     if (level >= 5) {
       return { evidence: 'emf5', tool: 'emf', value: 5, label: 'EMF reached Level 5' };
     }
@@ -182,7 +188,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useSpiritBox(ctx: EquipmentContext): EvidenceReading | null {
-    ctx.emit({ kind: 'spiritBox', pos: ctx.position, data: { response: this.spiritCharged } });
+    ctx.emit({
+      kind: 'spiritBox',
+      pos: ctx.position,
+      data: { response: this.spiritCharged },
+    });
     if (this.spiritCharged) {
       return {
         evidence: 'spiritbox',
@@ -305,7 +315,12 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private useSalt(ctx: EquipmentContext): EvidenceReading | null {
     const deployed = ctx.deploySalt(ctx.position);
     return deployed
-      ? { evidence: 'salt', tool: 'salt', value: 1, label: 'You poured out a line of salt' }
+      ? {
+          evidence: 'salt',
+          tool: 'salt',
+          value: 1,
+          label: 'You poured out a line of salt',
+        }
       : {
           evidence: 'salt',
           tool: 'salt',
@@ -336,7 +351,10 @@ class EquipmentSystemImpl implements EquipmentSystem {
           level: Math.max(0, Math.round((18 - this.temperature) / 2)),
         };
       case 'spiritbox':
-        return { label: 'Spirit Box', value: this.spiritCharged ? 'Response' : 'Static' };
+        return {
+          label: 'Spirit Box',
+          value: this.spiritCharged ? 'Response' : 'Static',
+        };
       case 'uv':
         return { label: 'UV Light', value: 'Ready' };
       case 'dots':

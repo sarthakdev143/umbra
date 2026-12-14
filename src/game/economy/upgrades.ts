@@ -219,7 +219,8 @@ function baseCostFor(price: number): number {
 
 /** Cost of one level of a track. */
 function levelCost(base: number, level: number): number {
-  const multiplier = COST_MULTIPLIERS[level - 1] ?? COST_MULTIPLIERS[COST_MULTIPLIERS.length - 1];
+  const multiplier =
+    COST_MULTIPLIERS[level - 1] ?? COST_MULTIPLIERS[COST_MULTIPLIERS.length - 1];
   return ceilTo(base * multiplier, 5);
 }
 
@@ -294,7 +295,10 @@ function buildCatalogue(): UpgradeDef[] {
     const base = baseCostFor(def.price);
     const totals = zeroTotals();
     for (let level = 1; level <= TRACK_LENGTH; level++) {
-      const raw = level === TRACK_LENGTH ? [...track.perLevel, ...track.finale] : [...track.perLevel];
+      const raw =
+        level === TRACK_LENGTH
+          ? [...track.perLevel, ...track.finale]
+          : [...track.perLevel];
       const effects = mergeEffects(raw);
       for (const effect of effects) {
         totals[effect.kind] = round4(totals[effect.kind] + effect.delta);
