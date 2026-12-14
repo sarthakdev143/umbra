@@ -112,6 +112,16 @@ jobs:
             .gravitas/proof-*.json
             .gravitas/sessions/
           retention-days: 30
+          # The session directory is a hidden one, and the uploader skips those
+          # unless it is told not to.
+          include-hidden-files: true
+        if: always()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: e2e-artifacts
+          retention-days: 30
+          if-no-files-found: warn
         if: always()
 
   # Screenshots of the real build, taken on the runner. This is how the game is
