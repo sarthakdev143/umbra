@@ -35,6 +35,7 @@ export interface UiHandlers {
   onLeave?: () => void;
   onOpenJournal?: () => void;
   onOpenShop?: () => void;
+  onLeaveContract?: () => void;
   onSettings?: (s: Settings) => void;
   onCopyCode?: () => void;
   onCopyLink?: () => void;
@@ -64,6 +65,18 @@ export class UIController {
     this.loadSettings();
     this.bind();
     this.buildHotbar([]);
+  }
+
+  /** True when the pause overlay is open. */
+  isPaused(): boolean {
+    return !!document.getElementById('pause')?.classList.contains('active');
+  }
+
+  /** Show or hide the pause overlay. */
+  togglePause(): void {
+    const el = document.getElementById('pause');
+    if (!el) return;
+    el.classList.toggle('active');
   }
 
   /* ------------------------------------------------------------- binding */
@@ -101,6 +114,12 @@ export class UIController {
     on('btn-copy-link', () => this.h.onCopyLink?.());
     on('btn-journal-close', () => this.hide('journal'));
     on('btn-shop-close', () => this.hide('shop'));
+    on('btn-resume', () => this.hide('pause'));
+    on('btn-pause-settings', () => this.show('settingspanel'));
+    on('btn-leave-contract', () => {
+      this.hide('pause');
+      this.h.onLeaveContract?.();
+    });
     on('btn-shop', () => this.h.onOpenShop?.());
     on('btn-again', () => this.h.onLeave?.());
     on('btn-results-close', () => this.h.onLeave?.());
@@ -453,6 +472,14 @@ export class UIController {
       el.title = s.title;
       bar.appendChild(el);
     }
+  }
+
+  /** A busy state for a button, so a click never looks like it did nothing. */
+  setBusy(busy: boolean, label?: string): void {
+    const btn = document.getElementById('btn-create') as HTMLButtonElement | null;
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.textContent = busy ? (label ?? 'Connecting…') : 'Create room';
   }
 
   toast(msg: string): void {

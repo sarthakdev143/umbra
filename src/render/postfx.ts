@@ -14,7 +14,7 @@ export const GradeShader = {
     tDiffuse: { value: null as unknown },
     uTime: { value: 0 },
     uVignette: { value: 1.0 },
-    uGrain: { value: 0.045 },
+    uGrain: { value: 0.026 },
     uAberration: { value: 0.0 },
     uHallucination: { value: 0.0 },
     uFlash: { value: 0.0 },
