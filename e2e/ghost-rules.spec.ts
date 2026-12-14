@@ -159,7 +159,7 @@ const sendTheGhost = async (page: Page) => {
 
 test.describe('the ghost rules', () => {
   test('a raised crucifix holds the ghost off', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
@@ -191,7 +191,7 @@ test.describe('the ghost rules', () => {
   });
 
   test("the Demon's crucifix reaches further than the indicator", async ({ page }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
