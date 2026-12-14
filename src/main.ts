@@ -1622,8 +1622,16 @@ function spawnBots(): void {
 }
 
 function ghostContext() {
+  const players = collectPlayerStates();
+  // What every investigator is holding, so a ghost can react to the tools in
+  // their hands and not only to the one it can see.
+  const carrying = new Map<string, string>();
+  for (const p of players) {
+    if (p.carrying) carrying.set(p.id, p.carrying);
+  }
   return {
-    players: collectPlayerStates(),
+    players,
+    carrying,
     level: G.level,
     dt: 0,
     time: performance.now() / 1000,
@@ -1662,7 +1670,6 @@ function ghostContext() {
       radius: s.radius,
       secondsLeft: s.t,
     })),
-    carrying: G.carrying,
   };
 }
 
