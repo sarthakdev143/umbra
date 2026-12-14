@@ -123,7 +123,9 @@ export function buildDoor(
     panel.rotateY(theta);
     panel.rotateY(rotY);
     panel.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-    geo.add('door', panel);
+    // The panels are a shade darker than the leaf, or the door reads as a
+    // flat slab of paint with no joinery on it.
+    geo.add('door', panel, new THREE.Color(0x8a8a8a));
   }
 
   // Handle.

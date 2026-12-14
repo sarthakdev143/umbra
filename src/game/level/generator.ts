@@ -472,7 +472,11 @@ function buildLightRig(
   moon.shadow.camera.near = 1;
   moon.shadow.camera.far = span * 4;
   moon.shadow.bias = -0.0009;
-  moon.shadow.normalBias = 0.03;
+  moon.shadow.normalBias = 0.06;
+  // The moon's shadows are shapes, not cuts. At full strength every window
+  // frame threw a hard black band across the room, which read as a fault in
+  // the picture rather than as moonlight.
+  moon.shadow.intensity = 0.5;
   group.add(moon);
   group.add(moon.target);
   lights.push({
