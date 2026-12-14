@@ -208,8 +208,7 @@ export function updateEvidence(
     const near = candle
       ? clamp(
           1 -
-            dist2D(ghostPos.x, ghostPos.z, candle.pos.x, candle.pos.z) /
-              RANGES.candle,
+            dist2D(ghostPos.x, ghostPos.z, candle.pos.x, candle.pos.z) / RANGES.candle,
           0,
           1,
         )
