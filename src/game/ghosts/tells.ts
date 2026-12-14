@@ -94,6 +94,13 @@ function cooldown(base: number, def: GhostDef): number {
   return base * (1.35 - 0.7 * def.aggression) * (1.15 - 0.05 * def.difficulty);
 }
 
+/** Which tells fired on a frame. */
+export interface TellOutcome {
+  ball: boolean;
+  candle: boolean;
+  doll: boolean;
+}
+
 /**
  * Runs the three tells for one frame.
  *
@@ -108,17 +115,19 @@ export function tickTells(
   pos: Vec3,
   rt: TellRuntime,
   canPerform: boolean,
-): void {
+): TellOutcome {
   rt.ball = Math.max(0, rt.ball - dt);
   rt.candle = Math.max(0, rt.candle - dt);
   rt.doll = Math.max(0, rt.doll - dt);
-  if (!canPerform) return;
+  const outcome: TellOutcome = { ball: false, candle: false, doll: false };
+  if (!canPerform) return outcome;
 
   if (rt.ball <= 0 && hasEvidence(def, 'ball')) {
     const ball = nearestProp(ctx.level, BALL_KINDS, pos, BALL_REACH);
     if (ball !== null) {
       nudgeBall(ctx, def, ball);
       rt.ball = cooldown(BALL_COOLDOWN, def);
+      outcome.ball = true;
     }
   }
 
@@ -127,14 +136,18 @@ export function tickTells(
     if (flame !== null) {
       putOutFlame(ctx, def, flame, rt);
       rt.candle = cooldown(CANDLE_COOLDOWN, def);
+      outcome.candle = true;
     }
   }
 
   if (rt.doll <= 0 && hasEvidence(def, 'doll')) {
     if (manifestDoll(ctx, def, pos, rt)) {
       rt.doll = cooldown(DOLL_COOLDOWN, def);
+      outcome.doll = true;
     }
   }
+
+  return outcome;
 }
 
 /**
@@ -224,8 +237,9 @@ function putOutFlame(
 /**
  * Puts the voodoo doll down in the room the ghost is standing in.
  *
- * The first time it fires the ghost makes the doll; after that it carries the
- * same doll from room to room and drops it again.
+ * The first time it fires the ghost takes over the doll the level has, or
+ * makes one; after that it carries that same doll from room to room and drops
+ * it again.
  */
 function manifestDoll(
   ctx: GhostContext,
@@ -247,23 +261,27 @@ function manifestDoll(
   }
 
   if (doll === null) {
-    doll = {
-      id: `doll-${def.id}`,
-      kind: 'doll',
-      pos: { x: pos.x, y: pos.y, z: pos.z },
-      rotY: ctx.random() * Math.PI * 2,
-      scale: 1,
-      throwable: true,
-      movable: true,
-    };
-    ctx.level.props.push(doll);
+    // Take over the doll the level already has, or make one.
+    doll = nearestProp(ctx.level, DOLL_KINDS, pos, 40);
+    if (doll === null) {
+      doll = {
+        id: `doll-${def.id}`,
+        kind: 'doll',
+        pos: { x: pos.x, y: pos.y, z: pos.z },
+        rotY: ctx.random() * Math.PI * 2,
+        scale: 1,
+        throwable: true,
+        movable: true,
+      };
+      ctx.level.props.push(doll);
+    }
     rt.dollId = doll.id;
-  } else {
-    // The doll is dropped just next to the ghost.
-    doll.pos.x = pos.x + (ctx.random() - 0.5) * 0.6;
-    doll.pos.y = pos.y;
-    doll.pos.z = pos.z + (ctx.random() - 0.5) * 0.6;
   }
+
+  // The doll is put down just next to the ghost.
+  doll.pos.x = pos.x + (ctx.random() - 0.5) * 0.6;
+  doll.pos.y = pos.y;
+  doll.pos.z = pos.z + (ctx.random() - 0.5) * 0.6;
 
   ctx.emit({
     kind: 'ghostDoll',

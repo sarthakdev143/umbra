@@ -69,6 +69,32 @@ export interface ToolStats extends Record<UpgradeEffectKind, number> {
 /** The name of one resolved stat. */
 export type ToolStatName = UpgradeEffectKind;
 
+/* ------------------------------------------------------------ what is where */
+
+/**
+ * A few of the catalogue's effects reach into modules this one does not own.
+ * They are listed here so the numbers are not mistaken for dead data:
+ *
+ *   - batteryCapacity / drainRate (flashlight): the torch's live battery and
+ *     the light dimming live in src/game/player/controller.ts. This module
+ *     publishes the resolved capacity and drain rate so that layer can use
+ *     them; the camera battery is owned by the equipment system itself.
+ *   - range (spirit box) and projectionRange (D.O.T.S.): the ghost evidence
+ *     layer (src/game/ghosts/evidence.ts) publishes the ghost's field over a
+ *     fixed range, and it also decides whether a ghost that hides from the
+ *     spirit box can be heard at all. The upgrades widen the equipment side
+ *     of both; the full reach needs that layer to widen its own ranges.
+ *   - writeRate (book): the catalogue describes the extra chance the *ghost*
+ *     writes in the book. The ghost owns that chance, so this module applies
+ *     the player side of it: the book picks the writing up more easily.
+ *   - burnArea (smudge): the radius a burning smudge drives the ghost out of
+ *     is applied by the ghost layer. The equipment layer owns the burn
+ *     duration and publishes the upgraded radius for that layer.
+ *   - readPrecision (thermometer): the catalogue calls this finer reading
+ *     granularity. It is applied as extra degrees of drop at full proximity,
+ *     which is what makes the thermometer react from further away.
+ */
+
 /* ------------------------------------------------------------------- bases */
 
 /**

@@ -190,16 +190,14 @@ export function updateEvidence(
   // Ghost orb: the orb hovers where the ghost drifts.
   if (hasEvidence(def, 'ball')) {
     const ball = nearestProp(level, BALL_KINDS, ghostPos, RANGES.ball);
-    signals.set(
-      'ball',
-      ball
-        ? clamp(
-            1 - dist2D(ghostPos.x, ghostPos.z, ball.pos.x, ball.pos.z) / RANGES.ball,
-            0,
-            1,
-          )
-        : 0,
-    );
+    const near = ball
+      ? clamp(
+          1 - dist2D(ghostPos.x, ghostPos.z, ball.pos.x, ball.pos.z) / RANGES.ball,
+          0,
+          1,
+        )
+      : 0;
+    signals.set('ball', Math.max(near, rt.pulses.get('ball') ?? 0));
   } else {
     signals.set('ball', 0);
   }
@@ -207,18 +205,16 @@ export function updateEvidence(
   // Flame: the ghost snuffs out the candle it stands next to.
   if (hasEvidence(def, 'candle')) {
     const candle = nearestProp(level, CANDLE_KINDS, ghostPos, RANGES.candle);
-    signals.set(
-      'candle',
-      candle
-        ? clamp(
-            1 -
-              dist2D(ghostPos.x, ghostPos.z, candle.pos.x, candle.pos.z) /
-                RANGES.candle,
-            0,
-            1,
-          )
-        : 0,
-    );
+    const near = candle
+      ? clamp(
+          1 -
+            dist2D(ghostPos.x, ghostPos.z, candle.pos.x, candle.pos.z) /
+              RANGES.candle,
+          0,
+          1,
+        )
+      : 0;
+    signals.set('candle', Math.max(near, rt.pulses.get('candle') ?? 0));
   } else {
     signals.set('candle', 0);
   }

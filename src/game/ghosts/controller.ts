@@ -262,7 +262,7 @@ class GhostBrain implements GhostController {
     this.tickAbilities(dt, ctx);
 
     // The witnessed tells: the ghost works the world over when it is not busy.
-    tickTells(
+    const told = tickTells(
       dt,
       ctx,
       this.def,
@@ -270,6 +270,11 @@ class GhostBrain implements GhostController {
       this.tells,
       this.mode !== 'hunt' && this.mode !== 'frozen',
     );
+    // The act itself is the evidence: the signal spikes for a moment so the
+    // tool that reads it has something to report.
+    if (told.ball) pulseEvidence(this.evidence, 'ball', 2);
+    if (told.candle) pulseEvidence(this.evidence, 'candle', 2);
+    if (told.doll) pulseEvidence(this.evidence, 'doll', 3);
 
     const nearest = this.env.nearest;
     updateEvidence(

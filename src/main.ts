@@ -1582,6 +1582,14 @@ function frame(now: number): void {
           findPath: (nav: unknown, from: Vec3, to: Vec3) =>
             G.levelGen?.findPath(nav as never, from, to) ?? null,
           random: () => G.session?.rng.next() ?? Math.random(),
+          // What the bot is holding, and what it has to hand.
+          carrying: G.equipment?.carrying ?? 'flashlight',
+          tools: G.equipment?.inventory ?? [],
+          // Where the rest of the team is, so the bots can group up.
+          teammatePositions: collectPlayerStates()
+            .filter((s) => !s.dead)
+            .map((s) => s.pos),
+
           // A bot uses a tool where it stands and records what it learns.
           useTool: (toolId: string) => {
             const eq = G.equipment;
