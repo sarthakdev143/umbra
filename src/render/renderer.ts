@@ -122,7 +122,7 @@ export class RenderSystem {
       CONFIG.flashlight.distance,
       THREE.MathUtils.degToRad(CONFIG.flashlight.angleDeg),
       CONFIG.flashlight.penumbra,
-      1.4,
+      CONFIG.flashlight.decay,
     );
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
@@ -157,7 +157,7 @@ export class RenderSystem {
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = this.profile.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = true;
