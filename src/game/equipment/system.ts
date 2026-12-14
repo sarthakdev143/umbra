@@ -27,7 +27,7 @@ import type { ToolStatName, UpgradeLevels } from './upgrades.ts';
 
 type Signal = ReadonlyMap<string, number>;
 
-const DEFAULT_LOADOUT: ToolId[] = [
+export const DEFAULT_LOADOUT: ToolId[] = [
   'flashlight',
   'emf',
   'spiritbox',

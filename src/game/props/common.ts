@@ -1,0 +1,136 @@
+/**
+ * Shared plumbing for the spawnable props.
+ *
+ * A spawnable prop is a small, self-contained THREE object the game layer puts
+ * into the world at runtime: the voodoo doll the ghost manifests, a candle the
+ * ghost can put out, a ball the ghost can push across the floor. The level
+ * generator bakes its furniture into merged meshes, so anything that has to
+ * move, fade or appear mid-match has to exist as its own object in the scene.
+ *
+ * Everything in this folder is procedural. There are no textures, no loaders
+ * and no network payload: a prop is a handful of primitives and a handful of
+ * MeshStandardMaterials, built the same way the objective items are built in
+ * src/game/objectives/meshes.ts.
+ *
+ * Two rules hold for every prop:
+ *
+ *   NOTHING CASTS A SHADOW. Props are small; a hard shadow of a 30 cm doll
+ *   on the floor reads as a rendering bug rather than as atmosphere, so every
+ *   mesh is explicitly marked castShadow = false.
+ *
+ *   PRESENCE IS 0..1. It drives the emissive term of every material and the
+ *   intensity of every light the prop owns, so a candle can be snuffed over
+ *   half a second instead of snapping off.
+ */
+
+import * as THREE from 'three';
+
+/** A material whose emissive term follows the prop's presence. */
+interface FadedMaterial {
+  material: THREE.MeshStandardMaterial;
+  emissive: THREE.Color;
+  intensity: number;
+}
+
+/** A light whose intensity follows the prop's presence. */
+interface FadedLight {
+  light: THREE.Light;
+  intensity: number;
+}
+
+/**
+ * Drives how alive a prop is.
+ *
+ * At presence 1 the prop is fully lit and glowing. At presence 0 the flame is
+ * out, the glow is gone and the prop is hidden. Everything in between is a
+ * smooth fade, because a candle that dies in one frame looks like a toggle
+ * and not like a snuffed wick.
+ */
+export class Presence {
+  private readonly group: THREE.Group;
+  private readonly materials: FadedMaterial[] = [];
+  private readonly lights: FadedLight[] = [];
+  private value = 1;
+
+  constructor(group: THREE.Group) {
+    this.group = group;
+  }
+
+  /** Registers a material whose emissive term follows the presence. */
+  trackMaterial(material: THREE.MeshStandardMaterial): void {
+    this.materials.push({
+      material,
+      emissive: material.emissive.clone(),
+      intensity: material.emissiveIntensity,
+    });
+  }
+
+  /** Registers a light whose intensity follows the presence. */
+  trackLight(light: THREE.Light): void {
+    this.lights.push({ light, intensity: light.intensity });
+  }
+
+  /** The presence value currently applied, 0..1. */
+  get current(): number {
+    return this.value;
+  }
+
+  /** Fades the prop. 0 hides it and kills its glow, 1 restores everything. */
+  set(value: number): void {
+    const v = Math.min(1, Math.max(0, value));
+    this.value = v;
+    for (const m of this.materials) {
+      m.material.emissive.copy(m.emissive).multiplyScalar(v);
+      m.material.emissiveIntensity = m.intensity * v;
+    }
+    for (const l of this.lights) {
+      l.light.intensity = l.intensity * v;
+    }
+    this.group.visible = v > 0;
+  }
+}
+
+/**
+ * Registers every standard material in a tree with a presence controller, so a
+ * prop only has to build its materials and forget about them.
+ */
+export function trackMaterials(presence: Presence, root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const material = obj.material;
+    if (material instanceof THREE.MeshStandardMaterial) {
+      presence.trackMaterial(material);
+    }
+  });
+}
+
+/**
+ * Disposes every geometry and material under a node and empties it.
+ *
+ * The prop is meant to be short lived — a doll that has been picked up again
+ * is thrown away — so the whole subtree has to give its GPU memory back.
+ */
+export function disposeTree(root: THREE.Object3D): void {
+  // A prop shares one material across several meshes (the doll's thread is
+  // used by the mouth, the stitches, the ribbon and the pin head), so the
+  // materials are collected first and each one is disposed exactly once.
+  const materials = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      const material = obj.material;
+      if (Array.isArray(material)) {
+        for (const m of material) materials.add(m);
+      } else {
+        materials.add(material);
+      }
+    }
+    if (obj instanceof THREE.Light) {
+      obj.dispose();
+    }
+  });
+
+  for (const material of materials) material.dispose();
+  root.clear();
+}

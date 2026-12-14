@@ -10,6 +10,8 @@ import { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
 import { identifyGhost, narrowGhosts } from './game/deduction';
+import { DEFAULT_LOADOUT } from './game/equipment';
+import type { SpawnableProp } from './game/props';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
@@ -316,6 +318,14 @@ const G = {
   menuCam: { x: 0, y: 1.7, z: 0 },
   menuTime: 0,
   levelLights: [] as { light: { visible: boolean }; pos: Vec3 }[],
+  propFactories: null as Record<string, () => SpawnableProp> | null,
+  liveProps: [] as {
+    prop: SpawnableProp;
+    life: number;
+    hold: number;
+    fadeIn: number;
+    target: number;
+  }[],
   contractElapsed: 0,
   entering: false,
   ghostLinger: 0,
@@ -524,6 +534,14 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no bot module', e);
   }
   try {
+    const propsMod = (await import('./game/props/index.js')) as unknown as {
+      PROP_FACTORIES: Record<string, () => SpawnableProp>;
+    };
+    G.propFactories = propsMod.PROP_FACTORIES;
+  } catch (e: unknown) {
+    console.warn('[main] no props module', e);
+  }
+  try {
     G.voiceFactory = (await import('./game/voice/index.js')) as unknown as {
       createVoiceController(t: Transport): VoiceControllerLike;
     };
@@ -716,6 +734,7 @@ function startSession(transport: Transport): void {
       // A tell the player actually witnessed is evidence.
       const witnessed = TELL_EVIDENCE[event.kind];
       if (witnessed) {
+        spawnWitnessProp(event.kind, event.pos);
         const pos = event.pos ?? G.ghostState?.pos;
         const near =
           !pos ||
@@ -1047,11 +1066,14 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   // Equipment loadout.
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
   // The loadout is what the player owns, not a fixed list.
+  // The loadout is the standard kit PLUS whatever the player bought, so buying a
+  // tool adds to the loadout instead of replacing it.
   const owned = Object.entries(G.economy?.owned ?? {})
     .filter(([, n]) => n > 0)
     .map(([id]) => id);
-  if (owned.length) G.equipment?.setLoadout(owned as string[]);
-  else G.equipment?.equip('flashlight');
+  const kit = Array.from(new Set([...DEFAULT_LOADOUT, ...(owned as string[])]));
+  G.equipment?.setLoadout(kit);
+  G.equipment?.equip('flashlight');
 
   // The player's upgrade levels change how the tools behave.
   const levels = G.economy?.upgrades ?? {};
@@ -1271,6 +1293,60 @@ function faceIntoTheBuilding(spawn: Vec3): void {
   if (Math.hypot(dx, dz) < 0.5) return;
   // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
   G.player.yaw = Math.atan2(-dx, -dz);
+}
+
+/**
+ * Put the object behind a witnessed tell into the world: the doll the ghost manifests,
+ * the candle it puts out, the ball it pushes.
+ */
+function spawnWitnessProp(kind: string, pos?: Vec3): void {
+  const factories = G.propFactories;
+  if (!factories || !pos) return;
+  const id =
+    kind === 'ghostDoll'
+      ? 'doll'
+      : kind === 'ghostCandle'
+        ? 'candle'
+        : kind === 'ghostBall'
+          ? 'ball'
+          : null;
+  if (!id) return;
+  const make = factories[id];
+  if (!make) return;
+  const prop = make();
+  prop.setPosition(pos);
+  prop.setPresence(id === 'candle' ? 1 : 0);
+  G.render?.scene.add(prop.group);
+  G.liveProps.push({
+    prop,
+    life: 0,
+    hold: id === 'doll' ? 25 : id === 'candle' ? 12 : 20,
+    fadeIn: id === 'candle' ? 0 : 0.8,
+    target: id === 'candle' ? 0 : 1,
+  });
+}
+
+/** Fade the witnessed props in and out over their life. */
+function updateWitnessProps(dt: number): void {
+  for (let i = G.liveProps.length - 1; i >= 0; i--) {
+    const entry = G.liveProps[i];
+    entry.life += dt;
+    let presence = 0;
+    if (entry.life < entry.fadeIn) {
+      presence = entry.life / Math.max(0.01, entry.fadeIn);
+    } else if (entry.life < entry.fadeIn + entry.hold) {
+      presence = entry.target;
+    } else {
+      const out = (entry.life - entry.fadeIn - entry.hold) / 1.5;
+      presence = Math.max(0, entry.target * (1 - out));
+    }
+    entry.prop.setPresence(presence);
+    if (entry.life > entry.fadeIn + entry.hold + 1.5) {
+      G.render?.scene.remove(entry.prop.group);
+      entry.prop.dispose();
+      G.liveProps.splice(i, 1);
+    }
+  }
 }
 
 function addExteriorGround(): void {
@@ -1626,6 +1702,7 @@ function frame(now: number): void {
   // Only the nearest room lights are lit. Every extra light costs a shading
   // pass per pixel, and a building has a lot of them.
   cullLights();
+  updateWitnessProps(dt);
 
   // The menu shows the building itself: a dark corridor the camera drifts down.
   if (G.phase === 'lobby' && G.menuLevel && G.render) {
@@ -2249,6 +2326,11 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
   G.director = null;
   G.objectives = null;
   G.pendingEvents.length = 0;
+  for (const entry of G.liveProps) {
+    G.render?.scene.remove(entry.prop.group);
+    entry.prop.dispose();
+  }
+  G.liveProps.length = 0;
   G.phase = 'lobby';
   G.ui?.showHud(false);
   if (opts?.keepResults) {

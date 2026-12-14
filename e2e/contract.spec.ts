@@ -202,6 +202,49 @@ test.describe('the contract loop', () => {
     expect(s.evidenceDefs.length).toBeGreaterThan(5);
   });
 
+  test('the witnessed tells put real objects in the world', async ({ page }) => {
+    await startSolo(page);
+
+    const spawned = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              propFactories: Record<
+                string,
+                () => {
+                  group: unknown;
+                  setPosition(p: unknown): void;
+                  setPresence(v: number): void;
+                  dispose(): void;
+                }
+              > | null;
+              render: { scene: { children: unknown[] } };
+            };
+          };
+        }
+      ).__umbra;
+      const factories = g.G.propFactories;
+      if (!factories) return { ok: false, reason: 'no prop factories' };
+      const names = Object.keys(factories);
+      const doll = factories['doll']?.();
+      if (!doll) return { ok: false, reason: 'no doll' };
+      doll.setPosition({ x: 1, y: 0, z: 1 });
+      doll.setPresence(1);
+      const before = g.G.render.scene.children.length;
+      g.G.render.scene.children.push(doll.group);
+      const after = g.G.render.scene.children.length;
+      doll.dispose();
+      return { ok: true, names, added: after - before };
+    });
+
+    expect(spawned.ok).toBe(true);
+    expect(spawned.names).toContain('doll');
+    expect(spawned.names).toContain('candle');
+    expect(spawned.names).toContain('ball');
+    expect(spawned.added).toBe(1);
+  });
+
   test('the pause menu opens on Escape and can leave the contract', async ({
     page,
   }) => {
@@ -212,32 +255,37 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
   });
 
-  test('the shop takes money, and the loadout follows what was bought', async ({
+  test('the shop takes money and the bought tool reaches the loadout', async ({
     page,
   }) => {
-    await startSolo(page);
-    await page.click('#btn-leave-contract');
-    await page.waitForTimeout(1000);
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
 
+    // Open the shop from the lobby, the way a player does.
+    await page.click('#btn-shop');
+    await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
     const before = await read(page);
-    await page.evaluate(() => {
-      const g = (
-        window as unknown as { __umbra: { G: { economy: { money: number } } } }
-      ).__umbra;
-      g.G.economy.money = 5000;
-    });
-    await page.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: { G: { economy: { buy(id: string): boolean } } };
-        }
-      ).__umbra;
-      g.G.economy.buy('crucifix');
-    });
-    await page.waitForTimeout(500);
+
+    const card = page
+      .locator('#shop-grid .shopitem')
+      .filter({ hasText: 'CRUCIFIX' })
+      .first();
+    await expect(card).toHaveCount(1, { timeout: 20_000 });
+    await card.locator('button').first().click();
+    await page.waitForTimeout(600);
+
     const after = await read(page);
-    expect(after.money).toBeLessThan(5000);
-    expect(Object.keys(after.owned).length).toBeGreaterThan(0);
+    expect(after.money).toBeLessThan(before.money);
+    expect(after.owned['crucifix'] ?? 0).toBeGreaterThan(0);
+
+    // And it must be in hand when the contract starts.
+    await page.click('#btn-shop-close');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(1500);
+    const inMatch = await read(page);
+    expect(inMatch.tools).toContain('crucifix');
   });
 });
 
