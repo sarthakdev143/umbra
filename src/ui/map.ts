@@ -1,0 +1,357 @@
+/**
+ * Umbra — the floor plan.
+ *
+ * The plan is drawn from the level's own rooms and doorways, so it is the
+ * building and not a picture of one: the same rectangles the generator
+ * placed, the same doors, the same walls. It is the one screen that tells an
+ * investigator where they are, where the truck is and where the ghost was
+ * last seen.
+ *
+ * It is drawn from above in two dimensions, on a canvas, with the player
+ * drawn as an arrow that points where they are looking.
+ *
+ * Depends only on the DOM lib and the level's types.
+ */
+
+import type { Vec3 } from '../core/types';
+
+/** A room, as the plan needs it. */
+export interface PlanRoom {
+  /** Room archetype id, e.g. 'kitchen'. */
+  type: string;
+  /** Human readable label. */
+  name: string;
+  /** Zero based floor index. */
+  floor: number;
+  /** The height of the room's floor. */
+  baseY: number;
+  /** The room's footprint on the floor plane. */
+  rect: { minX: number; maxX: number; minZ: number; maxZ: number };
+}
+
+/** A doorway, as the plan needs it. */
+export interface PlanDoor {
+  pos: Vec3;
+  rotY: number;
+  width: number;
+  open: boolean;
+}
+
+/** The part of a level the plan is drawn from. */
+export interface PlanLevel {
+  rooms: PlanRoom[];
+  doors: PlanDoor[];
+  vanSpawn: Vec3;
+}
+
+/** What a mark on the plan is. */
+export type MarkerKind = 'player' | 'ally' | 'ghost' | 'van' | 'objective';
+
+export interface MapMarker {
+  kind: MarkerKind;
+  pos: Vec3;
+  /** Facing in radians. Only the player draws one. */
+  yaw?: number;
+  /** A short name, drawn beside the mark. */
+  label?: string;
+}
+
+export interface MapState {
+  /** The floor being shown. */
+  floor: number;
+  markers: MapMarker[];
+}
+
+/** The colours the plan is drawn in. */
+const INK = {
+  ground: '#0a0e13',
+  grid: 'rgba(120, 170, 210, 0.07)',
+  room: '#18222c',
+  roomEdge: 'rgba(150, 195, 230, 0.45)',
+  roomText: 'rgba(196, 219, 238, 0.62)',
+  door: 'rgba(232, 205, 140, 0.85)',
+  doorClosed: 'rgba(232, 205, 140, 0.38)',
+  player: '#7fd4ff',
+  ally: '#68d391',
+  ghost: '#ff6b6b',
+  van: '#e9c46a',
+  objective: '#b794f6',
+};
+
+const COLORS: Record<MarkerKind, string> = {
+  player: INK.player,
+  ally: INK.ally,
+  ghost: INK.ghost,
+  van: INK.van,
+  objective: INK.objective,
+};
+
+/** How a floor is named on the plan. */
+export function floorName(floor: number): string {
+  if (floor === 0) return 'Ground floor';
+  if (floor === 1) return 'Upstairs';
+  return `Floor ${floor}`;
+}
+
+/**
+ * Draws the building's plan.
+ *
+ * The canvas owns the drawing; the game hands it the level and the marks
+ * every frame it is open.
+ */
+export class FloorPlanMap {
+  private readonly canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D | null;
+  private level: PlanLevel | null = null;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+  }
+
+  /** The level being mapped. A new contract replaces it. */
+  setLevel(level: PlanLevel | null): void {
+    this.level = level;
+  }
+
+  /** The floors the building has, lowest first. */
+  floors(): number[] {
+    if (!this.level) return [0];
+    const seen = new Set<number>();
+    for (const room of this.level.rooms) seen.add(room.floor);
+    if (seen.size === 0) return [0];
+    return [...seen].sort((a, b) => a - b);
+  }
+
+  /** True when the level has anything to draw. */
+  get ready(): boolean {
+    return this.level !== null && this.level.rooms.length > 0;
+  }
+
+  /**
+   * The floor a point stands on.
+   *
+   * The plan follows the investigator: it shows the floor they are on, so
+   * the upstairs is drawn when they go upstairs.
+   */
+  floorAt(y: number): number {
+    if (!this.level) return 0;
+    let best = 0;
+    let bestGap = Infinity;
+    for (const room of this.level.rooms) {
+      const gap = Math.abs(room.baseY - y);
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = room.floor;
+      }
+    }
+    return best;
+  }
+
+  /** Draw the plan for this frame. */
+  draw(state: MapState): void {
+    const ctx = this.ctx;
+    const level = this.level;
+    if (!ctx || !level) return;
+
+    const width = this.canvas.clientWidth || 760;
+    const height = this.canvas.clientHeight || 460;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.max(1, Math.round(width * dpr));
+    const ph = Math.max(1, Math.round(height * dpr));
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    ctx.fillStyle = INK.ground;
+    ctx.fillRect(0, 0, width, height);
+
+    const rooms = level.rooms.filter((r) => r.floor === state.floor);
+    const van = level.vanSpawn;
+
+    // The plan is framed on the rooms and the truck, so both are always in it.
+    let minX = van.x;
+    let maxX = van.x;
+    let minZ = van.z;
+    let maxZ = van.z;
+    for (const room of rooms) {
+      minX = Math.min(minX, room.rect.minX);
+      maxX = Math.max(maxX, room.rect.maxX);
+      minZ = Math.min(minZ, room.rect.minZ);
+      maxZ = Math.max(maxZ, room.rect.maxZ);
+    }
+    const pad = 34;
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanZ);
+    const ox = pad + (width - pad * 2 - spanX * scale) / 2;
+    const oz = pad + (height - pad * 2 - spanZ * scale) / 2;
+    const X = (x: number): number => ox + (x - minX) * scale;
+    const Z = (z: number): number => oz + (z - minZ) * scale;
+
+    this.drawGrid(ctx, width, height, scale);
+
+    // The rooms, in the order they were placed, so the halls sit under the
+    // rooms that open onto them.
+    for (const room of rooms) {
+      const x = X(room.rect.minX);
+      const y = Z(room.rect.minZ);
+      const w = (room.rect.maxX - room.rect.minX) * scale;
+      const h = (room.rect.maxZ - room.rect.minZ) * scale;
+      ctx.fillStyle = INK.room;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = INK.roomEdge;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+
+      // The name, when the room is big enough to hold it.
+      if (w > 54 && h > 22) {
+        ctx.fillStyle = INK.roomText;
+        ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const label = (room.name || room.type).toUpperCase();
+        ctx.fillText(label, x + w / 2, y + h / 2, w - 8);
+      }
+    }
+
+    // The doorways, so the plan reads as a route and not as a set of boxes.
+    for (const door of level.doors) {
+      const along = Math.cos(door.rotY) * (door.width / 2) * scale;
+      const across = Math.sin(door.rotY) * (door.width / 2) * scale;
+      const x = X(door.pos.x);
+      const y = Z(door.pos.z);
+      ctx.strokeStyle = door.open ? INK.door : INK.doorClosed;
+      ctx.lineWidth = door.open ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(x - along, y - across);
+      ctx.lineTo(x + along, y + across);
+      ctx.stroke();
+    }
+
+    // The marks.
+    for (const marker of state.markers) {
+      this.drawMarker(ctx, marker, X, Z, scale);
+    }
+  }
+
+  /** A faint grid, so the plan reads as a drawing rather than a diagram. */
+  private drawGrid(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    scale: number,
+  ): void {
+    const step = Math.max(24, Math.round(scale * 2));
+    ctx.strokeStyle = INK.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = step / 2; x < width; x += step) {
+      ctx.moveTo(Math.round(x) + 0.5, 0);
+      ctx.lineTo(Math.round(x) + 0.5, height);
+    }
+    for (let y = step / 2; y < height; y += step) {
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(width, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+  }
+
+  /** One mark on the plan. */
+  private drawMarker(
+    ctx: CanvasRenderingContext2D,
+    marker: MapMarker,
+    X: (x: number) => number,
+    Z: (z: number) => number,
+    scale: number,
+  ): void {
+    const x = X(marker.pos.x);
+    const y = Z(marker.pos.z);
+    const color = COLORS[marker.kind];
+
+    if (marker.kind === 'van') {
+      // The truck is a box outside the building.
+      const w = 26;
+      const h = 15;
+      ctx.fillStyle = 'rgba(233, 196, 106, 0.22)';
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+      this.label(ctx, 'TRUCK', x, y + h / 2 + 12, color);
+      return;
+    }
+
+    if (marker.kind === 'objective') {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = color;
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.restore();
+      if (marker.label) this.label(ctx, marker.label, x, y + 16, color);
+      return;
+    }
+
+    if (marker.kind === 'player') {
+      // The player is an arrow that points where they are looking.
+      const yaw = marker.yaw ?? 0;
+      // The camera looks down -Z at yaw 0, so forward = (-sin, 0, -cos).
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const r = Math.max(9, scale * 1.6);
+      ctx.fillStyle = 'rgba(127, 212, 255, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, r * 1.9, Math.atan2(fz, fx) - 0.52, Math.atan2(fz, fx) + 0.52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(fz, fx));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-5, 5);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-5, -5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // The allies and the ghost are dots.
+    const r = marker.kind === 'ghost' ? 5 : 4;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (marker.kind === 'ghost') {
+      ctx.strokeStyle = 'rgba(255, 107, 107, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (marker.label) this.label(ctx, marker.label, x, y + 14, color);
+  }
+
+  /** A small name beside a mark. */
+  private label(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    color: string,
+  ): void {
+    ctx.fillStyle = color;
+    ctx.font = '600 9px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text.toUpperCase(), x, y);
+  }
+}

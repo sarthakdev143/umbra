@@ -3,6 +3,7 @@ import { CONFIG } from './core/config';
 import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
+import { FloorPlanMap, floorName, type MapMarker, type PlanLevel } from './ui/map';
 import { TrysteroTransport } from './net/trystero-transport';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
@@ -46,9 +47,20 @@ interface LevelLike {
   nav: NavLike;
   spawnPoints: Vec3[];
   props: unknown[];
-  doors: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
-  rooms: { pos: Vec3; type: string; name?: string; floor?: number }[];
+  rooms: {
+    pos: Vec3;
+    type: string;
+    name?: string;
+    floor?: number;
+    /** The room's footprint on the floor plane, for the floor plan. */
+    rect?: { minX: number; maxX: number; minZ: number; maxZ: number };
+    /** The height of the room's floor, for the floor plan. */
+    baseY?: number;
+  }[];
+  doors: { pos: Vec3; rotY: number; width: number; open: boolean }[];
+  /** Where the truck is parked. */
+  vanSpawn?: Vec3;
 }
 interface LevelApi {
   generateLevel(spec: unknown, seed: number): LevelLike;
@@ -343,6 +355,8 @@ const G = {
   objectivePhotographed: false,
   objectiveSmudged: false,
   menuLevel: null as LevelLike | null,
+  /** The floor plan, drawn from the level's own rooms. */
+  map: null as FloorPlanMap | null,
   menuMapId: '',
   menuCam: { x: 0, y: 1.7, z: 0 },
   menuTime: 0,
@@ -396,6 +410,7 @@ async function boot(): Promise<void> {
       leaveRoom({ keepResults: true });
       void finishMatch('abort', 'You left the contract');
     },
+    onCloseMap: () => G.ui?.setMapOpen(false),
     onOpenJournal: () => {
       if (!G.session) return;
       const roster = G.ghostRoster;
@@ -439,6 +454,11 @@ async function boot(): Promise<void> {
     },
   });
   G.ui = ui;
+
+  // The floor plan is a tool, not a picture, so it is built once and follows
+  // whichever level is loaded.
+  const mapCanvas = document.getElementById('map-canvas');
+  if (mapCanvas) G.map = new FloorPlanMap(mapCanvas as HTMLCanvasElement);
 
   ui.setLoading(6, 'Starting renderer');
   const render = new RenderSystem();
@@ -1184,6 +1204,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
   }
 
+  // The plan follows the level: the same rooms the generator placed.
+  G.map?.setLevel(planLevel(G.level));
+
   const spawn = insideSpawn();
   G.spawnPoint = spawn;
   G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
@@ -1345,6 +1368,36 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
  * A large ground plane under the level. Without it the player sees nothing but the
  * building floating in the dark, and the exterior reads as a void.
  */
+/**
+ * The level, as the floor plan draws it.
+ *
+ * The plan is drawn from the generator's own rooms and doorways, so it is
+ * the building and not a picture of one.
+ */
+function planLevel(level: LevelLike): PlanLevel {
+  return {
+    rooms: level.rooms.map((r) => ({
+      type: r.type,
+      name: r.name ?? r.type,
+      floor: r.floor ?? 0,
+      baseY: r.baseY ?? 0,
+      rect: r.rect ?? {
+        minX: r.pos.x - 1,
+        maxX: r.pos.x + 1,
+        minZ: r.pos.z - 1,
+        maxZ: r.pos.z + 1,
+      },
+    })),
+    doors: level.doors.map((d) => ({
+      pos: d.pos,
+      rotY: d.rotY,
+      width: d.width,
+      open: d.open,
+    })),
+    vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
+  };
+}
+
 /**
  * Where the player actually starts.
  *
@@ -1965,6 +2018,62 @@ function updatePerf(raw: number, now: number): void {
   );
 }
 
+/**
+ * The floor plan.
+ *
+ * The plan opens with M and stays open while the investigator moves, so it
+ * is a tool rather than a picture. It shows the floor the investigator is
+ * on, the truck, the rest of the team, the ghost while it can be seen and
+ * the objective that has been placed in the building.
+ */
+function updateFloorPlan(): void {
+  const map = G.map;
+  if (!map) return;
+  if (G.input.consumePress('KeyM')) {
+    if (G.phase === 'in_game') {
+      G.ui?.setMapOpen(!G.ui.isMapOpen());
+    } else {
+      G.ui?.toast('The plan opens during a contract');
+    }
+  }
+  if (!G.ui?.isMapOpen()) return;
+
+  const markers: MapMarker[] = [];
+  const player = G.player;
+  if (player) {
+    markers.push({ kind: 'player', pos: player.position, yaw: player.yaw });
+  }
+  // The rest of the team, so nobody gets left behind by accident.
+  for (const state of collectPlayerStates()) {
+    if (state.id === G.selfId) continue;
+    markers.push({ kind: 'ally', pos: state.pos });
+  }
+  // The ghost, but only while the investigator can see it.
+  const ghost = G.ghostState;
+  if (ghost && ghost.visible) {
+    markers.push({ kind: 'ghost', pos: ghost.pos });
+  }
+  // The truck.
+  const van = G.level?.vanSpawn;
+  if (van) markers.push({ kind: 'van', pos: van });
+  // The objective that was placed in the building.
+  const item = G.objectives?.item;
+  if (item?.pos) {
+    markers.push({ kind: 'objective', pos: item.pos, label: G.objectiveKind });
+  }
+
+  const floor = player ? map.floorAt(player.position.y) : 0;
+  map.draw({ floor, markers });
+
+  const label = document.getElementById('map-summary');
+  if (label) {
+    label.textContent =
+      floorName(floor) +
+      ' \u2014 ' +
+      (G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0) +
+      ' rooms';
+  }
+}
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The raw frame time, before it is clamped for the simulation, is what the
@@ -1983,6 +2092,7 @@ function frame(now: number): void {
     G.ui?.setPerf(perfOn ? 'measuring' : null);
   }
   if (perfOn) updatePerf(raw, now);
+  updateFloorPlan();
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {

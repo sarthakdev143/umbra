@@ -713,6 +713,15 @@
       /* ---------- journal ---------- */
       /* The board holds fourteen evidence types and the whole roster, so it
          scrolls inside a fixed panel rather than growing past the screen. */
+      #map-canvas {
+        display: block;
+        width: 100%;
+        height: min(56vh, 520px);
+        margin-top: 14px;
+        border: 1px solid rgba(150, 195, 230, 0.26);
+        border-radius: 3px;
+        background: #0a0e13;
+      }
       #journal .panel {
         max-height: 90vh;
         display: flex;
@@ -1105,6 +1114,21 @@
         </div>
         <div class="row" style="justify-content: flex-start; margin-top: 22px">
           <button class="btn primary" id="btn-journal-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ FLOOR PLAN ============ -->
+    <div class="screen dimmed" id="map">
+      <div class="panel" style="min-width: min(900px, 95vw)">
+        <h2>Floor plan</h2>
+        <div class="hint" id="map-summary">The building as it stands.</div>
+        <canvas id="map-canvas"></canvas>
+        <div class="row" style="justify-content: flex-start; margin-top: 18px">
+          <button class="btn primary" id="btn-map-close">Close</button>
+          <div class="hint" style="margin-left: 16px">
+            M — open the plan · the plan follows the floor you are on
+          </div>
         </div>
       </div>
     </div>
