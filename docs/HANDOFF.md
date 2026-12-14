@@ -22,7 +22,28 @@ relays. A relay fallback ((rel) => root + "\\" + relserver/index.mjs(rel) => roo
   contract at a higher difficulty.
 - **AI investigators** fill empty slots so solo play works; **push-to-talk voice chat** is wired
   over both transports.
-- Difficulty tiers plus **Challenge** (permadeath).
+- Difficulty tiers plus **Challenge** (permadeath, full loadout, an enraged ghost).
+- **Push-to-talk voice chat** over both transports, with a speaking indicator in the lobby.
+- **Objective items** — the bone, urn and relic are found, carried, dropped, destroyed by the
+  ghost, and delivered to the van.
+- An **audio director** that runs the continuous layers (EMF buzz climbing with the needle,
+  spirit box carrier, heartbeat quickening with insanity, breathing, sanity drone) and maps
+  every world event to a sound, with the ghost's cues spatialised so it can be heard.
+- The **ghost has a body**: a pale figure that only resolves when it is close, in the torch
+  beam, or hunting.
+- **AI investigators** that explore, investigate, use tools, flee the ghost and extract.
+- The **truck shop** upgrades change how the tools behave, and the loadout is what you bought.
+
+---
+
+## Known gaps
+
+- The 'ball', 'candle' and 'doll' tells are surfaced through the D.O.T.S. projector rather
+  than as separate world events.
+- The ghost's visibility is a simplified fade rather than the live game's full rules.
+- A departing host ends the contract rather than migrating authority to another player.
+- The kill and respawn loop has not been verified end to end on real hardware: headless
+  rendering runs at under one frame per second, so it could not be triggered in a test.
 
 ---
 
