@@ -514,6 +514,19 @@ export class UIController {
     btn.textContent = busy ? (label ?? 'Connecting…') : 'Create room';
   }
 
+  /**
+   * The performance overlay, or null to hide it.
+   *
+   * Every number the game has measured so far came from a machine with no
+   * GPU, so the player can read the real ones on their own hardware.
+   */
+  setPerf(text: string | null): void {
+    const el = document.getElementById('perf');
+    if (!el) return;
+    el.textContent = text ?? '';
+    el.style.display = text === null ? 'none' : 'block';
+  }
+
   toast(msg: string): void {
     const el = document.getElementById('toast');
     if (!el) return;
