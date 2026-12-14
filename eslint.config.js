@@ -92,6 +92,8 @@ export default tseslint.config(
       'tools/qa-shots/**',
       'tools/_scratch*',
       'tools/scratch-*',
+      'probe*.mjs',
+      'reference/**',
     ],
   },
   js.configs.recommended,
@@ -119,6 +121,12 @@ export default tseslint.config(
       eqeqeq: ['warn', 'smart'],
       'prefer-const': 'warn',
     },
+  },
+  {
+    // The capture script runs in node, but the bodies it hands to page.evaluate
+    // are compiled and run inside the browser.
+    files: ['tools/capture-shots.mjs'],
+    languageOptions: { globals: { ...nodeGlobals, ...browserGlobals } },
   },
   {
     files: ['**/*.mjs', '**/*.cjs', 'server/**'],

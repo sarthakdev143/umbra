@@ -1,0 +1,67 @@
+{
+  "task_id": "umbra-core-systems",
+  "mode": "implement",
+  "objective": "Make the investigator's core systems work together: the host must see its own authoritative state on the relay transport, every tool in the loadout must be reachable from the hotbar, and equipment bought in the truck shop must survive a page reload.",
+  "acceptance_criteria": [
+    {
+      "id": "AC-001",
+      "statement": "On the relay transport the host receives its own authoritative match state and snapshot frames, so the lobby roster, the AI investigators and the world's events are visible to the host."
+    },
+    {
+      "id": "AC-002",
+      "statement": "Every tool in the investigator's loadout can be selected, including the ghost book and anything bought in the truck shop."
+    },
+    {
+      "id": "AC-003",
+      "statement": "Tools bought and upgrades bought in the truck shop survive a page reload."
+    },
+    {
+      "id": "AC-004",
+      "statement": "A burned smudge drives a hunting ghost away, and an upgraded smudge or salt pile measurably changes how the ghost is affected."
+    }
+  ],
+  "non_goals": ["No new ghost types.", "No change to the map generator."],
+  "risk_level": "medium",
+  "policy": {
+    "action_risk": "scoped-write",
+    "reversibility": "revertible",
+    "uncertainty": "medium",
+    "blast_radius": "subsystem",
+    "verification_depth": "full",
+    "reason_codes": ["shared-module", "multiple-files", "netcode"]
+  },
+  "budget_profile": "balanced",
+  "allowed_write_scope": ["src", "e2e", "tools", ".github", ".gravitas/contracts"],
+  "validators": [
+    {
+      "id": "VAL-001",
+      "command": ["node", "node_modules/typescript/bin/tsc", "--noEmit"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+    },
+    {
+      "id": "VAL-002",
+      "command": ["node", "node_modules/eslint/bin/eslint.js", "."],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+    },
+    {
+      "id": "VAL-003",
+      "command": ["node", "node_modules/prettier/bin/prettier.cjs", "--check", "."],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+    },
+    {
+      "id": "VAL-004",
+      "command": ["node", "node_modules/vite/bin/vite.js", "build"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+    },
+    {
+      "id": "VAL-005",
+      "command": ["node", "tools/gravitas-e2e.mjs"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004"]
+    }
+  ],
+  "required_validators": ["VAL-001", "VAL-002", "VAL-003", "VAL-004", "VAL-005"],
+  "completion_requirements": [
+    "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
+    "The browser suite ran on a hosted runner; no claim rests on a local browser."
+  ]
+}
