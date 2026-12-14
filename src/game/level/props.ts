@@ -1276,6 +1276,27 @@ function rugModel(): PropModel {
   };
 }
 
+/**
+ * A leaf for the plant.
+ *
+ * Flattened and pointed, so it reads as a leaf and not as a ball of green.
+ */
+function leafPart(
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  pitch: number,
+  scale: number,
+  color: THREE.Color,
+): PropPart {
+  const geo = new THREE.SphereGeometry(0.13, 8, 6);
+  geo.scale(scale, scale * 0.12, scale * 0.45);
+  geo.rotateX(pitch);
+  geo.rotateY(yaw);
+  return part('leaf', geo, x, y, z, 0, 0, 0, color);
+}
+
 function plantModel(): PropModel {
   const p: PropPart[] = [];
   p.push(
@@ -1300,21 +1321,44 @@ function plantModel(): PropModel {
     ),
   );
   p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 14, 0, 0.4, 0, 0, 0, 0, C.soil));
-  p.push(cylPart('leaf', 0.02, 0.03, 0.34, 6, 0, 0.56, 0, 0, 0, 0, C.leaf));
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + 0.4;
-    const h = 0.78 + (i % 3) * 0.12;
-    const r = 0.16 + (i % 2) * 0.07;
-    p.push(spherePart('leaf', 0.13, Math.cos(a) * r, h, Math.sin(a) * r, 8, C.leaf));
+  // Stems, fanning out of the soil.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.5;
     p.push(
-      spherePart(
+      cylPart(
         'leaf',
-        0.1,
-        Math.cos(a) * r * 1.35,
-        h + 0.16,
-        Math.sin(a) * r * 1.35,
-        8,
-        new THREE.Color(0x557f43),
+        0.012,
+        0.02,
+        0.52,
+        6,
+        Math.cos(a) * 0.06,
+        0.64,
+        Math.sin(a) * 0.06,
+        Math.sin(a) * 0.18,
+        0,
+        -Math.cos(a) * 0.18,
+        C.leaf,
+      ),
+    );
+  }
+
+  // Leaves. A ball of green on a stick reads as a lollipop, so the leaves
+  // are flattened and pointed and hang at different angles and heights.
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.3;
+    const tier = i % 4;
+    const h = 0.6 + tier * 0.15;
+    const r = 0.1 + (tier % 2) * 0.12;
+    const scale = 0.85 + (i % 3) * 0.18;
+    p.push(
+      leafPart(
+        Math.cos(a) * r,
+        h,
+        Math.sin(a) * r,
+        a,
+        -0.5 - tier * 0.18,
+        scale,
+        i % 2 === 0 ? C.leaf : new THREE.Color(0x557f43),
       ),
     );
   }
