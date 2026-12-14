@@ -465,13 +465,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private useDots(ctx: EquipmentContext): EvidenceReading | null {
     const signal = ctx.signals.get('dots') ?? 0;
     const any = ctx.signals.get('emf') ?? 0;
-    // A better projector resolves the ghost from further away.
-    const withinReach = ctx.ghostDistance < this.stat('dots', 'projectionRange');
-    if (
-      signal > SIGNAL_THRESHOLD ||
-      any > SIGNAL_THRESHOLD ||
-      (signal > 0 && withinReach)
-    ) {
+    // A better projector covers more ground, so the ghost's field only has to
+    // be that much stronger before the projector picks it up.
+    const reach = this.stat('dots', 'projectionRange');
+    const threshold = SIGNAL_THRESHOLD * (BASE_RANGE.dots / reach);
+    if (signal > threshold || any > threshold) {
       // The projector shows the ghost's outline and then the tells around it.
       // Each use moves on to the next piece of evidence the ghost is showing, so
       // repeated use identifies any ghost in the roster.
@@ -510,7 +508,9 @@ class EquipmentSystemImpl implements EquipmentSystem {
       BASE_RANGE.camera *
       (0.35 + 0.65 * this.cameraCharge) *
       (1 + this.stat('camera', 'photoQuality') / 100);
-    if (ctx.ghostVisible && ctx.ghostDistance < range) {
+    // Every caller reads 'visible' as a distance check, and the camera's own
+    // range is the tighter of the two, so the range decides.
+    if (ctx.ghostDistance < range) {
       ctx.emit({ kind: 'photograph', pos: ctx.ghostPos ?? ctx.position });
       return {
         evidence: 'dots',
