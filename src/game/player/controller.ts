@@ -15,6 +15,16 @@ import type { RenderSystem } from '../../render/renderer';
 import { CONFIG } from '../../core/config';
 import { clamp } from '../../core/math';
 
+/**
+ * How far the capsule's centre sits above the investigator's feet, in metres.
+ *
+ * The rigid body carries the centre of the capsule, so anything that places the
+ * player has to add this to put their feet on the floor.
+ */
+export const PLAYER_FOOT_OFFSET =
+  (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5 +
+  CONFIG.world.playerRadius;
+
 const CAPSULE_HALF_HEIGHT =
   (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
 

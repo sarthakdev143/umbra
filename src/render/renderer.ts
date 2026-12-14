@@ -170,7 +170,9 @@ export class RenderSystem {
       true,
     );
     beam.translate(0, -reach / 2, 0);
-    beam.rotateX(-Math.PI / 2);
+    // The camera looks down -Z, so the cone has to point down -Z as well.
+    // Turned the other way it sat behind the lens and was never seen.
+    beam.rotateX(Math.PI / 2);
     this.torchBeam = new THREE.Mesh(
       beam,
       new THREE.ShaderMaterial({
