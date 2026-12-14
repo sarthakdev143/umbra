@@ -548,7 +548,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useSmudge(ctx: EquipmentContext): EvidenceReading | null {
-    const burned = ctx.burnSmudge(ctx.position, this.stat('smudge', 'burnDuration'));
+    // The stick burns for a long time, but the blindness it causes is short: it
+    // is the smoke left on the floor that keeps the ghost out of the room.
+    const burn = this.stat('smudge', 'burnDuration');
+    const blind = Math.min(12, Math.max(4, burn / 10));
+    const burned = ctx.burnSmudge(ctx.position, blind);
     if (burned) {
       // The stick burns for its own duration and drives the ghost out of its
       // own radius.
