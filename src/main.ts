@@ -777,9 +777,7 @@ function startSession(transport: Transport): void {
           a.setVisible(true);
         }
         if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
-          G.player.dead = true;
-          respawnTimer = G.difficulty === 'challenge' ? Infinity : 8;
-          G.ui?.toast('The ghost took you');
+          killLocalPlayer();
         }
       }
     },
