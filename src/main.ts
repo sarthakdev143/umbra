@@ -921,6 +921,12 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
   G.equipment?.equip('flashlight');
 
+  // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
+  // heartbeat, breathing, the sanity drone) and the world-event sounds.
+  if (!G.director && G.directorFactory && G.audio) {
+    G.director = G.directorFactory.createAudioDirector(G.audio);
+  }
+
   // Fill empty slots with AI investigators so a group of one is still playable.
   spawnBots();
 
