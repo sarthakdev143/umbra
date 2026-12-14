@@ -12,7 +12,12 @@ import { GameSession } from './game/session';
 import { PlayerController, PLAYER_FOOT_OFFSET } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
-import { identifyGhost, narrowGhosts, usefulEvidence } from './game/deduction';
+import {
+  deductionProgress,
+  identifyGhost,
+  narrowGhosts,
+  usefulEvidence,
+} from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
 import type { SpawnableProp } from './game/props';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
@@ -437,6 +442,7 @@ async function boot(): Promise<void> {
         solved?.id ?? null,
         roster.length,
         hints,
+        deductionProgress(roster, found),
       );
       if (solved) G.ui?.toast('You have identified the ghost: ' + solved.name);
     },

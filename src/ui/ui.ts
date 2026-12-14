@@ -314,6 +314,7 @@ export class UIController {
     solvedId: string | null = null,
     totalGhosts = candidates.length,
     hints: string[] = [],
+    progress = 0,
   ): void {
     const found = new Set(entries.map((e) => e.evidence));
     const grid = q('journal-grid');
@@ -356,6 +357,13 @@ export class UIController {
     const hint = document.getElementById('journal-hints');
     if (hint) {
       hint.textContent = hints.length ? 'Look for: ' + hints.join(' \u00b7 ') : '';
+    }
+
+    // How close the team is to a conclusion.
+    const bar = document.getElementById('journal-progress');
+    if (bar) {
+      const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
+      bar.style.width = pct + '%';
     }
     this.show('journal');
   }
