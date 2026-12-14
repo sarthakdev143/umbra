@@ -116,8 +116,16 @@ jobs:
           name: dist
           path: dist
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      # The Pages deploy action consumes an artifact literally named
+      # 'github-pages'. Uploading it directly (with overwrite) is reliable across
+      # re-runs, where a wrapper action can collide with the previous run.
+      - uses: actions/upload-artifact@v4
         with:
+          name: github-pages
           path: dist
+          overwrite: true
+          if-no-files-found: error
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages
