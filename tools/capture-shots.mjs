@@ -280,6 +280,41 @@ console.log('ghost', JSON.stringify(ghost));
 await wait(4000);
 await shot('ghost');
 
+/**
+ * What is actually in front of the camera.
+ *
+ * The ghost is the one thing in the game the player looks for, so the capture
+ * says what is in the middle of the frame: the name, the geometry, the colour
+ * and the opacity. A picture of the game that shows a white rectangle where
+ * the ghost should be has to be explainable.
+ */
+const inFrame = await page.evaluate(() => {
+  const g = window.__umbra;
+  const render = g.G.render;
+  const scene = render.scene;
+  const camera = render.camera;
+  const out = [];
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = o.getWorldPosition(o.position.clone());
+    const d = p.distanceTo(camera.position);
+    if (d > 4) return;
+    const v = p.clone().project(camera);
+    if (Math.abs(v.x) > 0.35 || Math.abs(v.y) > 0.35) return;
+    out.push({
+      name: o.name || o.type,
+      parent: o.parent?.name || '',
+      d: Math.round(d * 10) / 10,
+      geo: o.geometry?.type || '',
+      color: o.material?.color?.getHexString?.() || '',
+      opacity: o.material?.opacity,
+      blending: o.material?.blending,
+    });
+  });
+  return out;
+});
+console.log('inframe', JSON.stringify(inFrame));
+
 /** The evidence board. */
 await page.keyboard.press('Tab');
 await wait(2000);
