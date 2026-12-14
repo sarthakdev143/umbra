@@ -317,6 +317,8 @@ async function boot(): Promise<void> {
     onClickWorld: () => {
       // Browsers only allow audio to start from a user gesture.
       void G.audio?.resume();
+      // Remote voice streams may have been refused autoplay; retry them now.
+      G.voice?.retryPlayback?.();
       if (G.phase === 'in_game') G.input.requestLock();
     },
   });

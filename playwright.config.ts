@@ -14,6 +14,9 @@ export default defineConfig({
         '--enable-unsafe-swiftshader',
         '--disable-gpu-sandbox',
         '--no-sandbox',
+        // Fake devices so the microphone path can be exercised headlessly.
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
       ],
     },
   },

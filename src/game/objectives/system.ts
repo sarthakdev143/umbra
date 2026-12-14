@@ -1,0 +1,327 @@
+/**
+ * The objective system: the loop that makes a bone, an urn or a relic a real
+ * object in the world.
+ *
+ * CONTRACT
+ *   spawn(kind, level, seed)   places the item for a contract. The placement is
+ *                               derived only from the seed and the level, so the
+ *                               host and every client put the item in the same
+ *                               room at the same spot. Returns null when the
+ *                               objective needs no physical item.
+ *   update(dt, ctx)            drives the item: it follows the carrier, settles
+ *                               after a drop, turns and bobs, and lets the ghost
+ *                               break it.
+ *   tryPickup(id, pos)         picks the item up when it is within reach.
+ *   drop(id, pos)              puts the item back on the floor.
+ *   isDelivered(pos, radius)   true when the carrier stands inside the van
+ *                               radius. The caller decides what that means for
+ *                               the contract.
+ *   destroyed()                true when the ghost broke the item.
+ *
+ * THE MESH
+ *   item.mesh is a THREE.Group built procedurally in ./meshes.ts. Add it to the
+ *   scene with `level.group.add(item.mesh)`. The system writes the mesh's world
+ *   position every frame, converting through the parent's world matrix, so the
+ *   item stays in the right place whether the mesh is parented to the level
+ *   group or to the carrier's avatar.
+ *
+ * THE SEED
+ *   The module keeps its own seeded Rng, reseeded on every spawn, so the item
+ *   placement and the drop jitter depend on nothing but the contract seed. No
+ *   Math.random, no Date.now, anywhere.
+ *
+ * EVENTS
+ *   The system emits these world events so the audio and UI layers can react:
+ *     objectivePickup     data: { itemKind, playerId }
+ *     objectiveDrop       data: { itemKind, playerId }
+ *     objectiveDestroyed  data: { itemKind }
+ */
+
+import { Rng } from '../../core/rng';
+import type { PlayerId, PlayerState, Vec3 } from '../../core/types';
+import type { LevelData } from '../level/types';
+import {
+  ITEM_FLOOR_CLEARANCE,
+  animateObjectiveItem,
+  createObjectiveItem,
+  floorHeightAt,
+  mixObjectiveSeed,
+} from './item.js';
+import type { ObjectiveItem } from './item.js';
+
+export type { ObjectiveItem };
+
+/** Everything the system needs to know about the world around it. */
+export interface ObjectiveContext {
+  level: LevelData;
+  players: PlayerState[];
+  dt: number;
+  time: number;
+  /** The van / truck position: bring the item here to finish the contract. */
+  vanPos: Vec3;
+  /** Ghost position, or null. */
+  ghostPos: Vec3 | null;
+  /** True when the ghost is close enough to destroy the item. */
+  ghostNear: (pos: Vec3) => boolean;
+  random: () => number;
+  /** Emit a world event so clients can play the matching sound. */
+  emit: (event: {
+    kind: string;
+    pos?: Vec3;
+    id?: string;
+    data?: Record<string, unknown>;
+  }) => void;
+}
+
+/** The public objective API. */
+export interface ObjectiveSystem {
+  /** Place the item for a contract. Returns null when the objective needs no item. */
+  spawn(
+    kind: 'bone' | 'urn' | 'relic',
+    level: LevelData,
+    seed: number,
+  ): ObjectiveItem | null;
+  update(dt: number, ctx: ObjectiveContext): void;
+  /** Try to pick the item up. Returns true when it was picked up. */
+  tryPickup(playerId: PlayerId, pos: Vec3): boolean;
+  /** Drop the item where the player stands. */
+  drop(playerId: PlayerId, pos: Vec3): boolean;
+  /** True when the carried item is inside the van radius: the contract is complete. */
+  isDelivered(pos: Vec3, radius?: number): boolean;
+  /** The item destroyed by the ghost: the contract is lost. */
+  destroyed(): boolean;
+  readonly item: ObjectiveItem | null;
+  /** Which player carries it, if any. */
+  readonly carrierId: PlayerId | null;
+}
+
+/** How close a player has to be to pick the item up, in metres. */
+const PICKUP_RANGE = 1.6;
+/** How far from the van the carrier may stand and still count as delivered. */
+const VAN_RADIUS = 2.5;
+/** How high above the carrier's feet the item is held. */
+const CARRY_HEIGHT = 1.05;
+/** How far in front of the carrier the item is held. */
+const CARRY_FORWARD = 0.35;
+/** How far a dropped item may land from the player's feet, in metres. */
+const DROP_JITTER = 0.35;
+/** How high a dropped item falls from before it settles on the floor. */
+const DROP_FALL = 0.9;
+const GRAVITY = -9.81;
+
+/** An event raised outside a frame, flushed on the next update. */
+interface PendingEvent {
+  kind: string;
+  pos: Vec3;
+  id: string;
+  data?: Record<string, unknown>;
+}
+
+function distance2D(a: Vec3, b: Vec3): number {
+  return Math.hypot(a.x - b.x, a.z - b.z);
+}
+
+/** Creates the objective system. */
+export function createObjectiveSystem(): ObjectiveSystem {
+  return new ObjectiveSystemImpl();
+}
+
+class ObjectiveSystemImpl implements ObjectiveSystem {
+  private current: ObjectiveItem | null = null;
+  private level: LevelData | null = null;
+  /** Separate stream for the drop jitter, so a placement never shifts it. */
+  private jitterRng = new Rng(1);
+  private vanPos: Vec3 | null = null;
+  private carrierPos: Vec3 | null = null;
+  private pending: PendingEvent[] = [];
+  /** Height of the item above the floor while it falls after a drop. */
+  private fallHeight = 0;
+  private fallVelocity = 0;
+  private falling = false;
+
+  spawn(
+    kind: 'bone' | 'urn' | 'relic',
+    level: LevelData,
+    seed: number,
+  ): ObjectiveItem | null {
+    const mixed = mixObjectiveSeed(seed, kind);
+    const item = createObjectiveItem(kind, level, mixed);
+    if (!item) return null;
+
+    this.current = item;
+    this.level = level;
+    this.vanPos = null;
+    this.carrierPos = null;
+    this.pending.length = 0;
+    this.falling = false;
+    this.fallHeight = 0;
+    this.fallVelocity = 0;
+    this.jitterRng = new Rng((mixed ^ 0x9e3779b9) >>> 0);
+    return item;
+  }
+
+  update(dt: number, ctx: ObjectiveContext): void {
+    const item = this.current;
+    if (!item) return;
+
+    // Events raised outside a frame (pickup, drop) go out on the next update.
+    if (this.pending.length > 0) {
+      for (const event of this.pending) ctx.emit(event);
+      this.pending.length = 0;
+    }
+
+    if (ctx.vanPos) {
+      this.vanPos = { x: ctx.vanPos.x, y: ctx.vanPos.y, z: ctx.vanPos.z };
+    }
+
+    if (item.destroyed) {
+      item.mesh.visible = false;
+      return;
+    }
+
+    const carrier = item.carrierId
+      ? ctx.players.find((player) => player.id === item.carrierId)
+      : undefined;
+
+    if (item.carried) {
+      if (carrier) {
+        // The item rides in front of the carrier, at chest height.
+        const forwardX = -Math.sin(carrier.yaw);
+        const forwardZ = -Math.cos(carrier.yaw);
+        item.pos.x = carrier.pos.x + forwardX * CARRY_FORWARD;
+        item.pos.y = carrier.pos.y + CARRY_HEIGHT;
+        item.pos.z = carrier.pos.z + forwardZ * CARRY_FORWARD;
+      }
+      this.carrierPos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
+      this.falling = false;
+      this.fallHeight = 0;
+      animateObjectiveItem(item, ctx.time, true, 0);
+      return;
+    }
+
+    this.carrierPos = null;
+
+    // The ghost breaks the bone and the urn while they lie on the floor. The
+    // relic is the hard objective: it cannot be destroyed.
+    if (item.kind !== 'relic' && ctx.ghostNear(item.pos)) {
+      this.destroyItem(item, ctx);
+      return;
+    }
+
+    // Settle onto the floor after a drop.
+    const floorY = this.floorFor(item.pos.x, item.pos.z, item.pos.y);
+    if (this.falling) {
+      this.fallVelocity += GRAVITY * dt;
+      this.fallHeight += this.fallVelocity * dt;
+      if (this.fallHeight <= 0) {
+        this.fallHeight = 0;
+        this.fallVelocity = 0;
+        this.falling = false;
+      }
+    }
+    item.pos.y = floorY + ITEM_FLOOR_CLEARANCE;
+
+    animateObjectiveItem(item, ctx.time, false, this.fallHeight);
+  }
+
+  tryPickup(playerId: PlayerId, pos: Vec3): boolean {
+    const item = this.current;
+    if (!item || item.destroyed || item.carried) return false;
+    if (distance2D(item.pos, pos) > PICKUP_RANGE) return false;
+
+    item.carried = true;
+    item.carrierId = playerId;
+    this.carrierPos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
+    this.falling = false;
+    this.fallHeight = 0;
+    this.fallVelocity = 0;
+    this.pending.push({
+      kind: 'objectivePickup',
+      pos: { ...item.pos },
+      id: item.id,
+      data: { itemKind: item.kind, playerId },
+    });
+    return true;
+  }
+
+  drop(playerId: PlayerId, pos: Vec3): boolean {
+    const item = this.current;
+    if (!item || item.destroyed || !item.carried || item.carrierId !== playerId) {
+      return false;
+    }
+
+    const x = pos.x + this.jitterRng.float(-DROP_JITTER, DROP_JITTER);
+    const z = pos.z + this.jitterRng.float(-DROP_JITTER, DROP_JITTER);
+    const floorY = this.floorFor(x, z, pos.y);
+
+    item.carried = false;
+    item.carrierId = null;
+    item.pos.x = x;
+    item.pos.z = z;
+    item.pos.y = floorY + ITEM_FLOOR_CLEARANCE;
+    this.carrierPos = null;
+    this.falling = true;
+    this.fallHeight = DROP_FALL;
+    this.fallVelocity = 0;
+    this.pending.push({
+      kind: 'objectiveDrop',
+      pos: { ...item.pos },
+      id: item.id,
+      data: { itemKind: item.kind, playerId },
+    });
+    return true;
+  }
+
+  /**
+   * True when the carrier stands within the radius of the reference point.
+   *
+   * `pos` is the reference the carrier is measured against: normally the van
+   * position from the context. The carrier must be inside that radius, and when
+   * the system has seen the van (through update) the carrier must be inside the
+   * van's radius too, so handing in the carrier's own position cannot fake a
+   * delivery.
+   */
+  isDelivered(pos: Vec3, radius = VAN_RADIUS): boolean {
+    const item = this.current;
+    if (!item || item.destroyed || !item.carried) return false;
+
+    const carrier = this.carrierPos ?? item.pos;
+    if (distance2D(carrier, pos) > radius) return false;
+    if (this.vanPos && distance2D(carrier, this.vanPos) > radius) return false;
+    return true;
+  }
+
+  destroyed(): boolean {
+    return this.current?.destroyed === true;
+  }
+
+  get item(): ObjectiveItem | null {
+    return this.current;
+  }
+
+  get carrierId(): PlayerId | null {
+    return this.current?.carrierId ?? null;
+  }
+
+  /* ------------------------------------------------------------- internals */
+
+  private destroyItem(item: ObjectiveItem, ctx: ObjectiveContext): void {
+    item.destroyed = true;
+    item.carried = false;
+    item.carrierId = null;
+    item.mesh.visible = false;
+    this.carrierPos = null;
+    this.falling = false;
+    this.fallHeight = 0;
+    ctx.emit({
+      kind: 'objectiveDestroyed',
+      pos: { x: item.pos.x, y: item.pos.y, z: item.pos.z },
+      id: item.id,
+      data: { itemKind: item.kind },
+    });
+  }
+
+  private floorFor(x: number, z: number, fallback: number): number {
+    return this.level ? floorHeightAt(this.level, x, z, fallback) : fallback;
+  }
+}
