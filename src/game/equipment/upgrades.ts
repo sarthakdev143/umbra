@@ -19,7 +19,11 @@
  */
 
 import { CONFIG } from '../../core/config.ts';
-import { UPGRADE_CATALOGUE, effectTotals, maxUpgradeLevel } from '../economy/upgrades.ts';
+import {
+  UPGRADE_CATALOGUE,
+  effectTotals,
+  maxUpgradeLevel,
+} from '../economy/upgrades.ts';
 import type { UpgradeEffectKind } from '../economy/upgrades.ts';
 
 /** The player's upgrade levels, keyed by tool id. */
@@ -189,7 +193,8 @@ export function applyUpgrades(levels: UpgradeLevels): Record<string, number> {
     }
     const capacity = out[toolId + '.batteryCapacity'];
     const drain = out[toolId + '.drainRate'] ?? 0;
-    if (capacity !== undefined && drain > 0) out[toolId + '.runtime'] = capacity / drain;
+    if (capacity !== undefined && drain > 0)
+      out[toolId + '.runtime'] = capacity / drain;
   }
   return out;
 }
