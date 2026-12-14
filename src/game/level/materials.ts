@@ -179,13 +179,15 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   glass: {
     match: [['glass']],
-    color: 0x9fb6c4,
-    roughness: 0.06,
+    // A window at night is dark. A bright pane turned into a white rectangle
+    // whenever the torch found it, which is the opposite of a window.
+    color: 0x3c4d5a,
+    roughness: 0.28,
     metalness: 0,
     tile: 1,
     normalScale: 0.2,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.34,
   },
   plastic: {
     match: [['plastic'], ['vinyl'], ['pvc']],
