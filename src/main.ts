@@ -1265,6 +1265,8 @@ function frame(now: number): void {
   if (G.voice) {
     const talking = G.input.isDown('KeyV');
     if (talking !== G.voice.talking) G.voice.setPushToTalk(talking);
+    // The indicator follows the talk state, in the lobby and in a contract alike.
+    G.ui?.setVoice(G.voice.talking);
   }
 
   if (G.phase === 'in_game') {
@@ -1706,7 +1708,6 @@ function updateHud(): void {
   if (!p) return;
   const readout = G.equipment?.readout() ?? null;
   const found = new Set(G.journalEntries.map((e) => e.evidence));
-  G.ui?.setVoice(G.voice?.talking ?? false);
   G.ui?.updateHud({
     sanity: p.sanity,
     stamina: p.stamina,
