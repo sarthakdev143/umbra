@@ -1351,9 +1351,22 @@ function insideSpawn(): Vec3 {
       return { cx, cz, d: Math.hypot(wx - outside.x, wz - outside.z) };
     };
 
-    // The investigator has to be able to look at something, so a cell in the
-    // middle of a room beats the nearest cell to the van, which is usually
+    // The middle of the room the investigator walks into is a better place to
+    // start than the nearest walkable cell to the van, which is almost always
     // pressed against a wall.
+    const rooms = level.rooms ?? [];
+    let roomBest: Vec3 | null = null;
+    let roomBestD = Infinity;
+    for (const room of rooms) {
+      const d = Math.hypot(room.pos.x - outside.x, room.pos.z - outside.z);
+      if (d >= roomBestD) continue;
+      const c = toCell(room.pos.x, room.pos.z);
+      if (!nav.walkable[c.cz * nav.width + c.cx]) continue;
+      roomBestD = d;
+      roomBest = { x: room.pos.x, y: nav.origin.y, z: room.pos.z };
+    }
+    if (roomBest) return roomBest;
+
     const radius = 14;
     const openRadius = 2;
     const start = toCell(outside.x, outside.z);
