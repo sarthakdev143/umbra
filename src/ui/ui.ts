@@ -213,6 +213,7 @@ export class UIController {
     players: Record<string, PlayerInfo>,
     isHost: boolean,
     maps: { id: string; name: string }[],
+    speaking?: ReadonlySet<string>,
   ): void {
     this.hide('loading');
     this.hide('menu');
@@ -237,7 +238,8 @@ export class UIController {
         (p.isHost ? ' host' : '') +
         '">' +
         (p.isHost ? 'HOST' : p.isBot ? 'AI' : 'PLAYER') +
-        '</span>';
+        '</span>' +
+        (speaking && speaking.has(p.id) ? '<span class="spk">SPEAKING</span>' : '');
       list.appendChild(row);
     }
     const sel = q<HTMLSelectElement>('lobby-map');
@@ -380,6 +382,12 @@ export class UIController {
     }
 
     this.show('shop');
+  }
+
+  /** Show the voice state: whether this player is transmitting, and who else is. */
+  setVoice(talking: boolean): void {
+    const el = document.getElementById('voice');
+    if (el) el.classList.toggle('active', talking);
   }
 
   /* ------------------------------------------------------------------ HUD */
