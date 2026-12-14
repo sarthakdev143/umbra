@@ -244,6 +244,9 @@ export class PlayerController {
     // The beam dims and narrows as the battery drains.
     const t = this.battery / CONFIG.flashlight.batteryMax;
     light.intensity = CONFIG.flashlight.intensity * (0.35 + 0.65 * t);
+    const spill = this.render.torchSpill;
+    spill.visible = light.visible;
+    spill.intensity = CONFIG.flashlight.spillIntensity * (0.35 + 0.65 * t);
     light.angle = THREE.MathUtils.degToRad(
       CONFIG.flashlight.angleDeg * (0.72 + 0.28 * t),
     );
