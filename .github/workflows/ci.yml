@@ -74,8 +74,49 @@ jobs:
           name: dist
           path: dist
 
-  # Two real browser clients join one room and must see each other.
-  verify:
+  # The completion gate. The contract declares its acceptance criteria and the
+  # validators allowed to satisfy them; the gate refuses to pass unless every
+  # criterion has a fresh, contract-bound pass from a validator that ran after
+  # the last change to the tree.
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-assets
+          path: public/assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: npx playwright install --with-deps chromium
+      - name: Install the Gravitas reliability runtime
+        run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
+      - name: Run the task contract gate
+        run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravitas-proof
+          path: |
+            .gravitas/proof-*.json
+            .gravitas/sessions/
+          retention-days: 30
+        if: always()
+
+  # Screenshots of the real build, taken on the runner. This is how the game is
+  # looked at: the development machine has no GPU, so it renders at about one
+  # frame a second and cannot be trusted for a visual check.
+  shots:
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -97,18 +138,19 @@ jobs:
       - name: Start relay and preview server
         run: |
           node server/index.mjs &
-          npx vite preview --port 4173 --host 127.0.0.1 &
+          node node_modules/vite/bin/vite.js preview --port 4173 --host 127.0.0.1 &
           sleep 8
-      - name: Multi-client smoke test
-        run: npm run test:e2e
+      - name: Capture the game
+        run: node tools/capture-shots.mjs e2e-artifacts/shots
       - uses: actions/upload-artifact@v4
         with:
-          name: e2e-artifacts
-          path: e2e-artifacts
+          name: screenshots
+          path: e2e-artifacts/shots
+          retention-days: 30
         if: always()
 
   deploy:
-    needs: [build, verify]
+    needs: [build, gate]
     # Pages publishes from the trunk only; a pull request must not deploy.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
