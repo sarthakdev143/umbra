@@ -204,12 +204,18 @@ export function roomCentre(room: PlacedRoom, out: Vec3): Vec3 {
   return out;
 }
 
-/** Nearest prop of one of the given kinds within `maxDist`, or null. */
+/**
+ * Nearest prop of one of the given kinds within `maxDist`, or null.
+ *
+ * `avoid` holds the props that have already been dealt with, so a ghost
+ * that throws several objects at once picks a different one each time.
+ */
 export function nearestProp(
   level: LevelData,
   kinds: readonly string[],
   pos: Vec3,
   maxDist: number,
+  avoid?: ReadonlySet<string>,
 ): PropInstance | null {
   const props = level.props;
   let best: PropInstance | null = null;
@@ -217,6 +223,7 @@ export function nearestProp(
   for (let i = 0; i < props.length; i++) {
     const p = props[i];
     if (!kinds.includes(p.kind)) continue;
+    if (avoid?.has(p.id)) continue;
     const d = dist2DSq(pos.x, pos.z, p.pos.x, p.pos.z);
     if (d < bestDist) {
       bestDist = d;

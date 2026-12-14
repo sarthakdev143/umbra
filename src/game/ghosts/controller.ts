@@ -73,6 +73,13 @@ const NEAR_SIGHT = 4;
 const NEAR_LIGHT = 4;
 /** Reusable empty path so clearing the path never allocates. */
 const EMPTY_PATH: readonly Vec3[] = [];
+/**
+ * How much sanity a thrown object costs the investigator it hits.
+ *
+ * The roster promises that the Poltergeist's throws drain sanity but says
+ * nothing about how much, so a modest cost is used.
+ */
+const THROW_SANITY_COST = 8;
 /** Scratch positions used when the ghost looks for somewhere to hide. */
 const HIDE_POINTS: Vec3[] = [
   { x: 0, y: 0, z: 0 },
@@ -493,8 +500,39 @@ class GhostBrain implements GhostController {
     // Objects go flying at the victim.
     this.huntThrowTimer -= dt;
     if (this.huntThrowTimer <= 0) {
-      this.huntThrowTimer = CONFIG.ghost.throwCooldownSec * 0.5;
-      performEvent('objectThrow', this.def, ctx, this.pos, this.evidence, target);
+      // Most ghosts throw now and then. The Poltergeist throws through
+      // every hunt, and it throws several objects at once.
+      this.huntThrowTimer = this.rule.alwaysThrows
+        ? CONFIG.ghost.throwCooldownSec * 0.5
+        : CONFIG.ghost.throwCooldownSec * 2;
+      const thrown = new Set<string>();
+      const count = this.rule.alwaysThrows ? (this.rule.throwCount ?? 1) : 1;
+      for (let i = 0; i < count; i++) {
+        const didThrow = performEvent(
+          'objectThrow',
+          this.def,
+          ctx,
+          this.pos,
+          this.evidence,
+          target,
+          thrown,
+        );
+        if (!didThrow) break;
+        // Every throw the Poltergeist makes costs its victim their nerve.
+        if (this.rule.throwDrainsSanity && target && !target.dead) {
+          target.sanity = Math.max(0, target.sanity - THROW_SANITY_COST);
+          ctx.emit({
+            kind: 'sanityDrain',
+            pos: target.pos,
+            id: target.id,
+            data: {
+              amount: THROW_SANITY_COST,
+              ghost: this.def.id,
+              applied: true,
+            },
+          });
+        }
+      }
     }
 
     if (!held && d <= CONFIG.ghost.killRange) {
