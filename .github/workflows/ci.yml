@@ -100,6 +100,8 @@ jobs:
 
   deploy:
     needs: [build, verify]
+    # Pages publishes from the trunk only; a pull request must not deploy.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
