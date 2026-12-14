@@ -75,16 +75,65 @@ await wait(600);
 
 await page.click('#btn-start');
 await active('#hud');
-await wait(6000);
+await wait(7000);
 await shot('hud');
 
-// The torch on, looking down a corridor.
+/** The camera looks down -Z, so facing a target is atan2(-dx, -dz). */
+const face = async (tx, tz) => {
+  await page.evaluate(
+    ([x, z]) => {
+      const g = window.__umbra;
+      const p = g.player;
+      if (!p) return;
+      p.yaw = Math.atan2(-(x - p.position.x), -(z - p.position.z));
+    },
+    [tx, tz],
+  );
+};
+
+/** Stand in the middle of the building and look across it. */
+const view = await page.evaluate(() => {
+  const g = window.__umbra;
+  const level = g.G.level;
+  const player = g.player;
+  if (!level || !player) return null;
+  const rooms = level.rooms ?? [];
+  if (rooms.length < 2) return null;
+  const here = rooms[0];
+  let far = rooms[1];
+  let farD = -1;
+  for (const r of rooms) {
+    const d = Math.hypot(r.pos.x - here.pos.x, r.pos.z - here.pos.z);
+    if (d > farD) {
+      farD = d;
+      far = r;
+    }
+  }
+  player.placeAt({ x: here.pos.x, y: player.position.y, z: here.pos.z });
+  return {
+    from: here.type,
+    to: far.type,
+    distance: Math.round(farD),
+    x: far.pos.x,
+    z: far.pos.z,
+  };
+});
+console.log('view', JSON.stringify(view));
+if (view) {
+  await face(view.x, view.z);
+  await wait(4000);
+  await shot('across-the-building');
+}
+
+/** The torch off, so the difference the beam makes is visible. */
 await page.keyboard.press('KeyF');
 await wait(4000);
-await shot('torch');
+await shot('torch-off');
+await page.keyboard.press('KeyF');
+await wait(2000);
 
-// Walk the investigator to the ghost and look straight at it.
-const ghostSeen = await page.evaluate(() => {
+/** Stand next to the ghost and look straight at it. */
+const ghost = await page.evaluate(() => {
   const g = window.__umbra;
   const ghost = g.G.ghost;
   const player = g.player;
@@ -94,30 +143,36 @@ const ghostSeen = await page.evaluate(() => {
   const px = player.position.x;
   const pz = player.position.z;
   const d = Math.hypot(gx - px, gz - pz);
-  if (d > 2.2) {
+  if (d > 2.4) {
+    const a = Math.atan2(gx - px, gz - pz);
     player.placeAt({
-      x: gx - Math.cos(Math.atan2(gx - px, gz - pz)) * 2,
+      x: gx - Math.sin(a) * 2,
       y: player.position.y,
-      z: gz - Math.sin(Math.atan2(gx - px, gz - pz)) * 2,
+      z: gz - Math.cos(a) * 2,
     });
   }
-  player.yaw = Math.atan2(gx - player.position.x, gz - player.position.z);
-  return { mode: ghost.state.mode, visible: ghost.state.visible, distance: d };
+  player.yaw = Math.atan2(-(gx - player.position.x), -(gz - player.position.z));
+  return {
+    id: ghost.ghostId,
+    mode: ghost.state.mode,
+    visible: ghost.state.visible,
+    distance: Math.round(d),
+  };
 });
-console.log('ghost state', JSON.stringify(ghostSeen));
+console.log('ghost', JSON.stringify(ghost));
 await wait(4000);
 await shot('ghost');
 
-// The evidence board.
+/** The evidence board. */
 await page.keyboard.press('Tab');
-await wait(1500);
+await wait(2000);
 await shot('journal');
 await page.keyboard.press('Tab');
-await wait(800);
-
-// The pause menu.
-await page.keyboard.press('Escape');
 await wait(1500);
+
+/** The pause menu. */
+await page.keyboard.press('Escape');
+await wait(2000);
 await shot('pause');
 
 if (problems.length) {
