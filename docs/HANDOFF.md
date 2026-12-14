@@ -55,6 +55,10 @@ restrictive networks.
   doorways, so it is the building rather than a picture of one. It follows the floor the
   investigator stands on and marks them, the truck, the team, the objective and the ghost
   while it can be seen.
+- The **picture answers the fear**: the grain moves, the corners close in, the colours bleed
+  apart and the image warps as the sanity goes. The hunt arriving and the investigator going
+  down both flash the screen. The pass used to sit at its defaults for the whole session, so
+  the grain was frozen and the sanity never reached the picture at all.
 
 ---
 
