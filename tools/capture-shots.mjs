@@ -182,6 +182,18 @@ const ghost = await page.evaluate(() => {
     });
   }
   player.yaw = Math.atan2(-(gx - player.position.x), -(gz - player.position.z));
+  // The ghost is held where it is. It roams at nearly a metre and a half a
+  // second, so without this it can walk out of the picture before the
+  // shutter opens, and the shot shows an empty room.
+  const hold = () => {
+    const live = window.__umbra;
+    const gh = live.G.ghost;
+    if (!gh) return;
+    gh.position.x = gx;
+    gh.position.z = gz;
+  };
+  hold();
+  window.setInterval(hold, 16);
   return {
     id: ghost.ghostId,
     mode: ghost.state.mode,
