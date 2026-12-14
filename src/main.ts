@@ -538,6 +538,17 @@ function startSession(transport: Transport): void {
 
   transport.on('peer-join', ({ id }) => {
     transport.send(id, { t: 'hello', name: G.name, color: G.color });
+    if (G.session && transport.isHost) {
+      G.session.match.players[id] = {
+        id,
+        name: 'Investigator',
+        color: '#8fa3b8',
+        isHost: false,
+        isBot: false,
+        ready: false,
+      };
+      G.session.publishState();
+    }
   });
   transport.on('peer-leave', ({ id }) => {
     G.avatars.get(id)?.dispose();
@@ -547,6 +558,19 @@ function startSession(transport: Transport): void {
     if (id === G.selfId) return;
     ensureAvatar(id);
   });
+
+  // The host is an investigator too: register it in the room straight away.
+  if (transport.isHost && G.session) {
+    G.session.match.players[G.selfId] = {
+      id: G.selfId,
+      name: G.name || 'Investigator',
+      color: G.color,
+      isHost: true,
+      isBot: false,
+      ready: true,
+    };
+    G.session.publishState();
+  }
 
   transport.send('all', { t: 'hello', name: G.name, color: G.color });
   refreshLobby();
