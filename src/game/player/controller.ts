@@ -53,7 +53,7 @@ export class PlayerController {
   private sway = new THREE.Vector2();
   private staminaDelay = 0;
   private lastPos = new THREE.Vector3();
-  private speed = 0;
+  private speedValue = 0;
   private breathPhase = 0;
 
   constructor(
@@ -145,7 +145,7 @@ export class PlayerController {
     }
 
     const applied = this.body.translation();
-    this.speed =
+    this.speedValue =
       Math.hypot(applied.x - this.lastPos.x, applied.z - this.lastPos.z) /
       Math.max(dt, 1e-4);
     this.lastPos.set(applied.x, applied.y, applied.z);
@@ -157,7 +157,7 @@ export class PlayerController {
   }
 
   private updateStamina(dt: number, sprinting: boolean): void {
-    if (sprinting && this.speed > 0.6) {
+    if (sprinting && this.speedValue > 0.6) {
       this.stamina -= CONFIG.stamina.sprintDrain * dt;
       this.staminaDelay = CONFIG.stamina.regenDelay;
     } else {
@@ -194,10 +194,12 @@ export class PlayerController {
     const cam = this.render.camera;
 
     // Head bob scales with actual speed.
-    const moving = this.speed > 0.4 && !this.dead;
-    const bobTarget = moving ? Math.min(1, this.speed / CONFIG.world.sprintSpeed) : 0;
+    const moving = this.speedValue > 0.4 && !this.dead;
+    const bobTarget = moving
+      ? Math.min(1, this.speedValue / CONFIG.world.sprintSpeed)
+      : 0;
     this.bobAmount += (bobTarget - this.bobAmount) * Math.min(1, dt * 8);
-    this.bobPhase += dt * (moving ? 7.5 + this.speed * 1.6 : 1.2);
+    this.bobPhase += dt * (moving ? 7.5 + this.speedValue * 1.6 : 1.2);
 
     const bobY = Math.sin(this.bobPhase * 2) * 0.032 * this.bobAmount;
     const bobX = Math.sin(this.bobPhase) * 0.022 * this.bobAmount;
@@ -269,6 +271,11 @@ export class PlayerController {
       stamina: this.stamina,
       flashlightOn: this.flashlightOn,
     };
+  }
+
+  /** Current ground speed in m/s. */
+  get speed(): number {
+    return this.speedValue;
   }
 
   get position(): { x: number; y: number; z: number } {

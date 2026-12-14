@@ -109,6 +109,49 @@ interface GhostApi {
   /** Drive the ghost out of a room with a burning smudge. */
   applySmudge?: (controller: unknown, pos: Vec3) => void;
 }
+interface VoicePeerLike {
+  id: string;
+  talking: boolean;
+  level: number;
+}
+interface VoiceControllerLike {
+  readonly supported: boolean;
+  readonly talking: boolean;
+  readonly enabled: boolean;
+  enable(): Promise<void>;
+  disable(): void;
+  setPushToTalk(on: boolean): void;
+  readonly peers: readonly VoicePeerLike[];
+  onSpeakingChange(cb: (peerId: string, talking: boolean) => void): () => void;
+  onLevel(cb: (level: number) => void): () => void;
+  onStatus(cb: (state: string, detail?: string) => void): () => void;
+  retryPlayback?(): void;
+  dispose(): void;
+}
+interface DirectorLike {
+  update(ctx: unknown): void;
+  dispose(): void;
+  readonly activeLoops: readonly string[];
+}
+interface ObjectiveItemLike {
+  id: string;
+  kind: string;
+  pos: Vec3;
+  mesh: unknown;
+  carried: boolean;
+  carrierId: string | null;
+  destroyed: boolean;
+}
+interface ObjectiveSystemLike {
+  spawn(kind: string, level: unknown, seed: number): ObjectiveItemLike | null;
+  update(dt: number, ctx: unknown): void;
+  tryPickup(playerId: string, pos: Vec3): boolean;
+  drop(playerId: string, pos: Vec3): boolean;
+  isDelivered(pos: Vec3, radius?: number): boolean;
+  destroyed(): boolean;
+  readonly item: ObjectiveItemLike | null;
+  readonly carrierId: string | null;
+}
 interface EconomyLike {
   readonly money: number;
   readonly owned: Record<string, number>;
@@ -185,8 +228,20 @@ const G = {
     createBot(o: unknown): BotController;
     botName(i: number): string;
   } | null,
+  voiceFactory: null as {
+    createVoiceController(t: Transport): VoiceControllerLike;
+  } | null,
+  directorFactory: null as {
+    createAudioDirector(a: unknown): DirectorLike;
+  } | null,
+  objectiveFactory: null as {
+    createObjectiveSystem(): ObjectiveSystemLike;
+  } | null,
   economyModule: null as EconomyModuleApi | null,
   economy: null as EconomyLike | null,
+  voice: null as VoiceControllerLike | null,
+  director: null as DirectorLike | null,
+  objectives: null as ObjectiveSystemLike | null,
   objectiveKind: 'identify' as ObjectiveKind,
   bots: [] as BotController[],
   avatars: new Map<string, RemoteAvatar>(),
@@ -207,6 +262,7 @@ const G = {
   spawnPoint: null as Vec3 | null,
   fallRescues: 0,
   carrying: new Map<string, string>(),
+  pendingEvents: [] as WorldEvent[],
   smudgeLeft: 2,
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
@@ -388,6 +444,31 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no bot module', e);
   }
   try {
+    G.voiceFactory = (await import('./game/voice/index.js')) as unknown as {
+      createVoiceController(t: Transport): VoiceControllerLike;
+    };
+  } catch (e: unknown) {
+    console.warn('[main] no voice module', e);
+  }
+  try {
+    G.directorFactory = (await import(
+      './game/audio-director/index.js'
+    )) as unknown as {
+      createAudioDirector(a: unknown): DirectorLike;
+    };
+  } catch (e: unknown) {
+    console.warn('[main] no audio director', e);
+  }
+  try {
+    G.objectiveFactory = (await import(
+      './game/objectives/index.js'
+    )) as unknown as {
+      createObjectiveSystem(): ObjectiveSystemLike;
+    };
+  } catch (e: unknown) {
+    console.warn('[main] no objectives module', e);
+  }
+  try {
     G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
   } catch (e: unknown) {
     console.warn('[main] no ghost module', e);
@@ -492,6 +573,15 @@ async function joinRoom(code: string): Promise<void> {
 }
 
 function startSession(transport: Transport): void {
+  // The voice channel follows the room, so joining the room joins the channel.
+  G.voice = G.voiceFactory ? G.voiceFactory.createVoiceController(transport) : null;
+  if (G.voice) {
+    G.voice.onStatus((state) => {
+      if (state === 'live') G.ui?.toast('Microphone live — hold V to talk');
+      else if (state === 'denied') G.ui?.toast('Microphone blocked');
+    });
+    void G.voice.enable().catch(() => undefined);
+  }
   G.session = new GameSession(transport, {
     onState: (state) => {
       G.objective = state.objective?.label ?? 'Investigate the building';
@@ -506,6 +596,9 @@ function startSession(transport: Transport): void {
     onJournal: (entries) => {
       G.journalEntries = entries;
     },
+    onEvent: (event) => {
+      if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+    },
     onEvidence: () => {
       // Host only: the moment the evidence identifies the ghost, the contract is done.
       if (!G.transport?.isHost) return;
@@ -519,6 +612,11 @@ function startSession(transport: Transport): void {
     onPlayersChanged: () => refreshLobby(),
     onSnapshot: (players, ghost, events) => {
       if (ghost) G.ghostState = ghost;
+      if (events) {
+        for (const ev of events) {
+          if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
+        }
+      }
       playWorldEvents(events ?? []);
       for (const p of players) {
         // Bots arrive through the snapshot rather than through peer state.
@@ -553,6 +651,13 @@ function startSession(transport: Transport): void {
   transport.on('peer-leave', ({ id }) => {
     G.avatars.get(id)?.dispose();
     G.avatars.delete(id);
+
+    // The host owns the simulation. If the host leaves, the contract cannot continue.
+    const wasHost = G.session?.match.players[id]?.isHost;
+    if (wasHost && G.phase === 'in_game') {
+      G.ui?.toast('The host left — the contract is over');
+      finishMatch('loss', 'The host left the building');
+    }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {
       delete G.session.match.players[id];
@@ -598,11 +703,15 @@ function refreshLobby(): void {
   // During a match the lobby is replaced by the HUD.
   if (G.phase === 'in_game' || G.phase === 'post_game') return;
   const maps = listMaps();
+  const speaking = new Set(
+    (G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id),
+  );
   G.ui?.showLobby(
     G.transport.roomId,
     G.session.match.players,
     G.transport.isHost,
     maps,
+    speaking,
   );
   const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
   if (mapSel) {
@@ -712,6 +821,19 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   if (!G.level) {
     G.ui?.toast('Level generator unavailable');
     return;
+  }
+
+  // Place the objective item, if this contract needs one.
+  G.objectives = G.objectiveFactory ? G.objectiveFactory.createObjectiveSystem() : null;
+  if (
+    G.objectives &&
+    (G.objectiveKind === 'bone' ||
+      G.objectiveKind === 'urn' ||
+      G.objectiveKind === 'relic')
+  ) {
+    const item = G.objectives.spawn(G.objectiveKind, G.level, seed);
+    const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
+    if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
   }
 
   const spawn = insideSpawn();
@@ -1092,6 +1214,69 @@ function frame(now: number): void {
     // Equipment keeps running so the EMF needle and the thermometer stay live.
     G.equipment?.tick(dt, equipmentContext());
 
+    // The audio director decides what the player hears.
+    const p = G.player;
+    G.director?.update({
+      player: {
+        pos: p?.position ?? { x: 0, y: 0, z: 0 },
+        carrying: G.equipment?.carrying ?? null,
+        flashlightOn: p?.flashlightOn ?? false,
+        sanity: p?.sanity ?? 100,
+        moving: (p?.speed ?? 0) > 0.4,
+        sprinting: p?.sprint ?? false,
+        surface: p ? footstepSurface(G.physics?.surfaceAt(p.position)) : 'wood',
+      },
+      ghost: G.ghostState
+        ? {
+            pos: G.ghostState.pos,
+            mode: G.ghostState.mode,
+            distance: p
+              ? Math.hypot(
+                  G.ghostState.pos.x - p.position.x,
+                  G.ghostState.pos.z - p.position.z,
+                )
+              : Infinity,
+            visible: G.ghostState.visible,
+          }
+        : null,
+      active: true,
+      events: { events: G.pendingEvents.splice(0) },
+      dt,
+    });
+
+    // The objective item: carried out of the building, or lost to the ghost.
+    if (G.objectives && p) {
+      G.objectives.update(dt, {
+        level: G.level,
+        players: collectPlayerStates(),
+        dt,
+        time: performance.now() / 1000,
+        vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
+        ghostPos: G.ghostState?.pos ?? null,
+        ghostNear: (pos: Vec3) =>
+          !!G.ghostState &&
+          Math.hypot(
+            G.ghostState.pos.x - pos.x,
+            G.ghostState.pos.z - pos.z,
+          ) < 1.6,
+        random: () => G.session?.rng.next() ?? Math.random(),
+        emit: (event: { kind: string; pos?: Vec3 }) => {
+          G.session?.emit({ kind: event.kind as never, pos: event.pos });
+        },
+      });
+
+      if (G.objectives.destroyed() && G.phase === 'in_game') {
+        finishMatch('loss', 'The ghost destroyed the objective');
+      } else if (
+        G.objectives.carrierId === G.selfId &&
+        G.objectives.isDelivered(
+          G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
+        )
+      ) {
+        finishMatch('win', 'You got the objective out of the building');
+      }
+    }
+
     // Safety net: a player who falls out of the world is put back on the floor.
     if (G.player && G.spawnPoint) {
       const p = G.player.position;
@@ -1314,6 +1499,10 @@ function handleActions(dt: number): void {
 
   if (input.consumePress('KeyF')) G.player.toggleFlashlight();
 
+  // Push to talk: hold V.
+  const talking = input.isDown('KeyV');
+  if (G.voice && talking !== G.voice.talking) G.voice.setPushToTalk(talking);
+
   // Number keys select a tool from the loadout.
   const slotKeys = [
     'Digit1',
@@ -1334,6 +1523,14 @@ function handleActions(dt: number): void {
   }
   if (input.consumePress('KeyE')) {
     // Use the held tool.
+    // The objective item takes priority over the held tool.
+    if (G.objectives && G.objectives.carrierId === null) {
+      if (G.objectives.tryPickup(G.selfId, G.player.position)) {
+        G.ui?.toast('Picked up the objective');
+        G.carrying.set(G.selfId, 'objective');
+      }
+    }
+
     const eq = G.equipment;
     if (eq && eq.carrying) {
       const reading = eq.use(eq.carrying, equipmentContext());
@@ -1408,6 +1605,7 @@ function updateHud(): void {
   if (!p) return;
   const readout = G.equipment?.readout() ?? null;
   const found = new Set(G.journalEntries.map((e) => e.evidence));
+  G.ui?.setVoice(G.voice?.talking ?? false);
   G.ui?.updateHud({
     sanity: p.sanity,
     stamina: p.stamina,
@@ -1456,6 +1654,12 @@ function leaveRoom(): void {
     a.dispose();
   }
   G.avatars.clear();
+  G.voice?.dispose();
+  G.voice = null;
+  G.director?.dispose();
+  G.director = null;
+  G.objectives = null;
+  G.pendingEvents.length = 0;
   G.phase = 'lobby';
   G.ui?.showHud(false);
   G.ui?.showMenu();

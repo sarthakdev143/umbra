@@ -32,6 +32,8 @@ export interface SessionCallbacks {
   onJournal?: (entries: JournalEntry[]) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
+  /** An event raised on this machine, so the host hears its own world too. */
+  onEvent?: (event: WorldEvent) => void;
   onPlayersChanged?: (players: Record<string, PlayerInfo>) => void;
 }
 
@@ -123,6 +125,7 @@ export class GameSession {
   /** Queue a world event for the next snapshot (host only). */
   emit(event: WorldEvent): void {
     if (this.pendingEvents.length < 64) this.pendingEvents.push(event);
+    this.cb.onEvent?.(event);
   }
 
   /** Broadcast a chat line. */

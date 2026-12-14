@@ -109,6 +109,11 @@ export class InputManager {
     };
   }
 
+  /** True while the key is held down. */
+  isDown(code: string): boolean {
+    return this.keys.has(code);
+  }
+
   /** True once, on the frame the key went down. */
   consumePress(code: string): boolean {
     if (this.pressed.has(code)) {
