@@ -120,11 +120,12 @@ node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
 A criterion only counts when a validator assigned to it passed **after the last change to the
 tree**. Self-review and prose are not evidence. The browser suite is one of those validators,
 so a claim about the game playing correctly always rests on a real run on a hosted runner.
+CI runs the gate in the `verify` job, and captures the screens in the `shots` job.
 
 ### Trunk-based development
 
 `main` is the trunk: always green, always deployable, and protected — it requires a pull
-request with the `assets`, `lint`, `build`, `gate` and `shots` checks passing, linear history,
+request with the `assets`, `lint`, `build`, `verify` and `shots` checks passing, linear history,
 no force pushes and no deletions. Work lands as small conventional commits on a short-lived
 branch:
 

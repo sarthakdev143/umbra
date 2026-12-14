@@ -74,11 +74,12 @@ jobs:
           name: dist
           path: dist
 
-  # The completion gate. The contract declares its acceptance criteria and the
-  # validators allowed to satisfy them; the gate refuses to pass unless every
-  # criterion has a fresh, contract-bound pass from a validator that ran after
-  # the last change to the tree.
-  gate:
+  # The completion gate, which the branch protection knows as the `verify`
+  # check. The contract declares its acceptance criteria and the validators
+  # allowed to satisfy them; the gate refuses to pass unless every criterion has
+  # a fresh, contract-bound pass from a validator that ran after the last change
+  # to the tree.
+  verify:
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -150,7 +151,7 @@ jobs:
         if: always()
 
   deploy:
-    needs: [build, gate]
+    needs: [build, verify]
     # Pages publishes from the trunk only; a pull request must not deploy.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
