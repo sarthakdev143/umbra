@@ -23,6 +23,8 @@ import type {
   Transport,
   TransportEvent,
   TransportEventMap,
+  VoiceSignal,
+  VoiceStreamMeta,
 } from './protocol';
 
 const APP_ID = 'umbra.sarthakdev143.game';
@@ -54,6 +56,7 @@ export class TrysteroTransport implements Transport {
   private listeners = new Map<TransportEvent, Set<(p: unknown) => void>>();
   private authValues = new Map<string, unknown>();
   private actions = new Map<string, MessageAction<unknown>>();
+  private voiceAction: MessageAction<VoiceSignal> | null = null;
   private states = new Map<string, SharedState<unknown>>();
   private userStates = new Map<string, UserState<unknown>>();
   private userValueListeners = new Map<string, Set<(id: string, value: unknown) => void>>();
@@ -230,6 +233,53 @@ export class TrysteroTransport implements Transport {
         this.setAuthoritative(key, value);
       }
     }
+  }
+
+  /* --- Voice ---------------------------------------------------------------- */
+
+  /**
+   * Trystero owns the WebRTC mesh, so voice is just a published media stream.
+   * The microphone track is toggled with track.enabled (push-to-talk) and
+   * never re-added, so no renegotiation is needed per push.
+   */
+  addVoiceStream(stream: MediaStream, metadata?: VoiceStreamMeta): void {
+    void this.room
+      .addStream(stream, metadata ? { metadata: { ...metadata } } : undefined)
+      .catch((err: unknown) => {
+        console.warn('[trystero] addStream failed:', err);
+      });
+  }
+
+  removeVoiceStream(stream: MediaStream): void {
+    this.room.removeStream(stream);
+  }
+
+  onVoiceStream(
+    cb: (peerId: string, stream: MediaStream, metadata?: VoiceStreamMeta) => void,
+  ): () => void {
+    return this.room.onPeerStream((stream, ctx) => {
+      const meta = ctx.metadata as VoiceStreamMeta | undefined;
+      cb(ctx.peerId, stream, meta);
+    });
+  }
+
+  /** Dedicated action channel for peer-to-peer voice signalling. */
+  private voiceWire(): MessageAction<VoiceSignal> {
+    let a = this.voiceAction;
+    if (!a) {
+      a = this.room.makeAction('umbra:voice') as unknown as MessageAction<VoiceSignal>;
+      this.voiceAction = a;
+    }
+    return a;
+  }
+
+  sendVoiceSignal(target: string | 'all', signal: VoiceSignal): void {
+    if (this.closed) return;
+    void this.voiceWire().send(signal, target === 'all' ? { target: null } : { target });
+  }
+
+  onVoiceSignal(cb: (peerId: string, signal: VoiceSignal) => void): () => void {
+    return this.voiceWire().onMessage((data, ctx) => cb(ctx.peerId, data));
   }
 
   close(): void {
