@@ -75,7 +75,13 @@ export type WorldEventKind =
   | 'saltBreak'
   | 'photograph'
   | 'temperature'
-  | 'sanityDrain';
+  | 'sanityDrain'
+  /** The ghost pushed a ball across the floor. */
+  | 'ghostBall'
+  /** The ghost put a lit candle or lamp out. */
+  | 'ghostCandle'
+  /** The ghost manifested the voodoo doll. */
+  | 'ghostDoll';
 
 export interface WorldEvent {
   kind: WorldEventKind;
