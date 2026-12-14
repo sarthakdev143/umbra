@@ -85,6 +85,8 @@ interface EquipmentLike {
   protectedAt?: (pos: Vec3) => boolean;
   /** The reach of the raised crucifix, in metres. */
   readonly protectionRadius?: number;
+  /** The ghost walked over a pile: the salt is gone. */
+  scatterSaltAt?: (pos: Vec3) => void;
   /** Salt piles currently on the floor. */
   readonly saltPilePositions?: Vec3[];
   /** The salt piles on the floor, with the mass and the floor each one covers. */
@@ -357,6 +359,8 @@ const G = {
   smudgeLeft: 2,
   /** Salt piles other investigators have poured out, for the ghost to walk over. */
   remoteSalt: [] as { pos: Vec3; radius: number }[],
+  /** Crucifixes other investigators have raised, and where they stand. */
+  remoteCrucifix: [] as { pos: Vec3; radius: number }[],
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
   maps: [] as { id: string; name: string; subtitle: string }[],
@@ -795,6 +799,19 @@ function startSession(transport: Transport): void {
         }
       }
 
+      // A raised crucifix only protects the investigator who raised it if the
+      // ghost can hear about it, and the ghost lives on the host.
+      if (event.kind === 'crucifix' && event.pos && !G.transport?.isHost) {
+        G.transport?.send('all', {
+          t: 'act',
+          kind: 'crucifix',
+          payload: {
+            pos: event.pos,
+            radius: G.equipment?.protectionRadius ?? 4,
+          },
+        });
+      }
+
       // A tell the player actually witnessed is evidence.
       const witnessed = TELL_EVIDENCE[event.kind];
       if (witnessed) {
@@ -827,10 +844,25 @@ function startSession(transport: Transport): void {
       }
     },
     onAct: (from, kind, payload) => {
+      if (kind === 'saltScatter') {
+        // The host says the ghost walked over this pile.
+        const act = payload as { pos?: Vec3 } | undefined;
+        if (!act?.pos) return;
+        G.equipment?.scatterSaltAt?.(act.pos);
+        G.session?.emit({ kind: 'saltBreak', pos: act.pos });
+        return;
+      }
       // The ghost is simulated on the host, so an act by another investigator has
       // to be applied here rather than on the machine that raised it.
       if (!G.transport?.isHost) return;
       if (from === G.selfId) return;
+
+      if (kind === 'crucifix') {
+        const act = payload as { pos?: Vec3; radius?: number } | undefined;
+        if (!act?.pos) return;
+        G.remoteCrucifix.push({ pos: act.pos, radius: act.radius ?? 4 });
+        return;
+      }
       if (kind === 'smudge') {
         const act = payload as { pos?: Vec3; seconds?: number } | undefined;
         if (!act?.pos) return;
@@ -1370,12 +1402,31 @@ function insideSpawn(): Vec3 {
  * behind the van.
  */
 function faceIntoTheBuilding(spawn: Vec3): void {
-  const bounds = G.level?.bounds;
-  if (!bounds || !G.player) return;
-  const cx = (bounds.min.x + bounds.max.x) / 2;
-  const cz = (bounds.min.z + bounds.max.z) / 2;
-  const dx = cx - spawn.x;
-  const dz = cz - spawn.z;
+  const level = G.level;
+  const bounds = level?.bounds;
+  if (!level || !bounds || !G.player) return;
+
+  // The first thing the investigator sees decides what they think of the game,
+  // so the view has to go somewhere. The centre of the building is often inside
+  // a wall, which is why the first build opened on a plaster surface: the room
+  // the investigator stands in has no far wall in that direction.
+  const eye = { x: spawn.x, y: spawn.y + 1.2, z: spawn.z };
+  let target: Vec3 | null = null;
+  let bestD = 0;
+  for (const room of level.rooms ?? []) {
+    const d = Math.hypot(room.pos.x - spawn.x, room.pos.z - spawn.z);
+    if (d <= bestD) continue;
+    if (G.physics && !G.physics.hasLineOfSight(eye, room.pos)) continue;
+    bestD = d;
+    target = room.pos;
+  }
+  const aim = target ?? {
+    x: (bounds.min.x + bounds.max.x) / 2,
+    y: spawn.y,
+    z: (bounds.min.z + bounds.max.z) / 2,
+  };
+  const dx = aim.x - spawn.x;
+  const dz = aim.z - spawn.z;
   if (Math.hypot(dx, dz) < 0.5) return;
   // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
   G.player.yaw = Math.atan2(-dx, -dz);
@@ -1592,8 +1643,17 @@ function ghostContext() {
       ...(G.equipment?.saltPileStates ?? [])
         .filter((pile) => !pile.broken)
         .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
-      ...G.remoteSalt,
+      ...G.remoteSalt.map((pile) => ({ ...pile, remote: true })),
     ],
+    protectedSpots: G.remoteCrucifix,
+    scatterSalt: (pos: Vec3) => {
+      // The host is the one that knows which pile the ghost walked over.
+      G.transport?.send('all', {
+        t: 'act',
+        kind: 'saltScatter',
+        payload: { pos },
+      });
+    },
     smudgePiles: (G.equipment?.smudgeStates ?? []).map((s) => ({
       pos: s.pos,
       radius: s.radius,
@@ -1993,6 +2053,8 @@ function frame(now: number): void {
         G.ghostState.mode,
         G.ghostState.visible,
         dt,
+        // The ghost turns to face whoever is looking at it.
+        G.player?.position,
       );
     }
 
@@ -2519,6 +2581,8 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
   G.director = null;
   G.objectives = null;
   G.pendingEvents.length = 0;
+  G.remoteSalt.length = 0;
+  G.remoteCrucifix.length = 0;
   for (const entry of G.liveProps) {
     G.render?.scene.remove(entry.prop.group);
     entry.prop.dispose();

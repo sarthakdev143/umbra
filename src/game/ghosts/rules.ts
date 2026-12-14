@@ -54,6 +54,28 @@ export interface GhostRule {
   huntsAtAnySanityAfterDeaths?: number;
   /** It only ever kills the investigator it has chosen. */
   onlyTargetsOne?: boolean;
+  /**
+   * The two paces the ghost keeps, and how it swaps between them.
+   *
+   * Some ghosts alternate between a calm state and an aggressive one: a
+   * different speed, and a different sanity at which they hunt.
+   */
+  states?: {
+    calm: { speed: number; threshold: number };
+    aggressive: { speed: number; threshold: number };
+  };
+  /** How long it stays in one state, in seconds. */
+  stateSeconds?: number;
+  /**
+   * The hunt threshold drops by this much while the team is using its tools.
+   *
+   * Some ghosts are angered by a crucifix, incense or salt.
+   */
+  enragedByTools?: number;
+  /** It can only be seen through a camera. */
+  cameraOnly?: boolean;
+  /** Its hunt speed is multiplied while an investigator can see it. */
+  speedWithLineOfSight?: number;
   /** It always throws objects during a hunt. */
   alwaysThrows?: boolean;
 }
@@ -64,7 +86,7 @@ export interface GhostRule {
  */
 export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // Accelerates faster with line of sight than any other ghost.
-  aswang: { huntSpeed: 'general', farSpeed: 3.4 },
+  aswang: { speedWithLineOfSight: 1.55 },
   // Focuses on one chosen player and will not kill anyone else.
   banshee: { onlyTargetsOne: true },
   // A fixed 2.25 m/s while a player is moving, 1.2 m/s while they stand still.
@@ -81,8 +103,10 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
     nearSpeed: 0.4,
     closeRange: 2.42,
   },
-  // Walks over salt without disturbing it.
-  gallu: { saltImmune: true },
+  // Walks over salt without disturbing it, and is angered by the team's tools.
+  gallu: { saltImmune: true, enragedByTools: 0.15 },
+  // Its silhouette can only be seen through a Video Camera.
+  goryo: { cameraOnly: true },
   // Moves faster the colder the room is.
   hantu: { huntSpeed: 'fixed', huntSpeedValue: 2.7 },
   // A fixed 2.5 m/s whenever it can see a player.
@@ -99,6 +123,15 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // Hunts faster the lower the team's sanity is, and incense blinds it for
   // half as long again.
   moroi: { huntSpeed: 'sanity', smudgeResist: 1.5 },
+  // Alternates between a calm state (1.445 m/s, hunts at 10 percent sanity) and
+  // an aggressive one (1.955 m/s, hunts at 65 percent sanity).
+  obambo: {
+    states: {
+      calm: { speed: 1.445, threshold: 0.1 },
+      aggressive: { speed: 1.955, threshold: 0.65 },
+    },
+    stateSeconds: 25,
+  },
   // A lit flame within 4 m blocks its hunt like a crucifix.
   onryo: { blockedByFlame: 4 },
   // Moves at 1 m/s until it notices a player, then at 2.5.
@@ -106,7 +139,13 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // Cannot hunt while an investigator is in the same room.
   shade: { cannotHuntSameRoom: true },
   // Alternates between a calm and an aggressive state.
-  thaye: { huntSpeed: 'fixed', huntSpeedValue: 1.955 },
+  thaye: {
+    states: {
+      calm: { speed: 1.445, threshold: 0.1 },
+      aggressive: { speed: 1.955, threshold: 0.65 },
+    },
+    stateSeconds: 25,
+  },
   // Throws several objects at once, and every throw drains sanity.
   the_twins: { alwaysThrows: true },
   // A lit flame within 4 m blocks its hunt, and it hunts at any sanity after

@@ -1,9 +1,11 @@
 /**
  * The ghost's body.
  *
- * The ghost is a presence rather than a character: a pale, barely-there figure that
- * only resolves when it is close, in the torch beam, or hunting. It fades in and out
- * with its own visibility so the player can never be sure where it is.
+ * The ghost is a presence rather than a character, but it still has to read.
+ * A pale figure on a pale wall is nothing at all, so the shape is nearly black:
+ * what the player sees is a dark silhouette with a pale face and two cold eyes,
+ * the way the thing is meant to be seen. It turns to face whoever is looking,
+ * because a ghost that is always looking away is only a shape.
  */
 
 import * as THREE from 'three';
@@ -12,17 +14,33 @@ export class GhostAvatar {
   readonly group = new THREE.Group();
   private body = new THREE.Group();
   private material: THREE.MeshStandardMaterial;
+  private faceMaterial: THREE.MeshStandardMaterial;
+  private eyeMaterial: THREE.MeshBasicMaterial;
   private halo: THREE.Mesh;
   private lastY = 0;
 
   constructor(color = 0xd8e4f0) {
+    // The body: almost black, with a cold light in it so it is never a hole
+    // in the picture.
     this.material = new THREE.MeshStandardMaterial({
-      color,
-      emissive: 0x2a3440,
-      emissiveIntensity: 0.6,
+      color: 0x070a10,
+      emissive: 0x16222f,
+      emissiveIntensity: 0.55,
       transparent: true,
-      opacity: 0.82,
-      roughness: 0.55,
+      opacity: 0.9,
+      roughness: 0.9,
+      metalness: 0,
+      depthWrite: false,
+    });
+
+    // The face: the one pale thing in the room.
+    this.faceMaterial = new THREE.MeshStandardMaterial({
+      color,
+      emissive: 0x6d8296,
+      emissiveIntensity: 0.4,
+      transparent: true,
+      opacity: 0.9,
+      roughness: 0.6,
       metalness: 0,
       depthWrite: false,
     });
@@ -33,8 +51,12 @@ export class GhostAvatar {
     );
     torso.position.y = 1.15;
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 12), this.material);
-    head.position.y = 1.62;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 14, 12),
+      this.faceMaterial,
+    );
+    head.position.set(0, 1.62, 0);
+    head.scale.set(0.86, 1.05, 0.92);
 
     const skirt = new THREE.Mesh(
       new THREE.ConeGeometry(0.26, 0.7, 12, 1, true),
@@ -50,11 +72,26 @@ export class GhostAvatar {
 
     this.body.add(torso, head, skirt, armL, armR);
 
-    // A faint glow so the ghost reads as wrong, not just pale.
+    // Two cold eyes. They only burn when the ghost is hunting.
+    this.eyeMaterial = new THREE.MeshBasicMaterial({
+      color: 0xd6e8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const eyeGeo = new THREE.SphereGeometry(0.022, 8, 6);
+    const eyeL = new THREE.Mesh(eyeGeo, this.eyeMaterial);
+    eyeL.position.set(0.045, 1.645, -0.115);
+    const eyeR = new THREE.Mesh(eyeGeo, this.eyeMaterial);
+    eyeR.position.set(-0.045, 1.645, -0.115);
+    this.body.add(eyeL, eyeR);
+
+    // A faint glow so the ghost reads as wrong, not just dark.
     this.halo = new THREE.Mesh(
       new THREE.SphereGeometry(0.55, 12, 10),
       new THREE.MeshBasicMaterial({
-        color: 0x9fc4e8,
+        color: 0x8fbde8,
         transparent: true,
         opacity: 0.07,
         depthWrite: false,
@@ -68,26 +105,41 @@ export class GhostAvatar {
     this.group.visible = false;
   }
 
-  /** Move the ghost to its simulated position and fade it in or out. */
+  /**
+   * Move the ghost to its simulated position, turn it towards the viewer and
+   * fade it in or out.
+   */
   update(
     pos: { x: number; y: number; z: number },
     mode: string,
     visible: boolean,
     dt: number,
+    viewer?: { x: number; y: number; z: number },
   ): void {
     this.group.position.set(pos.x, pos.y, pos.z);
     const hunting = mode === 'hunt';
-    const target = visible ? (hunting ? 0.95 : 0.72) : 0;
+    const target = visible ? (hunting ? 0.98 : 0.85) : 0;
     const current = this.material.opacity;
     const next = current + (target - current) * Math.min(1, dt * 3);
     this.material.opacity = next;
-    (this.halo.material as THREE.MeshBasicMaterial).opacity = visible ? 0.12 : 0.02;
+    this.faceMaterial.opacity = next;
+    this.eyeMaterial.opacity = next * (hunting ? 0.95 : 0.12);
+    (this.halo.material as THREE.MeshBasicMaterial).opacity = visible ? 0.14 : 0.02;
     this.group.visible = next > 0.03;
+
+    // It turns to face whoever is looking at it.
+    if (viewer) {
+      const dx = viewer.x - this.group.position.x;
+      const dz = viewer.z - this.group.position.z;
+      if (Math.hypot(dx, dz) > 0.05) {
+        // The face looks down -Z, the same way the camera does.
+        this.body.rotation.y = Math.atan2(-dx, -dz);
+      }
+    }
 
     // It drifts as it moves.
     this.lastY = pos.y;
     this.body.position.y = Math.sin(performance.now() * 0.0011) * 0.05;
-    this.body.rotation.y += dt * (hunting ? 0.9 : 0.25);
     this.halo.scale.setScalar(1 + Math.sin(performance.now() * 0.002) * 0.08);
   }
 

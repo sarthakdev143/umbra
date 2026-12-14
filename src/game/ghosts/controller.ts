@@ -154,6 +154,10 @@ class GhostBrain implements GhostController {
   private freezeHold = 0;
   /** How much the salt on the floor is holding the ghost down, 1 is free. */
   private slow = 1;
+  /** True while the ghost is in its calm state, for the ghosts that keep two. */
+  private calm = true;
+  /** How long it has been in this state, in seconds. */
+  private stateTimer = 0;
 
   /** Bookkeeping. */
   private forcedHunt = false;
@@ -210,6 +214,15 @@ class GhostBrain implements GhostController {
 
     this.trackVisits(ctx);
     evaluateEnvironment(ctx, this.pos, this.env);
+
+    // The ghosts that keep two states swap between them.
+    if (this.rule.states) {
+      this.stateTimer -= dt;
+      if (this.stateTimer <= 0) {
+        this.stateTimer = this.rule.stateSeconds ?? 25;
+        this.calm = !this.calm;
+      }
+    }
 
     // Ability flags can pin the ghost to the spot.
     const block = movementBlock(this.def, this.env);
@@ -384,6 +397,9 @@ class GhostBrain implements GhostController {
         const d = Math.hypot(this.pos.x - pile.pos.x, this.pos.z - pile.pos.z);
         if (d > pile.radius) continue;
         this.slow = 0.45;
+        // A pile another investigator poured out is scattered by the host, so
+        // that everyone sees the salt go and the pile is gone for good.
+        if (pile.remote) ctx.scatterSalt?.(pile.pos);
         break;
       }
     }
@@ -681,6 +697,14 @@ class GhostBrain implements GhostController {
   private huntSpeed(ctx: GhostContext, target: PlayerState | null): number {
     const rule = this.rule;
     const general = this.generalHuntSpeed();
+    if (rule.states) {
+      // The ghost keeps one of two paces, and swaps between them.
+      const speed = this.calm ? rule.states.calm.speed : rule.states.aggressive.speed;
+      return speed * this.seenBoost();
+    }
+    if (rule.speedWithLineOfSight) {
+      return general * this.seenBoost();
+    }
     if (rule.huntSpeed === 'fixed') {
       // A ghost that keeps one pace slows down while its victim stands still.
       if (rule.nearSpeed !== undefined && target && !target.sprint && !target.crouch) {
@@ -701,6 +725,28 @@ class GhostBrain implements GhostController {
     return general;
   }
 
+  /** How much faster the ghost hunts while an investigator can see it. */
+  private seenBoost(): number {
+    if (!this.rule.speedWithLineOfSight) return 1;
+    return this.env.observed ? this.rule.speedWithLineOfSight : 1;
+  }
+
+  /**
+   * The extra push the team's tools give some ghosts.
+   *
+   * A crucifix, incense or salt in the investigators' hands angers a few of
+   * them, and they hunt sooner for it.
+   */
+  private toolEnrage(ctx: GhostContext): number {
+    const push = this.rule.enragedByTools;
+    if (!push) return 0;
+    const carried = ctx.carrying ?? new Map<PlayerId, string>();
+    for (const tool of carried.values()) {
+      if (tool === 'crucifix' || tool === 'smudge' || tool === 'salt') return push;
+    }
+    return 0;
+  }
+
   /** The hunt speed every ghost shares, before its own rules change it. */
   private generalHuntSpeed(): number {
     const base = CONFIG.ghost.huntSpeed;
@@ -711,6 +757,13 @@ class GhostBrain implements GhostController {
 
   /** The sanity at which this ghost starts hunting. */
   private huntThreshold(ctx: GhostContext): number {
+    // The ghosts that keep two states hunt at a different sanity in each.
+    if (this.rule.states) {
+      const base = this.calm
+        ? this.rule.states.calm.threshold
+        : this.rule.states.aggressive.threshold;
+      return Math.max(0, base - this.toolEnrage(ctx));
+    }
     // Some ghosts hunt harder in a lit room.
     if (this.rule.huntThresholdInLight !== undefined && this.env.areaLit) {
       return this.rule.huntThresholdInLight;
@@ -789,6 +842,12 @@ class GhostBrain implements GhostController {
    * any closer, and it cannot kill.
    */
   private heldByCrucifix(ctx: GhostContext): boolean {
+    // A crucifix raised by anybody holds the ghost off, not only the one the
+    // ghost happens to be standing next to.
+    for (const spot of ctx.protectedSpots ?? []) {
+      const d = Math.hypot(spot.pos.x - this.pos.x, spot.pos.z - this.pos.z);
+      if (d <= spot.radius * (this.rule.crucifixRadiusFactor ?? 1)) return true;
+    }
     if (!ctx.protectedAt) return false;
     const factor = this.rule.crucifixRadiusFactor ?? 1;
     const player = ctx.playerPos;
@@ -1043,6 +1102,15 @@ class GhostBrain implements GhostController {
     if (this.mode === 'hunt') return true;
 
     const ctx = this.ctx;
+
+    // Some ghosts can only be seen through a camera.
+    if (this.rule.cameraOnly) {
+      const carried = ctx.carrying ?? new Map<PlayerId, string>();
+      for (const tool of carried.values()) {
+        if (tool === 'camera') return true;
+      }
+      return false;
+    }
 
     // The torch beam catches it. A torch that is switched off catches nothing.
     const torchLive = ctx.playerFlashlightOn !== false;

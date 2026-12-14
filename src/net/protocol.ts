@@ -37,6 +37,7 @@ export type ActKind =
   | 'sanityPill'
   | 'smudge'
   | 'salt'
+  | 'saltScatter'
   | 'crucifix'
   | 'light';
 

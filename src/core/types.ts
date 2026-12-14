@@ -73,6 +73,8 @@ export type WorldEventKind =
   | 'freeze'
   | 'smudge'
   | 'saltBreak'
+  /** An investigator raised a crucifix. */
+  | 'crucifix'
   | 'photograph'
   | 'temperature'
   | 'sanityDrain'
