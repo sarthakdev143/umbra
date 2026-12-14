@@ -287,6 +287,13 @@ await shot('journal');
 await page.keyboard.press('Tab');
 await wait(1500);
 
+/** The floor plan. */
+await page.keyboard.press('KeyM');
+await wait(1500);
+await shot('floor-plan');
+await page.keyboard.press('KeyM');
+await wait(600);
+
 /** The pause menu. */
 await page.keyboard.press('Escape');
 await wait(2000);
