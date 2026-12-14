@@ -1768,6 +1768,10 @@ function frame(now: number): void {
       ctx.dt = dt;
       ctx.players = collectPlayerStates();
       G.ghost.update(dt, ctx);
+      // The host never receives its own snapshot, so it must read the ghost's state
+      // directly. Without this the host cannot see its own ghost, photograph it, or
+      // play its sounds in the right place.
+      G.ghostState = G.ghost.state;
       G.session?.publishSnapshot(ctx.players, G.ghost.state);
     }
 
