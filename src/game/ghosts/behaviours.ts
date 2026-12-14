@@ -263,6 +263,10 @@ export function fillEventPool(
 
 /**
  * Performs one event and emits the world event the client plays the sound for.
+ *
+ * `thrown` collects the props that have already been thrown in this burst,
+ * so a ghost that throws several objects at once picks a different one
+ * each time.
  */
 export function performEvent(
   kind: GhostEventKind,
@@ -271,12 +275,14 @@ export function performEvent(
   pos: Vec3,
   rt: EvidenceRuntime,
   target: PlayerState | null,
+  thrown?: Set<string>,
 ): boolean {
   const level = ctx.level;
   switch (kind) {
     case 'objectThrow': {
-      const prop = nearestProp(level, THROWABLE_KINDS, pos, 12);
+      const prop = nearestProp(level, THROWABLE_KINDS, pos, 12, thrown);
       if (!prop) return false;
+      thrown?.add(prop.id);
       ctx.emit({
         kind: 'objectThrow',
         pos: prop.pos,

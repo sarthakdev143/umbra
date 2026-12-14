@@ -7,7 +7,8 @@
  * no entry plays by the general rules: it sees, it hunts when the team breaks,
  * and the tools work on it.
  *
- * Every number here comes from the ghost's own description in the roster.
+ * Every number here comes from the ghost's own description in the roster, or
+ * from the shared number its description points at.
  */
 
 import type { GhostId, PlayerState } from '../../core/types';
@@ -76,8 +77,16 @@ export interface GhostRule {
   cameraOnly?: boolean;
   /** Its hunt speed is multiplied while an investigator can see it. */
   speedWithLineOfSight?: number;
-  /** It always throws objects during a hunt. */
+  /**
+   * It throws objects through every hunt instead of now and then.
+   *
+   * Only the Poltergeist is described as always throwing.
+   */
   alwaysThrows?: boolean;
+  /** How many objects it throws at once. */
+  throwCount?: number;
+  /** Every throw it makes drains the sanity of its victim. */
+  throwDrainsSanity?: boolean;
   /** How far away the ghost can be heard, in metres. */
   voiceRange?: number;
 }
@@ -139,10 +148,18 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   },
   // A lit flame within 4 m blocks its hunt like a crucifix.
   onryo: { blockedByFlame: 4 },
+  // Throws several objects at once, and every throw drains sanity. It is
+  // the only ghost that always throws during a hunt.
+  poltergeist: { alwaysThrows: true, throwCount: 3, throwDrainsSanity: true },
   // Moves at 1 m/s until it notices a player, then at 2.5.
   raiju: { huntSpeed: 'split', farSpeed: 1, nearSpeed: 2.5, closeRange: 8 },
+  // Moves at 1 m/s while it has not detected a player and at 3 m/s the moment
+  // it does, then decelerates back down.
+  revenant: { huntSpeed: 'split', farSpeed: 1, nearSpeed: 3, closeRange: 3 },
   // Cannot hunt while an investigator is in the same room.
   shade: { cannotHuntSameRoom: true },
+  // Incense stops it hunting for longer than for any other ghost.
+  spirit: { smudgeResist: 3 },
   // Alternates between a calm and an aggressive state.
   thaye: {
     states: {
@@ -151,8 +168,18 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
     },
     stateSeconds: 25,
   },
-  // Throws several objects at once, and every throw drains sanity.
-  the_twins: { alwaysThrows: true },
+  // Two spirits that alternate their attacks: the slow one keeps the
+  // ghost's own 1.7 m/s and the fast one keeps the shared 3.15 m/s hunt
+  // speed.
+  the_twins: {
+    states: {
+      calm: { speed: 1.7, threshold: 0.5 },
+      aggressive: { speed: 3.15, threshold: 0.5 },
+    },
+    stateSeconds: 25,
+  },
+  // It never steps in salt.
+  wraith: { saltImmune: true },
   // A lit flame within 4 m blocks its hunt, and it hunts at any sanity after
   // the third flame.
   yokai: { blockedByFlame: 4, huntsAtAnySanityAfterDeaths: 3 },
