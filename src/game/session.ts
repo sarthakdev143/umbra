@@ -103,6 +103,7 @@ export class GameSession {
       difficulty: this.match.difficulty,
       players: this.match.players,
       objective: this.match.objective,
+      journal: this.journal.list(),
       ghostId: this.match.ghostId,
       money: this.match.money,
       startedAt: this.match.startedAt,
@@ -150,8 +151,10 @@ export class GameSession {
     };
     if (!this.journal.add(entry)) return;
     this.match.journal = this.journal.list();
-    this.cb.onEvidence?.(entry);
+    // The journal is published before the evidence callback, so a win check
+    // triggered by this reading sees the evidence that caused it.
     this.cb.onJournal?.(this.match.journal);
+    this.cb.onEvidence?.(entry);
     this.publishState();
   }
 
@@ -182,9 +185,9 @@ export class GameSession {
         break;
       }
       case 'evidence': {
-        if (this.transport.isHost) {
-          this.recordEvidence(msg.id, msg.tool, msg.value, from);
-        }
+        // Everyone records it: the sender records its own reading, and every peer
+        // that receives the broadcast records it too.
+        this.recordEvidence(msg.id, msg.tool, msg.value, from);
         break;
       }
       case 'act': {

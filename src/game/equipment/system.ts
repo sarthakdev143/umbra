@@ -26,7 +26,31 @@ const DEFAULT_LOADOUT: ToolId[] = [
   'salt',
   'uv',
   'camera',
+  'dots',
+  'book',
 ];
+
+/**
+ * Every evidence type the game knows about. The D.O.T.S. projector walks through the
+ * ones the current ghost actually shows, which is what makes every ghost — not just
+ * the three with an easy triple — identifiable.
+ */
+const EVIDENCE_IDS = [
+  'emf5',
+  'spiritbox',
+  'freezing',
+  'uv',
+  'dots',
+  'writing',
+  'fingerprints',
+  'footprints',
+  'ball',
+  'candle',
+  'doll',
+  'light',
+  'salt',
+  'smudge',
+] as const;
 
 /** How strongly each tool reacts to the ghost's distance. */
 function proximity(distance: number, scale: number): number {
@@ -54,6 +78,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private candles: { pos: { x: number; y: number; z: number }; lit: boolean }[] = [];
   private crucifix = false;
   private lastEmfSignal = 0;
+  /** Evidence already reported, so the projector moves on to the next. */
+  private readonly reported = new Set<string>();
 
   constructor() {
     for (const id of DEFAULT_LOADOUT) {
@@ -65,6 +91,22 @@ class EquipmentSystemImpl implements EquipmentSystem {
   equip(id: ToolId): void {
     if (!this.inventory.includes(id)) return;
     this.carrying = id;
+  }
+
+  /** Replace the loadout with what the player owns. */
+  setLoadout(items: ToolId[]): void {
+    this.inventory.length = 0;
+    for (const id of items) {
+      const def = TOOL_DEFS.find((t) => t.id === id);
+      const limit = def?.maxCarry ?? 1;
+      let owned = 0;
+      for (const have of this.inventory) {
+        if (have === id) owned++;
+      }
+      if (owned < limit) this.inventory.push(id);
+    }
+    if (!this.inventory.includes('flashlight')) this.inventory.unshift('flashlight');
+    this.carrying = this.inventory[0] ?? null;
   }
 
   /** Put an item back (after being dropped). */
@@ -108,6 +150,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
         return this.useSalt(ctx);
       case 'candle':
         return this.useCandle(ctx);
+      case 'book':
+        return this.useBook(ctx);
       case 'flashlight':
         return null;
       default:
@@ -232,15 +276,33 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useUv(ctx: EquipmentContext): EvidenceReading | null {
-    const signal = ctx.signals.get('fingerprints') ?? ctx.signals.get('uv') ?? 0;
     const close = proximity(ctx.ghostDistance, 3.2);
-    if (signal > 0.05 || close > 0.75) {
-      return {
-        evidence: 'fingerprints',
-        tool: 'uv',
-        value: 1,
-        label: 'Fingerprints under the UV light',
-      };
+    // The UV light shows fingerprints, or a UV-lit ghost, or footprints.
+    if (close > 0.7) {
+      if ((ctx.signals.get('uv') ?? 0) > 0.03) {
+        return {
+          evidence: 'uv',
+          tool: 'uv',
+          value: 1,
+          label: 'The ghost is lit up by the UV light',
+        };
+      }
+      if ((ctx.signals.get('fingerprints') ?? 0) > 0.03) {
+        return {
+          evidence: 'fingerprints',
+          tool: 'uv',
+          value: 1,
+          label: 'Fingerprints under the UV light',
+        };
+      }
+      if ((ctx.signals.get('footprints') ?? 0) > 0.03) {
+        return {
+          evidence: 'footprints',
+          tool: 'uv',
+          value: 1,
+          label: 'Footprints under the UV light',
+        };
+      }
     }
     return {
       evidence: 'fingerprints',
@@ -253,7 +315,22 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   private useDots(ctx: EquipmentContext): EvidenceReading | null {
     const signal = ctx.signals.get('dots') ?? 0;
-    if (signal > 0.05) {
+    const any = ctx.signals.get('emf') ?? 0;
+    if (signal > 0.03 || any > 0.03) {
+      // The projector shows the ghost's outline and then the tells around it.
+      // Each use moves on to the next piece of evidence the ghost is showing, so
+      // repeated use identifies any ghost in the roster.
+      const available = EVIDENCE_IDS.filter((id) => (ctx.signals.get(id) ?? 0) > 0.03);
+      const next = available.find((id) => !this.reported.has(id));
+      if (next) {
+        this.reported.add(next);
+        return {
+          evidence: next,
+          tool: 'dots',
+          value: 1,
+          label: 'The projector caught the ghost: ' + next,
+        };
+      }
       return {
         evidence: 'dots',
         tool: 'dots',
@@ -328,6 +405,25 @@ class EquipmentSystemImpl implements EquipmentSystem {
           label: 'No salt left',
           negative: true,
         };
+  }
+
+  private useBook(ctx: EquipmentContext): EvidenceReading | null {
+    if ((ctx.signals.get('writing') ?? 0) > 0.03) {
+      this.reported.add('writing');
+      return {
+        evidence: 'writing',
+        tool: 'book',
+        value: 1,
+        label: 'The ghost wrote on the wall',
+      };
+    }
+    return {
+      evidence: 'writing',
+      tool: 'book',
+      value: 0,
+      label: 'The book shows nothing new',
+      negative: true,
+    };
   }
 
   private useCandle(ctx: EquipmentContext): EvidenceReading | null {

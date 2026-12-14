@@ -292,6 +292,9 @@ export function advancePath(
     const move = remaining < d ? remaining : d;
     pos.x += (dx / d) * move;
     pos.z += (dz / d) * move;
+    // Follow the waypoint's height so the ghost can climb a staircase: without
+    // this it is trapped on the floor it spawned on.
+    pos.y += (w.y - pos.y) * (move / d);
     remaining -= move;
     if (move >= d - 1e-6) i++;
     else break;
@@ -308,6 +311,9 @@ export function steerTo(pos: Vec3, target: Vec3, speed: number, dt: number): num
   const move = speed * dt < d ? speed * dt : d;
   pos.x += (dx / d) * move;
   pos.z += (dz / d) * move;
+  // Rise or fall towards the target so a straight-line chase can still reach a
+  // player on another floor.
+  pos.y += (target.y - pos.y) * (move / d);
   return move;
 }
 

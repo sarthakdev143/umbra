@@ -55,12 +55,12 @@ export const CONFIG = {
     batteryMax: 100,
     drainPerSec: 1.0,
     /** Candela. three.js uses physical light units, so this reads much dimmer than 22. */
-    intensity: 14,
+    intensity: 5.5,
     distance: 24,
     angleDeg: 32,
     penumbra: 0.62,
-    /** Light falloff. 1.1 keeps the beam readable near the player without blowing out. */
-    decay: 1.1,
+    /** Light falloff. 1.0 gives a readable gradient instead of a blown-out hotspot. */
+    decay: 1.0,
   },
   economy: {
     baseReward: 120,

@@ -12,6 +12,10 @@ export class RemoteAvatar {
   readonly group = new THREE.Group();
   private body = new THREE.Group();
   private nameplate: THREE.Sprite;
+  private armL!: THREE.Mesh;
+  private armR!: THREE.Mesh;
+  private legL!: THREE.Mesh;
+  private legR!: THREE.Mesh;
   private nameTexture: THREE.CanvasTexture | null = null;
   private target = new THREE.Vector3();
   private targetYaw = 0;
@@ -59,6 +63,10 @@ export class RemoteAvatar {
     legR.position.set(-0.095, 0.44, 0);
     legR.castShadow = true;
 
+    this.armL = armL;
+    this.armR = armR;
+    this.legL = legL;
+    this.legR = legR;
     this.body.add(head, torso, hips, armL, armR, legL, legR);
     this.group.add(this.body);
 
@@ -117,10 +125,10 @@ export class RemoteAvatar {
     const stride = Math.min(1, this.speed / 3.2);
     const t = performance.now() * 0.001;
     const swing = Math.sin(t * 7) * 0.5 * stride;
-    this.body.children[4].rotation.x = swing;
-    this.body.children[5].rotation.x = -swing;
-    this.body.children[6].rotation.x = -swing * 0.8;
-    this.body.children[7].rotation.x = swing * 0.8;
+    this.armR.rotation.x = swing;
+    this.legL.rotation.x = -swing;
+    this.legR.rotation.x = -swing * 0.8;
+    this.armL.rotation.x = swing * 0.8;
     this.body.position.y = Math.abs(Math.sin(t * 7)) * 0.035 * stride;
   }
 

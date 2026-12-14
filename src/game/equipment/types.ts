@@ -73,6 +73,8 @@ export interface EquipmentSystem {
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null;
   /** Equip a tool from the inventory. */
   equip(id: ToolId): void;
+  /** Replace the carried loadout, e.g. from what the player bought. */
+  setLoadout(items: ToolId[]): void;
   /** Continuous behaviour (EMF needle, spirit box noise, battery drain). */
   tick(dt: number, ctx: EquipmentContext): void;
   readonly carrying: ToolId | null;

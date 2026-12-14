@@ -8,6 +8,7 @@ import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
+import { GhostAvatar } from './game/player/ghost-avatar';
 import { identifyGhost, narrowGhosts } from './game/deduction';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
@@ -74,6 +75,7 @@ interface EvidenceLike {
 }
 interface EquipmentLike {
   use(tool: string, ctx: unknown): EvidenceLike | null;
+  setLoadout(items: string[]): void;
   /** True when a crucifix protects this position. */
   protectedAt?: (pos: Vec3) => boolean;
   /** Salt piles currently on the floor. */
@@ -199,7 +201,14 @@ interface EconomyModuleApi {
 interface BotController {
   readonly id: string;
   readonly name: string;
-  readonly state: { id: string; pos: Vec3; yaw: number; sanity: number; dead: boolean };
+  readonly state: {
+    id: string;
+    pos: Vec3;
+    yaw: number;
+    sanity: number;
+    stamina: number;
+    dead: boolean;
+  };
   update(dt: number, ctx: unknown): void;
 }
 interface DataApi {
@@ -248,6 +257,7 @@ const G = {
   levelGen: null as LevelApi | null,
   ghost: null as GhostLike | null,
   ghostFactory: null as GhostApi | null,
+  ghostAvatar: null as GhostAvatar | null,
   equipment: null as EquipmentLike | null,
   equipmentFactory: null as EquipmentApi | null,
   botFactory: null as {
@@ -288,6 +298,7 @@ const G = {
   saltLeft: 3,
   contractComplete: false,
   contractElapsed: 0,
+  entering: false,
   ghostLinger: 0,
   spawnPoint: null as Vec3 | null,
   fallRescues: 0,
@@ -566,7 +577,11 @@ function saveWallet(): void {
   try {
     localStorage.setItem(
       'umbra.wallet',
-      JSON.stringify({ money: G.economy?.money ?? 0 }),
+      JSON.stringify({
+        money: G.economy?.money ?? 0,
+        owned: G.economy?.owned ?? {},
+        upgrades: G.economy?.upgrades ?? {},
+      }),
     );
   } catch {
     /* storage may be unavailable */
@@ -657,6 +672,10 @@ function startSession(transport: Transport): void {
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+      // The host never receives its own snapshot, so its own death is applied here.
+      if (event.kind === 'playerDeath' && event.id === G.selfId) {
+        killLocalPlayer();
+      }
     },
     onEvidence: () => {
       // Host only: the moment the evidence identifies the ghost, the contract is done.
@@ -910,7 +929,8 @@ async function startMatch(): Promise<void> {
  * has started, which rebuilds the identical level from the shared seed.
  */
 async function enterMatch(mapId: string, seed: number): Promise<void> {
-  if (G.phase === 'in_game') return;
+  if (G.phase === 'in_game' || G.entering) return;
+  G.entering = true;
   await buildLevel(mapId, seed);
   if (!G.level) {
     G.ui?.toast('Level generator unavailable');
@@ -940,7 +960,12 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
 
   // Equipment loadout.
   G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
-  G.equipment?.equip('flashlight');
+  // The loadout is what the player owns, not a fixed list.
+  const owned = Object.entries(G.economy?.owned ?? {})
+    .filter(([, n]) => n > 0)
+    .map(([id]) => id);
+  if (owned.length) G.equipment?.setLoadout(owned as string[]);
+  else G.equipment?.equip('flashlight');
 
   // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
   // heartbeat, breathing, the sanity drone) and the world-event sounds.
@@ -950,6 +975,13 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
 
   // Fill empty slots with AI investigators so a group of one is still playable.
   spawnBots();
+
+  G.entering = false;
+  // The ghost needs a body so the player can see it coming.
+  if (!G.ghostAvatar && G.render) {
+    G.ghostAvatar = new GhostAvatar();
+    G.render.scene.add(G.ghostAvatar.group);
+  }
 
   G.phase = 'in_game';
   G.contractElapsed = 0;
@@ -1136,6 +1168,11 @@ function addExteriorGround(): void {
   ground.receiveShadow = true;
   ground.name = 'exterior:ground';
   scene.add(ground);
+  // Without a collider the player walks off the edge of the world.
+  G.physics?.addStaticBox(
+    { x: cx, y: bounds.min.y - 0.2, z: cz },
+    { x: w / 2, y: 0.2, z: w / 2 },
+  );
 }
 
 /**
@@ -1190,14 +1227,44 @@ function openShop(): void {
   );
 }
 
+/**
+ * A handful of walkable spots inside the building, for the AI investigators to
+ * start on.
+ */
+function walkableSpots(count: number): Vec3[] {
+  const nav = G.level?.nav;
+  if (!nav || !nav.walkable) {
+    return (G.level?.spawnPoints ?? []).slice(0, count);
+  }
+  const out: Vec3[] = [];
+  const cell = nav.cell;
+  const step = Math.max(
+    1,
+    Math.floor(Math.sqrt((nav.width * nav.depth) / (count * 8))),
+  );
+  for (let cz = 1; cz < nav.depth - 1 && out.length < count; cz += step) {
+    for (let cx = 1; cx < nav.width - 1 && out.length < count; cx += step) {
+      if (!nav.walkable[cz * nav.width + cx]) continue;
+      out.push({
+        x: nav.origin.x + (cx + 0.5) * cell,
+        y: nav.origin.y,
+        z: nav.origin.z + (cz + 0.5) * cell,
+      });
+    }
+  }
+  return out;
+}
+
 function spawnBots(): void {
   G.bots = [];
   if (!G.botFactory || !G.level) return;
   const humans = G.transport?.peers.size ?? 0;
   const wanted = Math.max(0, 3 - humans);
-  const spawns = G.level.spawnPoints;
+  // The bots must start on walkable ground inside the building, or they
+  // cannot path anywhere and stand still for the whole contract.
+  const spots = walkableSpots(wanted + 1);
   for (let i = 0; i < wanted; i++) {
-    const at = spawns[(i + 1) % Math.max(1, spawns.length)] ?? { x: 0, y: 1, z: 0 };
+    const at = spots[i] ?? { x: 0, y: 1, z: 0 };
     const bot = G.botFactory.createBot({
       id: 'bot-' + i,
       name: G.botFactory.botName(i),
@@ -1253,6 +1320,25 @@ function collectPlayerStates(): PlayerState[] {
       carrying: G.player!.carrying,
     });
   }
+
+  // The AI investigators are part of the room, so they appear in the snapshot
+  // and every client renders them.
+  for (const bot of G.bots) {
+    states.push({
+      id: bot.id,
+      pos: bot.state.pos,
+      yaw: bot.state.yaw,
+      pitch: 0,
+      crouch: false,
+      sprint: false,
+      sanity: bot.state.sanity,
+      stamina: bot.state.stamina,
+      flashlightOn: true,
+      dead: bot.state.dead,
+      carrying: null,
+    });
+  }
+
   const poses = G.transport?.getUserValues(POSE_KEY) ?? {};
   for (const [id, raw] of Object.entries(poses)) {
     if (id === G.selfId) continue;
@@ -1401,7 +1487,10 @@ function frame(now: number): void {
     // Safety net: a player who falls out of the world is put back on the floor.
     if (G.player && G.spawnPoint) {
       const p = G.player.position;
-      if (p.y < G.spawnPoint.y - 1.2) {
+      // Compare against the building floor, not the spawn, so a player who walks
+      // out of the house is also rescued.
+      const floor = G.level?.bounds?.min?.y ?? 0;
+      if (p.y < floor - 1.2 || p.y < G.spawnPoint.y - 3) {
         G.player.placeAt({
           x: G.spawnPoint.x,
           y: G.spawnPoint.y + 0.4,
@@ -1429,6 +1518,17 @@ function frame(now: number): void {
     }
 
     updateRemoteAvatars(dt);
+
+    // The ghost's body follows its simulation.
+    if (G.ghostAvatar && G.ghostState) {
+      G.ghostAvatar.update(
+        G.ghostState.pos,
+        G.ghostState.mode,
+        G.ghostState.visible,
+        dt,
+      );
+    }
+
     updateHud();
   }
 
@@ -1588,6 +1688,17 @@ function footstepSurface(surface: string | undefined): string {
   }
 }
 
+/** The local player was caught by the ghost. */
+function killLocalPlayer(): void {
+  if (!G.player || G.player.dead) return;
+  G.player.dead = true;
+  respawnTimer = G.difficulty === 'challenge' || G.profile?.permadeath ? Infinity : 8;
+  G.ui?.toast('The ghost took you');
+  if (G.profile?.permadeath) {
+    void finishMatch('loss', 'The ghost caught the last investigator');
+  }
+}
+
 function respawnPlayer(): void {
   if (!G.player || !G.level) return;
   const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
@@ -1672,12 +1783,20 @@ function handleActions(dt: number): void {
     if (eq && eq.carrying) {
       const reading = eq.use(eq.carrying, equipmentContext());
       if (reading && !reading.negative) {
+        // The broadcast reaches every other player; the finder records it locally
+        // because a broadcast never echoes back to its sender.
         G.transport?.send('all', {
           t: 'evidence',
           id: reading.evidence,
           tool: reading.tool,
           value: reading.value,
         });
+        G.session?.recordEvidence(
+          reading.evidence,
+          reading.tool,
+          reading.value,
+          G.selfId,
+        );
         G.ui?.toast(reading.label);
       }
     }
