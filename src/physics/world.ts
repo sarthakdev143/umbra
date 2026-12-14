@@ -40,9 +40,16 @@ export interface PropBody {
   id: string;
 }
 
+/**
+ * How much of a box a line has to swallow before the box counts as a wall.
+ * A line that only clips the corner of a wall is not behind it.
+ */
+const MIN_CHORD = 0.05;
+
 export class PhysicsWorld {
   readonly world: RAPIER.World;
   private occluders: Aabb[] = [];
+  private statics: RAPIER.RigidBody[] = [];
   private props = new Map<string, PropBody>();
   private controller: RAPIER.KinematicCharacterController | null = null;
   private accumulator = 0;
@@ -54,9 +61,11 @@ export class PhysicsWorld {
 
   static async create(): Promise<PhysicsWorld> {
     await RAPIER.init();
+    // Gravity pulls down. The world used to pull along the x axis, which
+    // threw anything loose sideways.
     const world = new RAPIER.World({
-      x: CONFIG.world.gravity,
-      y: 0,
+      x: 0,
+      y: CONFIG.world.gravity,
       z: 0,
     });
     world.timestep = 1 / 60;
@@ -87,6 +96,7 @@ export class PhysicsWorld {
       body,
     );
     collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+    this.statics.push(body);
   }
 
   /** Add an axis-aligned occluder used by cheap line-of-sight tests. */
@@ -130,11 +140,38 @@ export class PhysicsWorld {
     this.occluders.length = 0;
   }
 
+  /** How many boxes the cheap line-of-sight tests know about. */
+  get occluderCount(): number {
+    return this.occluders.length;
+  }
+
+  /**
+   * Throw the level away.
+
+   * The physics world is built once and reused, so a second contract has to
+   * start from a clean one. Without this the previous contract's walls stay
+   * in the occluder list: every line of sight crosses two walls and is
+   * blocked, every sound is muffled, and the new contract's geometry is
+   * measured against the old one's.
+   */
+  clearLevel(): void {
+    for (const body of this.statics) {
+      this.world.removeRigidBody(body);
+    }
+    this.statics.length = 0;
+    this.occluders.length = 0;
+    for (const prop of this.props.values()) {
+      this.world.removeRigidBody(prop.body);
+    }
+    this.props.clear();
+  }
+
   /**
    * How much of the line between two points is blocked by solid geometry.
    *
    * The measure is the number of walls the line passes through: nothing in the
-   * way is 0, one wall muffles a sound, two or more block it outright.
+   * way is 0, one wall muffles a sound, two walls block it outright and
+   * anything beyond that is as blocked as it gets.
    *
    * The old version divided the hit point by the length of the line, which
    * made every answer tiny. Every line of sight passed and every sound came
@@ -142,18 +179,11 @@ export class PhysicsWorld {
    * directional audio had no walls in it at all.
    */
   occlusion(from: Vec3, to: Vec3): number {
-    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
-    if (len < 1e-4) return 0;
-    let walls = 0;
-    for (const box of this.occluders) {
-      const span = segmentAabbSpan(from, to, box);
-      if (!span) continue;
-      // A graze is not a wall: the line has to swallow some of it.
-      if ((span.t1 - span.t0) * len < 0.05) continue;
-      walls += 1;
-    }
+    const walls = this.solidHits(from, to).length;
     if (walls === 0) return 0;
-    return walls >= 2 ? 1 : 0.5;
+    if (walls === 1) return 0.5;
+    if (walls === 2) return 0.75;
+    return 1;
   }
 
   /** True when nothing solid sits between the two points. */
@@ -172,11 +202,31 @@ export class PhysicsWorld {
     const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
     if (len < 1e-4) return 0;
     let best = Infinity;
-    for (const box of this.occluders) {
-      const t = segmentAabbT(from, to, box);
-      if (t !== null && t < best) best = t;
+    for (const hit of this.solidHits(from, to)) {
+      if (hit.t0 < best) best = hit.t0;
     }
     return best === Infinity ? Infinity : best * len;
+  }
+
+  /**
+   * The solid geometry a line passes through.
+   *
+   * A graze is not a wall: the line has to swallow some of the box before it
+   * counts. The occlusion measure and the sight distance both read this, so
+   * they can never disagree about the same ray.
+   */
+  private solidHits(from: Vec3, to: Vec3): { t0: number; t1: number }[] {
+    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    if (len < 1e-4) return [];
+    const hits: { t0: number; t1: number }[] = [];
+    for (const box of this.occluders) {
+      const span = segmentAabbSpan(from, to, box);
+      if (!span) continue;
+      // A graze is not a wall: the line has to swallow some of it.
+      if ((span.t1 - span.t0) * len < MIN_CHORD) continue;
+      hits.push(span);
+    }
+    return hits;
   }
 
   /** Create a dynamic prop that can be grabbed and thrown. */
