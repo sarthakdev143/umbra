@@ -18,3 +18,12 @@ tools/qa-shots
 *.log
 public/assets/_scratch-*
 public/assets/.tmp/
+
+# The Gravitas runtime: a study checkout of the upstream reliability harness.
+# It is a nested Git repository, which breaks the contract gate's worktree
+# snapshot, so it never enters the tree.
+reference/
+
+# Gravitas session state and completion receipts are per-run artefacts.
+.gravitas/sessions/
+.gravitas/proof-*.json
