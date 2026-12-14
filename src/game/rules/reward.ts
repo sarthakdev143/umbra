@@ -27,14 +27,7 @@ import { CHALLENGE_RULES } from './challenge.js';
  * on src/core and src/game/data.
  */
 export type RewardObjective =
-  | 'identify'
-  | 'photo'
-  | 'smudge'
-  | 'hunt'
-  | 'bone'
-  | 'urn'
-  | 'relic'
-  | 'escape';
+  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
 
 export interface RewardBreakdown {
   /** The base award of the contract. */
@@ -147,7 +140,6 @@ export function contractReward(
     objective: objectivePart,
     ghost: ghostPart,
     survival: survivalPart,
-    total:
-      baseAward + difficultyPart + objectivePart + ghostPart + survivalPart,
+    total: baseAward + difficultyPart + objectivePart + ghostPart + survivalPart,
   };
 }

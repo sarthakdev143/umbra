@@ -76,7 +76,10 @@ function clamp01(v: number): number {
  * resolve to the same tool.
  */
 export function normalizeToolId(id: string | null | undefined): string {
-  return (id ?? '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return (id ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
 }
 
 /**
@@ -89,9 +92,7 @@ export function emfLevelFor(distance: number | null | undefined): number {
   }
   const d = Math.max(0, distance);
   if (d >= EMF_FAR_DISTANCE) return 0;
-  const t = clamp01(
-    (EMF_FAR_DISTANCE - d) / (EMF_FAR_DISTANCE - EMF_MAX_DISTANCE),
-  );
+  const t = clamp01((EMF_FAR_DISTANCE - d) / (EMF_FAR_DISTANCE - EMF_MAX_DISTANCE));
   return Math.round(t * 5);
 }
 
@@ -151,9 +152,7 @@ export class LoopManager {
     const ghostNear =
       ctx.active && ctx.ghost !== null && ctx.ghost.distance <= GHOST_NEAR_DISTANCE;
     if (ghostNear) {
-      const urgency = clamp01(
-        (100 - player.sanity) / (100 - SANITY_HEARTBEAT_URGENT),
-      );
+      const urgency = clamp01((100 - player.sanity) / (100 - SANITY_HEARTBEAT_URGENT));
       const gain = 0.02 + 0.98 * Math.pow(urgency, 1.6);
       const handle = this.ensure('heartbeat', player.pos, gain);
       // setLevel drives both the tempo (52 -> 128 bpm) and the weight of the
