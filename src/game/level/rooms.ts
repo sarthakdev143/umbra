@@ -21,7 +21,7 @@ import type {
   WallRun,
 } from './types';
 import { CellKind } from './types';
-import { getArchetype } from './props';
+import { FALLBACK_ARCHETYPE, getArchetype } from './props';
 
 /* --------------------------------------------------------------- constants */
 
@@ -305,6 +305,16 @@ export function planBuilding(spec: MapSpec, rng: Rng): BuildingPlan {
       const gz = leaf.z + marginZ;
 
       const archetype = getArchetype(room.type);
+      // A room whose type has no archetype of its own is named after its
+      // type, so the floor plan reads "Hobby Room" and not "Room 5".
+      const label =
+        archetype === FALLBACK_ARCHETYPE
+          ? room.type
+              .split(/[_\s-]+/)
+              .filter(Boolean)
+              .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+              .join(' ') || 'Room'
+          : archetype.name;
       const minX = gx * CELL;
       const maxX = (gx + cw) * CELL;
       const minZ = gz * CELL;
@@ -314,10 +324,7 @@ export function planBuilding(spec: MapSpec, rng: Rng): BuildingPlan {
       const placed: PlacedRoom = {
         id: `${spec.id}-f${f}-r${plan.rooms.length}`,
         type: room.type,
-        name:
-          plan.rooms.length === 0
-            ? archetype.name
-            : `${archetype.name} ${plan.rooms.length + 1}`,
+        name: plan.rooms.length === 0 ? label : `${label} ${plan.rooms.length + 1}`,
         pos: { x: (minX + maxX) / 2, y: plan.baseY, z: (minZ + maxZ) / 2 },
         size: { x: maxX - minX, y: WALL_HEIGHT, z: maxZ - minZ },
         floor: f,
