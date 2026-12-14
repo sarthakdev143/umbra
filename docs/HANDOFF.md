@@ -51,14 +51,16 @@ restrictive networks.
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
 - The **ghost has a body**: a pale figure that resolves when it is close, in the torch beam,
   or hunting.
-- The **building can be read**: the floor plan (M) is drawn from the level's own rooms and
-  doorways, so it is the building rather than a picture of one. It follows the floor the
-  investigator stands on and marks them, the truck, the team, the objective and the ghost
-  while it can be seen.
+- The **building can be read**: the floor plan (M) is drawn from the level's own rooms,
+  doorways and walkable floor, so it is the building rather than a picture of one. It follows
+  the floor the investigator stands on and marks them, the truck, the team, the objective and
+  the ghost while it can be seen.
 - The **picture answers the fear**: the grain moves, the corners close in, the colours bleed
   apart and the image warps as the sanity goes. The hunt arriving and the investigator going
   down both flash the screen. The pass used to sit at its defaults for the whole session, so
   the grain was frozen and the sanity never reached the picture at all.
+- The **board says what to look for**: the evidence board narrows the roster with every
+  reading and names the readings that would rule the most ghosts out.
 
 ---
 

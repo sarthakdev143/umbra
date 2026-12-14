@@ -140,7 +140,7 @@ export class RenderSystem {
     this.flashlight.shadow.mapSize.set(1024, 1024);
     // A torch does not throw a cut edge: the shadow is blurred over a few
     // texels, so a door frame casts a soft band and not a black blade.
-    this.flashlight.shadow.radius = 4;
+    this.flashlight.shadow.radius = 10;
     this.flashlight.shadow.autoUpdate = true;
     this.flashlight.shadow.camera.near = 0.15;
     this.flashlight.shadow.camera.far = CONFIG.flashlight.distance;
