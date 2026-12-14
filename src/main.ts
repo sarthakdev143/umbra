@@ -321,7 +321,12 @@ const G = {
   objectiveKind: 'identify' as ObjectiveKind,
   bots: [] as BotController[],
   avatars: new Map<string, RemoteAvatar>(),
-  ghostState: null as { pos: Vec3; mode: string; visible: boolean } | null,
+  ghostState: null as {
+    id: string;
+    pos: Vec3;
+    mode: string;
+    visible: boolean;
+  } | null,
   lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
   last: performance.now(),
@@ -2061,6 +2066,10 @@ function frame(now: number): void {
       },
       ghost: G.ghostState
         ? {
+            // The id lets the director ask the rules table how far this
+            // ghost's own voice carries. The Myling is only heard within
+            // twelve metres.
+            id: G.ghostState.id,
             pos: G.ghostState.pos,
             mode: G.ghostState.mode,
             distance: p
