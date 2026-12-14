@@ -1647,7 +1647,12 @@ function ghostContext() {
     ],
     protectedSpots: G.remoteCrucifix,
     scatterSalt: (pos: Vec3) => {
-      // The host is the one that knows which pile the ghost walked over.
+      // The host is the one that knows which pile the ghost walked over, and it
+      // takes the pile off its own list, or the ghost is slowed by it forever.
+      const index = G.remoteSalt.findIndex(
+        (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
+      );
+      if (index >= 0) G.remoteSalt.splice(index, 1);
       G.transport?.send('all', {
         t: 'act',
         kind: 'saltScatter',

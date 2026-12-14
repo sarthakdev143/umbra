@@ -200,6 +200,7 @@ class GhostBrain implements GhostController {
     this.snapshot.pos.y = this.pos.y;
     this.snapshot.pos.z = this.pos.z;
 
+    this.stateTimer = this.rule.stateSeconds ?? 25;
     this.eventTimer = 2 + ctx.random() * 3;
     this.teleportTimer = 3 + ctx.random() * 4;
     this.roamTimer = 0;
@@ -775,7 +776,7 @@ class GhostBrain implements GhostController {
       for (const p of ctx.players) if (p.dead) dead += 1;
       if (dead >= after) return 1;
     }
-    return this.def.huntSanityThreshold;
+    return Math.max(0, this.def.huntSanityThreshold - this.toolEnrage(ctx));
   }
 
   /** What holds this ghost back from starting a hunt. */
