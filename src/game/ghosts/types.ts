@@ -2,7 +2,14 @@
  * Ghost AI contract. Implemented by src/game/ghosts/index.ts.
  */
 
-import type { GhostId, GhostSnapshot, PlayerId, PlayerState, Vec3, WorldEvent } from '../../core/types';
+import type {
+  GhostId,
+  GhostSnapshot,
+  PlayerId,
+  PlayerState,
+  Vec3,
+  WorldEvent,
+} from '../../core/types';
 import type { GhostDef } from '../data/schema';
 import type { LevelData } from '../level/types';
 

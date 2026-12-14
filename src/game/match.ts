@@ -15,14 +15,7 @@ import type {
 } from '../core/types';
 
 export type ObjectiveKind =
-  | 'identify'
-  | 'photo'
-  | 'smudge'
-  | 'hunt'
-  | 'bone'
-  | 'urn'
-  | 'relic'
-  | 'escape';
+  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
 
 export interface Objective {
   id: string;
@@ -116,8 +109,18 @@ export function payout(
   ghostDifficulty: number,
 ): number {
   const mult =
-    difficulty === 'easy' ? 0.7 : difficulty === 'medium' ? 1 : difficulty === 'insane' ? 1.6 : 2.1;
+    difficulty === 'easy'
+      ? 0.7
+      : difficulty === 'medium'
+        ? 1
+        : difficulty === 'insane'
+          ? 1.6
+          : 2.1;
   const objBonus =
-    objective === 'identify' ? 1 : objective === 'bone' || objective === 'urn' ? 1.45 : 1.2;
+    objective === 'identify'
+      ? 1
+      : objective === 'bone' || objective === 'urn'
+        ? 1.45
+        : 1.2;
   return Math.round(base * mult * objBonus * (0.8 + ghostDifficulty * 0.1));
 }

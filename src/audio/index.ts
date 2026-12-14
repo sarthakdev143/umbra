@@ -36,7 +36,10 @@ export interface AudioEngine {
   resume(): Promise<void>;
 
   /** Fire a sound on the sfx bus. Missing assets are a silent no-op. */
-  playOneShot(id: string, opts?: { gain?: number; rate?: number; detune?: number }): void;
+  playOneShot(
+    id: string,
+    opts?: { gain?: number; rate?: number; detune?: number },
+  ): void;
   /** Fire a sound at a world position (HRTF panner + occlusion filter). */
   playSpatial(
     id: string,

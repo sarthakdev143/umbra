@@ -8,10 +8,17 @@
 
 import type * as THREE from 'three';
 import type { Vec3 } from '../../core/types';
-import type { BoxCollider, DoorDef, LightInstance, NavGrid, PropInstance } from '../data/schema';
+import type {
+  BoxCollider,
+  DoorDef,
+  LightInstance,
+  NavGrid,
+  PropInstance,
+} from '../data/schema';
 
 /** Footstep / physics surface tag. Mirrors BoxCollider['surface']. */
-export type SurfaceKind = 'wood' | 'carpet' | 'tile' | 'concrete' | 'gravel' | 'water' | 'metal';
+export type SurfaceKind =
+  'wood' | 'carpet' | 'tile' | 'concrete' | 'gravel' | 'water' | 'metal';
 
 /** Axis-aligned rectangle on the XZ plane, world space. */
 export interface Rect {

@@ -46,7 +46,11 @@ function localBox(
   const cos = Math.cos(rotY);
   const sin = Math.sin(rotY);
   // Local X axis maps to (cos, 0, -sin); local Z axis maps to (sin, 0, cos).
-  geo.translate(centre.x + lx * cos + lz * sin, baseY + ly, centre.z - lx * sin + lz * cos);
+  geo.translate(
+    centre.x + lx * cos + lz * sin,
+    baseY + ly,
+    centre.z - lx * sin + lz * cos,
+  );
   return geo;
 }
 
@@ -61,9 +65,40 @@ export function buildDoor(
   const jamb = 0.085;
 
   // Frame.
-  geo.add('trim', localBox('trim', jamb, height, frameT, -width / 2 + jamb / 2, height / 2, 0, rotY, centre, baseY));
-  geo.add('trim', localBox('trim', jamb, height, frameT, width / 2 - jamb / 2, height / 2, 0, rotY, centre, baseY));
-  geo.add('trim', localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY));
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      jamb,
+      height,
+      frameT,
+      -width / 2 + jamb / 2,
+      height / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      jamb,
+      height,
+      frameT,
+      width / 2 - jamb / 2,
+      height / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+  geo.add(
+    'trim',
+    localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY),
+  );
 
   // Leaf, hinged on the left jamb and standing slightly open.
   const leafW = width - jamb * 2 - 0.01;
@@ -123,24 +158,79 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
   );
   geo.add(
     'trim',
-    localBox('trim', width, bar, frameT, 0, sill + height - bar / 2, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      width,
+      bar,
+      frameT,
+      0,
+      sill + height - bar / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
   );
   geo.add(
     'trim',
-    localBox('trim', bar, height, frameT, -width / 2 + bar / 2, sill + height / 2, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      bar,
+      height,
+      frameT,
+      -width / 2 + bar / 2,
+      sill + height / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
   );
   geo.add(
     'trim',
-    localBox('trim', bar, height, frameT, width / 2 - bar / 2, sill + height / 2, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      bar,
+      height,
+      frameT,
+      width / 2 - bar / 2,
+      sill + height / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
   );
   // Central mullion.
   geo.add(
     'trim',
-    localBox('trim', 0.035, height - bar * 2, frameT * 0.7, 0, sill + height / 2, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      0.035,
+      height - bar * 2,
+      frameT * 0.7,
+      0,
+      sill + height / 2,
+      0,
+      rotY,
+      centre,
+      baseY,
+    ),
   );
 
   // Glass.
-  const glass = localBox('glass', width - bar * 2, height - bar * 2, 0.016, 0, sill + height / 2, 0, rotY, centre, baseY);
+  const glass = localBox(
+    'glass',
+    width - bar * 2,
+    height - bar * 2,
+    0.016,
+    0,
+    sill + height / 2,
+    0,
+    rotY,
+    centre,
+    baseY,
+  );
   geo.add('glass', glass);
 
   // Interior sill board.
@@ -152,7 +242,11 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
   // The glass stops the player walking through the opening.
   geo.addCollider({
     pos: { x: centre.x, y: baseY + sill + height / 2, z: centre.z },
-    half: { x: Math.abs(Math.cos(rotY)) * (width / 2) + 0.02, y: height / 2, z: Math.abs(Math.sin(rotY)) * (width / 2) + 0.02 },
+    half: {
+      x: Math.abs(Math.cos(rotY)) * (width / 2) + 0.02,
+      y: height / 2,
+      z: Math.abs(Math.sin(rotY)) * (width / 2) + 0.02,
+    },
     rotY,
     surface: 'metal',
     occludes: false,
@@ -173,7 +267,11 @@ export interface StairGeometry {
  * The treads are solid blocks so the physics engine gets a proper stepped
  * collider (BoxCollider cannot express a pitched box).
  */
-export function buildStaircase(geo: GeoBuilder, stair: StairPlan, rng: Rng): StairGeometry {
+export function buildStaircase(
+  geo: GeoBuilder,
+  stair: StairPlan,
+  rng: Rng,
+): StairGeometry {
   const x0 = stair.gx * CELL;
   const x1 = (stair.gx + stair.cellsX) * CELL;
   const z0 = stair.gz * CELL;
@@ -212,13 +310,21 @@ export function buildStaircase(geo: GeoBuilder, stair: StairPlan, rng: Rng): Sta
   for (const side of [-1, 1]) {
     const rail = boxGeometry(0.07, 0.07, Math.hypot(run, FLOOR_HEIGHT));
     rail.rotateX(-slope);
-    rail.translate(cx + side * (treadWidth / 2 - 0.05), bottomY + FLOOR_HEIGHT / 2 + 0.95, (flightStart + flightEnd) / 2);
+    rail.translate(
+      cx + side * (treadWidth / 2 - 0.05),
+      bottomY + FLOOR_HEIGHT / 2 + 0.95,
+      (flightStart + flightEnd) / 2,
+    );
     geo.add('trim', rail);
     for (let i = 0; i <= 3; i++) {
       const t = i / 3;
       const z = flightStart + t * run;
       const post = boxGeometry(0.05, 0.95, 0.05);
-      post.translate(cx + side * (treadWidth / 2 - 0.05), bottomY + t * FLOOR_HEIGHT + 0.47, z);
+      post.translate(
+        cx + side * (treadWidth / 2 - 0.05),
+        bottomY + t * FLOOR_HEIGHT + 0.47,
+        z,
+      );
       geo.add('trim', post);
     }
   }

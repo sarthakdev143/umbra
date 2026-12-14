@@ -18,9 +18,12 @@ interface Umbra {
 
 async function boot(page: Page, query: string): Promise<void> {
   await page.goto(BASE + '/' + query);
-  await page.waitForFunction(() => (window as unknown as { __umbra?: unknown }).__umbra !== undefined, {
-    timeout: 45_000,
-  });
+  await page.waitForFunction(
+    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
+    {
+      timeout: 45_000,
+    },
+  );
 }
 
 test.describe('multiplayer', () => {
@@ -46,15 +49,21 @@ test.describe('multiplayer', () => {
     await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
 
     // Exactly one of them is the authority.
-    const hostA = await a.evaluate(() => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost);
-    const hostB = await b.evaluate(() => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost);
+    const hostA = await a.evaluate(
+      () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost,
+    );
+    const hostB = await b.evaluate(
+      () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost,
+    );
     expect(hostA).not.toBe(hostB);
 
     await ctxA.close();
     await ctxB.close();
   });
 
-  test('the host can start a match and the client follows into the level', async ({ browser }) => {
+  test('the host can start a match and the client follows into the level', async ({
+    browser,
+  }) => {
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     const a = await ctxA.newPage();

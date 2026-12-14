@@ -101,7 +101,8 @@ function rateWithDetune(rate: number, detune: number): number {
   return r * Math.pow(2, d / 1200);
 }
 
-function getAudioContextConstructor(): (new (options?: AudioContextOptions) => AudioContext) | null {
+function getAudioContextConstructor():
+  (new (options?: AudioContextOptions) => AudioContext) | null {
   const scope = globalThis as unknown as {
     AudioContext?: new (options?: AudioContextOptions) => AudioContext;
     webkitAudioContext?: new (options?: AudioContextOptions) => AudioContext;
@@ -281,7 +282,10 @@ export class AudioEngineImpl implements AudioEngine {
 
   /** Duck the music and ambience buses (sfx and voice are untouched). */
   duck(intensity: number): void {
-    this.duckAmount = Math.max(0, Math.min(1, Number.isFinite(intensity) ? intensity : 0));
+    this.duckAmount = Math.max(
+      0,
+      Math.min(1, Number.isFinite(intensity) ? intensity : 0),
+    );
     this.applyBusGains();
   }
 
@@ -296,7 +300,8 @@ export class AudioEngineImpl implements AudioEngine {
     const t = this.ctx?.currentTime ?? 0;
     for (const [name, node] of this.busNodes) {
       const base = this.busBase.get(name) ?? 1;
-      const duck = name === 'music' || name === 'ambience' ? 1 - 0.8 * this.duckAmount : 1;
+      const duck =
+        name === 'music' || name === 'ambience' ? 1 - 0.8 * this.duckAmount : 1;
       node.gain.setTargetAtTime(Math.max(0, base * duck), t, 0.06);
     }
   }
@@ -339,7 +344,10 @@ export class AudioEngineImpl implements AudioEngine {
 
   /* ------------------------------------------------------------- playback */
 
-  playOneShot(id: string, opts: { gain?: number; rate?: number; detune?: number } = {}): void {
+  playOneShot(
+    id: string,
+    opts: { gain?: number; rate?: number; detune?: number } = {},
+  ): void {
     const ctx = this.ctx;
     const bus = this.busNodes.get('sfx');
     if (!ctx || !bus) return;
@@ -557,9 +565,18 @@ export class AudioEngineImpl implements AudioEngine {
           this.registerPath(item, item);
         } else if (item && typeof item === 'object') {
           const record = item as Record<string, unknown>;
-          const path = pickString(record, ['path', 'url', 'file', 'src', 'location', 'filename']);
+          const path = pickString(record, [
+            'path',
+            'url',
+            'file',
+            'src',
+            'location',
+            'filename',
+          ]);
           if (!path) continue;
-          const id = pickString(record, ['id', 'name', 'key', 'sound', 'slug']) ?? basename(path);
+          const id =
+            pickString(record, ['id', 'name', 'key', 'sound', 'slug']) ??
+            basename(path);
           this.registerPath(id, path);
         }
       }
@@ -572,7 +589,14 @@ export class AudioEngineImpl implements AudioEngine {
           this.registerPath(key, value);
         } else if (value && typeof value === 'object') {
           const record = value as Record<string, unknown>;
-          const path = pickString(record, ['path', 'url', 'file', 'src', 'location', 'filename']);
+          const path = pickString(record, [
+            'path',
+            'url',
+            'file',
+            'src',
+            'location',
+            'filename',
+          ]);
           if (path) this.registerPath(key, path);
         }
       }
@@ -603,7 +627,9 @@ export class AudioEngineImpl implements AudioEngine {
     const urls: string[] = [];
     for (const category of categories) {
       for (const ext of ['.mp3', '.wav']) {
-        const url = category ? `assets/audio/${category}/${name}${ext}` : `assets/audio/${name}${ext}`;
+        const url = category
+          ? `assets/audio/${category}/${name}${ext}`
+          : `assets/audio/${name}${ext}`;
         if (!urls.includes(url)) urls.push(url);
       }
     }

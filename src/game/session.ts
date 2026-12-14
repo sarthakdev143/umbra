@@ -24,7 +24,11 @@ import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 
 export interface SessionCallbacks {
   onState?: (state: MatchState) => void;
-  onSnapshot?: (players: PlayerState[], ghost: GhostSnapshot | null, events: WorldEvent[]) => void;
+  onSnapshot?: (
+    players: PlayerState[],
+    ghost: GhostSnapshot | null,
+    events: WorldEvent[],
+  ) => void;
   onJournal?: (entries: JournalEntry[]) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
@@ -128,7 +132,12 @@ export class GameSession {
   }
 
   /** Host: record evidence in the shared journal. */
-  recordEvidence(id: EvidenceId, tool: ToolId, value: number | string, playerId: PlayerId): void {
+  recordEvidence(
+    id: EvidenceId,
+    tool: ToolId,
+    value: number | string,
+    playerId: PlayerId,
+  ): void {
     const entry: JournalEntry = {
       evidence: id,
       tool,

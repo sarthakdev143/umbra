@@ -60,23 +60,23 @@
 
 ### 3.2 Module ownership map
 
-| Directory | Owner | Public interface |
-|---|---|---|
-| src/core/ | CTO | types, events, rng, config |
-| src/render/ | CTO | RenderSystem |
-| src/physics/ | CTO | PhysicsWorld |
-| src/game/player/ | CTO | PlayerController |
-| src/game/match.ts, economy.ts, objectives.ts, evidence.ts | CTO | MatchSystem |
-| src/net/ | CTO | Transport, Authority |
-| src/bot/ | CTO | BotController |
-| src/game/data/ | agent mechanics-data | literal data tables |
-| src/game/ghosts/ | agent ghost-ai | GhostController |
-| src/game/level/ | agent level-gen | LevelGenerator |
-| src/game/equipment/ | agent equipment | EquipmentSystem |
-| src/audio/ | agent audio | AudioEngine |
-| src/ui/ | agent ui | UIController |
-| tools/, public/assets/ | agent assets | assets/manifest.json |
-| server/ | CTO | WS relay |
+| Directory                                                 | Owner                | Public interface           |
+| --------------------------------------------------------- | -------------------- | -------------------------- |
+| src/core/                                                 | CTO                  | types, events, rng, config |
+| src/render/                                               | CTO                  | RenderSystem               |
+| src/physics/                                              | CTO                  | PhysicsWorld               |
+| src/game/player/                                          | CTO                  | PlayerController           |
+| src/game/match.ts, economy.ts, objectives.ts, evidence.ts | CTO                  | MatchSystem                |
+| src/net/                                                  | CTO                  | Transport, Authority       |
+| src/bot/                                                  | CTO                  | BotController              |
+| src/game/data/                                            | agent mechanics-data | literal data tables        |
+| src/game/ghosts/                                          | agent ghost-ai       | GhostController            |
+| src/game/level/                                           | agent level-gen      | LevelGenerator             |
+| src/game/equipment/                                       | agent equipment      | EquipmentSystem            |
+| src/audio/                                                | agent audio          | AudioEngine                |
+| src/ui/                                                   | agent ui             | UIController               |
+| tools/, public/assets/                                    | agent assets         | assets/manifest.json       |
+| server/                                                   | CTO                  | WS relay                   |
 
 ## 4. Shared contracts
 
@@ -90,9 +90,27 @@ type PlayerId = string;
 type Phase = 'lobby' | 'loading' | 'in_game' | 'post_game';
 type Difficulty = 'easy' | 'medium' | 'insane' | 'challenge';
 
-interface PlayerInfo  { id; name; color; isHost; isBot; ready; }
-interface PlayerState { id; pos: Vec3; yaw; pitch; crouch; sprint; sanity; stamina;
-                       flashlightOn; dead; carrying: ToolId | null; }
+interface PlayerInfo {
+  id;
+  name;
+  color;
+  isHost;
+  isBot;
+  ready;
+}
+interface PlayerState {
+  id;
+  pos: Vec3;
+  yaw;
+  pitch;
+  crouch;
+  sprint;
+  sanity;
+  stamina;
+  flashlightOn;
+  dead;
+  carrying: ToolId | null;
+}
 ```
 
 - ToolId — string union defined in src/game/data/equipment.ts:
@@ -115,14 +133,21 @@ interface Transport {
 }
 type NetMessage =
   | { t: 'state'; phase; seed; mapId; difficulty; players: PlayerInfo[] }
-  | { t: 'snap'; tick; players: PlayerState[]; ghost: GhostSnapshot | null; events: WorldEvent[] }
+  | {
+      t: 'snap';
+      tick;
+      players: PlayerState[];
+      ghost: GhostSnapshot | null;
+      events: WorldEvent[];
+    }
   | { t: 'input'; seq; mx; mz; yaw; pitch; sprint; crouch }
   | { t: 'act'; kind: ActKind; payload?: unknown }
   | { t: 'evidence'; id: EvidenceId; tool: ToolId; value: number | string }
   | { t: 'journal'; entries: JournalEntry[] }
   | { t: 'chat'; id; text }
   | { t: 'event'; kind: WorldEventKind; data?: unknown }
-  | { t: 'ping'; ts } | { t: 'pong'; ts };
+  | { t: 'ping'; ts }
+  | { t: 'pong'; ts };
 ```
 
 **Authority model:** the **host** runs MatchAuthority — it owns the ghost simulation, world events,
@@ -172,7 +197,7 @@ authority layer is transport-agnostic — the server relay is a dumb pipe, not a
   lamps/TV glow with emissive materials.
 - Post chain: RenderPass → SSAOPass → UnrealBloomPass → custom GradePass → OutputPass.
   GradePass does: film grain (animated), vignette, chromatic aberration that scales with
-  *inverse sanity*, subtle barrel distortion at very low sanity, and a desaturating/warping
+  _inverse sanity_, subtle barrel distortion at very low sanity, and a desaturating/warping
   “hallucination” mode.
 - Texture pipeline: ambientCG/Poly Haven JPEG maps → sRGB for albedo, linear for normal/roughness/AO,
   anisotropy 8, mipmaps, SRGBColorSpace on color maps only.
@@ -182,6 +207,7 @@ authority layer is transport-agnostic — the server relay is a dumb pipe, not a
 ### 5.3 Audio
 
 Bus graph: master → {music, sfx, ambience, voice} with a compressor on master.
+
 - **Spatial**: PannerNode (HRTF) per emitter; listener follows the camera each frame.
 - **Occlusion**: raycast from listener to emitter; blocked → low-pass (900 Hz) + gain −6 dB.
 - **Procedural synthesis** (Web Audio nodes, no samples) for the signature Phasmophobia sounds:
@@ -207,6 +233,7 @@ reports.
 ### 5.5 Match lifecycle
 
 lobby → loading → in_game → post_game.
+
 - Load-in at the van; truck UI for equipment loadout, objective selection, difficulty, and the
   **evidence journal** (shared, written by the host).
 - Objective types: identify the ghost, photograph the ghost, burn a smudge, escape with the
@@ -255,10 +282,10 @@ lobby → loading → in_game → post_game.
 
 ## 9. Risks and mitigations
 
-| Risk | Mitigation |
-|---|---|
-| Asset host rate-limits / 403s | Retry with backoff, cache to disk, procedural fallback generator |
-| Rapier WASM fails to load in some browsers | rapier3d-compat inlines the wasm as base64 — no separate fetch |
-| Trystero public relays unreliable | WS relay fallback in the same build; auto-switch after 8 s with no peer |
-| Two transports = double the bugs | One Transport interface; relay server is a ~120-line dumb pipe |
-| Scope explosion | Phased milestones; the core loop ships first and is playable before breadth |
+| Risk                                       | Mitigation                                                                  |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| Asset host rate-limits / 403s              | Retry with backoff, cache to disk, procedural fallback generator            |
+| Rapier WASM fails to load in some browsers | rapier3d-compat inlines the wasm as base64 — no separate fetch              |
+| Trystero public relays unreliable          | WS relay fallback in the same build; auto-switch after 8 s with no peer     |
+| Two transports = double the bugs           | One Transport interface; relay server is a ~120-line dumb pipe              |
+| Scope explosion                            | Phased milestones; the core loop ships first and is playable before breadth |

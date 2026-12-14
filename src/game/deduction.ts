@@ -79,7 +79,5 @@ export function usefulEvidence(
       scores.set(e, (scores.get(e) ?? 0) + 1);
     }
   }
-  return [...scores.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([e]) => e);
+  return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([e]) => e);
 }

@@ -51,7 +51,12 @@ export interface EquipmentContext {
   /** Random helper, deterministic per match seed. */
   random: () => number;
   /** Emit a world event (footstep, click, static burst...). */
-  emit: (event: { kind: string; pos?: Vec3; id?: string; data?: Record<string, unknown> }) => void;
+  emit: (event: {
+    kind: string;
+    pos?: Vec3;
+    id?: string;
+    data?: Record<string, unknown>;
+  }) => void;
   /**
    * Deploy a salt pile at a position. The ghost may find and scatter it.
    * Returns false when there is no salt left.

@@ -116,7 +116,11 @@ export function setListenerPose(
 }
 
 /** Move a panner, preferring AudioParams over the legacy API. */
-export function setPannerPosition(panner: PannerNode, pos: Vec3, smoothing = 0.015): void {
+export function setPannerPosition(
+  panner: PannerNode,
+  pos: Vec3,
+  smoothing = 0.015,
+): void {
   const p = panner as unknown as LegacyPositionable;
   const t = panner.context.currentTime;
 
@@ -133,7 +137,11 @@ export function setPannerPosition(panner: PannerNode, pos: Vec3, smoothing = 0.0
  * Apply an occlusion amount (0 clear .. 1 blocked) to a chain.
  * Fully blocked = 900 Hz low-pass at -6 dB; clear = filter fully open.
  */
-export function applyOcclusion(chain: SpatialChain, amount: number, smoothing = 0.04): void {
+export function applyOcclusion(
+  chain: SpatialChain,
+  amount: number,
+  smoothing = 0.04,
+): void {
   const a = amount < 0 ? 0 : amount > 1 ? 1 : amount;
   const t = chain.panner.context.currentTime;
   const freq = OCCLUSION_OPEN_HZ * Math.pow(OCCLUSION_CUTOFF_HZ / OCCLUSION_OPEN_HZ, a);

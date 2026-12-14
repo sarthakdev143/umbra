@@ -10,7 +10,16 @@
 
 import { Rng } from '../../core/rng';
 import type { MapSpec } from '../data/schema';
-import type { BuildingPlan, DoorwayEdge, FloorPlan, OpeningSpec, PlacedRoom, Rect, StairPlan, WallRun } from './types';
+import type {
+  BuildingPlan,
+  DoorwayEdge,
+  FloorPlan,
+  OpeningSpec,
+  PlacedRoom,
+  Rect,
+  StairPlan,
+  WallRun,
+} from './types';
 import { CellKind } from './types';
 import { getArchetype } from './props';
 
@@ -140,16 +149,27 @@ function splitRegion(region: Leaf, count: number, rng: Rng): Leaf[] {
       // remaining rooms still get somewhere to live.
       let biggest = 0;
       for (let i = 1; i < leaves.length; i++) {
-        if (leaves[i].w * leaves[i].h > leaves[biggest].w * leaves[biggest].h) biggest = i;
+        if (leaves[i].w * leaves[i].h > leaves[biggest].w * leaves[biggest].h)
+          biggest = i;
       }
       const l = leaves[biggest];
       if (l.w < 2 && l.h < 2) break;
       if (l.w >= l.h) {
         const cut = Math.max(1, Math.floor(l.w / 2));
-        leaves.splice(biggest, 1, { ...l, w: cut }, { ...l, x: l.x + cut, w: l.w - cut });
+        leaves.splice(
+          biggest,
+          1,
+          { ...l, w: cut },
+          { ...l, x: l.x + cut, w: l.w - cut },
+        );
       } else {
         const cut = Math.max(1, Math.floor(l.h / 2));
-        leaves.splice(biggest, 1, { ...l, h: cut }, { ...l, z: l.z + cut, h: l.h - cut });
+        leaves.splice(
+          biggest,
+          1,
+          { ...l, h: cut },
+          { ...l, z: l.z + cut, h: l.h - cut },
+        );
       }
       continue;
     }
@@ -294,7 +314,10 @@ export function planBuilding(spec: MapSpec, rng: Rng): BuildingPlan {
       const placed: PlacedRoom = {
         id: `${spec.id}-f${f}-r${plan.rooms.length}`,
         type: room.type,
-        name: plan.rooms.length === 0 ? archetype.name : `${archetype.name} ${plan.rooms.length + 1}`,
+        name:
+          plan.rooms.length === 0
+            ? archetype.name
+            : `${archetype.name} ${plan.rooms.length + 1}`,
         pos: { x: (minX + maxX) / 2, y: plan.baseY, z: (minZ + maxZ) / 2 },
         size: { x: maxX - minX, y: WALL_HEIGHT, z: maxZ - minZ },
         floor: f,
@@ -398,7 +421,12 @@ interface SpaceConn {
   border: Map<number, number>;
 }
 
-function carveFloor(plan: FloorPlan, stairs: StairPlan[], doorways: DoorwayEdge[], rng: Rng): void {
+function carveFloor(
+  plan: FloorPlan,
+  stairs: StairPlan[],
+  doorways: DoorwayEdge[],
+  rng: Rng,
+): void {
   const { width, depth, cells, space } = plan;
   const total = width * depth;
   const free = new Uint8Array(total);
@@ -430,7 +458,8 @@ function carveFloor(plan: FloorPlan, stairs: StairPlan[], doorways: DoorwayEdge[
   const shaftDoorCells: Array<{ stair: StairPlan; gz: number }> = [];
   for (const stair of stairs) {
     if (stair.fromFloor === plan.floor) shaftDoorCells.push({ stair, gz: stair.gz });
-    if (stair.toFloor === plan.floor) shaftDoorCells.push({ stair, gz: stair.gz + STAIR_CELLS_Z - 1 });
+    if (stair.toFloor === plan.floor)
+      shaftDoorCells.push({ stair, gz: stair.gz + STAIR_CELLS_Z - 1 });
   }
   for (const { stair, gz } of shaftDoorCells) {
     const eastX = stair.gx + stair.cellsX;
@@ -694,9 +723,14 @@ function buildWallRuns(
             if (space[nIdx] === mySpace) continue;
           }
 
-          const fixed = axis === 'z' ? Math.max(gx, nx) * CELL : Math.max(gz, nz) * CELL;
+          const fixed =
+            axis === 'z' ? Math.max(gx, nx) * CELL : Math.max(gz, nz) * CELL;
           const along = axis === 'z' ? gz : gx;
-          const farSpace = outside ? OUTSIDE_SPACE : nKind === CellKind.Empty ? VOID_SPACE : space[nIdx];
+          const farSpace = outside
+            ? OUTSIDE_SPACE
+            : nKind === CellKind.Empty
+              ? VOID_SPACE
+              : space[nIdx];
           const edge: RawEdge = {
             axis,
             fixed,
@@ -745,7 +779,8 @@ function buildWallRuns(
     for (const stair of stairs) {
       const touches = stair.fromFloor === plan.floor || stair.toFloor === plan.floor;
       if (!touches) continue;
-      const doorRow = stair.fromFloor === plan.floor ? stair.gz : stair.gz + STAIR_CELLS_Z - 1;
+      const doorRow =
+        stair.fromFloor === plan.floor ? stair.gz : stair.gz + STAIR_CELLS_Z - 1;
       const x0 = stair.gx * CELL;
       const x1 = (stair.gx + stair.cellsX) * CELL;
       const z0 = stair.gz * CELL;
@@ -856,7 +891,12 @@ const DIRECTIONS: ReadonlyArray<readonly [number, number, 'x' | 'z']> = [
   [0, -1, 'x'],
 ];
 
-function matchesEdge(door: DoorwayEdge, axis: 'x' | 'z', fixed: number, along: number): boolean {
+function matchesEdge(
+  door: DoorwayEdge,
+  axis: 'x' | 'z',
+  fixed: number,
+  along: number,
+): boolean {
   if (door.axis !== axis) return false;
   if (Math.abs(door.fixed - fixed) > 0.001) return false;
   const cellAlong = Math.floor(door.along / CELL);

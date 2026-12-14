@@ -34,7 +34,9 @@ export class InputManager {
       this.pressed.add(code);
       if (
         this.locked &&
-        ['Space', 'Tab', 'KeyE', 'KeyF', 'KeyQ', 'KeyV', 'Digit1', 'Digit2'].includes(code)
+        ['Space', 'Tab', 'KeyE', 'KeyF', 'KeyQ', 'KeyV', 'Digit1', 'Digit2'].includes(
+          code,
+        )
       ) {
         e.preventDefault();
       }

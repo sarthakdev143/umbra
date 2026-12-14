@@ -178,16 +178,24 @@ class VoiceChatImpl implements VoiceChat {
     if (this.disposed) throw new Error('Voice chat has been disposed');
     if (this.active) return;
     if (this.mode === 'none') {
-      throw new Error('Voice chat is unavailable: this transport carries no media or signalling channel');
+      throw new Error(
+        'Voice chat is unavailable: this transport carries no media or signalling channel',
+      );
     }
     if (!this.supported) {
-      throw new Error('Voice chat is unavailable: this browser has no microphone or WebRTC API');
+      throw new Error(
+        'Voice chat is unavailable: this browser has no microphone or WebRTC API',
+      );
     }
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
         video: false,
       });
     } catch (err) {
@@ -302,11 +310,15 @@ class VoiceChatImpl implements VoiceChat {
     const t = this.transport;
     if (this.mode === 'media' && t.onVoiceStream) {
       this.unsubs.push(
-        t.onVoiceStream((peerId, stream, meta) => this.handleRemoteStream(peerId, stream, meta)),
+        t.onVoiceStream((peerId, stream, meta) =>
+          this.handleRemoteStream(peerId, stream, meta),
+        ),
       );
     }
     if (t.onVoiceSignal) {
-      this.unsubs.push(t.onVoiceSignal((peerId, signal) => this.handleSignal(peerId, signal)));
+      this.unsubs.push(
+        t.onVoiceSignal((peerId, signal) => this.handleSignal(peerId, signal)),
+      );
     }
     this.unsubs.push(t.on('peer-join', ({ id }) => this.onPeerJoin(id)));
     this.unsubs.push(t.on('peer-leave', ({ id }) => this.dropPeer(id)));
@@ -432,7 +444,9 @@ class VoiceChatImpl implements VoiceChat {
 
   private stopMeter(): void {
     if (this.meterRaf) {
-      const g = globalThis as unknown as { cancelAnimationFrame?: (handle: number) => void };
+      const g = globalThis as unknown as {
+        cancelAnimationFrame?: (handle: number) => void;
+      };
       g.cancelAnimationFrame?.(this.meterRaf);
       this.meterRaf = 0;
     }
@@ -577,7 +591,8 @@ class VoiceChatImpl implements VoiceChat {
     else pc.addTransceiver('audio', { direction: 'recvonly' });
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate) this.signal(peerId, { kind: 'ice', candidate: ev.candidate.toJSON() });
+      if (ev.candidate)
+        this.signal(peerId, { kind: 'ice', candidate: ev.candidate.toJSON() });
     };
     pc.ontrack = (ev) => {
       const remote = ev.streams[0] ?? new MediaStream([ev.track]);
@@ -613,13 +628,19 @@ class VoiceChatImpl implements VoiceChat {
       link.retry = null;
       if (this.disposed || link.answered || !this.links.has(peerId)) return;
       if (link.offerSdp) {
-        this.signal(peerId, { kind: 'offer', sdp: { type: 'offer', sdp: link.offerSdp } });
+        this.signal(peerId, {
+          kind: 'offer',
+          sdp: { type: 'offer', sdp: link.offerSdp },
+        });
         this.scheduleOfferRetry(peerId, link);
       }
     }, OFFER_RETRY_MS);
   }
 
-  private async handleOffer(peerId: string, sdp: RTCSessionDescriptionInit): Promise<void> {
+  private async handleOffer(
+    peerId: string,
+    sdp: RTCSessionDescriptionInit,
+  ): Promise<void> {
     // Without a microphone we cannot answer; the peer keeps retrying.
     if (!this.localStream) return;
     const link = this.ensureLink(peerId);
@@ -630,7 +651,10 @@ class VoiceChatImpl implements VoiceChat {
         // Repeated offer: re-send the answer we already made.
         const local = pc.localDescription;
         if (local) {
-          this.signal(peerId, { kind: 'answer', sdp: { type: local.type, sdp: local.sdp ?? '' } });
+          this.signal(peerId, {
+            kind: 'answer',
+            sdp: { type: local.type, sdp: local.sdp ?? '' },
+          });
         }
         return;
       }
@@ -639,13 +663,19 @@ class VoiceChatImpl implements VoiceChat {
       await this.flushIce(link);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      this.signal(peerId, { kind: 'answer', sdp: { type: answer.type, sdp: answer.sdp } });
+      this.signal(peerId, {
+        kind: 'answer',
+        sdp: { type: answer.type, sdp: answer.sdp },
+      });
     } catch (err) {
       console.warn('[voice] answer failed:', err);
     }
   }
 
-  private async handleAnswer(peerId: string, sdp: RTCSessionDescriptionInit): Promise<void> {
+  private async handleAnswer(
+    peerId: string,
+    sdp: RTCSessionDescriptionInit,
+  ): Promise<void> {
     const link = this.links.get(peerId);
     if (!link) return;
     const pc = link.pc;
@@ -663,7 +693,10 @@ class VoiceChatImpl implements VoiceChat {
     }
   }
 
-  private async handleIce(peerId: string, candidate: RTCIceCandidateInit): Promise<void> {
+  private async handleIce(
+    peerId: string,
+    candidate: RTCIceCandidateInit,
+  ): Promise<void> {
     const link = this.links.get(peerId);
     if (!link) return;
     if (!link.remoteSet) {
@@ -711,6 +744,9 @@ class VoiceChatImpl implements VoiceChat {
  * The caller owns playback: attach the streams from onPeerStream to an
  * <audio> element and call play() inside a user gesture.
  */
-export function createVoiceChat(transport: Transport, opts?: { appId?: string }): VoiceChat {
+export function createVoiceChat(
+  transport: Transport,
+  opts?: { appId?: string },
+): VoiceChat {
   return new VoiceChatImpl(transport, opts?.appId ?? DEFAULT_APP_ID);
 }

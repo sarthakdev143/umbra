@@ -24,7 +24,9 @@ const rooms = new Map();
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 function acceptKey(key) {
-  return createHash('sha1').update(key + GUID).digest('base64');
+  return createHash('sha1')
+    .update(key + GUID)
+    .digest('base64');
 }
 
 class Conn {
@@ -57,19 +59,28 @@ class Conn {
   }
 
   close() {
-    try { this.socket.write(Buffer.from([0x88, 0x00])); } catch {}
-    try { this.socket.destroy(); } catch {}
+    try {
+      this.socket.write(Buffer.from([0x88, 0x00]));
+    } catch {}
+    try {
+      this.socket.destroy();
+    } catch {}
   }
 }
 
 function handleUpgrade(req, socket) {
   const key = req.headers['sec-websocket-key'];
-  if (!key) { socket.destroy(); return; }
+  if (!key) {
+    socket.destroy();
+    return;
+  }
   const head = Buffer.from(
     'HTTP/1.1 101 Switching Protocols\r\n' +
-    'Upgrade: websocket\r\n' +
-    'Connection: Upgrade\r\n' +
-    'Sec-WebSocket-Accept: ' + acceptKey(key) + '\r\n\r\n'
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      'Sec-WebSocket-Accept: ' +
+      acceptKey(key) +
+      '\r\n\r\n',
   );
   socket.write(head);
   socket.setNoDelay(true);
@@ -99,16 +110,29 @@ function onData(conn, chunk) {
     const maskLen = masked ? 4 : 0;
     if (conn.buffer.length < offset + maskLen + len) return;
     const mask = masked ? conn.buffer.subarray(offset, offset + 4) : null;
-    const data = Buffer.from(conn.buffer.subarray(offset + maskLen, offset + maskLen + len));
+    const data = Buffer.from(
+      conn.buffer.subarray(offset + maskLen, offset + maskLen + len),
+    );
     if (mask) {
       for (let i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
     }
     conn.buffer = conn.buffer.subarray(offset + maskLen + len);
-    if (opcode === 0x8) { conn.close(); leave(conn); return; }
-    if (opcode === 0x9) { conn.socket.write(Buffer.from([0x8a, 0x00])); continue; }
+    if (opcode === 0x8) {
+      conn.close();
+      leave(conn);
+      return;
+    }
+    if (opcode === 0x9) {
+      conn.socket.write(Buffer.from([0x8a, 0x00]));
+      continue;
+    }
     if (opcode === 0x1 || opcode === 0x2) {
       let msg;
-      try { msg = JSON.parse(data.toString('utf8')); } catch { continue; }
+      try {
+        msg = JSON.parse(data.toString('utf8'));
+      } catch {
+        continue;
+      }
       handle(conn, msg);
     }
   }
@@ -119,9 +143,19 @@ function handle(conn, msg) {
     conn.roomId = String(msg.room ?? 'lobby');
     conn.id = String(msg.id ?? Math.random().toString(36).slice(2, 10));
     let set = rooms.get(conn.roomId);
-    if (!set) { set = new Set(); rooms.set(conn.roomId, set); }
+    if (!set) {
+      set = new Set();
+      rooms.set(conn.roomId, set);
+    }
     set.add(conn);
-    conn.send(JSON.stringify({ t: 'joined', id: conn.id, room: conn.roomId, peers: [...set].map((c) => c.id) }));
+    conn.send(
+      JSON.stringify({
+        t: 'joined',
+        id: conn.id,
+        room: conn.roomId,
+        peers: [...set].map((c) => c.id),
+      }),
+    );
     for (const peer of set) {
       if (peer !== conn) peer.send(JSON.stringify({ t: 'peer-join', id: conn.id }));
     }
@@ -165,7 +199,10 @@ const server = createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket) => {
-  if (!req.url?.startsWith(WS_PATH)) { socket.destroy(); return; }
+  if (!req.url?.startsWith(WS_PATH)) {
+    socket.destroy();
+    return;
+  }
   handleUpgrade(req, socket);
 });
 

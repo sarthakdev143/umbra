@@ -17,7 +17,10 @@ export class RemoteAvatar {
   private targetYaw = 0;
   private speed = 0;
 
-  constructor(private readonly color: number, name: string) {
+  constructor(
+    private readonly color: number,
+    name: string,
+  ) {
     const mat = new THREE.MeshStandardMaterial({
       color: this.color,
       roughness: 0.85,

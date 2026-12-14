@@ -66,8 +66,7 @@ export class PlayerController {
     this.render = render;
     this.input = input;
 
-    const halfHeight =
-      (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
+    const halfHeight = (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
     this.body = physics.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
         start.x,
@@ -146,7 +145,9 @@ export class PlayerController {
     }
 
     const applied = this.body.translation();
-    this.speed = Math.hypot(applied.x - this.lastPos.x, applied.z - this.lastPos.z) / Math.max(dt, 1e-4);
+    this.speed =
+      Math.hypot(applied.x - this.lastPos.x, applied.z - this.lastPos.z) /
+      Math.max(dt, 1e-4);
     this.lastPos.set(applied.x, applied.y, applied.z);
 
     this.updateStamina(dt, s.sprint);
@@ -227,7 +228,8 @@ export class PlayerController {
     cam.rotateZ(Math.sin(this.bobPhase) * 0.006 * this.bobAmount);
 
     // Dead players slump to the floor.
-    if (this.dead) cam.position.y = pos.y - CAPSULE_HALF_HEIGHT - CONFIG.world.playerRadius + 0.25;
+    if (this.dead)
+      cam.position.y = pos.y - CAPSULE_HALF_HEIGHT - CONFIG.world.playerRadius + 0.25;
   }
 
   private updateTorch(dt: number): void {

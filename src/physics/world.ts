@@ -208,9 +208,7 @@ export class PhysicsWorld {
       const c = this.world.createCharacterController(0.01);
       c.enableAutostep(CONFIG.world.maxStepHeight, 0.18, true);
       c.enableSnapToGround(0.4);
-      c.setMaxSlopeClimbAngle(
-        THREE_DEG2RAD(CONFIG.world.maxSlopeDeg),
-      );
+      c.setMaxSlopeClimbAngle(THREE_DEG2RAD(CONFIG.world.maxSlopeDeg));
       c.setMinSlopeSlideAngle(THREE_DEG2RAD(32));
       c.setApplyImpulsesToDynamicBodies(true);
       c.setCharacterMass(78);

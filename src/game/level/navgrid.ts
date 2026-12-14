@@ -59,7 +59,13 @@ const NAV_REGISTRY = new WeakMap<NavGrid, NavGridIndex>();
 /* ------------------------------------------------------------------ grid */
 
 function makeGrid(origin: Vec3, width: number, depth: number): NavGrid {
-  return { cell: NAV_CELL, origin, width, depth, walkable: new Uint8Array(width * depth) };
+  return {
+    cell: NAV_CELL,
+    origin,
+    width,
+    depth,
+    walkable: new Uint8Array(width * depth),
+  };
 }
 
 /** Converts world XZ into grid cell coordinates (may be out of range). */
@@ -97,7 +103,8 @@ function stairCellsForFloor(stair: StairPlan, floor: number): Array<[number, num
   }
   if (floor === stair.toFloor) {
     // Top landing: the last row of the shaft.
-    for (let dx = 0; dx < stair.cellsX; dx++) out.push([stair.gx + dx, rows + stair.cellsZ - 1]);
+    for (let dx = 0; dx < stair.cellsX; dx++)
+      out.push([stair.gx + dx, rows + stair.cellsZ - 1]);
   }
   return out;
 }
@@ -183,7 +190,8 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
         max: run.start + o.offset + o.width / 2,
       }));
       const inOpening = (along: number): boolean => {
-        for (const span of spans) if (along >= span.min && along <= span.max) return true;
+        for (const span of spans)
+          if (along >= span.min && along <= span.max) return true;
         return false;
       };
       if (run.axis === 'z') {
@@ -235,7 +243,13 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
           if (cx < 0 || cx >= width) continue;
           const wx = origin.x + (cx + 0.5) * cell;
           const wz = origin.z + (cz + 0.5) * cell;
-          if (wx < blocker.minX || wx > blocker.maxX || wz < blocker.minZ || wz > blocker.maxZ) continue;
+          if (
+            wx < blocker.minX ||
+            wx > blocker.maxX ||
+            wz < blocker.minZ ||
+            wz > blocker.maxZ
+          )
+            continue;
           blocked[cz * width + cx] = 1;
         }
       }
@@ -329,8 +343,15 @@ function octile(dx: number, dz: number): number {
 }
 
 /** A* over a single grid. Returns the cell indices of the path, or null. */
-function astar(grid: NavGrid, startCx: number, startCz: number, goalCx: number, goalCz: number): number[] | null {
-  if (!isWalkable(grid, startCx, startCz) || !isWalkable(grid, goalCx, goalCz)) return null;
+function astar(
+  grid: NavGrid,
+  startCx: number,
+  startCz: number,
+  goalCx: number,
+  goalCz: number,
+): number[] | null {
+  if (!isWalkable(grid, startCx, startCz) || !isWalkable(grid, goalCx, goalCz))
+    return null;
   const total = grid.width * grid.depth;
   const gScore = new Float32Array(total).fill(Number.POSITIVE_INFINITY);
   const cameFrom = new Int32Array(total).fill(-1);
@@ -387,7 +408,13 @@ function astar(grid: NavGrid, startCx: number, startCz: number, goalCx: number, 
 }
 
 /** True when a straight line between two cells stays on walkable ground. */
-function lineOfSight(grid: NavGrid, ax: number, az: number, bx: number, bz: number): boolean {
+function lineOfSight(
+  grid: NavGrid,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): boolean {
   let x = ax;
   let z = az;
   const dx = Math.abs(bx - ax);
@@ -500,7 +527,9 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
   let anchor: Vec3 = from;
 
   while (currentFloor !== toFloor) {
-    const link = index.links.find((l) => l.fromFloor === currentFloor && l.toFloor === currentFloor + step);
+    const link = index.links.find(
+      (l) => l.fromFloor === currentFloor && l.toFloor === currentFloor + step,
+    );
     if (!link) return null;
     const grid = index.floors[currentFloor];
     const entry = step > 0 ? link.bottom : link.top;
@@ -512,7 +541,11 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
     if (!cells) return null;
     const smoothed = smoothPath(grid, cells);
     for (let i = 0; i < smoothed.length; i++) {
-      const p = cellToWorld(grid, smoothed[i] % grid.width, Math.floor(smoothed[i] / grid.width));
+      const p = cellToWorld(
+        grid,
+        smoothed[i] % grid.width,
+        Math.floor(smoothed[i] / grid.width),
+      );
       waypoints.push({ x: p.x, y: anchor.y, z: p.z });
     }
     // The flight itself.
@@ -530,7 +563,11 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
   if (!cells) return null;
   const smoothed = smoothPath(lastGrid, cells);
   for (let i = 0; i < smoothed.length; i++) {
-    const p = cellToWorld(lastGrid, smoothed[i] % lastGrid.width, Math.floor(smoothed[i] / lastGrid.width));
+    const p = cellToWorld(
+      lastGrid,
+      smoothed[i] % lastGrid.width,
+      Math.floor(smoothed[i] / lastGrid.width),
+    );
     waypoints.push({ x: p.x, y: to.y, z: p.z });
   }
 

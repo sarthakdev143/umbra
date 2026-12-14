@@ -113,14 +113,7 @@ export interface MapSpec {
   name: string;
   subtitle: string;
   buildingStyle:
-    | 'mansion'
-    | 'house'
-    | 'school'
-    | 'prison'
-    | 'farm'
-    | 'camp'
-    | 'hospital'
-    | 'asylum';
+    'mansion' | 'house' | 'school' | 'prison' | 'farm' | 'camp' | 'hospital' | 'asylum';
   rooms: RoomRecipe[];
   floors: number;
   lighting: {

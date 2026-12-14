@@ -75,7 +75,11 @@ export function boxGeometry(w: number, h: number, d: number): THREE.BufferGeomet
     c: readonly [number, number, number],
     d2: readonly [number, number, number],
   ): void => {
-    const tri = (v0: readonly [number, number, number], v1: readonly [number, number, number], v2: readonly [number, number, number]): void => {
+    const tri = (
+      v0: readonly [number, number, number],
+      v1: readonly [number, number, number],
+      v2: readonly [number, number, number],
+    ): void => {
       for (const v of [v0, v1, v2]) {
         positions[p * 3] = v[0];
         positions[p * 3 + 1] = v[1];
@@ -130,7 +134,10 @@ export function rboxPart(
   ry = 0,
   color?: THREE.Color,
 ): PropPart {
-  const bevel = Math.max(0.0015, Math.min(radius, d / 2 - 0.0015, w / 2 - 0.0015, h / 2 - 0.0015));
+  const bevel = Math.max(
+    0.0015,
+    Math.min(radius, d / 2 - 0.0015, w / 2 - 0.0015, h / 2 - 0.0015),
+  );
   const shape = roundedRectShape(
     Math.max(0.01, w - 2 * bevel),
     Math.max(0.01, h - 2 * bevel),
@@ -182,7 +189,17 @@ export function cylPart(
   color?: THREE.Color,
   open = false,
 ): PropPart {
-  return part(slot, new THREE.CylinderGeometry(rTop, rBottom, h, seg, 1, open), x, y, z, rx, ry, rz, color);
+  return part(
+    slot,
+    new THREE.CylinderGeometry(rTop, rBottom, h, seg, 1, open),
+    x,
+    y,
+    z,
+    rx,
+    ry,
+    rz,
+    color,
+  );
 }
 
 export function spherePart(
@@ -194,7 +211,17 @@ export function spherePart(
   seg = 12,
   color?: THREE.Color,
 ): PropPart {
-  return part(slot, new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)), x, y, z, 0, 0, 0, color);
+  return part(
+    slot,
+    new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)),
+    x,
+    y,
+    z,
+    0,
+    0,
+    0,
+    color,
+  );
 }
 
 export function lathePart(
@@ -275,7 +302,18 @@ const legs = (
 ): void => {
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      parts.push(cylPart(slot, rTop, rBot, h, 8, sx * (w / 2 - inset), h / 2, sz * (d / 2 - inset)));
+      parts.push(
+        cylPart(
+          slot,
+          rTop,
+          rBot,
+          h,
+          8,
+          sx * (w / 2 - inset),
+          h / 2,
+          sz * (d / 2 - inset),
+        ),
+      );
     }
   }
 };
@@ -284,7 +322,7 @@ const legs = (
 
 function sofaModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(rboxPart('fabric', 2.02, 0.26, 0.86, 0.05, 0, 0.30, 0, 0, C.fabric));
+  p.push(rboxPart('fabric', 2.02, 0.26, 0.86, 0.05, 0, 0.3, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.96, 0.17, 0.76, 0.08, -0.52, 0.51, 0.04, 0, C.fabric));
   p.push(rboxPart('fabric', 0.96, 0.17, 0.76, 0.08, 0.52, 0.51, 0.04, 0, C.fabric));
   p.push(rboxPart('fabric', 2.02, 0.54, 0.2, 0.07, 0, 0.6, -0.35, 0, C.fabricDark));
@@ -293,7 +331,13 @@ function sofaModel(): PropModel {
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.09, -0.93, 0.51, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.09, 0.93, 0.51, 0, 0, C.fabric));
   legs(p, 1.94, 0.78, 0.17);
-  return { parts: p, half: { x: 1.06, y: 0.42, z: 0.46 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 1.06, y: 0.42, z: 0.46 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function armchairModel(): PropModel {
@@ -305,7 +349,13 @@ function armchairModel(): PropModel {
   p.push(rboxPart('fabric', 0.16, 0.42, 0.82, 0.08, -0.38, 0.5, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.16, 0.42, 0.82, 0.08, 0.38, 0.5, 0, 0, C.fabric));
   legs(p, 0.78, 0.74, 0.19);
-  return { parts: p, half: { x: 0.44, y: 0.44, z: 0.42 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.44, y: 0.44, z: 0.42 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function chairModel(): PropModel {
@@ -315,7 +365,13 @@ function chairModel(): PropModel {
   p.push(rboxPart('trim', 0.44, 0.48, 0.05, 0.015, 0, 0.71, -0.2, 0, C.wood));
   p.push(rboxPart('trim', 0.3, 0.16, 0.035, 0.012, 0, 0.82, -0.2, 0, C.woodDark));
   legs(p, 0.42, 0.4, 0.45, 0.022, 0.028, 'trim', 0.03);
-  return { parts: p, half: { x: 0.23, y: 0.46, z: 0.24 }, collide: true, throwable: false, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.23, y: 0.46, z: 0.24 },
+    collide: true,
+    throwable: false,
+    movable: true,
+  };
 }
 
 /* --- tables --- */
@@ -325,7 +381,13 @@ function coffeeTableModel(): PropModel {
   p.push(rboxPart('trim', 1.18, 0.055, 0.62, 0.02, 0, 0.395, 0, 0, C.wood));
   p.push(rboxPart('trim', 1.0, 0.06, 0.46, 0.01, 0, 0.32, 0, 0, C.woodDark));
   legs(p, 1.1, 0.54, 0.33, 0.028, 0.04);
-  return { parts: p, half: { x: 0.59, y: 0.22, z: 0.31 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.59, y: 0.22, z: 0.31 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function diningTableModel(): PropModel {
@@ -334,7 +396,13 @@ function diningTableModel(): PropModel {
   p.push(rboxPart('trim', 1.7, 0.09, 0.1, 0.01, 0, 0.64, -0.4, 0, C.woodDark));
   p.push(rboxPart('trim', 1.7, 0.09, 0.1, 0.01, 0, 0.64, 0.4, 0, C.woodDark));
   legs(p, 1.78, 0.84, 0.69, 0.045, 0.055);
-  return { parts: p, half: { x: 0.96, y: 0.38, z: 0.48 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.96, y: 0.38, z: 0.48 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function deskModel(): PropModel {
@@ -342,9 +410,30 @@ function deskModel(): PropModel {
   p.push(rboxPart('trim', 1.46, 0.06, 0.74, 0.015, 0, 0.75, 0, 0, C.wood));
   p.push(rboxPart('trim', 0.46, 0.42, 0.66, 0.015, 0.48, 0.5, 0, 0, C.woodDark));
   p.push(rboxPart('trim', 0.42, 0.14, 0.03, 0.01, 0.48, 0.6, 0.33, 0, C.wood));
-  p.push(cylPart('metal', 0.012, 0.012, 0.12, 6, 0.48, 0.6, 0.36, Math.PI / 2, 0, 0, C.metal));
+  p.push(
+    cylPart(
+      'metal',
+      0.012,
+      0.012,
+      0.12,
+      6,
+      0.48,
+      0.6,
+      0.36,
+      Math.PI / 2,
+      0,
+      0,
+      C.metal,
+    ),
+  );
   legs(p, 1.36, 0.66, 0.72, 0.03, 0.038, 'trim', 0.05);
-  return { parts: p, half: { x: 0.73, y: 0.38, z: 0.37 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.73, y: 0.38, z: 0.37 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 /* --- storage --- */
@@ -357,7 +446,13 @@ function wardrobeModel(): PropModel {
   p.push(cylPart('metal', 0.014, 0.014, 0.16, 6, -0.05, 1.08, 0.36));
   p.push(cylPart('metal', 0.014, 0.014, 0.16, 6, 0.05, 1.08, 0.36));
   p.push(rboxPart('trim', 1.2, 0.09, 0.56, 0.01, 0, 0.09, 0, 0, C.woodDark));
-  return { parts: p, half: { x: 0.63, y: 1.03, z: 0.31 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.63, y: 1.03, z: 0.31 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function bookshelfModel(): PropModel {
@@ -367,7 +462,9 @@ function bookshelfModel(): PropModel {
   const d = 0.34;
   p.push(rboxPart('trim', 0.035, h, d, 0.008, -w / 2 + 0.02, h / 2, 0, 0, C.wood));
   p.push(rboxPart('trim', 0.035, h, d, 0.008, w / 2 - 0.02, h / 2, 0, 0, C.wood));
-  p.push(rboxPart('trim', w - 0.06, h, 0.02, 0.005, 0, h / 2, -d / 2 + 0.01, 0, C.woodDark));
+  p.push(
+    rboxPart('trim', w - 0.06, h, 0.02, 0.005, 0, h / 2, -d / 2 + 0.01, 0, C.woodDark),
+  );
   const shelfYs = [0.05, 0.46, 0.87, 1.28, 1.66];
   for (const y of shelfYs) {
     p.push(rboxPart('trim', w - 0.06, 0.035, d - 0.02, 0.006, 0, y, 0, 0, C.wood));
@@ -383,13 +480,31 @@ function bookshelfModel(): PropModel {
       const bw = 0.028 + (seed % 17) * 0.0026;
       const bh = 0.24 + ((seed >> 5) % 9) * 0.014;
       const col = new THREE.Color(palette[(seed >> 9) % palette.length]);
-      p.push(boxPart('paper', bw, bh, d - 0.09, bx + bw / 2, shelfY + bh / 2 + 0.018, 0.01, 0, col));
+      p.push(
+        boxPart(
+          'paper',
+          bw,
+          bh,
+          d - 0.09,
+          bx + bw / 2,
+          shelfY + bh / 2 + 0.018,
+          0.01,
+          0,
+          col,
+        ),
+      );
       bx += bw + 0.004;
       i++;
       if (i > 24) break;
     }
   }
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function dresserModel(): PropModel {
@@ -397,14 +512,39 @@ function dresserModel(): PropModel {
   const w = 1.28;
   const h = 0.84;
   const d = 0.52;
-  p.push(rboxPart('trim', w, h - 0.14, d, 0.012, 0, 0.14 + (h - 0.14) / 2, 0, 0, C.wood));
+  p.push(
+    rboxPart('trim', w, h - 0.14, d, 0.012, 0, 0.14 + (h - 0.14) / 2, 0, 0, C.wood),
+  );
   for (let i = 0; i < 3; i++) {
     const y = 0.26 + i * 0.2;
-    p.push(rboxPart('trim', w - 0.08, 0.17, 0.03, 0.008, 0, y, d / 2 + 0.005, 0, C.woodDark));
-    p.push(cylPart('metal', 0.011, 0.011, 0.18, 6, 0, y, d / 2 + 0.03, 0, 0, Math.PI / 2, C.metal));
+    p.push(
+      rboxPart('trim', w - 0.08, 0.17, 0.03, 0.008, 0, y, d / 2 + 0.005, 0, C.woodDark),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.011,
+        0.011,
+        0.18,
+        6,
+        0,
+        y,
+        d / 2 + 0.03,
+        0,
+        0,
+        Math.PI / 2,
+        C.metal,
+      ),
+    );
   }
   legs(p, w - 0.08, d - 0.06, 0.15, 0.026, 0.034, 'trim', 0.05);
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function nightstandModel(): PropModel {
@@ -412,11 +552,47 @@ function nightstandModel(): PropModel {
   const w = 0.48;
   const h = 0.58;
   const d = 0.42;
-  p.push(rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood));
-  p.push(rboxPart('trim', w - 0.06, 0.16, 0.025, 0.006, 0, 0.36, d / 2 + 0.004, 0, C.woodDark));
-  p.push(cylPart('metal', 0.01, 0.01, 0.11, 6, 0, 0.36, d / 2 + 0.028, 0, 0, Math.PI / 2, C.metal));
+  p.push(
+    rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood),
+  );
+  p.push(
+    rboxPart(
+      'trim',
+      w - 0.06,
+      0.16,
+      0.025,
+      0.006,
+      0,
+      0.36,
+      d / 2 + 0.004,
+      0,
+      C.woodDark,
+    ),
+  );
+  p.push(
+    cylPart(
+      'metal',
+      0.01,
+      0.01,
+      0.11,
+      6,
+      0,
+      0.36,
+      d / 2 + 0.028,
+      0,
+      0,
+      Math.PI / 2,
+      C.metal,
+    ),
+  );
   legs(p, w - 0.06, d - 0.06, 0.13, 0.022, 0.028, 'trim', 0.04);
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function lockerModel(): PropModel {
@@ -425,12 +601,41 @@ function lockerModel(): PropModel {
   const h = 1.85;
   const d = 0.52;
   p.push(rboxPart('metalDark', w, h, d, 0.012, 0, h / 2, 0, 0, C.metal));
-  p.push(rboxPart('metalDark', w - 0.04, h - 0.06, 0.03, 0.008, 0, h / 2, d / 2 + 0.005, 0, C.metal));
+  p.push(
+    rboxPart(
+      'metalDark',
+      w - 0.04,
+      h - 0.06,
+      0.03,
+      0.008,
+      0,
+      h / 2,
+      d / 2 + 0.005,
+      0,
+      C.metal,
+    ),
+  );
   for (let i = 0; i < 4; i++) {
-    p.push(boxPart('metalDark', w - 0.14, 0.012, 0.02, 0, h - 0.12 - i * 0.05, d / 2 + 0.022));
+    p.push(
+      boxPart(
+        'metalDark',
+        w - 0.14,
+        0.012,
+        0.02,
+        0,
+        h - 0.12 - i * 0.05,
+        d / 2 + 0.022,
+      ),
+    );
   }
   p.push(cylPart('metal', 0.012, 0.012, 0.1, 6, w / 2 - 0.06, 1.05, d / 2 + 0.03));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function shelfModel(): PropModel {
@@ -440,13 +645,31 @@ function shelfModel(): PropModel {
   const d = 0.44;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      p.push(boxPart('metal', 0.03, h, 0.03, sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02), 0, C.metal));
+      p.push(
+        boxPart(
+          'metal',
+          0.03,
+          h,
+          0.03,
+          sx * (w / 2 - 0.02),
+          h / 2,
+          sz * (d / 2 - 0.02),
+          0,
+          C.metal,
+        ),
+      );
     }
   }
   for (const y of [0.08, 0.55, 1.02, 1.49, 1.92]) {
     p.push(boxPart('metal', w, 0.025, d, 0, y, 0, 0, C.metal));
   }
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 /* --- beds --- */
@@ -459,7 +682,13 @@ function bedModel(): PropModel {
   p.push(rboxPart('fabric', 0.64, 0.16, 0.36, 0.08, 0, 0.69, -0.72, 0, C.paper));
   p.push(rboxPart('trim', 1.72, 0.74, 0.1, 0.025, 0, 0.58, -1.06, 0, C.wood));
   legs(p, 1.5, 1.94, 0.1, 0.03, 0.04);
-  return { parts: p, half: { x: 0.87, y: 0.4, z: 1.08 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.87, y: 0.4, z: 1.08 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function cribModel(): PropModel {
@@ -469,18 +698,46 @@ function cribModel(): PropModel {
   const h = 0.92;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      p.push(cylPart('trim', 0.026, 0.03, h, 8, sx * (w / 2 - 0.03), h / 2, sz * (d / 2 - 0.03)));
+      p.push(
+        cylPart(
+          'trim',
+          0.026,
+          0.03,
+          h,
+          8,
+          sx * (w / 2 - 0.03),
+          h / 2,
+          sz * (d / 2 - 0.03),
+        ),
+      );
     }
   }
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
     for (const sz of [-1, 1]) {
-      p.push(cylPart('trim', 0.014, 0.014, h - 0.22, 6, -w / 2 + 0.06 + t * (w - 0.12), (h - 0.22) / 2 + 0.2, sz * (d / 2 - 0.03)));
+      p.push(
+        cylPart(
+          'trim',
+          0.014,
+          0.014,
+          h - 0.22,
+          6,
+          -w / 2 + 0.06 + t * (w - 0.12),
+          (h - 0.22) / 2 + 0.2,
+          sz * (d / 2 - 0.03),
+        ),
+      );
     }
   }
   p.push(rboxPart('fabric', w - 0.08, 0.12, d - 0.1, 0.05, 0, 0.46, 0, 0, C.paper));
   p.push(rboxPart('trim', w - 0.08, 0.06, d - 0.1, 0.02, 0, 0.4, 0, 0, C.woodDark));
-  return { parts: p, half: { x: w / 2, y: 0.46, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: 0.46, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 /* --- appliances & plumbing --- */
@@ -488,11 +745,30 @@ function cribModel(): PropModel {
 function televisionModel(): PropModel {
   const p: PropPart[] = [];
   p.push(rboxPart('plastic', 1.12, 0.66, 0.055, 0.012, 0, 0.62, 0, 0, C.plastic));
-  p.push(rboxPart('emissiveCool', 1.04, 0.58, 0.012, 0.004, 0, 0.62, 0.032, 0, new THREE.Color(0x9fd0ff)));
+  p.push(
+    rboxPart(
+      'emissiveCool',
+      1.04,
+      0.58,
+      0.012,
+      0.004,
+      0,
+      0.62,
+      0.032,
+      0,
+      new THREE.Color(0x9fd0ff),
+    ),
+  );
   p.push(rboxPart('metalDark', 0.28, 0.06, 0.16, 0.01, 0, 0.28, -0.02, 0, C.metal));
   p.push(cylPart('metalDark', 0.022, 0.022, 0.2, 6, 0, 0.38, -0.02));
   p.push(rboxPart('metalDark', 0.5, 0.03, 0.26, 0.01, 0, 0.015, -0.02, 0, C.metal));
-  return { parts: p, half: { x: 0.58, y: 0.35, z: 0.14 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.58, y: 0.35, z: 0.14 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function fridgeModel(): PropModel {
@@ -501,12 +777,44 @@ function fridgeModel(): PropModel {
   const h = 1.84;
   const d = 0.7;
   p.push(rboxPart('metal', w, h, d, 0.02, 0, h / 2, 0, 0, C.plastic));
-  p.push(rboxPart('metal', w - 0.02, h * 0.62, 0.04, 0.012, 0, h * 0.69, d / 2 + 0.008, 0, C.plastic));
-  p.push(rboxPart('metal', w - 0.02, h * 0.34, 0.04, 0.012, 0, h * 0.17, d / 2 + 0.008, 0, C.plastic));
+  p.push(
+    rboxPart(
+      'metal',
+      w - 0.02,
+      h * 0.62,
+      0.04,
+      0.012,
+      0,
+      h * 0.69,
+      d / 2 + 0.008,
+      0,
+      C.plastic,
+    ),
+  );
+  p.push(
+    rboxPart(
+      'metal',
+      w - 0.02,
+      h * 0.34,
+      0.04,
+      0.012,
+      0,
+      h * 0.17,
+      d / 2 + 0.008,
+      0,
+      C.plastic,
+    ),
+  );
   p.push(cylPart('metal', 0.014, 0.014, 0.5, 6, w / 2 - 0.09, h * 0.62, d / 2 + 0.05));
   p.push(cylPart('metal', 0.014, 0.014, 0.28, 6, w / 2 - 0.09, h * 0.2, d / 2 + 0.05));
   p.push(rboxPart('metalDark', w - 0.06, 0.06, d - 0.08, 0.01, 0, 0.03, 0, 0, C.metal));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function stoveModel(): PropModel {
@@ -515,19 +823,68 @@ function stoveModel(): PropModel {
   const h = 0.9;
   const d = 0.62;
   p.push(rboxPart('metal', w, h, d, 0.012, 0, h / 2, 0, 0, C.plastic));
-  p.push(rboxPart('metalDark', w - 0.04, h * 0.6, 0.035, 0.01, 0, h * 0.36, d / 2 + 0.006, 0, C.metal));
-  p.push(rboxPart('metalDark', w - 0.12, 0.16, 0.02, 0.006, 0, h * 0.36, d / 2 + 0.03, 0, C.glass));
+  p.push(
+    rboxPart(
+      'metalDark',
+      w - 0.04,
+      h * 0.6,
+      0.035,
+      0.01,
+      0,
+      h * 0.36,
+      d / 2 + 0.006,
+      0,
+      C.metal,
+    ),
+  );
+  p.push(
+    rboxPart(
+      'metalDark',
+      w - 0.12,
+      0.16,
+      0.02,
+      0.006,
+      0,
+      h * 0.36,
+      d / 2 + 0.03,
+      0,
+      C.glass,
+    ),
+  );
   for (let i = 0; i < 4; i++) {
     const x = -w / 4 + (i % 2) * (w / 2);
     const z = -d / 4 + Math.floor(i / 2) * (d / 2);
-    p.push(cylPart('metalDark', 0.075, 0.075, 0.012, 12, x, h + 0.006, z, 0, 0, 0, C.metal));
+    p.push(
+      cylPart('metalDark', 0.075, 0.075, 0.012, 12, x, h + 0.006, z, 0, 0, 0, C.metal),
+    );
     p.push(cylPart('metalDark', 0.05, 0.05, 0.016, 10, x, h + 0.016, z));
   }
   for (let i = 0; i < 4; i++) {
-    p.push(cylPart('metalDark', 0.022, 0.022, 0.025, 8, -w / 4 + i * (w / 6), h * 0.78, d / 2 + 0.02, Math.PI / 2, 0, 0, C.metal));
+    p.push(
+      cylPart(
+        'metalDark',
+        0.022,
+        0.022,
+        0.025,
+        8,
+        -w / 4 + i * (w / 6),
+        h * 0.78,
+        d / 2 + 0.02,
+        Math.PI / 2,
+        0,
+        0,
+        C.metal,
+      ),
+    );
   }
   p.push(rboxPart('metalDark', w, 0.03, 0.05, 0.008, 0, h + 0.015, -d / 2 + 0.03));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function sinkCabinetModel(): PropModel {
@@ -537,23 +894,124 @@ function sinkCabinetModel(): PropModel {
   const d = 0.64;
   p.push(rboxPart('trim', w, h - 0.1, d, 0.012, 0, 0.1 + (h - 0.1) / 2, 0, 0, C.wood));
   p.push(rboxPart('trim', w - 0.04, 0.04, d, 0.008, 0, h - 0.02, 0, 0, C.stone));
-  p.push(rboxPart('ceramic', w - 0.2, 0.02, d - 0.16, 0.02, 0, h + 0.005, 0.02, 0, C.ceramic));
-  p.push(rboxPart('metalDark', w - 0.28, 0.12, d - 0.24, 0.03, 0, h - 0.05, 0.02, 0, C.metal));
+  p.push(
+    rboxPart(
+      'ceramic',
+      w - 0.2,
+      0.02,
+      d - 0.16,
+      0.02,
+      0,
+      h + 0.005,
+      0.02,
+      0,
+      C.ceramic,
+    ),
+  );
+  p.push(
+    rboxPart(
+      'metalDark',
+      w - 0.28,
+      0.12,
+      d - 0.24,
+      0.03,
+      0,
+      h - 0.05,
+      0.02,
+      0,
+      C.metal,
+    ),
+  );
   p.push(cylPart('metal', 0.018, 0.018, 0.3, 8, 0, h + 0.14, -d / 2 + 0.1));
-  p.push(cylPart('metal', 0.016, 0.016, 0.16, 8, 0, h + 0.27, -d / 2 + 0.18, Math.PI / 2, 0, 0, C.metal));
-  p.push(cylPart('metal', 0.014, 0.014, 0.08, 6, 0, h + 0.22, -d / 2 + 0.25, 0, 0, 0, C.metal));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  p.push(
+    cylPart(
+      'metal',
+      0.016,
+      0.016,
+      0.16,
+      8,
+      0,
+      h + 0.27,
+      -d / 2 + 0.18,
+      Math.PI / 2,
+      0,
+      0,
+      C.metal,
+    ),
+  );
+  p.push(
+    cylPart(
+      'metal',
+      0.014,
+      0.014,
+      0.08,
+      6,
+      0,
+      h + 0.22,
+      -d / 2 + 0.25,
+      0,
+      0,
+      0,
+      C.metal,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function toiletModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(lathePart('ceramic', [[0, 0], [0.13, 0], [0.15, 0.06], [0.11, 0.22], [0.13, 0.36], [0.2, 0.4]], 14, 0, 0, 0, C.ceramic));
-  p.push(lathePart('ceramic', [[0, 0.4], [0.2, 0.4], [0.23, 0.46], [0.2, 0.5], [0.0, 0.48]], 14, 0, 0, 0.02, C.ceramic));
+  p.push(
+    lathePart(
+      'ceramic',
+      [
+        [0, 0],
+        [0.13, 0],
+        [0.15, 0.06],
+        [0.11, 0.22],
+        [0.13, 0.36],
+        [0.2, 0.4],
+      ],
+      14,
+      0,
+      0,
+      0,
+      C.ceramic,
+    ),
+  );
+  p.push(
+    lathePart(
+      'ceramic',
+      [
+        [0, 0.4],
+        [0.2, 0.4],
+        [0.23, 0.46],
+        [0.2, 0.5],
+        [0.0, 0.48],
+      ],
+      14,
+      0,
+      0,
+      0.02,
+      C.ceramic,
+    ),
+  );
   p.push(cylPart('ceramic', 0.2, 0.17, 0.045, 16, 0, 0.52, 0.02, 0, 0, 0, C.paper));
   p.push(rboxPart('ceramic', 0.38, 0.44, 0.19, 0.02, 0, 0.66, -0.26, 0, C.ceramic));
   p.push(rboxPart('ceramic', 0.4, 0.03, 0.21, 0.01, 0, 0.89, -0.26, 0, C.ceramic));
   p.push(cylPart('metal', 0.018, 0.018, 0.06, 8, 0.12, 0.72, -0.18, 0, 0, 0, C.metal));
-  return { parts: p, half: { x: 0.24, y: 0.45, z: 0.36 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.24, y: 0.45, z: 0.36 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function bathtubModel(): PropModel {
@@ -564,11 +1022,47 @@ function bathtubModel(): PropModel {
   p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, 0.04, 0, 0, C.ceramic));
   p.push(rboxPart('ceramic', 0.08, h, d, 0.03, -w / 2 + 0.04, h / 2, 0, 0, C.ceramic));
   p.push(rboxPart('ceramic', 0.08, h, d, 0.03, w / 2 - 0.04, h / 2, 0, 0, C.ceramic));
-  p.push(rboxPart('ceramic', w - 0.16, h, 0.08, 0.03, 0, h / 2, -d / 2 + 0.04, 0, C.ceramic));
-  p.push(rboxPart('ceramic', w - 0.16, h * 0.55, 0.08, 0.03, 0, h * 0.28, d / 2 - 0.04, 0, C.ceramic));
+  p.push(
+    rboxPart('ceramic', w - 0.16, h, 0.08, 0.03, 0, h / 2, -d / 2 + 0.04, 0, C.ceramic),
+  );
+  p.push(
+    rboxPart(
+      'ceramic',
+      w - 0.16,
+      h * 0.55,
+      0.08,
+      0.03,
+      0,
+      h * 0.28,
+      d / 2 - 0.04,
+      0,
+      C.ceramic,
+    ),
+  );
   p.push(cylPart('metal', 0.018, 0.018, 0.22, 8, -w / 2 + 0.22, h + 0.08, 0));
-  p.push(cylPart('metal', 0.015, 0.015, 0.12, 8, -w / 2 + 0.22, h + 0.16, 0.06, Math.PI / 2, 0, 0, C.metal));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  p.push(
+    cylPart(
+      'metal',
+      0.015,
+      0.015,
+      0.12,
+      8,
+      -w / 2 + 0.22,
+      h + 0.16,
+      0.06,
+      Math.PI / 2,
+      0,
+      0,
+      C.metal,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function showerModel(): PropModel {
@@ -578,20 +1072,98 @@ function showerModel(): PropModel {
   p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, 0.04, 0, 0, C.ceramic));
   p.push(rboxPart('ceramic', 0.06, 1.9, d, 0.015, -w / 2 + 0.03, 1.0, 0, 0, C.ceramic));
   p.push(rboxPart('ceramic', 0.06, 1.9, d, 0.015, w / 2 - 0.03, 1.0, 0, 0, C.ceramic));
-  p.push(rboxPart('glass', w - 0.12, 1.85, 0.02, 0.006, 0, 1.0, d / 2 - 0.05, 0, C.glass));
-  p.push(rboxPart('metal', 0.03, 1.9, 0.03, 0.006, w / 2 - 0.06, 1.0, d / 2 - 0.05, 0, C.metal));
-  p.push(cylPart('metal', 0.014, 0.014, 0.28, 8, 0, 1.98, -d / 2 + 0.14, 0, 0, Math.PI / 2, C.metal));
+  p.push(
+    rboxPart('glass', w - 0.12, 1.85, 0.02, 0.006, 0, 1.0, d / 2 - 0.05, 0, C.glass),
+  );
+  p.push(
+    rboxPart(
+      'metal',
+      0.03,
+      1.9,
+      0.03,
+      0.006,
+      w / 2 - 0.06,
+      1.0,
+      d / 2 - 0.05,
+      0,
+      C.metal,
+    ),
+  );
+  p.push(
+    cylPart(
+      'metal',
+      0.014,
+      0.014,
+      0.28,
+      8,
+      0,
+      1.98,
+      -d / 2 + 0.14,
+      0,
+      0,
+      Math.PI / 2,
+      C.metal,
+    ),
+  );
   p.push(cylPart('metal', 0.06, 0.05, 0.03, 12, 0, 1.97, -0.06, 0, 0, 0, C.metal));
-  return { parts: p, half: { x: w / 2, y: 1.0, z: d / 2 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: 1.0, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function basinModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(lathePart('ceramic', [[0, 0], [0.14, 0], [0.12, 0.2], [0.1, 0.6], [0.12, 0.72]], 14, 0, 0, 0, C.ceramic));
-  p.push(lathePart('ceramic', [[0, 0.72], [0.12, 0.72], [0.28, 0.8], [0.3, 0.86], [0.26, 0.88], [0.1, 0.78], [0, 0.76]], 16, 0, 0, 0, C.ceramic));
+  p.push(
+    lathePart(
+      'ceramic',
+      [
+        [0, 0],
+        [0.14, 0],
+        [0.12, 0.2],
+        [0.1, 0.6],
+        [0.12, 0.72],
+      ],
+      14,
+      0,
+      0,
+      0,
+      C.ceramic,
+    ),
+  );
+  p.push(
+    lathePart(
+      'ceramic',
+      [
+        [0, 0.72],
+        [0.12, 0.72],
+        [0.28, 0.8],
+        [0.3, 0.86],
+        [0.26, 0.88],
+        [0.1, 0.78],
+        [0, 0.76],
+      ],
+      16,
+      0,
+      0,
+      0,
+      C.ceramic,
+    ),
+  );
   p.push(cylPart('metal', 0.016, 0.016, 0.16, 8, 0, 0.94, -0.16));
-  p.push(cylPart('metal', 0.013, 0.013, 0.11, 8, 0, 1.0, -0.11, Math.PI / 2, 0, 0, C.metal));
-  return { parts: p, half: { x: 0.31, y: 0.45, z: 0.24 }, collide: true, throwable: false, movable: false };
+  p.push(
+    cylPart('metal', 0.013, 0.013, 0.11, 8, 0, 1.0, -0.11, Math.PI / 2, 0, 0, C.metal),
+  );
+  return {
+    parts: p,
+    half: { x: 0.31, y: 0.45, z: 0.24 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function washerModel(): PropModel {
@@ -600,11 +1172,75 @@ function washerModel(): PropModel {
   const h = 0.88;
   const d = 0.62;
   p.push(rboxPart('plastic', w, h, d, 0.02, 0, h / 2, 0, 0, C.plastic));
-  p.push(cylPart('metalDark', 0.19, 0.19, 0.06, 18, 0, h * 0.45, d / 2 - 0.01, Math.PI / 2, 0, 0, C.metal));
-  p.push(cylPart('glass', 0.15, 0.15, 0.03, 18, 0, h * 0.45, d / 2 + 0.02, Math.PI / 2, 0, 0, C.glass));
-  p.push(rboxPart('plastic', w - 0.08, 0.09, 0.03, 0.008, 0, h - 0.1, d / 2 + 0.005, 0, C.plastic));
-  p.push(cylPart('plastic', 0.028, 0.028, 0.02, 10, w / 2 - 0.14, h - 0.1, d / 2 + 0.025, Math.PI / 2, 0, 0, C.plastic));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: d / 2 }, collide: true, throwable: false, movable: false };
+  p.push(
+    cylPart(
+      'metalDark',
+      0.19,
+      0.19,
+      0.06,
+      18,
+      0,
+      h * 0.45,
+      d / 2 - 0.01,
+      Math.PI / 2,
+      0,
+      0,
+      C.metal,
+    ),
+  );
+  p.push(
+    cylPart(
+      'glass',
+      0.15,
+      0.15,
+      0.03,
+      18,
+      0,
+      h * 0.45,
+      d / 2 + 0.02,
+      Math.PI / 2,
+      0,
+      0,
+      C.glass,
+    ),
+  );
+  p.push(
+    rboxPart(
+      'plastic',
+      w - 0.08,
+      0.09,
+      0.03,
+      0.008,
+      0,
+      h - 0.1,
+      d / 2 + 0.005,
+      0,
+      C.plastic,
+    ),
+  );
+  p.push(
+    cylPart(
+      'plastic',
+      0.028,
+      0.028,
+      0.02,
+      10,
+      w / 2 - 0.14,
+      h - 0.1,
+      d / 2 + 0.025,
+      Math.PI / 2,
+      0,
+      0,
+      C.plastic,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function boilerModel(): PropModel {
@@ -614,7 +1250,13 @@ function boilerModel(): PropModel {
   p.push(cylPart('metal', 0.06, 0.06, 1.2, 10, 0.36, 1.0, 0, 0, 0, 0, C.metal));
   p.push(cylPart('metal', 0.04, 0.04, 0.7, 8, -0.2, 0.35, 0.3, 0.5, 0, 0, C.metal));
   p.push(rboxPart('metalDark', 0.3, 0.2, 0.06, 0.008, 0, 1.2, 0.36, 0, C.metal));
-  return { parts: p, half: { x: 0.38, y: 0.9, z: 0.38 }, collide: true, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.38, y: 0.9, z: 0.38 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 /* --- soft goods and decor --- */
@@ -623,12 +1265,38 @@ function rugModel(): PropModel {
   const p: PropPart[] = [];
   p.push(rboxPart('fabric', 2.4, 0.022, 1.7, 0.01, 0, 0.011, 0, 0, C.fabricDark));
   p.push(rboxPart('fabric', 2.1, 0.012, 1.45, 0.006, 0, 0.026, 0, 0, C.fabric));
-  return { parts: p, half: { x: 1.2, y: 0.02, z: 0.85 }, collide: false, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 1.2, y: 0.02, z: 0.85 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function plantModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(lathePart('stone', [[0, 0], [0.19, 0], [0.23, 0.06], [0.26, 0.36], [0.27, 0.4], [0.24, 0.4], [0.23, 0.06], [0.17, 0.03], [0, 0.03]], 16, 0, 0, 0, C.stone));
+  p.push(
+    lathePart(
+      'stone',
+      [
+        [0, 0],
+        [0.19, 0],
+        [0.23, 0.06],
+        [0.26, 0.36],
+        [0.27, 0.4],
+        [0.24, 0.4],
+        [0.23, 0.06],
+        [0.17, 0.03],
+        [0, 0.03],
+      ],
+      16,
+      0,
+      0,
+      0,
+      C.stone,
+    ),
+  );
   p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 14, 0, 0.4, 0, 0, 0, 0, C.soil));
   p.push(cylPart('leaf', 0.02, 0.03, 0.34, 6, 0, 0.56, 0, 0, 0, 0, C.leaf));
   for (let i = 0; i < 9; i++) {
@@ -637,21 +1305,43 @@ function plantModel(): PropModel {
     const r = 0.16 + (i % 2) * 0.07;
     p.push(spherePart('leaf', 0.13, Math.cos(a) * r, h, Math.sin(a) * r, 8, C.leaf));
     p.push(
-      spherePart('leaf', 0.1, Math.cos(a) * r * 1.35, h + 0.16, Math.sin(a) * r * 1.35, 8, new THREE.Color(0x557f43)),
+      spherePart(
+        'leaf',
+        0.1,
+        Math.cos(a) * r * 1.35,
+        h + 0.16,
+        Math.sin(a) * r * 1.35,
+        8,
+        new THREE.Color(0x557f43),
+      ),
     );
   }
-  return { parts: p, half: { x: 0.3, y: 0.6, z: 0.3 }, collide: true, throwable: false, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.3, y: 0.6, z: 0.3 },
+    collide: true,
+    throwable: false,
+    movable: true,
+  };
 }
 
 function curtainModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(cylPart('metal', 0.018, 0.018, 1.9, 8, 0, 2.18, 0, 0, 0, Math.PI / 2, C.metal));
+  p.push(
+    cylPart('metal', 0.018, 0.018, 1.9, 8, 0, 2.18, 0, 0, 0, Math.PI / 2, C.metal),
+  );
   p.push(wavyPanel('fabric', 0.72, 2.05, 5, 0.055, -0.45, 1.1, 0.02, 0, C.fabricDark));
   p.push(wavyPanel('fabric', 0.72, 2.05, 5, 0.055, 0.45, 1.1, 0.02, 0, C.fabricDark));
   for (const sx of [-1, 1]) {
     p.push(spherePart('metal', 0.035, sx * 0.96, 2.18, 0, 8, C.metal));
   }
-  return { parts: p, half: { x: 0.96, y: 1.1, z: 0.08 }, collide: false, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: 0.96, y: 1.1, z: 0.08 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function pictureModel(): PropModel {
@@ -661,16 +1351,39 @@ function pictureModel(): PropModel {
   p.push(rboxPart('paper', w - 0.07, h - 0.07, 0.02, 0.004, 0, 0, 0.012, 0, C.paper));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, h / 2 - 0.025, 0.014, 0, C.woodDark));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, -h / 2 + 0.025, 0.014, 0, C.woodDark));
-  p.push(boxPart('trim', 0.05, h - 0.1, 0.035, -w / 2 + 0.025, 0, 0.014, 0, C.woodDark));
+  p.push(
+    boxPart('trim', 0.05, h - 0.1, 0.035, -w / 2 + 0.025, 0, 0.014, 0, C.woodDark),
+  );
   p.push(boxPart('trim', 0.05, h - 0.1, 0.035, w / 2 - 0.025, 0, 0.014, 0, C.woodDark));
-  return { parts: p, half: { x: w / 2, y: h / 2, z: 0.03 }, collide: false, throwable: false, movable: false };
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: 0.03 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function ceilingLampModel(): PropModel {
   const p: PropPart[] = [];
   // Origin sits on the bulb: the shade and cord rise above it.
   p.push(spherePart('emissiveWarm', 0.05, 0, 0, 0, 10, new THREE.Color(0xfff0c4)));
-  p.push(lathePart('metal', [[0.06, 0.06], [0.2, 0.2], [0.21, 0.21], [0.07, 0.07]], 14, 0, 0, 0, C.plastic));
+  p.push(
+    lathePart(
+      'metal',
+      [
+        [0.06, 0.06],
+        [0.2, 0.2],
+        [0.21, 0.21],
+        [0.07, 0.07],
+      ],
+      14,
+      0,
+      0,
+      0,
+      C.plastic,
+    ),
+  );
   p.push(cylPart('metalDark', 0.008, 0.008, 0.3, 6, 0, 0.36, 0));
   p.push(rboxPart('metalDark', 0.08, 0.02, 0.08, 0.006, 0, 0.52, 0));
   return {
@@ -689,8 +1402,25 @@ function candlesModel(): PropModel {
   const xs = [-0.05, 0, 0.05];
   for (let i = 0; i < 3; i++) {
     const h = 0.16 + i * 0.05;
-    p.push(cylPart('ceramic', 0.018, 0.021, h, 8, xs[i], h / 2 + 0.02, 0, 0, 0, 0, C.paper));
-    p.push(cylPart('emissiveWarm', 0.006, 0.011, 0.045, 6, xs[i], h + 0.04, 0, 0, 0, 0, new THREE.Color(0xffc27a)));
+    p.push(
+      cylPart('ceramic', 0.018, 0.021, h, 8, xs[i], h / 2 + 0.02, 0, 0, 0, 0, C.paper),
+    );
+    p.push(
+      cylPart(
+        'emissiveWarm',
+        0.006,
+        0.011,
+        0.045,
+        6,
+        xs[i],
+        h + 0.04,
+        0,
+        0,
+        0,
+        0,
+        new THREE.Color(0xffc27a),
+      ),
+    );
   }
   return {
     parts: p,
@@ -708,8 +1438,19 @@ function urnModel(): PropModel {
     lathePart(
       'stone',
       [
-        [0, 0], [0.13, 0], [0.16, 0.04], [0.14, 0.1], [0.22, 0.28], [0.24, 0.44],
-        [0.19, 0.6], [0.16, 0.66], [0.19, 0.68], [0.17, 0.72], [0.12, 0.72], [0.12, 0.66], [0, 0.66],
+        [0, 0],
+        [0.13, 0],
+        [0.16, 0.04],
+        [0.14, 0.1],
+        [0.22, 0.28],
+        [0.24, 0.44],
+        [0.19, 0.6],
+        [0.16, 0.66],
+        [0.19, 0.68],
+        [0.17, 0.72],
+        [0.12, 0.72],
+        [0.12, 0.66],
+        [0, 0.66],
       ],
       18,
       0,
@@ -718,23 +1459,70 @@ function urnModel(): PropModel {
       C.stone,
     ),
   );
-  p.push(cylPart('stone', 0.13, 0.13, 0.02, 16, 0, 0.64, 0, 0, 0, 0, new THREE.Color(0x2a231c)));
-  return { parts: p, half: { x: 0.24, y: 0.36, z: 0.24 }, collide: true, throwable: false, movable: true };
+  p.push(
+    cylPart(
+      'stone',
+      0.13,
+      0.13,
+      0.02,
+      16,
+      0,
+      0.64,
+      0,
+      0,
+      0,
+      0,
+      new THREE.Color(0x2a231c),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: 0.24, y: 0.36, z: 0.24 },
+    collide: true,
+    throwable: false,
+    movable: true,
+  };
 }
 
 function boneModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(cylPart('ceramic', 0.018, 0.018, 0.2, 8, 0, 0.02, 0, 0, 0, Math.PI / 2, C.paper));
+  p.push(
+    cylPart('ceramic', 0.018, 0.018, 0.2, 8, 0, 0.02, 0, 0, 0, Math.PI / 2, C.paper),
+  );
   p.push(spherePart('ceramic', 0.032, -0.1, 0.02, 0, 8, C.paper));
   p.push(spherePart('ceramic', 0.032, 0.1, 0.02, 0, 8, C.paper));
-  return { parts: p, half: { x: 0.13, y: 0.04, z: 0.035 }, collide: true, throwable: true, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.13, y: 0.04, z: 0.035 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function ballModel(): PropModel {
   const p: PropPart[] = [];
   p.push(spherePart('plastic', 0.115, 0, 0.115, 0, 14, new THREE.Color(0xd9d5cc)));
-  p.push(part('metalDark', new THREE.TorusGeometry(0.113, 0.016, 6, 20), 0, 0.115, 0, Math.PI / 2, 0, 0, C.metal));
-  return { parts: p, half: { x: 0.12, y: 0.12, z: 0.12 }, collide: true, throwable: true, movable: true };
+  p.push(
+    part(
+      'metalDark',
+      new THREE.TorusGeometry(0.113, 0.016, 6, 20),
+      0,
+      0.115,
+      0,
+      Math.PI / 2,
+      0,
+      0,
+      C.metal,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: 0.12, y: 0.12, z: 0.12 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function bottleModel(): PropModel {
@@ -742,7 +1530,16 @@ function bottleModel(): PropModel {
   p.push(
     lathePart(
       'glass',
-      [[0, 0], [0.036, 0], [0.04, 0.02], [0.04, 0.16], [0.036, 0.19], [0.015, 0.23], [0.014, 0.29], [0, 0.29]],
+      [
+        [0, 0],
+        [0.036, 0],
+        [0.04, 0.02],
+        [0.04, 0.16],
+        [0.036, 0.19],
+        [0.015, 0.23],
+        [0.014, 0.29],
+        [0, 0.29],
+      ],
       14,
       0,
       0,
@@ -751,7 +1548,13 @@ function bottleModel(): PropModel {
     ),
   );
   p.push(cylPart('metalDark', 0.016, 0.016, 0.02, 10, 0, 0.29, 0, 0, 0, 0, C.metal));
-  return { parts: p, half: { x: 0.04, y: 0.15, z: 0.04 }, collide: true, throwable: true, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.04, y: 0.15, z: 0.04 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function canModel(): PropModel {
@@ -759,7 +1562,13 @@ function canModel(): PropModel {
   p.push(cylPart('metal', 0.038, 0.038, 0.12, 14, 0, 0.06, 0, 0, 0, 0, C.metal));
   p.push(cylPart('metal', 0.036, 0.036, 0.012, 14, 0, 0.126, 0, 0, 0, 0, C.metal));
   p.push(cylPart('metalDark', 0.03, 0.03, 0.004, 12, 0, 0.132, 0, 0, 0, 0, C.metal));
-  return { parts: p, half: { x: 0.038, y: 0.065, z: 0.038 }, collide: true, throwable: true, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.038, y: 0.065, z: 0.038 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function plateModel(): PropModel {
@@ -767,7 +1576,15 @@ function plateModel(): PropModel {
   p.push(
     lathePart(
       'ceramic',
-      [[0, 0], [0.1, 0.004], [0.13, 0.022], [0.135, 0.028], [0.115, 0.02], [0.09, 0.006], [0, 0.006]],
+      [
+        [0, 0],
+        [0.1, 0.004],
+        [0.13, 0.022],
+        [0.135, 0.028],
+        [0.115, 0.02],
+        [0.09, 0.006],
+        [0, 0.006],
+      ],
       18,
       0,
       0,
@@ -775,7 +1592,13 @@ function plateModel(): PropModel {
       C.ceramic,
     ),
   );
-  return { parts: p, half: { x: 0.135, y: 0.015, z: 0.135 }, collide: true, throwable: true, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.135, y: 0.015, z: 0.135 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function crateModel(): PropModel {
@@ -785,11 +1608,21 @@ function crateModel(): PropModel {
   for (const sy of [0.12, 0.34, 0.56]) {
     p.push(boxPart('cardboard', s, 0.16, t, 0, sy, -s / 2 + t / 2, 0, C.cardboard));
     p.push(boxPart('cardboard', s, 0.16, t, 0, sy, s / 2 - t / 2, 0, C.cardboard));
-    p.push(boxPart('cardboard', t, 0.16, s - 2 * t, -s / 2 + t / 2, sy, 0, 0, C.cardboard));
-    p.push(boxPart('cardboard', t, 0.16, s - 2 * t, s / 2 - t / 2, sy, 0, 0, C.cardboard));
+    p.push(
+      boxPart('cardboard', t, 0.16, s - 2 * t, -s / 2 + t / 2, sy, 0, 0, C.cardboard),
+    );
+    p.push(
+      boxPart('cardboard', t, 0.16, s - 2 * t, s / 2 - t / 2, sy, 0, 0, C.cardboard),
+    );
   }
   p.push(boxPart('cardboard', s, 0.03, s, 0, 0.015, 0, 0, new THREE.Color(0x8f6f47)));
-  return { parts: p, half: { x: s / 2, y: 0.31, z: s / 2 }, collide: true, throwable: true, movable: true };
+  return {
+    parts: p,
+    half: { x: s / 2, y: 0.31, z: s / 2 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
 }
 
 function workbenchModel(): PropModel {
@@ -800,12 +1633,47 @@ function workbenchModel(): PropModel {
   p.push(boxPart('trim', w - 0.1, 0.04, d - 0.1, 0, 0.32, 0, 0, C.wood));
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      p.push(boxPart('trim', 0.09, 0.84, 0.09, sx * (w / 2 - 0.08), 0.42, sz * (d / 2 - 0.08), 0, C.woodDark));
+      p.push(
+        boxPart(
+          'trim',
+          0.09,
+          0.84,
+          0.09,
+          sx * (w / 2 - 0.08),
+          0.42,
+          sz * (d / 2 - 0.08),
+          0,
+          C.woodDark,
+        ),
+      );
     }
   }
-  p.push(rboxPart('metalDark', 0.22, 0.18, 0.3, 0.02, -w / 2 + 0.24, 1.01, 0, 0, C.metal));
-  p.push(cylPart('metal', 0.018, 0.018, 0.3, 6, -w / 2 + 0.24, 1.01, 0, 0, 0, Math.PI / 2, C.metal));
-  return { parts: p, half: { x: w / 2, y: 0.46, z: d / 2 }, collide: true, throwable: false, movable: false };
+  p.push(
+    rboxPart('metalDark', 0.22, 0.18, 0.3, 0.02, -w / 2 + 0.24, 1.01, 0, 0, C.metal),
+  );
+  p.push(
+    cylPart(
+      'metal',
+      0.018,
+      0.018,
+      0.3,
+      6,
+      -w / 2 + 0.24,
+      1.01,
+      0,
+      0,
+      0,
+      Math.PI / 2,
+      C.metal,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: 0.46, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
 }
 
 function benchModel(): PropModel {
@@ -814,7 +1682,13 @@ function benchModel(): PropModel {
   for (const sx of [-1, 1]) {
     p.push(boxPart('trim', 0.06, 0.42, 0.36, sx * 0.54, 0.21, 0, 0, C.woodDark));
   }
-  return { parts: p, half: { x: 0.64, y: 0.24, z: 0.21 }, collide: true, throwable: false, movable: true };
+  return {
+    parts: p,
+    half: { x: 0.64, y: 0.24, z: 0.21 },
+    collide: true,
+    throwable: false,
+    movable: true,
+  };
 }
 
 /* ------------------------------------------------------------- model registry */
@@ -929,10 +1803,32 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'rug', x: 0, z: 0.3, rotY: 0 });
       out.push({ kind: 'dresser', x: -w / 2 + 0.35, z: -d / 2 + 0.3, rotY: 0 });
-      out.push({ kind: 'picture', x: -w / 2 + 0.35, z: -d / 2 + 0.07, rotY: 0, y: 1.65 });
-      out.push({ kind: 'candles', x: -w / 2 + 0.35, z: -d / 2 + 0.3, rotY: 0, y: 0.84 });
-      out.push({ kind: 'plant', x: w / 2 - 0.45, z: -d / 2 + 0.5, rotY: rng.float(0, 6.28) });
-      out.push({ kind: 'plant', x: w / 2 - 0.45, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'picture',
+        x: -w / 2 + 0.35,
+        z: -d / 2 + 0.07,
+        rotY: 0,
+        y: 1.65,
+      });
+      out.push({
+        kind: 'candles',
+        x: -w / 2 + 0.35,
+        z: -d / 2 + 0.3,
+        rotY: 0,
+        y: 0.84,
+      });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.45,
+        z: -d / 2 + 0.5,
+        rotY: rng.float(0, 6.28),
+      });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.45,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -945,7 +1841,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'rug', x: 0, z: 0, rotY: 0, scale: 0.6 });
       out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.6 });
       out.push({ kind: 'picture', x: 0, z: d / 2 - 0.06, rotY: Math.PI, y: 1.6 });
-      out.push({ kind: 'plant', x: w / 2 - 0.4, z: -d / 2 + 0.45, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.4,
+        z: -d / 2 + 0.45,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -958,10 +1859,25 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'rug', x: 0, z: 0.35, rotY: 0, scale: 1.15 });
       out.push({ kind: 'sofa', x: 0, z: -d / 2 + 0.55, rotY: 0 });
       out.push({ kind: 'coffee_table', x: 0, z: -d / 2 + 1.55, rotY: 0 });
-      out.push({ kind: 'armchair', x: -w / 2 + 0.65, z: 0.5, rotY: Math.PI / 2 + 0.35 });
+      out.push({
+        kind: 'armchair',
+        x: -w / 2 + 0.65,
+        z: 0.5,
+        rotY: Math.PI / 2 + 0.35,
+      });
       out.push({ kind: 'television', x: w / 2 - 0.22, z: 0.1, rotY: -Math.PI / 2 });
-      out.push({ kind: 'bookshelf', x: -w / 2 + 0.22, z: d / 2 - 0.6, rotY: Math.PI / 2 });
-      out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'bookshelf',
+        x: -w / 2 + 0.22,
+        z: d / 2 - 0.6,
+        rotY: Math.PI / 2,
+      });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -987,7 +1903,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'plate', x: -0.3, z: -0.12, rotY: rng.float(0, 6.28), y: 0.76 });
       out.push({ kind: 'plate', x: 0.34, z: 0.16, rotY: rng.float(0, 6.28), y: 0.76 });
       out.push({ kind: 'candles', x: 0, z: 0, rotY: 0, y: 0.76 });
-      out.push({ kind: 'plant', x: w / 2 - 0.45, z: d / 2 - 0.45, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.45,
+        z: d / 2 - 0.45,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1005,7 +1926,13 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'chair', x: -w / 4 - 0.52, z: d / 4, rotY: Math.PI / 2 });
       out.push({ kind: 'chair', x: -w / 4 + 0.52, z: d / 4, rotY: -Math.PI / 2 });
       out.push({ kind: 'can', x: w / 4, z: -d / 2 + 0.3, rotY: 0, y: 0.94 });
-      out.push({ kind: 'plate', x: -w / 4, z: d / 4, rotY: rng.float(0, 6.28), y: 0.51 });
+      out.push({
+        kind: 'plate',
+        x: -w / 4,
+        z: d / 4,
+        rotY: rng.float(0, 6.28),
+        y: 0.51,
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1023,7 +1950,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'dresser', x: -w / 2 + 0.3, z: d / 2 - 0.3, rotY: Math.PI });
       out.push({ kind: 'rug', x: 0, z: d / 2 - 0.9, rotY: 0, scale: 0.8 });
       out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.9 });
-      out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.45, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.5,
+        z: d / 2 - 0.45,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1040,7 +1972,8 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'picture', x: -w / 2 + 0.06, z: 0, rotY: Math.PI / 2, y: 1.55 });
       out.push({ kind: 'candles', x: -w / 2 + 0.4, z: 0, rotY: 0, y: 0.9 });
       out.push({ kind: 'rug', x: -w / 2 + 0.4, z: 0.8, rotY: 0, scale: 0.45 });
-      if (rng.bool(0.4)) out.push({ kind: 'bottle', x: w / 2 - 0.5, z: -d / 2 + 0.5, rotY: 0, y: 0.9 });
+      if (rng.bool(0.4))
+        out.push({ kind: 'bottle', x: w / 2 - 0.5, z: -d / 2 + 0.5, rotY: 0, y: 0.9 });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1052,12 +1985,27 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'desk', x: -w / 2 + 0.55, z: 0, rotY: Math.PI / 2 });
       out.push({ kind: 'chair', x: -w / 2 + 1.25, z: 0, rotY: -Math.PI / 2 });
-      out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: -d / 2 + 0.4, rotY: -Math.PI / 2 });
-      out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: d / 2 - 0.4, rotY: -Math.PI / 2 });
+      out.push({
+        kind: 'bookshelf',
+        x: w / 2 - 0.2,
+        z: -d / 2 + 0.4,
+        rotY: -Math.PI / 2,
+      });
+      out.push({
+        kind: 'bookshelf',
+        x: w / 2 - 0.2,
+        z: d / 2 - 0.4,
+        rotY: -Math.PI / 2,
+      });
       out.push({ kind: 'armchair', x: w / 4, z: d / 4, rotY: Math.PI * 0.75 });
       out.push({ kind: 'coffee_table', x: w / 4 - 0.7, z: d / 4 - 0.3, rotY: 0.2 });
       out.push({ kind: 'rug', x: w / 4, z: d / 4, rotY: 0, scale: 0.75 });
-      out.push({ kind: 'plant', x: -w / 2 + 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: -w / 2 + 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1067,14 +2015,29 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
     surface: 'carpet',
     layout: ({ w, d, rng }) => {
       const out: PropBlueprint[] = [];
-      out.push({ kind: 'bookshelf', x: -w / 2 + 0.2, z: -d / 2 + 0.5, rotY: Math.PI / 2 });
-      out.push({ kind: 'bookshelf', x: -w / 2 + 0.2, z: d / 2 - 0.5, rotY: Math.PI / 2 });
+      out.push({
+        kind: 'bookshelf',
+        x: -w / 2 + 0.2,
+        z: -d / 2 + 0.5,
+        rotY: Math.PI / 2,
+      });
+      out.push({
+        kind: 'bookshelf',
+        x: -w / 2 + 0.2,
+        z: d / 2 - 0.5,
+        rotY: Math.PI / 2,
+      });
       out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: 0, rotY: -Math.PI / 2 });
       out.push({ kind: 'armchair', x: -0.6, z: 0, rotY: Math.PI * 0.25 });
       out.push({ kind: 'armchair', x: 0.6, z: 0, rotY: -Math.PI * 0.75 });
       out.push({ kind: 'coffee_table', x: 0, z: 0, rotY: 0 });
       out.push({ kind: 'rug', x: 0, z: 0, rotY: 0, scale: 0.9 });
-      out.push({ kind: 'plant', x: w / 2 - 0.45, z: -d / 2 + 0.45, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.45,
+        z: -d / 2 + 0.45,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1088,7 +2051,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'chair', x: 0, z: -d / 2 + 1.25, rotY: Math.PI });
       out.push({ kind: 'bookshelf', x: -w / 2 + 0.2, z: 0, rotY: Math.PI / 2 });
       out.push({ kind: 'dresser', x: w / 2 - 0.3, z: 0, rotY: -Math.PI / 2 });
-      out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1101,7 +2069,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'workbench', x: -w / 2 + 0.5, z: 0, rotY: Math.PI / 2 });
       out.push({ kind: 'shelf', x: w / 2 - 0.25, z: -d / 2 + 0.4, rotY: -Math.PI / 2 });
       out.push({ kind: 'crate', x: w / 4, z: d / 2 - 0.6, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'crate', x: w / 4 + 0.7, z: d / 2 - 0.6, rotY: rng.float(0, 1.57) });
+      out.push({
+        kind: 'crate',
+        x: w / 4 + 0.7,
+        z: d / 2 - 0.6,
+        rotY: rng.float(0, 1.57),
+      });
       out.push({ kind: 'ball', x: -w / 4, z: d / 2 - 0.5, rotY: 0 });
       out.push({ kind: 'can', x: w / 4 + 0.2, z: d / 2 - 0.9, rotY: 0 });
       out.push({ kind: 'bottle', x: w / 4 + 0.36, z: d / 2 - 0.9, rotY: 0 });
@@ -1116,7 +2089,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'shelf', x: -w / 2 + 0.25, z: 0, rotY: Math.PI / 2 });
       out.push({ kind: 'crate', x: w / 4, z: -d / 2 + 0.6, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'crate', x: w / 4 + 0.75, z: -d / 2 + 0.6, rotY: rng.float(0, 1.57) });
+      out.push({
+        kind: 'crate',
+        x: w / 4 + 0.75,
+        z: -d / 2 + 0.6,
+        rotY: rng.float(0, 1.57),
+      });
       out.push({ kind: 'crate', x: w / 4, z: -d / 2 + 1.35, rotY: rng.float(0, 1.57) });
       out.push({ kind: 'urn', x: -w / 2 + 0.7, z: d / 2 - 0.7, rotY: 0 });
       out.push({ kind: 'bone', x: 0.2, z: d / 2 - 0.4, rotY: rng.float(0, 6.28) });
@@ -1170,8 +2148,20 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
           out.push({ kind: 'chair', x, z: z + 0.65, rotY: Math.PI, scale: 0.92 });
         }
       }
-      out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.75, scale: 1.8 });
-      out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: d / 2 - 0.4, rotY: -Math.PI / 2 });
+      out.push({
+        kind: 'picture',
+        x: 0,
+        z: -d / 2 + 0.06,
+        rotY: 0,
+        y: 1.75,
+        scale: 1.8,
+      });
+      out.push({
+        kind: 'bookshelf',
+        x: w / 2 - 0.2,
+        z: d / 2 - 0.4,
+        rotY: -Math.PI / 2,
+      });
       out.push(lamp(0, 0));
       out.push(lamp(-w / 3, d / 3));
       return out;
@@ -1184,8 +2174,19 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'bed', x: 0, z: -d / 2 + 1.0, rotY: 0, scale: 0.85 });
       out.push({ kind: 'toilet', x: w / 2 - 0.4, z: d / 2 - 0.45, rotY: Math.PI });
-      out.push({ kind: 'sink_basin', x: -w / 2 + 0.35, z: d / 2 - 0.4, rotY: Math.PI / 2 });
-      out.push({ kind: 'shelf', x: w / 2 - 0.2, z: -d / 2 + 0.4, rotY: -Math.PI / 2, scale: 0.8 });
+      out.push({
+        kind: 'sink_basin',
+        x: -w / 2 + 0.35,
+        z: d / 2 - 0.4,
+        rotY: Math.PI / 2,
+      });
+      out.push({
+        kind: 'shelf',
+        x: w / 2 - 0.2,
+        z: -d / 2 + 0.4,
+        rotY: -Math.PI / 2,
+        scale: 0.8,
+      });
       out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.7 });
       return out;
     },
@@ -1196,8 +2197,20 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
     layout: ({ w, d, rng }) => {
       const out: PropBlueprint[] = [];
       for (let i = 0; i < 2; i++) {
-        out.push({ kind: 'shelf', x: -w / 4 + i * (w / 2), z: -d / 2 + 0.3, rotY: 0, scale: 0.9 });
-        out.push({ kind: 'shelf', x: -w / 4 + i * (w / 2), z: d / 2 - 0.3, rotY: 0, scale: 0.9 });
+        out.push({
+          kind: 'shelf',
+          x: -w / 4 + i * (w / 2),
+          z: -d / 2 + 0.3,
+          rotY: 0,
+          scale: 0.9,
+        });
+        out.push({
+          kind: 'shelf',
+          x: -w / 4 + i * (w / 2),
+          z: d / 2 - 0.3,
+          rotY: 0,
+          scale: 0.9,
+        });
       }
       for (let i = 0; i < 4; i++) {
         out.push({
@@ -1220,8 +2233,18 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'armchair', x: w / 4, z: -d / 2 + 0.6, rotY: 0 });
       out.push({ kind: 'coffee_table', x: 0, z: -d / 2 + 1.5, rotY: 0 });
       out.push({ kind: 'rug', x: 0, z: -d / 2 + 1.5, rotY: 0 });
-      out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
-      out.push({ kind: 'plant', x: -w / 2 + 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
+      out.push({
+        kind: 'plant',
+        x: -w / 2 + 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push({ kind: 'picture', x: 0, z: d / 2 - 0.07, rotY: Math.PI, y: 1.7 });
       out.push(lamp(0, 0));
       return out;
@@ -1250,10 +2273,20 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
     layout: ({ w, d, rng }) => {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'crib', x: -w / 4, z: -d / 4, rotY: 0 });
-      out.push({ kind: 'dresser', x: w / 2 - 0.3, z: -d / 2 + 0.3, rotY: -Math.PI / 2 });
+      out.push({
+        kind: 'dresser',
+        x: w / 2 - 0.3,
+        z: -d / 2 + 0.3,
+        rotY: -Math.PI / 2,
+      });
       out.push({ kind: 'rug', x: 0, z: d / 4, rotY: 0, scale: 0.8 });
       out.push({ kind: 'chair', x: -w / 4 + 0.7, z: -d / 4 + 0.6, rotY: 0.5 });
-      out.push({ kind: 'plant', x: w / 2 - 0.45, z: d / 2 - 0.45, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.45,
+        z: d / 2 - 0.45,
+        rotY: rng.float(0, 6.28),
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1266,7 +2299,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       out.push({ kind: 'shower', x: -w / 2 + 0.55, z: -d / 2 + 0.55, rotY: 0 });
       out.push({ kind: 'shower', x: w / 2 - 0.55, z: -d / 2 + 0.55, rotY: 0 });
       out.push({ kind: 'toilet', x: w / 2 - 0.45, z: d / 2 - 0.45, rotY: Math.PI });
-      out.push({ kind: 'sink_basin', x: -w / 2 + 0.4, z: d / 2 - 0.4, rotY: Math.PI / 2 });
+      out.push({
+        kind: 'sink_basin',
+        x: -w / 2 + 0.4,
+        z: d / 2 - 0.4,
+        rotY: Math.PI / 2,
+      });
       out.push(lamp(0, 0));
       return out;
     },
@@ -1292,7 +2330,12 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
       const out: PropBlueprint[] = [];
       out.push({ kind: 'chair', x: -w / 4, z: 0, rotY: 0.4 });
       out.push({ kind: 'rug', x: -w / 4, z: 0, rotY: 0, scale: 0.6 });
-      out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+      out.push({
+        kind: 'plant',
+        x: w / 2 - 0.5,
+        z: d / 2 - 0.5,
+        rotY: rng.float(0, 6.28),
+      });
       out.push({ kind: 'crate', x: w / 3, z: -d / 3, rotY: rng.float(0, 1.57) });
       return out;
     },
@@ -1333,9 +2376,19 @@ export const FALLBACK_ARCHETYPE: RoomArchetype = {
   layout: ({ w, d, rng }) => {
     const out: PropBlueprint[] = [];
     out.push({ kind: 'dresser', x: -w / 2 + 0.3, z: -d / 2 + 0.3, rotY: 0 });
-    out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: -d / 2 + 0.4, rotY: -Math.PI / 2 });
+    out.push({
+      kind: 'bookshelf',
+      x: w / 2 - 0.2,
+      z: -d / 2 + 0.4,
+      rotY: -Math.PI / 2,
+    });
     out.push({ kind: 'crate', x: w / 4, z: d / 4, rotY: rng.float(0, 1.57) });
-    out.push({ kind: 'plant', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: rng.float(0, 6.28) });
+    out.push({
+      kind: 'plant',
+      x: w / 2 - 0.5,
+      z: d / 2 - 0.5,
+      rotY: rng.float(0, 6.28),
+    });
     out.push(lamp(0, 0));
     return out;
   },
@@ -1502,4 +2555,3 @@ export class GeoBuilder {
     this.buckets.clear();
   }
 }
-

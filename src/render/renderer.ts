@@ -75,9 +75,7 @@ export function detectQuality(): QualityLevel {
       canvas.getContext('webgl')) as WebGLRenderingContext | null;
     if (!gl) return 'low';
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const renderer = dbg
-      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
-      : '';
+    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     const cores = navigator.hardwareConcurrency ?? 4;
     const software = /swiftshader|llvmpipe|software|microsoft basic/i.test(renderer);
     if (software) return 'low';
@@ -110,12 +108,7 @@ export class RenderSystem {
   private flash = 0;
 
   constructor() {
-    this.camera = new THREE.PerspectiveCamera(
-      72,
-      1,
-      0.05,
-      220,
-    );
+    this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 220);
     this.flashlight = new THREE.SpotLight(
       0xfff0d8,
       CONFIG.flashlight.intensity,
@@ -142,7 +135,10 @@ export class RenderSystem {
     this.scene.add(this.camera);
   }
 
-  async init(canvas: HTMLCanvasElement, quality: QualityLevel = detectQuality()): Promise<void> {
+  async init(
+    canvas: HTMLCanvasElement,
+    quality: QualityLevel = detectQuality(),
+  ): Promise<void> {
     this.canvas = canvas;
     this.setQuality(quality);
 
@@ -214,8 +210,9 @@ export class RenderSystem {
       );
       if (this.flashlight.shadow.map) {
         this.flashlight.shadow.map.dispose();
-        (this.flashlight.shadow as unknown as { map: THREE.WebGLRenderTarget | null }).map =
-          null;
+        (
+          this.flashlight.shadow as unknown as { map: THREE.WebGLRenderTarget | null }
+        ).map = null;
       }
       this.buildComposer();
       this.resize();

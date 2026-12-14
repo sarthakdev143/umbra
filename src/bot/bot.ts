@@ -113,11 +113,7 @@ class BotControllerImpl implements BotController {
         ? Math.max(
             0,
             1 -
-              Math.hypot(
-                ctx.ghostPos.x - this.pos.x,
-                ctx.ghostPos.z - this.pos.z,
-              ) /
-                11,
+              Math.hypot(ctx.ghostPos.x - this.pos.x, ctx.ghostPos.z - this.pos.z) / 11,
           )
         : 0;
     this.state.sanity = Math.max(
@@ -175,10 +171,7 @@ class BotControllerImpl implements BotController {
     let best: Vec3 | null = null;
     let bestD = -1;
     for (const room of rooms) {
-      const d = Math.hypot(
-        room.pos.x - ctx.ghostPos.x,
-        room.pos.z - ctx.ghostPos.z,
-      );
+      const d = Math.hypot(room.pos.x - ctx.ghostPos.x, room.pos.z - ctx.ghostPos.z);
       if (d > bestD) {
         bestD = d;
         best = { x: room.pos.x, y: room.pos.y, z: room.pos.z };
