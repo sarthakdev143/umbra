@@ -722,6 +722,19 @@
         border-radius: 3px;
         background: #0a0e13;
       }
+      .progress {
+        height: 3px;
+        margin: 10px 0 2px;
+        background: rgba(150, 195, 230, 0.14);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+      .progress > div {
+        height: 100%;
+        width: 0;
+        background: linear-gradient(90deg, #ffb454, #ffd9a0);
+        transition: width 0.25s ease;
+      }
       #journal .panel {
         max-height: 90vh;
         display: flex;
@@ -1106,6 +1119,7 @@
         <h2>Evidence board</h2>
         <div class="hint" id="journal-summary">No evidence recorded yet.</div>
         <div class="hint" id="journal-hints"></div>
+        <div class="progress"><div id="journal-progress"></div></div>
         <div id="journal-body">
           <div class="grid" id="journal-grid"></div>
           <div id="journal-candidates">
