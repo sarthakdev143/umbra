@@ -2000,6 +2000,36 @@ let perfOn = false;
 const perfFrames: number[] = [];
 let perfAt = 0;
 
+/**
+ * What the picture does when the investigator's fear changes.
+ *
+ * The hunt arriving and the investigator going down are the two moments the
+ * game needs to say something with light.
+ */
+const fearState = { mode: '', dead: false };
+
+/**
+ * Let the picture show the fear.
+ *
+ * The colour grade follows the investigator's sanity: the corners close in,
+ * the colours bleed apart and the image warps as the sanity goes. The hunt
+ * arriving and the investigator dying both flash the screen.
+ */
+function updateThePicture(): void {
+  const render = G.render;
+  if (!render) return;
+  const sanity = G.player ? Math.max(0, Math.min(100, G.player.sanity)) : 100;
+  render.setDread(1 - sanity / 100);
+
+  const mode = G.ghostState?.mode ?? '';
+  if (mode === 'hunt' && fearState.mode !== 'hunt') render.triggerFlash(0.26);
+  fearState.mode = mode;
+
+  const dead = !!G.player?.dead;
+  if (dead && !fearState.dead) render.triggerFlash(0.5);
+  fearState.dead = dead;
+}
+
 function updatePerf(raw: number, now: number): void {
   perfFrames.push(raw);
   if (perfFrames.length > 90) perfFrames.shift();
@@ -2092,6 +2122,7 @@ function frame(now: number): void {
     G.ui?.setPerf(perfOn ? 'measuring' : null);
   }
   if (perfOn) updatePerf(raw, now);
+  updateThePicture();
   updateFloorPlan();
 
   // Push to talk works anywhere: hold V.
@@ -2787,6 +2818,24 @@ function equipmentContext() {
   };
 }
 
+/**
+ * The line under the crosshair that says what a key does.
+ *
+ * The torch is not used with the use key — it is switched with F — so the
+ * prompt says what the key actually does, and it names the tool the way the
+ * shop does rather than by its id.
+ */
+function usePrompt(): string | null {
+  const carrying = G.equipment?.carrying;
+  if (!carrying) return null;
+  if (carrying === 'flashlight') {
+    const on = G.player?.flashlightOn ?? false;
+    return on ? '<kbd>F</kbd> put the torch away' : '<kbd>F</kbd> turn on the torch';
+  }
+  const name = G.toolCatalogue?.find((t) => t.id === carrying)?.name ?? carrying;
+  return '<kbd>E</kbd> use ' + name.toLowerCase();
+}
+
 function updateHud(): void {
   const p = G.player;
   if (!p) return;
@@ -2803,7 +2852,7 @@ function updateHud(): void {
         ? 'Something is hidden in this building'
         : 'Gather evidence to identify the ghost',
     readout: readout ? { label: readout.label, value: readout.value } : null,
-    prompt: G.equipment?.carrying ? '<kbd>E</kbd> use ' + G.equipment.carrying : null,
+    prompt: usePrompt(),
     hotbar: (G.equipment?.inventory ?? []).map((id: string) => ({
       glyph: id.slice(0, 2).toUpperCase(),
       active: id === G.equipment?.carrying,
