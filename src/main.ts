@@ -347,8 +347,8 @@ async function boot(): Promise<void> {
     onLeave: () => leaveRoom(),
     onOpenShop: () => openShop(),
     onLeaveContract: () => {
+      leaveRoom({ keepResults: true });
       void finishMatch('abort', 'You left the contract');
-      leaveRoom();
     },
     onOpenJournal: () => {
       if (!G.session) return;
@@ -2232,7 +2232,7 @@ function applySettings(s: Settings): void {
   );
 }
 
-function leaveRoom(): void {
+function leaveRoom(opts?: { keepResults?: boolean }): void {
   G.session?.dispose();
   G.transport?.close();
   G.session = null;
@@ -2252,7 +2252,13 @@ function leaveRoom(): void {
   G.pendingEvents.length = 0;
   G.phase = 'lobby';
   G.ui?.showHud(false);
-  G.ui?.showMenu();
+  if (opts?.keepResults) {
+    // Leaving a contract ends it and shows the result, not the main menu.
+    G.ui?.hide('lobby');
+    G.ui?.hide('pause');
+  } else {
+    G.ui?.showMenu();
+  }
 }
 
 /**
