@@ -1,0 +1,864 @@
+/**
+ * The ghost brain: one finite state machine per ghost.
+ *
+ *      roam ──▶ stalk ──▶ hunt ──▶ retreat ──▶ roam
+ *        │        │        │         │
+ *        └──────▶ event ──┘         │
+ *        └──────▶ frozen ◀──────────┘
+ *
+ * The machine itself is generic; every difference between the ghost types comes
+ * out of its GhostDef — speed, aggression, the team sanity threshold and the
+ * twelve ability flags. A ghost is a predator that roams the building, picks a
+ * victim, stalks them out of sight, hunts them when the team is broken enough,
+ * retreats, and works the world over in between.
+ */
+
+import { CONFIG } from '../../core/config';
+import { clamp } from '../../core/math';
+import type {
+  GhostId,
+  GhostMode,
+  GhostSnapshot,
+  PlayerId,
+  PlayerState,
+  Vec3,
+} from '../../core/types';
+import type { GhostDef } from '../data/schema';
+import type { LevelData } from '../level/types';
+import type { GhostContext, GhostController } from './types.js';
+import {
+  createEvidenceRuntime,
+  pulseEvidence,
+  updateEvidence,
+  type EvidenceRuntime,
+} from './evidence.js';
+import {
+  drainSanity,
+  evaluateEnvironment,
+  fillEventPool,
+  freezePlayer,
+  movementBlock,
+  performEvent,
+  preferredRoomTypes,
+  teleport,
+  type GhostEnvironment,
+  type GhostEventKind,
+} from './behaviours.js';
+import {
+  advancePath,
+  dist3D,
+  hasLineOfSight,
+  normaliseRoomType,
+  roomAt,
+  roomCentre,
+  steerTo,
+} from './util.js';
+
+/** How close a player has to be before the ghost starts stalking them. */
+const STALK_RANGE = 12;
+/** How far the ghost drifts before it gives up on a target. */
+const STALK_LEAVE = 18;
+/** How close the ghost comes while it waits for the team to break. */
+const STALK_HOLD = 8;
+/** The live game speeds a ghost up to 1.65x once it has line of sight. */
+const LOS_SPEED_BOOST = 1.65;
+/** The ghost keeps still for a moment after the torch moves off it. */
+const FREEZE_HOLD = 0.4;
+/** Reusable empty path so clearing the path never allocates. */
+const EMPTY_PATH: readonly Vec3[] = [];
+/** Scratch positions used when the ghost looks for somewhere to hide. */
+const HIDE_POINTS: Vec3[] = [
+  { x: 0, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+  { x: 0, y: 0, z: 0 },
+];
+
+/** Registry so the session can drive the controller's extra hooks. */
+const BRAINS = new WeakMap<GhostController, GhostBrain>();
+
+/** Creates the controller for one ghost. */
+export function createGhostController(
+  def: GhostDef,
+  ctx: GhostContext,
+): GhostController {
+  const brain = new GhostBrain(def, ctx);
+  BRAINS.set(brain, brain);
+  return brain;
+}
+
+class GhostBrain implements GhostController {
+  readonly def: GhostDef;
+  readonly ghostId: GhostId;
+
+  private mode: GhostMode = 'roam';
+  private resumeMode: GhostMode = 'roam';
+  private readonly pos: Vec3 = { x: 0, y: 0, z: 0 };
+  private yaw = 0;
+  private targetId: PlayerId | null = null;
+
+  private readonly snapshot: GhostSnapshot = {
+    id: '',
+    mode: 'roam',
+    pos: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    visible: false,
+    activity: 0,
+    targetId: null,
+  };
+
+  private readonly evidence: EvidenceRuntime = createEvidenceRuntime();
+  private readonly env: GhostEnvironment = {
+    observed: false,
+    watched: false,
+    litOn: false,
+    areaLit: false,
+    nearest: null,
+    nearestDist: Infinity,
+  };
+
+  /** Navigation state. */
+  private path: readonly Vec3[] = EMPTY_PATH;
+  private pathIndex = 0;
+  private pathExhausted = true;
+  private readonly pathTarget: Vec3 = { x: 0, y: 0, z: 0 };
+  private repathCountdown = 0;
+  private readonly roamTarget: Vec3 = { x: 0, y: 0, z: 0 };
+  private roamTimer = 0;
+
+  /** Mode timers. */
+  private modeTimer = 0;
+  private huntTime = 0;
+  private huntCooldown = 0;
+  private heartbeatTimer = 0;
+  private screamTimer = 0;
+  private huntThrowTimer = 0;
+  private eventTimer = 0;
+  private teleportTimer = 0;
+  private stunTimer = 0;
+  private freezeHold = 0;
+
+  /** Bookkeeping. */
+  private forcedHunt = false;
+  private readonly killed = new Set<PlayerId>();
+  private readonly frozenPlayers = new Map<PlayerId, number>();
+  private readonly sanityEventTimers = new Map<PlayerId, number>();
+  private readonly roomVisits = new Map<string, number>();
+  private readonly playerRooms = new Map<PlayerId, string>();
+  private readonly eventPool: GhostEventKind[] = [
+    'objectThrow',
+    'objectMove',
+    'lightFlicker',
+    'door',
+    'writing',
+    'ball',
+    'candle',
+    'saltSteal',
+    'doll',
+    'spiritbox',
+    'scream',
+  ];
+  private time = 0;
+
+  constructor(def: GhostDef, ctx: GhostContext) {
+    this.def = def;
+    this.ghostId = def.id;
+    this.snapshot.id = def.id;
+
+    // The ghost materialises in a room of the building.
+    const rooms = ctx.level.rooms;
+    if (rooms.length > 0) {
+      const room =
+        rooms[Math.min(rooms.length - 1, Math.floor(ctx.random() * rooms.length))];
+      roomCentre(room, this.pos);
+    } else {
+      this.pos.x = ctx.level.vanSpawn.x;
+      this.pos.y = ctx.level.vanSpawn.y;
+      this.pos.z = ctx.level.vanSpawn.z;
+    }
+    this.snapshot.pos.x = this.pos.x;
+    this.snapshot.pos.y = this.pos.y;
+    this.snapshot.pos.z = this.pos.z;
+
+    this.eventTimer = 2 + ctx.random() * 3;
+    this.teleportTimer = 3 + ctx.random() * 4;
+    this.roamTimer = 0;
+  }
+
+  /* ------------------------------------------------------------- public API */
+
+  update(dt: number, ctx: GhostContext): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    this.time += dt;
+
+    this.trackVisits(ctx);
+    evaluateEnvironment(ctx, this.pos, this.env);
+
+    // Ability flags can pin the ghost to the spot.
+    const block = movementBlock(this.def, this.env);
+    if (block !== null) this.freezeHold = FREEZE_HOLD;
+    else this.freezeHold -= dt;
+    if (this.stunTimer > 0) {
+      this.stunTimer -= dt;
+      if (this.mode !== 'frozen') {
+        this.resumeMode = this.mode;
+        this.mode = 'frozen';
+      }
+    } else if (block !== null) {
+      if (this.mode !== 'frozen') {
+        this.resumeMode = this.mode;
+        this.mode = 'frozen';
+      }
+    } else if (this.mode === 'frozen' && this.freezeHold <= 0) {
+      this.mode = this.resumeMode;
+    }
+
+    // The hunt trigger: the team's average sanity drops below the ghost's threshold.
+    if (this.mode !== 'frozen' && this.mode !== 'hunt') {
+      if (this.forcedHunt) {
+        this.forcedHunt = false;
+        this.beginHunt(ctx, this.targetId);
+      } else if (
+        this.mode !== 'retreat' &&
+        this.huntCooldown <= 0 &&
+        this.teamSanity01(ctx) <= this.def.huntSanityThreshold
+      ) {
+        this.beginHunt(ctx, null);
+      }
+    }
+
+    switch (this.mode) {
+      case 'roam':
+        this.tickRoam(dt, ctx);
+        break;
+      case 'stalk':
+        this.tickStalk(dt, ctx);
+        break;
+      case 'hunt':
+        this.tickHunt(dt, ctx, true);
+        break;
+      case 'retreat':
+        this.tickRetreat(dt, ctx);
+        break;
+      case 'event':
+        this.tickEvent(dt, ctx);
+        break;
+      case 'frozen':
+        this.tickFrozen(dt, ctx);
+        break;
+    }
+
+    this.tickAbilities(dt, ctx);
+
+    const nearest = this.env.nearest;
+    updateEvidence(
+      this.evidence,
+      this.def,
+      this.pos,
+      nearest ? nearest.pos : null,
+      ctx.level,
+      dt,
+    );
+
+    this.snapshot.mode = this.mode;
+    this.snapshot.pos.x = this.pos.x;
+    this.snapshot.pos.y = this.pos.y;
+    this.snapshot.pos.z = this.pos.z;
+    this.snapshot.yaw = this.yaw;
+    this.snapshot.visible = this.computeVisible();
+    this.snapshot.activity = this.computeActivity();
+    this.snapshot.targetId = this.targetId;
+  }
+
+  get state(): GhostSnapshot {
+    return this.snapshot;
+  }
+
+  get position(): Vec3 {
+    return this.pos;
+  }
+
+  get evidenceSignals(): ReadonlyMap<string, number> {
+    return this.evidence.signals;
+  }
+
+  setTarget(id: PlayerId | null): void {
+    this.targetId = id;
+  }
+
+  forceHunt(): void {
+    this.forcedHunt = true;
+  }
+
+  onPlayerDeath(id: PlayerId): void {
+    this.killed.add(id);
+    if (this.targetId === id) this.targetId = null;
+    if (this.mode === 'hunt') {
+      this.mode = 'retreat';
+      this.modeTimer = 4;
+      this.huntCooldown = 10;
+      this.huntTime = 0;
+    }
+  }
+
+  /** Incense blinds the ghost for a moment. */
+  blind(pos: Vec3): void {
+    pulseEvidence(this.evidence, 'smudge', 4);
+    this.stunTimer = 6;
+    this.mode = 'frozen';
+    this.resumeMode = 'roam';
+    this.path = EMPTY_PATH;
+    this.pathIndex = 0;
+    void pos;
+  }
+
+  /* --------------------------------------------------------------- the modes */
+
+  private tickRoam(dt: number, ctx: GhostContext): void {
+    // A player within reach becomes the ghost's target.
+    const near = this.env.nearest;
+    if (near && this.env.nearestDist <= STALK_RANGE && !this.killed.has(near.id)) {
+      this.targetId = near.id;
+      this.mode = 'stalk';
+      return;
+    }
+
+    this.roamTimer -= dt;
+    if (this.roamTimer <= 0 || this.pathExhausted) {
+      this.chooseRoamDestination(ctx);
+      this.roamTimer = 3 + ctx.random() * 4;
+      this.repath(ctx, this.roamTarget);
+    }
+
+    this.moveAlongPath(dt, ctx, this.roamSpeed());
+    this.tickAmbientEvent(dt, ctx);
+  }
+
+  private tickStalk(dt: number, ctx: GhostContext): void {
+    const target = this.targetPlayer(ctx);
+    if (!target) {
+      this.loseTarget(ctx);
+      return;
+    }
+    const d = dist3D(this.pos, target.pos);
+    if (d > STALK_LEAVE) {
+      this.targetId = null;
+      this.mode = 'roam';
+      this.roamTimer = 0;
+      return;
+    }
+
+    if (this.env.observed) {
+      // Stay out of sight while it waits for the team to break.
+      this.moveToHidePoint(dt, ctx, target);
+    } else if (d > STALK_HOLD) {
+      this.repathIfNeeded(dt, ctx, target.pos, 0.7);
+      this.moveAlongPath(dt, ctx, this.def.speed * 0.8);
+    }
+    this.tickAmbientEvent(dt, ctx);
+  }
+
+  private tickHunt(dt: number, ctx: GhostContext, canMove: boolean): void {
+    this.huntTime += dt;
+    const target = this.targetPlayer(ctx);
+    if (!target) {
+      this.loseTarget(ctx);
+      return;
+    }
+
+    const d = dist3D(this.pos, target.pos);
+    if (canMove) {
+      this.repathIfNeeded(dt, ctx, target.pos, 0.3);
+      this.moveAlongPath(dt, ctx, this.huntSpeed());
+    }
+
+    // The hunt has to be heard: heartbeats that speed up with the distance.
+    this.heartbeatTimer -= dt;
+    if (this.heartbeatTimer <= 0) {
+      ctx.emit({
+        kind: 'heartbeat',
+        pos: this.pos,
+        data: { intensity: clamp(1 - d / 8, 0.15, 1), ghost: this.def.id },
+      });
+      this.heartbeatTimer = 0.45 + 0.8 * clamp(d / 10, 0, 1);
+    }
+
+    this.screamTimer -= dt;
+    if (this.screamTimer <= 0) {
+      ctx.emit({
+        kind: 'ghostEvent',
+        pos: this.pos,
+        data: { type: 'scream', ghost: this.def.id, sound: this.def.sound.hunt },
+      });
+      this.screamTimer = 6 + ctx.random() * 7;
+    }
+
+    // Objects go flying at the victim.
+    this.huntThrowTimer -= dt;
+    if (this.huntThrowTimer <= 0) {
+      this.huntThrowTimer = CONFIG.ghost.throwCooldownSec * 0.5;
+      performEvent('objectThrow', this.def, ctx, this.pos, this.evidence, target);
+    }
+
+    if (d <= CONFIG.ghost.killRange) {
+      this.kill(ctx, target);
+      return;
+    }
+    if (this.huntTime > this.maxHuntTime()) {
+      this.beginRetreat(ctx);
+    }
+  }
+
+  private tickRetreat(dt: number, ctx: GhostContext): void {
+    this.modeTimer -= dt;
+    if (this.modeTimer <= 0) {
+      this.mode = 'roam';
+      this.roamTimer = 0;
+      this.pathExhausted = true;
+      return;
+    }
+
+    this.repathIfNeeded(dt, ctx, this.roamTarget, 1.2);
+    this.moveAlongPath(dt, ctx, this.def.speed * 1.1);
+  }
+
+  private tickEvent(dt: number, _ctx: GhostContext): void {
+    this.modeTimer -= dt;
+    if (this.modeTimer <= 0) {
+      this.mode = this.resumeMode === 'hunt' ? 'hunt' : 'roam';
+      this.pathExhausted = true;
+    }
+  }
+
+  private tickFrozen(dt: number, ctx: GhostContext): void {
+    if (this.mode === 'frozen' && this.stunTimer <= 0) {
+      const block = movementBlock(this.def, this.env);
+      if (block === null && this.freezeHold <= 0) {
+        this.mode = this.resumeMode;
+        return;
+      }
+    }
+    if (this.resumeMode === 'hunt' && this.mode === 'frozen') {
+      // A pinned ghost keeps the hunt alive, it just cannot close the distance.
+      this.tickHunt(dt, ctx, false);
+      return;
+    }
+    // A stuck ghost still reaches out and freezes the player it is standing next to.
+    freezePlayer(this.def, ctx, this.pos, this.frozenPlayers, this.time);
+  }
+
+  /* ------------------------------------------------------------- abilities */
+
+  private tickAbilities(dt: number, ctx: GhostContext): void {
+    const def = this.def;
+    drainSanity(def, ctx, dt, this.pos, this.sanityEventTimers);
+
+    if (def.abilities.freezesPlayer === true) {
+      freezePlayer(def, ctx, this.pos, this.frozenPlayers, this.time);
+    }
+
+    if (
+      def.abilities.teleports === true &&
+      (this.mode === 'roam' || this.mode === 'stalk')
+    ) {
+      this.teleportTimer -= dt;
+      if (this.teleportTimer <= 0) {
+        this.teleportTimer = 4 + ctx.random() * 5;
+        if (teleport(def, ctx, this.pos, this.env.observed)) {
+          this.path = EMPTY_PATH;
+          this.pathIndex = 0;
+          this.pathExhausted = true;
+        }
+      }
+    }
+  }
+
+  /* --------------------------------------------------------------- helpers */
+
+  /** The average sanity of the living team, as a 0..1 fraction. */
+  private teamSanity01(ctx: GhostContext): number {
+    let sum = 0;
+    let count = 0;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      sum += p.sanity;
+      count++;
+    }
+    if (count === 0) return 1;
+    return sum / count / CONFIG.sanity.max;
+  }
+
+  /** The living player the ghost is after. */
+  private targetPlayer(ctx: GhostContext): PlayerState | null {
+    if (this.targetId !== null) {
+      for (const p of ctx.players) {
+        if (p.id === this.targetId && !p.dead) return p;
+      }
+    }
+    return this.env.nearest;
+  }
+
+  /** The player the hunt chases: the lowest sanity first, then the closest. */
+  private pickHuntTarget(ctx: GhostContext): PlayerId | null {
+    let best: PlayerState | null = null;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      if (!best) {
+        best = p;
+        continue;
+      }
+      if (p.sanity < best.sanity) best = p;
+      else if (p.sanity === best.sanity) {
+        if (dist3D(this.pos, p.pos) < dist3D(this.pos, best.pos)) best = p;
+      }
+    }
+    return best ? best.id : null;
+  }
+
+  private beginHunt(ctx: GhostContext, targetId: PlayerId | null): void {
+    this.mode = 'hunt';
+    this.huntTime = 0;
+    this.huntCooldown = 0;
+    this.targetId = targetId ?? this.pickHuntTarget(ctx);
+    this.repathCountdown = 0;
+    this.heartbeatTimer = 0.4;
+    this.screamTimer = 0.8 + ctx.random() * 1.5;
+    this.huntThrowTimer = 1.2;
+    ctx.emit({
+      kind: 'ghostEvent',
+      pos: this.pos,
+      data: { type: 'huntStart', ghost: this.def.id, sound: this.def.sound.hunt },
+    });
+  }
+
+  private loseTarget(ctx: GhostContext): void {
+    this.targetId = null;
+    this.mode = 'retreat';
+    this.modeTimer = 3 + this.def.aggression * 3;
+    this.huntCooldown = this.modeTimer + 4;
+    this.huntTime = 0;
+    this.path = EMPTY_PATH;
+    this.pathIndex = 0;
+    this.chooseRetreatDestination(ctx);
+  }
+
+  private kill(ctx: GhostContext, target: PlayerState): void {
+    if (this.killed.has(target.id)) return;
+    this.killed.add(target.id);
+    ctx.emit({
+      kind: 'playerDeath',
+      pos: target.pos,
+      id: target.id,
+      data: { ghost: this.def.id, cause: 'hunt', sound: this.def.sound.hunt },
+    });
+    if (this.def.abilities.killsFromCamera === true) {
+      ctx.emit({
+        kind: 'objectBreak',
+        pos: target.pos,
+        id: target.id,
+        data: { tool: 'camera', ghost: this.def.id },
+      });
+    }
+    this.mode = 'retreat';
+    this.modeTimer = 4 + this.def.aggression * 4;
+    this.huntCooldown = this.modeTimer + 6 + ctx.random() * 6;
+    this.huntTime = 0;
+    this.targetId = null;
+    this.path = EMPTY_PATH;
+    this.pathIndex = 0;
+    this.chooseRetreatDestination(ctx);
+  }
+
+  private beginRetreat(ctx: GhostContext): void {
+    this.mode = 'retreat';
+    this.modeTimer = 4 + this.def.aggression * 4;
+    this.huntCooldown = this.modeTimer + 6 + ctx.random() * 6;
+    this.huntTime = 0;
+    this.targetId = null;
+    this.path = EMPTY_PATH;
+    this.pathIndex = 0;
+    this.chooseRetreatDestination(ctx);
+  }
+
+  /** Roaming speed: the ghost speeds up once it has line of sight. */
+  private roamSpeed(): number {
+    return this.def.speed * (this.env.observed ? LOS_SPEED_BOOST : 1);
+  }
+
+  /**
+   * Hunt speed. The base is the shared hunt speed; aggression and difficulty
+   * push it past what a sprinting player can do.
+   */
+  private huntSpeed(): number {
+    const base = CONFIG.ghost.huntSpeed;
+    const scale = 1 + 0.55 * this.def.aggression;
+    const tier = 0.95 + 0.05 * this.def.difficulty;
+    return base * scale * tier;
+  }
+
+  private maxHuntTime(): number {
+    return 22 + this.def.aggression * 10 + this.def.difficulty * 2;
+  }
+
+  /** How often the ghost works the world over. */
+  private eventInterval(): number {
+    return (
+      CONFIG.ghost.throwCooldownSec *
+      (1.35 - 0.7 * this.def.aggression) *
+      (1.15 - 0.05 * this.def.difficulty)
+    );
+  }
+
+  /* ----------------------------------------------------------- navigation */
+
+  private repath(ctx: GhostContext, target: Vec3): void {
+    this.pathTarget.x = target.x;
+    this.pathTarget.y = target.y;
+    this.pathTarget.z = target.z;
+    const found = ctx.findPath(this.pos, this.pathTarget);
+    this.path = found && found.length > 0 ? found : EMPTY_PATH;
+    this.pathIndex = 0;
+    this.pathExhausted = this.path.length === 0;
+    this.repathCountdown = 0;
+  }
+
+  private repathIfNeeded(
+    dt: number,
+    ctx: GhostContext,
+    target: Vec3,
+    interval: number,
+  ): void {
+    this.repathCountdown -= dt;
+    if (this.repathCountdown <= 0 || this.pathExhausted) {
+      this.repath(ctx, target);
+      this.repathCountdown = interval;
+    }
+  }
+
+  private moveAlongPath(dt: number, ctx: GhostContext, speed: number): void {
+    if (speed <= 0) return;
+    const beforeX = this.pos.x;
+    const beforeZ = this.pos.z;
+    if (this.path.length === 0) {
+      steerTo(this.pos, this.pathTarget, speed, dt);
+    } else {
+      this.pathIndex = advancePath(this.path, this.pathIndex, this.pos, speed, dt);
+      if (this.pathIndex >= this.path.length) {
+        this.path = EMPTY_PATH;
+        this.pathIndex = 0;
+        this.pathExhausted = true;
+      }
+    }
+    const dx = this.pos.x - beforeX;
+    const dz = this.pos.z - beforeZ;
+    if (dx * dx + dz * dz > 1e-9) this.yaw = Math.atan2(-dx, -dz);
+    void ctx;
+  }
+
+  /** Drifts to a room the players recently visited, or a room it likes. */
+  private chooseRoamDestination(ctx: GhostContext): void {
+    const level: LevelData = ctx.level;
+    const rooms = level.rooms;
+    if (rooms.length === 0) {
+      this.roamTarget.x = level.vanSpawn.x;
+      this.roamTarget.y = level.vanSpawn.y;
+      this.roamTarget.z = level.vanSpawn.z;
+      return;
+    }
+
+    // Players pull the ghost towards the rooms they have just been in.
+    if (ctx.random() < 0.55 && this.roomVisits.size > 0) {
+      let bestId = '';
+      let bestTime = -Infinity;
+      for (const [id, t] of this.roomVisits) {
+        if (t >= bestTime) {
+          bestTime = t;
+          bestId = id;
+        }
+      }
+      for (const r of rooms) {
+        if (r.id === bestId) {
+          roomCentre(r, this.roamTarget);
+          return;
+        }
+      }
+    }
+
+    // Otherwise it hangs out in the kind of room it prefers.
+    const wanted = preferredRoomTypes(this.def);
+    const matches: string[] = [];
+    for (const r of rooms) {
+      const type = normaliseRoomType(r.type);
+      for (const w of wanted) {
+        if (type === normaliseRoomType(w)) {
+          matches.push(r.id);
+          break;
+        }
+      }
+    }
+    if (matches.length > 0) {
+      const pick =
+        matches[
+          Math.min(matches.length - 1, Math.floor(ctx.random() * matches.length))
+        ];
+      for (const r of rooms) {
+        if (r.id === pick) {
+          roomCentre(r, this.roamTarget);
+          return;
+        }
+      }
+    }
+
+    const any =
+      rooms[Math.min(rooms.length - 1, Math.floor(ctx.random() * rooms.length))];
+    roomCentre(any, this.roamTarget);
+  }
+
+  /** Picks the room that is furthest away so the ghost can run from the players. */
+  private chooseRetreatDestination(ctx: GhostContext): void {
+    const rooms = ctx.level.rooms;
+    if (rooms.length === 0) {
+      this.roamTarget.x = ctx.level.vanSpawn.x;
+      this.roamTarget.y = ctx.level.vanSpawn.y;
+      this.roamTarget.z = ctx.level.vanSpawn.z;
+      return;
+    }
+    const anchor = this.env.nearest;
+    let bestId = '';
+    let bestScore = -Infinity;
+    for (const r of rooms) {
+      const cx = (r.rect.minX + r.rect.maxX) * 0.5;
+      const cz = (r.rect.minZ + r.rect.maxZ) * 0.5;
+      const d = anchor ? Math.hypot(cx - anchor.pos.x, cz - anchor.pos.z) : 0;
+      const score = d + ctx.random() * 3;
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = r.id;
+      }
+    }
+    for (const r of rooms) {
+      if (r.id === bestId) {
+        roomCentre(r, this.roamTarget);
+        return;
+      }
+    }
+  }
+
+  /** Remembers which room every player was last seen in. */
+  private trackVisits(ctx: GhostContext): void {
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const room = roomAt(ctx.level, p.pos);
+      const id = room ? room.id : '';
+      const prev = this.playerRooms.get(p.id);
+      if (prev !== id) {
+        this.playerRooms.set(p.id, id);
+        if (id !== '') this.roomVisits.set(id, this.time);
+      }
+    }
+  }
+
+  /** Looks for a spot the target cannot see. */
+  private moveToHidePoint(dt: number, ctx: GhostContext, target: PlayerState): void {
+    const eye: Vec3 = {
+      x: target.pos.x,
+      y: target.pos.y + CONFIG.world.playerHeight * 0.9,
+      z: target.pos.z,
+    };
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < HIDE_POINTS.length; i++) {
+      const angle = (i / HIDE_POINTS.length) * Math.PI * 2 + ctx.random() * 0.6;
+      const radius = 3 + ctx.random() * 5;
+      const p = HIDE_POINTS[i];
+      p.x = this.pos.x + Math.cos(angle) * radius;
+      p.y = this.pos.y;
+      p.z = this.pos.z + Math.sin(angle) * radius;
+      if (hasLineOfSight(ctx.level, eye, p)) continue;
+      const d =
+        (p.x - this.pos.x) * (p.x - this.pos.x) +
+        (p.z - this.pos.z) * (p.z - this.pos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) return;
+    const hide = HIDE_POINTS[bestIdx];
+    const beforeX = this.pos.x;
+    const beforeZ = this.pos.z;
+    steerTo(this.pos, hide, this.def.speed * 0.6, dt);
+    const dx = this.pos.x - beforeX;
+    const dz = this.pos.z - beforeZ;
+    if (dx * dx + dz * dz > 1e-9) this.yaw = Math.atan2(-dx, -dz);
+  }
+
+  /* ------------------------------------------------------------- ambience */
+
+  private tickAmbientEvent(dt: number, ctx: GhostContext): void {
+    this.eventTimer -= dt;
+    if (this.eventTimer > 0) return;
+    this.eventTimer = this.eventInterval();
+
+    const n = fillEventPool(this.def, ctx, this.pos, this.eventPool);
+    if (n === 0) return;
+    const kind = this.eventPool[Math.min(n - 1, Math.floor(ctx.random() * n))];
+    const did = performEvent(
+      kind,
+      this.def,
+      ctx,
+      this.pos,
+      this.evidence,
+      this.env.nearest,
+    );
+
+    if (did && this.mode !== 'hunt') {
+      this.resumeMode = this.mode;
+      this.mode = 'event';
+      this.modeTimer = 0.5;
+    }
+  }
+
+  /* -------------------------------------------------------------- snapshot */
+
+  private computeVisible(): boolean {
+    if (this.mode === 'hunt') return true;
+    if (this.env.litOn) return true;
+    if (this.env.observed && this.env.areaLit) return true;
+    return false;
+  }
+
+  private computeActivity(): number {
+    switch (this.mode) {
+      case 'hunt':
+        return 1;
+      case 'stalk':
+        return 0.45;
+      case 'event':
+        return 0.65;
+      case 'retreat':
+        return 0.3;
+      case 'frozen':
+        return 0.05;
+      case 'roam':
+      default:
+        return 0.15;
+    }
+  }
+}
+
+/** Ghosts that cannot be filmed need the session to skip the camera feed. */
+export function isVisibleToCamera(controller: GhostController): boolean {
+  if (controller.def.abilities.invisibleToCamera === true) return false;
+  return controller.state.visible;
+}
+
+/**
+ * Tells the ghost it was blinded by incense at a position.
+ * Used by the smudge tool; the ghost sulks for a moment and stops hunting.
+ */
+export function applySmudge(controller: GhostController, pos: Vec3): void {
+  BRAINS.get(controller)?.blind(pos);
+}
