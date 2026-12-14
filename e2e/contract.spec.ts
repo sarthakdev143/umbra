@@ -202,6 +202,107 @@ test.describe('the contract loop', () => {
     expect(s.evidenceDefs.length).toBeGreaterThan(5);
   });
 
+  test('the contract can be won by identifying the ghost', async ({ page }) => {
+    await startSolo(page);
+
+    // Put the ghost next to the investigator so its evidence signals are readable.
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: { ghost: { position: { x: number; y: number; z: number } } };
+            player: { position: { x: number; y: number; z: number } };
+          };
+        }
+      ).__umbra;
+      const ghost = g.G.ghost.position;
+      const player = g.player.position;
+      ghost.x = player.x + 1.0;
+      ghost.y = player.y;
+      ghost.z = player.z + 1.0;
+    });
+
+    // Scan with the projector until the evidence identifies the ghost.
+    await page.keyboard.press('Digit8');
+    await page.waitForTimeout(500);
+    for (let i = 0; i < 14; i++) {
+      await page.keyboard.press('KeyE');
+      await page.waitForTimeout(350);
+      const won = await page
+        .locator('#results')
+        .evaluate((el) => el.classList.contains('active'))
+        .catch(() => false);
+      if (won) break;
+    }
+
+    const s = await read(page);
+    expect(s.journal.length).toBeGreaterThanOrEqual(3);
+
+    // The win screen must appear: the contract is complete.
+    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
+    const resultText = await page.locator('#results').innerText();
+    expect(resultText.toLowerCase()).toContain('complete');
+  });
+
+  test('the ghost can kill the investigator, and they come back', async ({ page }) => {
+    await startSolo(page);
+
+    // Make the ghost hunt, and give it the investigator's position.
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              ghost: {
+                position: { x: number; y: number; z: number };
+                forceHunt(): void;
+              };
+            };
+            player: { position: { x: number; y: number; z: number } };
+          };
+        }
+      ).__umbra;
+      g.G.ghost.forceHunt();
+      const ghost = g.G.ghost.position;
+      const player = g.player.position;
+      ghost.x = player.x + 0.8;
+      ghost.y = player.y;
+      ghost.z = player.z + 0.8;
+    });
+
+    // It must kill.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { player: { dead: boolean } };
+                }
+              ).__umbra.player.dead,
+          ),
+        { timeout: 90_000, intervals: [1000] },
+      )
+      .toBe(true);
+
+    // And, on a normal contract, the investigator comes back at the truck.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { player: { dead: boolean } };
+                }
+              ).__umbra.player.dead,
+          ),
+        { timeout: 60_000, intervals: [1000] },
+      )
+      .toBe(false);
+  });
+
   test('the witnessed tells put real objects in the world', async ({ page }) => {
     await startSolo(page);
 
