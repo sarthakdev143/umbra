@@ -553,6 +553,12 @@ function startSession(transport: Transport): void {
   transport.on('peer-leave', ({ id }) => {
     G.avatars.get(id)?.dispose();
     G.avatars.delete(id);
+    // Drop the investigator from the roster so the lobby stays accurate.
+    if (G.session && G.session.match.players[id]) {
+      delete G.session.match.players[id];
+      G.session.publishState();
+    }
+    refreshLobby();
   });
   transport.onUserValue(POSE_KEY, (id) => {
     if (id === G.selfId) return;
