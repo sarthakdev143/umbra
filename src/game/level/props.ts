@@ -1348,7 +1348,22 @@ function pictureModel(): PropModel {
   const p: PropPart[] = [];
   const w = 0.58;
   const h = 0.44;
-  p.push(rboxPart('paper', w - 0.07, h - 0.07, 0.02, 0.004, 0, 0, 0.012, 0, C.paper));
+  // A painting, not a white card. The canvas is dim and warm, so the torch
+  // does not blow it out into a bright rectangle in the middle of the wall.
+  p.push(
+    rboxPart(
+      'paper',
+      w - 0.07,
+      h - 0.07,
+      0.02,
+      0.004,
+      0,
+      0,
+      0.012,
+      0,
+      new THREE.Color(0x6a6152),
+    ),
+  );
   p.push(boxPart('trim', w, 0.05, 0.035, 0, h / 2 - 0.025, 0.014, 0, C.woodDark));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, -h / 2 + 0.025, 0.014, 0, C.woodDark));
   p.push(
