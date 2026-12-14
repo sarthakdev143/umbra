@@ -149,6 +149,8 @@ class GhostBrain implements GhostController {
   private teleportTimer = 0;
   private stunTimer = 0;
   private freezeHold = 0;
+  /** How much the salt on the floor is holding the ghost down, 1 is free. */
+  private slow = 1;
 
   /** Bookkeeping. */
   private forcedHunt = false;
@@ -261,6 +263,9 @@ class GhostBrain implements GhostController {
 
     this.tickAbilities(dt, ctx);
 
+    // The floor fights back: smoke drives the ghost out, salt slows it down.
+    this.applyFloorEffects(ctx);
+
     // The witnessed tells: the ghost works the world over when it is not busy.
     const told = tickTells(
       dt,
@@ -328,14 +333,50 @@ class GhostBrain implements GhostController {
   }
 
   /** Incense blinds the ghost for a moment. */
-  blind(pos: Vec3): void {
+  blind(pos: Vec3, seconds = 6): void {
     pulseEvidence(this.evidence, 'smudge', 4);
-    this.stunTimer = 6;
+    this.stunTimer = seconds;
     this.mode = 'frozen';
     this.resumeMode = 'roam';
     this.path = EMPTY_PATH;
     this.pathIndex = 0;
     void pos;
+  }
+
+  /**
+   * The floor fights back.
+   *
+   * A burning smudge blinds the ghost and pushes it out of the smoke for as
+   * long as the smudge keeps burning, so a better smudge protects more floor
+   * for longer. A salt pile holds the ghost down while it walks over it, so a
+   * bigger pile slows it over a wider stretch of ground.
+   */
+  private applyFloorEffects(ctx: GhostContext): void {
+    this.slow = 1;
+
+    for (const s of ctx.smudgePiles ?? []) {
+      const dx = this.pos.x - s.pos.x;
+      const dz = this.pos.z - s.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > s.radius) continue;
+      // Inside the smoke the ghost cannot see, and it cannot stay there.
+      this.blind(s.pos, Math.max(2, s.secondsLeft));
+      const push = s.radius - d + 0.25;
+      if (d > 0.001) {
+        this.pos.x += (dx / d) * push;
+        this.pos.z += (dz / d) * push;
+      } else {
+        this.pos.x += s.radius + 0.25;
+      }
+      break;
+    }
+
+    for (const pile of ctx.saltPiles ?? []) {
+      const d = Math.hypot(this.pos.x - pile.pos.x, this.pos.z - pile.pos.z);
+      if (d > pile.radius) continue;
+      this.slow = 0.45;
+      break;
+    }
   }
 
   /* --------------------------------------------------------------- the modes */
@@ -356,7 +397,7 @@ class GhostBrain implements GhostController {
       this.repath(ctx, this.roamTarget);
     }
 
-    this.moveAlongPath(dt, ctx, this.roamSpeed());
+    this.moveAlongPath(dt, ctx, this.roamSpeed() * this.slow);
     this.tickAmbientEvent(dt, ctx);
   }
 
@@ -379,7 +420,7 @@ class GhostBrain implements GhostController {
       this.moveToHidePoint(dt, ctx, target);
     } else if (d > STALK_HOLD) {
       this.repathIfNeeded(dt, ctx, target.pos, 0.7);
-      this.moveAlongPath(dt, ctx, this.def.speed * 0.8);
+      this.moveAlongPath(dt, ctx, this.def.speed * 0.8 * this.slow);
     }
     this.tickAmbientEvent(dt, ctx);
   }
@@ -395,7 +436,7 @@ class GhostBrain implements GhostController {
     const d = dist3D(this.pos, target.pos);
     if (canMove) {
       this.repathIfNeeded(dt, ctx, target.pos, 0.3);
-      this.moveAlongPath(dt, ctx, this.huntSpeed());
+      this.moveAlongPath(dt, ctx, this.huntSpeed() * this.slow);
     }
 
     // The hunt has to be heard: heartbeats that speed up with the distance.
@@ -445,7 +486,7 @@ class GhostBrain implements GhostController {
     }
 
     this.repathIfNeeded(dt, ctx, this.roamTarget, 1.2);
-    this.moveAlongPath(dt, ctx, this.def.speed * 1.1);
+    this.moveAlongPath(dt, ctx, this.def.speed * 1.1 * this.slow);
   }
 
   private tickEvent(dt: number, _ctx: GhostContext): void {
@@ -813,7 +854,7 @@ class GhostBrain implements GhostController {
     const hide = HIDE_POINTS[bestIdx];
     const beforeX = this.pos.x;
     const beforeZ = this.pos.z;
-    steerTo(this.pos, hide, this.def.speed * 0.6, dt);
+    steerTo(this.pos, hide, this.def.speed * 0.6 * this.slow, dt);
     const dx = this.pos.x - beforeX;
     const dz = this.pos.z - beforeZ;
     if (dx * dx + dz * dz > 1e-9) this.yaw = Math.atan2(-dx, -dz);
@@ -923,6 +964,6 @@ export function isVisibleToCamera(controller: GhostController): boolean {
  * Tells the ghost it was blinded by incense at a position.
  * Used by the smudge tool; the ghost sulks for a moment and stops hunting.
  */
-export function applySmudge(controller: GhostController, pos: Vec3): void {
-  BRAINS.get(controller)?.blind(pos);
+export function applySmudge(controller: GhostController, pos: Vec3, seconds = 6): void {
+  BRAINS.get(controller)?.blind(pos, seconds);
 }

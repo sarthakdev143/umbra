@@ -143,8 +143,11 @@ export class UIController {
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') {
         e.preventDefault();
-        this.h.onOpenJournal?.();
+        // Tab toggles the board, so the same key opens and closes it.
+        if (this.isVisible('journal')) this.hide('journal');
+        else this.h.onOpenJournal?.();
       }
+      if (e.code === 'Escape' && this.isVisible('journal')) this.hide('journal');
       if (e.code === 'Enter' && this.isVisible('journal')) this.hide('journal');
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
@@ -291,11 +294,17 @@ export class UIController {
     q('results-body').innerHTML = bodyHtml;
   }
 
-  showJournal(entries: JournalEntry[], all: { id: EvidenceId; name: string }[]): void {
+  showJournal(
+    entries: JournalEntry[],
+    evidence: { id: EvidenceId; name: string }[],
+    candidates: { id: string; name: string }[],
+    solvedId: string | null = null,
+    totalGhosts = candidates.length,
+  ): void {
     const found = new Set(entries.map((e) => e.evidence));
     const grid = q('journal-grid');
     grid.innerHTML = '';
-    for (const e of all) {
+    for (const e of evidence) {
       const card = document.createElement('div');
       card.className = 'ecard' + (found.has(e.id) ? ' found' : '');
       const who = entries.find((x) => x.evidence === e.id);
@@ -307,10 +316,33 @@ export class UIController {
         '</div>';
       grid.appendChild(card);
     }
+
+    // The ghosts the evidence still allows, listed under the readings.
+    const chips = q('journal-chips');
+    chips.innerHTML = '';
+    for (const c of candidates) {
+      const chip = document.createElement('span');
+      const solved = solvedId !== null && c.id === 'ghost:' + solvedId;
+      chip.className = 'chip' + (solved ? ' solved' : '');
+      chip.textContent = c.name;
+      chips.appendChild(chip);
+    }
+    const title = q('journal-candidates').querySelector('.title');
+    if (title) {
+      title.textContent =
+        'CANDIDATES — ' + candidates.length + ' of ' + totalGhosts + ' REMAIN';
+    }
+
     q('journal-summary').textContent = entries.length
-      ? entries.length + ' piece(s) of evidence recorded.'
-      : 'No evidence recorded yet.';
+      ? entries.length +
+        ' piece(s) of evidence recorded. The board narrows with every reading.'
+      : 'No evidence recorded yet. Every ghost is still possible.';
     this.show('journal');
+  }
+
+  /** Close the evidence board. */
+  hideJournal(): void {
+    this.hide('journal');
   }
 
   /**

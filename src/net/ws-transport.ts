@@ -261,6 +261,12 @@ export class WsTransport implements Transport {
   setAuthoritative(key: string, value: unknown): void {
     if (!this.isHost) return;
     this.authValues.set(key, value);
+    // The relay is a dumb pipe: it forwards a broadcast to the other peers in the
+    // room, but never back to the sender. The host would therefore never see its
+    // own authoritative values, which means no bots, no world events and no lobby
+    // roster on the host. Trystero's state delivers them locally, so this
+    // transport does the same and the two behave identically.
+    this.emit('__auth__' as TransportEvent, { key, value } as never);
     this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } }));
   }
 

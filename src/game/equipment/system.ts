@@ -65,9 +65,6 @@ const SALT_COVERAGE_BASE = 1.2;
 /** Extra kilograms a pile needs before it survives another pass of the ghost. */
 const SALT_RESISTANCE_STEP = 0.45;
 
-/** How close the ghost has to be to scatter a salt pile, in metres. */
-const SALT_SCATTER_RANGE = 1.6;
-
 /**
  * Every evidence type the game knows about. The D.O.T.S. projector walks through the
  * ones the current ghost actually shows, which is what makes every ghost — not just
@@ -168,6 +165,21 @@ class EquipmentSystemImpl implements EquipmentSystem {
   equip(id: ToolId): void {
     if (!this.inventory.includes(id)) return;
     this.carrying = id;
+  }
+
+  /**
+   * Move the selection along the loadout, wrapping at the ends.
+   *
+   * The standard kit is nine tools and the shop adds more, so a handful of
+   * number keys cannot reach everything the investigator is carrying.
+   */
+  cycleSelection(delta: number): void {
+    const count = this.inventory.length;
+    if (count === 0 || delta === 0) return;
+    const step = delta > 0 ? 1 : -1;
+    const index = this.carrying ? this.inventory.indexOf(this.carrying) : -1;
+    const next = (((index < 0 ? 0 : index + step) % count) + count) % count;
+    this.carrying = this.inventory[next];
   }
 
   /** Replace the loadout with what the player owns. */
@@ -300,7 +312,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
       if (
         ctx.ghostPos &&
         Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) <
-          SALT_SCATTER_RANGE
+          pile.radius
       ) {
         pile.hits++;
         if (pile.hits >= pile.resistance) {
@@ -536,7 +548,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useSmudge(ctx: EquipmentContext): EvidenceReading | null {
-    const burned = ctx.burnSmudge(ctx.position);
+    const burned = ctx.burnSmudge(ctx.position, this.stat('smudge', 'burnDuration'));
     if (burned) {
       // The stick burns for its own duration and drives the ghost out of its
       // own radius.
@@ -576,16 +588,17 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useSalt(ctx: EquipmentContext): EvidenceReading | null {
-    const deployed = ctx.deploySalt(ctx.position);
+    // More salt per pile means more floor covered and more passes of the
+    // ghost before the pile is scattered.
+    const amount = this.stat('salt', 'saltAmount');
+    const extra = amount - 0.5;
+    const radius = SALT_COVERAGE_BASE + extra * SALT_COVERAGE_PER_KG;
+    const deployed = ctx.deploySalt(ctx.position, radius);
     if (deployed) {
-      // More salt per pile means more floor covered and more passes of the
-      // ghost before the pile is scattered.
-      const amount = this.stat('salt', 'saltAmount');
-      const extra = amount - 0.5;
       this.saltPiles.push({
         pos: { ...ctx.position },
         amount,
-        radius: SALT_COVERAGE_BASE + extra * SALT_COVERAGE_PER_KG,
+        radius,
         resistance: 1 + Math.floor(extra / SALT_RESISTANCE_STEP + 1e-9),
         hits: 0,
         broken: false,

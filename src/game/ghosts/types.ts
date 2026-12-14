@@ -27,7 +27,12 @@ export interface GhostContext {
   /** True when the player holds a crucifix that protects this position. */
   protectedAt?: (pos: Vec3) => boolean;
   /** Salt piles currently on the floor; a ghost may find and scatter them. */
-  saltPiles?: readonly Vec3[];
+  saltPiles?: readonly { pos: Vec3; radius: number }[];
+  /**
+   * Smudges burning on the floor. A ghost that walks into one is blinded and
+   * pushed back out, for as long as the smudge keeps burning.
+   */
+  smudgePiles?: readonly { pos: Vec3; radius: number; secondsLeft: number }[];
   /** Equipment in the players' hands, keyed by player id. */
   carrying?: ReadonlyMap<PlayerId, string>;
   /**

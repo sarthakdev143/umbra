@@ -85,7 +85,17 @@ interface EquipmentLike {
   protectedAt?: (pos: Vec3) => boolean;
   /** Salt piles currently on the floor. */
   readonly saltPilePositions?: Vec3[];
+  /** The salt piles on the floor, with the mass and the floor each one covers. */
+  readonly saltPileStates?: readonly {
+    pos: Vec3;
+    radius: number;
+    broken: boolean;
+  }[];
+  /** The smudges burning on the floor, and how long each one has left. */
+  readonly smudgeStates?: readonly { pos: Vec3; radius: number; t: number }[];
   equip(id: string): void;
+  /** Move the selection along the loadout, wrapping at the ends. */
+  cycleSelection(delta: number): void;
   tick(dt: number, ctx: unknown): void;
   readonly carrying: string | null;
   readonly inventory: string[];
@@ -114,7 +124,7 @@ interface GhostLike {
 interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
   /** Drive the ghost out of a room with a burning smudge. */
-  applySmudge?: (controller: unknown, pos: Vec3) => void;
+  applySmudge?: (controller: unknown, pos: Vec3, seconds?: number) => void;
 }
 interface VoicePeerLike {
   id: string;
@@ -199,8 +209,15 @@ interface EconomyLike {
     upgrades: Record<string, number>;
   };
 }
+/** The plain-JSON state of a player's economy, as it is stored between visits. */
+interface EconomySnapshot {
+  money: number;
+  owned: Record<string, number>;
+  upgrades: Record<string, number>;
+}
+
 interface EconomyModuleApi {
-  createEconomy(initial?: number): EconomyLike;
+  createEconomy(initial?: number | EconomySnapshot): EconomyLike;
   UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
 }
 interface BotController {
@@ -336,6 +353,8 @@ const G = {
   carrying: new Map<string, string>(),
   pendingEvents: [] as WorldEvent[],
   smudgeLeft: 2,
+  /** Salt piles other investigators have poured out, for the ghost to walk over. */
+  remoteSalt: [] as { pos: Vec3; radius: number }[],
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
   maps: [] as { id: string; name: string; subtitle: string }[],
@@ -372,7 +391,13 @@ async function boot(): Promise<void> {
         id: 'ghost:' + g.id,
         name: g.name,
       }));
-      G.ui?.showJournal(G.journalEntries, [...G.evidenceDefs, ...extra]);
+      G.ui?.showJournal(
+        G.journalEntries,
+        G.evidenceDefs,
+        extra,
+        solved?.id ?? null,
+        roster.length,
+      );
       if (solved) G.ui?.toast('You have identified the ghost: ' + solved.name);
     },
     onSettings: (s: Settings) => applySettings(s),
@@ -619,14 +644,32 @@ async function loadOptionalModules(): Promise<void> {
   }
 }
 
-/** The wallet survives a reload, the way it does in the real game. */
-function loadWallet(): number {
+/**
+ * The wallet survives a reload, the way it does in the real game.
+ *
+ * Everything the shop sold is kept, not only the money: a tool that was bought
+ * and an upgrade that was paid for are both part of the player's progress and
+ * have to come back when the page is reloaded.
+ */
+function loadWallet(): EconomySnapshot {
   try {
     const raw = localStorage.getItem('umbra.wallet');
-    const parsed = raw ? (JSON.parse(raw) as { money?: number }) : null;
-    return typeof parsed?.money === 'number' ? parsed.money : 250;
+    const parsed = raw ? (JSON.parse(raw) as Partial<EconomySnapshot>) : null;
+    const record = (value: unknown): Record<string, number> => {
+      if (!value || typeof value !== 'object') return {};
+      const out: Record<string, number> = {};
+      for (const [key, count] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof count === 'number' && Number.isFinite(count)) out[key] = count;
+      }
+      return out;
+    };
+    return {
+      money: typeof parsed?.money === 'number' ? parsed.money : 250,
+      owned: record(parsed?.owned),
+      upgrades: record(parsed?.upgrades),
+    };
   } catch {
-    return 250;
+    return { money: 250, owned: {}, upgrades: {} };
   }
 }
 
@@ -733,6 +776,9 @@ function startSession(transport: Transport): void {
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+      // The event was raised on this machine, so it is shown here rather than
+      // waiting for the snapshot to come back around.
+      playWorldEvents([event]);
       // Some objectives are completed by an act rather than by evidence.
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
@@ -778,16 +824,35 @@ function startSession(transport: Transport): void {
         }
       }
     },
+    onAct: (from, kind, payload) => {
+      // The ghost is simulated on the host, so an act by another investigator has
+      // to be applied here rather than on the machine that raised it.
+      if (!G.transport?.isHost) return;
+      if (from === G.selfId) return;
+      if (kind === 'smudge') {
+        const act = payload as { pos?: Vec3; seconds?: number } | undefined;
+        if (!act?.pos) return;
+        G.ghostFactory?.applySmudge?.(G.ghost as never, act.pos, act.seconds ?? 6);
+        // Everyone should see the smoke, not only the investigator who lit it.
+        G.session?.emit({ kind: 'smudge', pos: act.pos });
+      } else if (kind === 'salt') {
+        const act = payload as { pos?: Vec3; radius?: number } | undefined;
+        if (!act?.pos) return;
+        G.remoteSalt.push({ pos: act.pos, radius: act.radius ?? 1.2 });
+      }
+    },
     onChat: (id, text) => G.ui?.chat(id, text),
     onPlayersChanged: () => refreshLobby(),
     onSnapshot: (players, ghost, events) => {
       if (ghost) G.ghostState = ghost;
-      if (events) {
+      // The host raised these events itself and has already handled them through
+      // onEvent, so replaying them here would play every sound twice.
+      if (events && !G.transport?.isHost) {
         for (const ev of events) {
           if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
         }
+        playWorldEvents(events);
       }
-      playWorldEvents(events ?? []);
       for (const p of players) {
         // Bots arrive through the snapshot rather than through peer state.
         if (p.id !== G.selfId) {
@@ -1520,7 +1585,17 @@ function ghostContext() {
     playerFlashlightOn: G.player?.flashlightOn ?? false,
     torchOnGhost: torchOnGhost(),
     nearLight: nearLightAtGhost(),
-    saltPiles: G.equipment?.saltPilePositions ?? [],
+    saltPiles: [
+      ...(G.equipment?.saltPileStates ?? [])
+        .filter((pile) => !pile.broken)
+        .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
+      ...G.remoteSalt,
+    ],
+    smudgePiles: (G.equipment?.smudgeStates ?? []).map((s) => ({
+      pos: s.pos,
+      radius: s.radius,
+      secondsLeft: s.t,
+    })),
     carrying: G.carrying,
   };
 }
@@ -1713,8 +1788,13 @@ function frame(now: number): void {
   if (G.input.escapePressed) {
     G.input.escapePressed = false;
     if (G.phase === 'in_game') {
-      G.ui?.togglePause();
-      if (G.ui?.isPaused()) G.input.releaseLock();
+      // Escape closes the evidence board first; only then does it pause.
+      if (G.ui?.isVisible('journal')) {
+        G.ui?.hideJournal();
+      } else {
+        G.ui?.togglePause();
+        if (G.ui?.isPaused()) G.input.releaseLock();
+      }
     }
   }
 
@@ -2161,7 +2241,7 @@ function killLocalPlayer(): void {
 function respawnPlayer(): void {
   if (!G.player || !G.level) return;
   respawnAt = 0;
-  const spawn = G.level.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
+  const spawn = G.spawnPoint ?? G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
   G.player.dead = false;
   G.player.sanity = 100;
   G.player.stamina = 100;
@@ -2211,7 +2291,9 @@ function handleActions(dt: number): void {
 
   if (input.consumePress('KeyF')) G.player.toggleFlashlight();
 
-  // Number keys select a tool from the loadout.
+  // Number keys select a tool from the loadout. The standard kit alone is nine
+  // tools and the shop adds more, so the wheel walks through everything the
+  // investigator is carrying.
   const slotKeys = [
     'Digit1',
     'Digit2',
@@ -2221,6 +2303,8 @@ function handleActions(dt: number): void {
     'Digit6',
     'Digit7',
     'Digit8',
+    'Digit9',
+    'Digit0',
   ];
   const inv = G.equipment?.inventory ?? [];
   for (let i = 0; i < slotKeys.length; i++) {
@@ -2229,6 +2313,8 @@ function handleActions(dt: number): void {
       if (tool) G.equipment?.equip(tool);
     }
   }
+  const wheel = input.takeWheel();
+  if (wheel !== 0) G.equipment?.cycleSelection(wheel);
   if (input.consumePress('KeyE')) {
     // Use the held tool.
     // The objective item takes priority over the held tool.
@@ -2333,18 +2419,34 @@ function equipmentContext() {
     emit: (event: { kind: string; pos?: Vec3 }) => {
       G.session?.emit({ kind: event.kind as never, pos: event.pos });
     },
-    deploySalt: (pos: Vec3) => {
+    deploySalt: (pos: Vec3, radius: number) => {
       if (G.saltLeft <= 0) return false;
       G.saltLeft--;
       G.session?.emit({ kind: 'saltBreak', pos });
+      // The ghost lives on the host, so the pile has to travel there.
+      if (!G.transport?.isHost) {
+        G.transport?.send('all', {
+          t: 'act',
+          kind: 'salt',
+          payload: { pos, radius },
+        });
+      }
       return true;
     },
-    burnSmudge: (pos: Vec3) => {
+    burnSmudge: (pos: Vec3, seconds: number) => {
       if (G.smudgeLeft <= 0) return false;
       G.smudgeLeft--;
       G.session?.emit({ kind: 'smudge', pos });
       // A burning smudge drives the ghost out of the room.
-      G.ghostFactory?.applySmudge?.(G.ghost as never, pos);
+      G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
+      // The ghost lives on the host, so the act has to travel there.
+      if (!G.transport?.isHost) {
+        G.transport?.send('all', {
+          t: 'act',
+          kind: 'smudge',
+          payload: { pos, seconds },
+        });
+      }
       return true;
     },
     extinguishCandle: (pos: Vec3) => {

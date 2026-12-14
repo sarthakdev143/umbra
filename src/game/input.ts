@@ -18,6 +18,7 @@ export class InputManager {
   private keys = new Set<string>();
   private yawDelta = 0;
   private pitchDelta = 0;
+  private wheelDelta = 0;
   private locked = false;
   private canvas: HTMLCanvasElement | null = null;
   private enabled = true;
@@ -47,6 +48,16 @@ export class InputManager {
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.enabled) return;
+        // The scroll walks the loadout, so only the direction matters.
+        this.wheelDelta += e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
+      },
+      { passive: true },
+    );
 
     window.addEventListener('blur', () => {
       this.keys.clear();
@@ -87,6 +98,13 @@ export class InputManager {
   setEnabled(v: boolean): void {
     this.enabled = v;
     if (!v) this.keys.clear();
+  }
+
+  /** Consume the accumulated scroll steps: -1 is up, 1 is down. */
+  takeWheel(): number {
+    const steps = this.wheelDelta;
+    this.wheelDelta = 0;
+    return steps;
   }
 
   /** Consume the accumulated mouse delta. */
