@@ -40,11 +40,21 @@ export interface AudioEngine {
     id: string,
     opts?: { gain?: number; rate?: number; detune?: number },
   ): void;
-  /** Fire a sound at a world position (HRTF panner + occlusion filter). */
+  /**
+   * Fire a sound at a world position (HRTF panner + occlusion filter).
+   *
+   * `maxDistance` is how far the sound carries, in metres: past it the sound
+   * is silent. Without it the sound carries as far as the engine's own reach.
+   */
   playSpatial(
     id: string,
     pos: Vec3,
-    opts?: { gain?: number; rate?: number; loop?: boolean },
+    opts?: {
+      gain?: number;
+      rate?: number;
+      loop?: boolean;
+      maxDistance?: number;
+    },
   ): AudioHandle;
 
   /** Move the listener; call once per frame. */
