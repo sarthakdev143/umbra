@@ -11,7 +11,10 @@ const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
 const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
 
 const boot = async (page: import('@playwright/test').Page, query: string) => {
-  await page.goto(BASE + '/' + query, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto(BASE + '/' + query, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60_000,
+  });
   await page.waitForFunction(
     () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
     { timeout: 60_000 },
@@ -27,10 +30,10 @@ interface ObjectiveProbe {
 
 const readObjective = (page: import('@playwright/test').Page) =>
   page.evaluate(() => {
-    const g = (window as unknown as { __umbra: { G: { objectives?: unknown } } }).__umbra;
+    const g = (window as unknown as { __umbra: { G: { objectives?: unknown } } })
+      .__umbra;
     const sys = g.G.objectives as
-      | { item: ObjectiveProbe | null; destroyed(): boolean }
-      | undefined;
+      { item: ObjectiveProbe | null; destroyed(): boolean } | undefined;
     if (!sys) return null;
     const item = sys.item;
     return {

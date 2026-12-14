@@ -478,25 +478,22 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no voice module', e);
   }
   try {
-    G.directorFactory = (await import(
-      './game/audio-director/index.js'
-    )) as unknown as {
+    G.directorFactory = (await import('./game/audio-director/index.js')) as unknown as {
       createAudioDirector(a: unknown): DirectorLike;
     };
   } catch (e: unknown) {
     console.warn('[main] no audio director', e);
   }
   try {
-    G.objectiveFactory = (await import(
-      './game/objectives/index.js'
-    )) as unknown as {
+    G.objectiveFactory = (await import('./game/objectives/index.js')) as unknown as {
       createObjectiveSystem(): ObjectiveSystemLike;
     };
   } catch (e: unknown) {
     console.warn('[main] no objectives module', e);
   }
   try {
-    G.rulesModule = (await import('./game/rules/index.js')) as unknown as RulesModuleApi;
+    G.rulesModule =
+      (await import('./game/rules/index.js')) as unknown as RulesModuleApi;
     G.profile = G.rulesModule.getDifficultyProfile(G.difficulty);
   } catch (e: unknown) {
     console.warn('[main] no rules module', e);
@@ -1338,10 +1335,7 @@ function frame(now: number): void {
         ghostPos: G.ghostState?.pos ?? null,
         ghostNear: (pos: Vec3) =>
           !!G.ghostState &&
-          Math.hypot(
-            G.ghostState.pos.x - pos.x,
-            G.ghostState.pos.z - pos.z,
-          ) < 1.6,
+          Math.hypot(G.ghostState.pos.x - pos.x, G.ghostState.pos.z - pos.z) < 1.6,
         random: () => G.session?.rng.next() ?? Math.random(),
         emit: (event: { kind: string; pos?: Vec3 }) => {
           G.session?.emit({ kind: event.kind as never, pos: event.pos });
@@ -1352,9 +1346,7 @@ function frame(now: number): void {
         void finishMatch('loss', 'The ghost destroyed the objective');
       } else if (
         G.objectives.carrierId === G.selfId &&
-        G.objectives.isDelivered(
-          G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
-        )
+        G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
       ) {
         void finishMatch('win', 'You got the objective out of the building');
       }

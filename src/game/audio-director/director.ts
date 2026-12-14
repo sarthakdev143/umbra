@@ -297,10 +297,7 @@ class AudioDirectorImpl implements AudioDirector {
   /* ------------------------------------------------------------ playback */
 
   /** Play a sound in the player's head. Never throws. */
-  private playOneShot(
-    id: string,
-    opts?: { gain?: number; rate?: number },
-  ): void {
+  private playOneShot(id: string, opts?: { gain?: number; rate?: number }): void {
     const audio = this.audio;
     if (!audio) return;
     if (typeof audio.playOneShot !== 'function') return;
@@ -336,11 +333,14 @@ class AudioDirectorImpl implements AudioDirector {
     if (!handle || typeof handle.stop !== 'function') return;
 
     this.pendingSpatial.add(handle);
-    const timer = setTimeout(() => {
-      this.spatialTimers.delete(timer);
-      this.pendingSpatial.delete(handle);
-      this.stopHandle(handle);
-    }, Math.max(200, duration * 1000 + 150));
+    const timer = setTimeout(
+      () => {
+        this.spatialTimers.delete(timer);
+        this.pendingSpatial.delete(handle);
+        this.stopHandle(handle);
+      },
+      Math.max(200, duration * 1000 + 150),
+    );
     this.spatialTimers.add(timer);
   }
 

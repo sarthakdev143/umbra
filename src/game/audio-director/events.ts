@@ -146,9 +146,7 @@ export const EVENT_TABLE: Record<string, EventRule> = {
 
   /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
-    sounds: [
-      proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 }),
-    ],
+    sounds: [proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 })],
     variants: {
       whisper: [
         proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 }),
@@ -219,7 +217,9 @@ export const EVENT_TABLE: Record<string, EventRule> = {
 
   /* The EMF needle ticks to a new level. */
   emfRead: {
-    sounds: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2.2, duration: 0.6 })],
+    sounds: [
+      proc('staticBurst', { space: 'local', gain: 0.16, rate: 2.2, duration: 0.6 }),
+    ],
   },
 
   /* The player draws a breath. */
@@ -229,7 +229,9 @@ export const EVENT_TABLE: Record<string, EventRule> = {
 
   /* Sanity is being drained out of the player. */
   sanityDrain: {
-    sounds: [proc('staticBurst', { space: 'local', gain: 0.18, rate: 0.8, duration: 0.6 })],
+    sounds: [
+      proc('staticBurst', { space: 'local', gain: 0.18, rate: 0.8, duration: 0.6 }),
+    ],
   },
 };
 
@@ -255,9 +257,7 @@ export const LOCAL_TABLE: Record<string, readonly EventSound[]> = {
 /** The sound a tool makes when the player uses it, keyed by tool id. */
 export const TOOL_TABLE: Record<string, readonly EventSound[]> = {
   emf: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2, duration: 0.6 })],
-  spiritbox: [
-    proc('spiritBoxResponse', { space: 'local', gain: 0.7, duration: 0.9 }),
-  ],
+  spiritbox: [proc('spiritBoxResponse', { space: 'local', gain: 0.7, duration: 0.9 })],
   camera: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.5 })],
   thermometer: [
     rec('click_classic', { space: 'local', gain: 0.5, duration: 1 }),
