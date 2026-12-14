@@ -54,7 +54,8 @@ export class WsTransport implements Transport {
     this.roomId = opts.room;
     this.ws = new WebSocket(opts.url);
     this.ws.addEventListener('open', () => {
-      this.emit('status', { state: 'connected' });
+      // Joining the room is not done until the relay replies with our id and the
+      // room roster, so 'connected' is reported from the 'joined' handler instead.
       this.ws.send(
         JSON.stringify({
           t: 'join',
