@@ -375,6 +375,9 @@ const G = {
 
 /* ------------------------------------------------------------------ boot */
 
+/** True once the game has finished starting and the systems are in place. */
+let ready = false;
+
 async function boot(): Promise<void> {
   const ui = new UIController({
     onCreateRoom: () => void createRoom(false),
@@ -1929,6 +1932,10 @@ function frame(now: number): void {
     }
 
     // Equipment keeps running so the EMF needle and the thermometer stay live.
+    // The frame the other players receive says what this one is holding, so a
+    // ghost can react to the tools in their hands.
+    if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
+
     G.equipment?.tick(dt, equipmentContext());
 
     // The audio director decides what the player hears.
@@ -2626,7 +2633,12 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
   get player() {
     return G.player;
   },
+  get ready() {
+    return ready;
+  },
   G,
 };
 
-void boot();
+void boot().then(() => {
+  ready = true;
+});
