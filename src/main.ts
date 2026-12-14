@@ -635,6 +635,10 @@ function startSession(transport: Transport): void {
   G.session = new GameSession(transport, {
     onState: (state) => {
       G.objective = state.objective?.label ?? 'Investigate the building';
+      // The host chose the objective, so every client must use the same one.
+      if (state.objective?.kind) {
+        G.objectiveKind = state.objective.kind as ObjectiveKind;
+      }
       G.journalEntries = state.journal ?? [];
       refreshLobby();
       if (state.phase === 'in_game' && G.phase !== 'in_game') {
@@ -1257,6 +1261,12 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - G.last) / 1000);
   G.last = now;
 
+  // Push to talk works anywhere: hold V.
+  if (G.voice) {
+    const talking = G.input.isDown('KeyV');
+    if (talking !== G.voice.talking) G.voice.setPushToTalk(talking);
+  }
+
   if (G.phase === 'in_game') {
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
@@ -1593,10 +1603,6 @@ function handleActions(dt: number): void {
   if (!G.player) return;
 
   if (input.consumePress('KeyF')) G.player.toggleFlashlight();
-
-  // Push to talk: hold V.
-  const talking = input.isDown('KeyV');
-  if (G.voice && talking !== G.voice.talking) G.voice.setPushToTalk(talking);
 
   // Number keys select a tool from the loadout.
   const slotKeys = [
