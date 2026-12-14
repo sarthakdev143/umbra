@@ -167,6 +167,13 @@ interface DifficultyProfileLike {
 }
 interface RulesModuleApi {
   getDifficultyProfile(d: string): DifficultyProfileLike;
+  contractReward(
+    difficulty: string,
+    objective: string,
+    ghostDifficulty: number,
+    survived: boolean,
+    playersAlive: number,
+  ): { total: number };
 }
 interface EconomyLike {
   readonly money: number;
@@ -564,6 +571,26 @@ function saveWallet(): void {
   }
 }
 
+/**
+ * The ambience layers named in the map table are descriptive; these are the recorded
+ * tracks the asset pipeline actually publishes, so the two are mapped here in one place.
+ */
+const AMBIENCE_TRACKS: Record<string, string> = {
+  amb_wind: 'wind_ambience',
+  amb_house_settle: 'floorboard_creak_haunted',
+  amb_crickets: 'horror_ambience',
+  amb_distant_dog: 'horror_ambience',
+  amb_corridor_echo: 'terror_night',
+  amb_chain_rattle: 'horror_ambience',
+  amb_animals: 'scary_woods_night',
+  amb_forest: 'scary_woods_night',
+  amb_campfire: 'horror_ambience',
+  amb_rain: 'rain_ambience',
+  amb_hospital_wheel: 'clock_tick',
+  amb_sea: 'rain_heavy',
+  amb_gull: 'horror_ambience',
+};
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -631,7 +658,7 @@ function startSession(transport: Transport): void {
       const found = new Set(G.journalEntries.map((e) => e.evidence));
       const solved = identifyGhost(G.ghostRoster, found);
       if (solved && G.phase === 'in_game') {
-        finishMatch('win', 'You identified ' + solved.name);
+        void finishMatch('win', 'You identified ' + solved.name);
       }
     },
     onChat: (id, text) => G.ui?.chat(id, text),
@@ -682,7 +709,7 @@ function startSession(transport: Transport): void {
     const wasHost = G.session?.match.players[id]?.isHost;
     if (wasHost && G.phase === 'in_game') {
       G.ui?.toast('The host left — the contract is over');
-      finishMatch('loss', 'The host left the building');
+      void finishMatch('loss', 'The host left the building');
     }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {
@@ -904,7 +931,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.input.requestLock();
 
   // Ambience bed for this location.
-  for (const layer of G.ambienceLayers) G.audio?.setAmbience(layer, true);
+  for (const layer of G.ambienceLayers) {
+    G.audio?.setAmbience(AMBIENCE_TRACKS[layer] ?? layer, true);
+  }
 }
 
 async function buildLevel(mapId: string, seed: number): Promise<void> {
@@ -1314,14 +1343,14 @@ function frame(now: number): void {
       });
 
       if (G.objectives.destroyed() && G.phase === 'in_game') {
-        finishMatch('loss', 'The ghost destroyed the objective');
+        void finishMatch('loss', 'The ghost destroyed the objective');
       } else if (
         G.objectives.carrierId === G.selfId &&
         G.objectives.isDelivered(
           G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
         )
       ) {
-        finishMatch('win', 'You got the objective out of the building');
+        void finishMatch('win', 'You got the objective out of the building');
       }
     }
 
@@ -1430,7 +1459,7 @@ function updateAudio(dt: number): void {
  * End the contract. The host decides the outcome and tells everyone; the results screen
  * then returns the group to the truck for the next contract.
  */
-function finishMatch(outcome: 'win' | 'loss', reason: string): void {
+async function finishMatch(outcome: 'win' | 'loss', reason: string): Promise<void> {
   if (G.phase === 'post_game') return;
   G.phase = 'post_game';
   G.contractComplete = outcome === 'win';
@@ -1442,7 +1471,27 @@ function finishMatch(outcome: 'win' | 'loss', reason: string): void {
   if (outcome === 'win' && G.economy) {
     const ghost = G.session?.match.ghostId;
     const ghostDef = G.ghostRoster.find((g) => g.id === ghost);
-    const reward = 120 + (ghostDef ? ghostDef.evidence.length * 40 : 0);
+    let reward = 120 + (ghostDef ? ghostDef.evidence.length * 40 : 0);
+    try {
+      const rules = (await import('./game/rules/index.js')) as unknown as {
+        contractReward(
+          d: string,
+          o: string,
+          g: number,
+          s: boolean,
+          p: number,
+        ): { total: number };
+      };
+      reward = rules.contractReward(
+        G.difficulty,
+        G.objectiveKind,
+        ghostDef ? 3 : 2,
+        outcome === 'win',
+        4,
+      ).total;
+    } catch (e: unknown) {
+      console.warn('[main] reward fallback', e);
+    }
     G.economy.award(reward);
     saveWallet();
   }
