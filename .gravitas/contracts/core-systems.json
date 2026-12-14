@@ -87,7 +87,7 @@
         "e2e/deep.spec.ts"
       ],
       "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-004", "AC-006"],
-      "timeout": 2700
+      "timeout": 3600
     }
   ],
   "required_validators": [

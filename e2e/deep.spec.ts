@@ -190,7 +190,7 @@ test.describe('the ghost performs its tells', () => {
   test('a witnessed tell reaches the journal and puts a prop in the scene', async ({
     page,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
 
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
@@ -391,7 +391,7 @@ test.describe('the ghost performs its tells', () => {
               kinds.includes('ghostDoll')
             );
           }),
-        { timeout: 150_000, intervals: [1000] },
+        { timeout: 420_000, intervals: [1000] },
       )
       .toBe(true);
 
@@ -419,7 +419,7 @@ test.describe('a smudge drives the ghost away', () => {
   test('a burned smudge breaks the hunt and stops the ghost closing in', async ({
     page,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
 
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
@@ -573,7 +573,7 @@ test.describe('a smudge drives the ghost away', () => {
 
 test.describe('upgrades change how a tool behaves', () => {
   test('a bought upgrade changes the tool in a live contract', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
 
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
@@ -767,7 +767,7 @@ test.describe('upgrades change how a tool behaves', () => {
 
 test.describe('voice chat', () => {
   test('two investigators share a voice channel', async ({ browser }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();

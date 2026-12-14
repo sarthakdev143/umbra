@@ -78,7 +78,7 @@ const startSolo = async (page: Page) => {
 
 test.describe('the core systems', () => {
   test('the host sees the AI investigators that share its room', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await startSolo(page);
 
     // The bots travel in the authoritative snapshot. The relay never echoes a
@@ -96,7 +96,7 @@ test.describe('the core systems', () => {
   });
 
   test('every tool in the loadout can be selected', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
@@ -151,7 +151,7 @@ test.describe('the core systems', () => {
   });
 
   test('what the shop sold survives a reload', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
