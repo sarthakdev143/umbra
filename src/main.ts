@@ -152,6 +152,22 @@ interface ObjectiveSystemLike {
   readonly item: ObjectiveItemLike | null;
   readonly carrierId: string | null;
 }
+interface DifficultyProfileLike {
+  aggression: number;
+  ghostSpeed: number;
+  huntFrequency: number;
+  huntThresholdBonus: number;
+  eventFrequency: number;
+  sanityDrain: number;
+  evidenceMislead: number;
+  itemDecay: number;
+  reward: number;
+  permadeath: boolean;
+  fullLoadout: boolean;
+}
+interface RulesModuleApi {
+  getDifficultyProfile(d: string): DifficultyProfileLike;
+}
 interface EconomyLike {
   readonly money: number;
   readonly owned: Record<string, number>;
@@ -237,6 +253,8 @@ const G = {
   objectiveFactory: null as {
     createObjectiveSystem(): ObjectiveSystemLike;
   } | null,
+  rulesModule: null as RulesModuleApi | null,
+  profile: null as DifficultyProfileLike | null,
   economyModule: null as EconomyModuleApi | null,
   economy: null as EconomyLike | null,
   voice: null as VoiceControllerLike | null,
@@ -469,6 +487,12 @@ async function loadOptionalModules(): Promise<void> {
     };
   } catch (e: unknown) {
     console.warn('[main] no objectives module', e);
+  }
+  try {
+    G.rulesModule = (await import('./game/rules/index.js')) as unknown as RulesModuleApi;
+    G.profile = G.rulesModule.getDifficultyProfile(G.difficulty);
+  } catch (e: unknown) {
+    console.warn('[main] no rules module', e);
   }
   try {
     G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
@@ -770,7 +794,18 @@ async function startMatch(): Promise<void> {
 
   // Host creates the ghost.
   try {
-    const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    const data = (await import('./game/data/index.js')) as unknown as {
+      GHOST_ROSTER: {
+        id: string;
+        name: string;
+        evidence: string[];
+        speed: number;
+        aggression: number;
+        huntSanityThreshold: number;
+        difficulty: number;
+      }[];
+      MAP_SPECS: { id: string; name: string; subtitle: string }[];
+    };
     const roster = data.GHOST_ROSTER;
     G.ghostRoster = roster.map(
       (g: { id: string; name: string; evidence: string[] }) => ({
@@ -791,7 +826,18 @@ async function startMatch(): Promise<void> {
     if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
       G.mapId = G.maps[0].id;
     }
-    const def = roster[Math.floor(Math.random() * roster.length)];
+    const base = roster[Math.floor(Math.random() * roster.length)];
+    // The difficulty profile scales how the ghost behaves.
+    const profile = G.profile;
+    const def = {
+      ...base,
+      speed: base.speed * (profile?.ghostSpeed ?? 1),
+      aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
+      huntSanityThreshold: Math.min(
+        1,
+        Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
+      ),
+    };
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
       G.session.match.ghostId = def.id;
@@ -1613,9 +1659,11 @@ function updateHud(): void {
     stamina: p.stamina,
     battery: p.battery,
     objective: G.objective,
-    objectiveSub: G.session?.match.ghostId
-      ? ''
-      : 'Gather evidence to identify the ghost',
+    objectiveSub: G.objectives?.carrierId
+      ? 'Carrying the objective — get it to the van'
+      : G.objectives?.item
+        ? 'Something is hidden in this building'
+        : 'Gather evidence to identify the ghost',
     readout: readout ? { label: readout.label, value: readout.value } : null,
     prompt: G.equipment?.carrying ? '<kbd>E</kbd> use ' + G.equipment.carrying : null,
     hotbar: (G.equipment?.inventory ?? []).map((id: string) => ({
