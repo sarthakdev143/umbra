@@ -1351,32 +1351,45 @@ function insideSpawn(): Vec3 {
       return { cx, cz, d: Math.hypot(wx - outside.x, wz - outside.z) };
     };
 
-    let bestCell: { cx: number; cz: number; d: number } | null = null;
-    const start = toCell(outside.x, outside.z);
+    // The investigator has to be able to look at something, so a cell in the
+    // middle of a room beats the nearest cell to the van, which is usually
+    // pressed against a wall.
     const radius = 14;
-    for (let r = 0; r <= radius; r++) {
-      for (let dz = -r; dz <= r; dz++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          const cx = start.cx + dx;
-          const cz = start.cz + dz;
-          if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) continue;
-          if (!nav.walkable[cz * nav.width + cx]) continue;
-          const openNeighbours =
-            (cx > 0 && nav.walkable[cz * nav.width + cx - 1] ? 1 : 0) +
-            (cx < nav.width - 1 && nav.walkable[cz * nav.width + cx + 1] ? 1 : 0) +
-            (cz > 0 && nav.walkable[(cz - 1) * nav.width + cx] ? 1 : 0) +
-            (cz < nav.depth - 1 && nav.walkable[(cz + 1) * nav.width + cx] ? 1 : 0);
-          if (openNeighbours < 4) continue;
-          const wx = nav.origin.x + (cx + 0.5) * cell;
-          const wz = nav.origin.z + (cz + 0.5) * cell;
-          const d = Math.hypot(wx - outside.x, wz - outside.z);
-          if (!bestCell || d < bestCell.d) bestCell = { cx, cz, d };
+    const openRadius = 2;
+    const start = toCell(outside.x, outside.z);
+    let bestCx = -1;
+    let bestCz = -1;
+    let bestScore = -Infinity;
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = start.cx + dx;
+        const cz = start.cz + dz;
+        if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) continue;
+        if (!nav.walkable[cz * nav.width + cx]) continue;
+        // How much open floor surrounds this cell.
+        let open = 0;
+        for (let oz = -openRadius; oz <= openRadius; oz++) {
+          for (let ox = -openRadius; ox <= openRadius; ox++) {
+            const nx = cx + ox;
+            const nz = cz + oz;
+            if (nx < 0 || nz < 0 || nx >= nav.width || nz >= nav.depth) continue;
+            if (nav.walkable[nz * nav.width + nx]) open += 1;
+          }
+        }
+        if (open < 9) continue;
+        const wx = nav.origin.x + (cx + 0.5) * cell;
+        const wz = nav.origin.z + (cz + 0.5) * cell;
+        const d = Math.hypot(wx - outside.x, wz - outside.z);
+        // Openness first, and then how close it is to the front door.
+        const score = open * 100 - d;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCx = cx;
+          bestCz = cz;
         }
       }
-      if (bestCell) break;
     }
-    const chosen = bestCell as { cx: number; cz: number; d: number } | null;
+    const chosen = bestCx >= 0 ? { cx: bestCx, cz: bestCz, d: 0 } : null;
     if (chosen) {
       return {
         x: nav.origin.x + (chosen.cx + 0.5) * cell,

@@ -31,6 +31,11 @@ restrictive networks.
 - **The ghosts play differently**: each one has the rules its own description promises, so
   some hear a sprinting investigator from thirty metres, some know exactly where the
   player is, and some cannot hunt with a lit flame close by.
+- **The ghost reads on screen**: it is a dark shape with a pale face and two cold eyes,
+  and it turns to face whoever is looking at it.
+- **One investigator's tools reach the ghost**: a crucifix raised by any player holds the
+  ghost off, and the salt another player poured out slows it and is scattered for
+  everyone when the ghost walks over it.
 - **AI investigators** fill empty slots so solo play works; **push-to-talk voice chat** runs
   over both transports.
 - Difficulty tiers plus **Challenge** (permadeath, full loadout, an enraged ghost).
@@ -52,9 +57,9 @@ These are open, and each one is written down rather than glossed over:
   on: how they sense, how fast they hunt, what stops them and what the tools do to them.
   The rest of each description, the flavour and the numbers that only the original game
   has, is still text.
-- A smudge and a salt pile only reach the ghost when the investigator who used them is the
-  one running the contract. Another investigator's crucifix and salt travel to the host as
-  acts, but the local reach of those tools is still per-machine.
+- A smudge only blinds the ghost when the investigator who used it is the one running the
+  contract. The crucifix and the salt travel to the host as acts, but the smoke itself
+  still does not.
 - The ball, candle and doll tells are surfaced through the D.O.T.S. projector rather than
   as separate world events.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.
@@ -66,14 +71,15 @@ These are open, and each one is written down rather than glossed over:
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                              |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                   |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                     |
-| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: colour, normal, roughness, AO, displacement)                                                    |
-| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning and per-emitter occlusion |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                        |
-| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors       |
+| Layer     | Choice                                                                                                                                                              |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                                   |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                     |
+| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: colour, normal, roughness, AO, displacement)                                                                    |
+| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning and per-emitter occlusion                 |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                        |
+| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                       |
+| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game |
 
 ---
 
