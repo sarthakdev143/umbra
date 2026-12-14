@@ -4,6 +4,7 @@ import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import { FloorPlanMap, floorName, type MapMarker, type PlanLevel } from './ui/map';
+import { ThrownProps } from './game/props/thrown';
 import { TrysteroTransport } from './net/trystero-transport';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
@@ -357,6 +358,8 @@ const G = {
   menuLevel: null as LevelLike | null,
   /** The floor plan, drawn from the level's own rooms. */
   map: null as FloorPlanMap | null,
+  /** The objects the ghost throws. */
+  thrown: null as ThrownProps | null,
   menuMapId: '',
   menuCam: { x: 0, y: 1.7, z: 0 },
   menuTime: 0,
@@ -459,6 +462,7 @@ async function boot(): Promise<void> {
   // whichever level is loaded.
   const mapCanvas = document.getElementById('map-canvas');
   if (mapCanvas) G.map = new FloorPlanMap(mapCanvas as HTMLCanvasElement);
+  G.thrown = new ThrownProps();
 
   ui.setLoading(6, 'Starting renderer');
   const render = new RenderSystem();
@@ -2133,6 +2137,7 @@ function frame(now: number): void {
   if (perfOn) updatePerf(raw, now);
   updateThePicture();
   updateFloorPlan();
+  G.thrown?.update(dt);
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {
@@ -2622,13 +2627,43 @@ function respawnPlayer(): void {
 }
 
 /**
+ * The ghost throws an object at an investigator.
+ *
+ * The object is one the level keeps out of the merged furniture, so it can be
+ * moved: it arcs across the room and stays where it lands.
+ */
+function throwProp(ev: WorldEvent): void {
+  const scene = G.render?.scene;
+  const thrown = G.thrown;
+  if (!scene || !thrown) return;
+  const propId = ev.data?.propId;
+  if (typeof propId !== 'string') return;
+  // Where it was aimed: the investigator it was thrown at.
+  const targetId = ev.data?.targetId;
+  const target =
+    typeof targetId === 'string'
+      ? collectPlayerStates().find((p) => p.id === targetId)
+      : undefined;
+  const to = target?.pos ?? ev.pos;
+  if (!to) return;
+  thrown.throwAt(scene, propId, to);
+}
+
+/**
  * Play the sounds carried by world events and keep the ambience bed in sync.
  */
-function playWorldEvents(events: { kind: string; pos?: Vec3 }[]): void {
+function playWorldEvents(events: WorldEvent[]): void {
   const audio = G.audio;
-  if (!audio) return;
   for (const ev of events) {
     const pos = ev.pos ?? G.ghostState?.pos;
+    // The ghost's throw: the object leaves the room and goes for the
+    // investigator it was aimed at.
+    if (ev.kind === 'objectThrow') {
+      throwProp(ev);
+      if (audio && pos) audio.playSpatial('objectThrow', pos, { gain: 0.7 });
+      continue;
+    }
+    if (!audio) continue;
     switch (ev.kind) {
       case 'ghostEvent':
         if (pos) audio.playSpatial('ghostWhisper', pos, { gain: 0.8 });
@@ -2638,9 +2673,6 @@ function playWorldEvents(events: { kind: string; pos?: Vec3 }[]): void {
         break;
       case 'lightFlicker':
         audio.playOneShot('lightFlicker', { gain: 0.5 });
-        break;
-      case 'objectThrow':
-        if (pos) audio.playSpatial('objectThrow', pos, { gain: 0.7 });
         break;
       case 'objectBreak':
         if (pos) audio.playSpatial('objectBreak', pos, { gain: 0.8 });

@@ -388,19 +388,36 @@ function buildProps(
           taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw });
         }
 
-        // Geometry.
-        const matrix = new THREE.Matrix4().compose(
-          new THREE.Vector3(px, py, pz),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, blueprint.rotY, 0)),
-          new THREE.Vector3(scale, scale, scale),
-        );
-        for (const part of model.parts) {
-          const clone = part.geo.clone();
-          clone.applyMatrix4(matrix);
-          geo.add(part.slot, clone, part.color);
-        }
-
         const id = `${key}-p${props.length}`;
+
+        // Geometry.
+        if (model.throwable) {
+          // A throwable keeps its own object, so the ghost can pick it up and
+          // throw it across the room. Merged into the furniture it would be
+          // part of the room and could never move.
+          geo.addLoose({
+            name: 'prop:' + id,
+            parts: model.parts.map((part) => ({
+              slot: part.slot,
+              geo: part.geo.clone(),
+              color: part.color,
+            })),
+            position: new THREE.Vector3(px, py, pz),
+            rotY: blueprint.rotY,
+            scale,
+          });
+        } else {
+          const matrix = new THREE.Matrix4().compose(
+            new THREE.Vector3(px, py, pz),
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, blueprint.rotY, 0)),
+            new THREE.Vector3(scale, scale, scale),
+          );
+          for (const part of model.parts) {
+            const clone = part.geo.clone();
+            clone.applyMatrix4(matrix);
+            geo.add(part.slot, clone, part.color);
+          }
+        }
         const instance: PropInstance = {
           id,
           kind: blueprint.kind,
@@ -413,7 +430,9 @@ function buildProps(
         if (model.light) instance.light = { ...model.light };
         props.push(instance);
 
-        if (model.collide) {
+        // A throwable is small and it moves, so it neither collides nor
+        // blocks: it would leave a collider standing where it used to be.
+        if (model.collide && !model.throwable) {
           geo.addCollider({
             pos: { x: px, y: py + hy, z: pz },
             half: { x: hx, y: hy, z: hz },
