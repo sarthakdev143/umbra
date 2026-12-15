@@ -266,7 +266,7 @@ const ghost = await page.evaluate(() => {
     if (!gh) return;
     gh.position.x = gx;
     gh.position.z = gz;
-    gh.position.y = (ghost.eyeY ?? 1.6) - 1.62;
+    gh.position.y = eyeY - 1.62;
   };
   hold();
   window.setInterval(hold, 16);
