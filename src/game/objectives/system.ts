@@ -97,6 +97,17 @@ export interface ObjectiveSystem {
 
 /** How close a player has to be to pick the item up, in metres. */
 const PICKUP_RANGE = 1.6;
+
+/**
+ * How close the investigator has to be to hear the objective.
+ *
+ * A contract where the bone cannot be found is a contract nobody finishes,
+ * so the objective makes itself known when they are close.
+ */
+const HINT_RANGE = 5.5;
+
+/** How often the hint repeats, in seconds. */
+const HINT_INTERVAL = 7;
 /** How far from the van the carrier may stand and still count as delivered. */
 const VAN_RADIUS = 2.5;
 /** How high above the carrier's feet the item is held. */
@@ -134,6 +145,10 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   private vanPos: Vec3 | null = null;
   private carrierPos: Vec3 | null = null;
   private pending: PendingEvent[] = [];
+  /** How long until the objective speaks again. */
+  private hintTimer = 0;
+  /** Which objective this contract hides. */
+  private kind: 'bone' | 'urn' | 'relic' = 'bone';
   /** Height of the item above the floor while it falls after a drop. */
   private fallHeight = 0;
   private fallVelocity = 0;
@@ -149,6 +164,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     if (!item) return null;
 
     this.current = item;
+    this.kind = kind;
     this.level = level;
     this.vanPos = null;
     this.carrierPos = null;
@@ -168,6 +184,32 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     if (this.pending.length > 0) {
       for (const event of this.pending) ctx.emit(event);
       this.pending.length = 0;
+    }
+
+    // The objective makes itself known when the investigator is close.
+    if (!item.carried && !item.destroyed) {
+      let close = false;
+      for (const player of ctx.players) {
+        if (player.dead) continue;
+        if (distance2D(item.pos, player.pos) <= HINT_RANGE) {
+          close = true;
+          break;
+        }
+      }
+      if (close) {
+        this.hintTimer -= dt;
+        if (this.hintTimer <= 0) {
+          this.hintTimer = HINT_INTERVAL;
+          ctx.emit({
+            kind: 'objectiveHint',
+            pos: item.pos,
+            id: item.id,
+            data: { kind: this.kind },
+          });
+        }
+      } else {
+        this.hintTimer = 0;
+      }
     }
 
     if (ctx.vanPos) {

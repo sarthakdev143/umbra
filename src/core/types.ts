@@ -78,6 +78,8 @@ export type WorldEventKind =
   | 'photograph'
   | 'temperature'
   | 'sanityDrain'
+  /** The investigator is near the hidden objective. */
+  | 'objectiveHint'
   /** The ghost pushed a ball across the floor. */
   | 'ghostBall'
   /** The ghost put a lit candle or lamp out. */
