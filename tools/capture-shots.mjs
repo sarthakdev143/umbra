@@ -347,6 +347,11 @@ await page.keyboard.press('Escape');
 await wait(2000);
 await shot('pause');
 
+/** The end of the contract. */
+await page.click('#btn-leave-contract');
+await wait(2500);
+await shot('results');
+
 if (problems.length) {
   console.log('--- PAGE PROBLEMS ---');
   for (const p of problems.slice(0, 30)) console.log(p);
