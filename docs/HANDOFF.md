@@ -65,6 +65,13 @@ restrictive networks.
 
 ---
 
+## Where to get more assets
+
+The furniture, the props and the textures in this build are made in code or pulled
+from ambientCG and Poly Haven. Two registries hold more open models when the
+room needs something this generator cannot draw: OpenSource3DAssets.com indexes
+991+ CC0 models in the GLB format, and Poly Haven holds the textures.
+
 ## Known gaps
 
 These are open, and each one is written down rather than glossed over:
