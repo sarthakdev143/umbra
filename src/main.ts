@@ -20,7 +20,7 @@ import {
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
 import type { SpawnableProp } from './game/props';
-import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
+import { OBJECTIVE_LABELS, objectivePool, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
@@ -1113,15 +1113,7 @@ function refreshLobby(): void {
   }
   const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
   if (objSel) {
-    if (!objSel.options.length) {
-      for (const [kind, label] of Object.entries(OBJECTIVE_LABELS)) {
-        const o = document.createElement('option');
-        o.value = kind;
-        o.textContent = label;
-        objSel.appendChild(o);
-      }
-    }
-    objSel.value = G.objectiveKind;
+    refreshObjectiveOptions();
     objSel.onchange = () => {
       G.objectiveKind = objSel.value as ObjectiveKind;
     };
@@ -1132,8 +1124,45 @@ function refreshLobby(): void {
     diffSel.onchange = () => {
       G.difficulty = diffSel.value as typeof G.difficulty;
       applyDifficultyProfile();
+      // A harder tier changes which contracts are on offer.
+      refreshObjectiveOptions();
     };
   }
+}
+
+/**
+ * The contracts on offer.
+ *
+ * The tier decides which contracts a team can take, and the pool says so. The
+ * lobby ignored it and offered every objective at every tier, so the harder
+ * contracts carried the ones the rules meant to keep out of them.
+ */
+let objectiveOptionsSignature = '';
+function refreshObjectiveOptions(): void {
+  const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
+  if (!objSel) return;
+  const pool = objectivePool(G.difficulty);
+  const host = G.transport?.isHost ?? false;
+  // The host chooses the contract. On the other machines it is the host's
+  // choice that is shown, even when it is not one the local tier allows.
+  const kinds =
+    host || pool.includes(G.objectiveKind) ? pool : [...pool, G.objectiveKind];
+  const signature = kinds.join('|');
+  if (signature !== objectiveOptionsSignature) {
+    objectiveOptionsSignature = signature;
+    objSel.innerHTML = '';
+    for (const kind of kinds) {
+      const o = document.createElement('option');
+      o.value = kind;
+      o.textContent = OBJECTIVE_LABELS[kind];
+      objSel.appendChild(o);
+    }
+  }
+  // A tier that no longer allows the chosen contract takes it back.
+  if (host && !pool.includes(G.objectiveKind)) {
+    G.objectiveKind = pool[0] ?? 'identify';
+  }
+  objSel.value = G.objectiveKind;
 }
 
 /**
