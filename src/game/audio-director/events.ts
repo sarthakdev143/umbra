@@ -160,7 +160,6 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     ],
   },
 
-  /* The ghost makes a noise. Always spatial, always on the ghost. */
   /* The ghost's signature tells: the ball, the candle, the doll. */
   ghostBall: {
     sounds: [rec('toy_drop', { space: 'spatial', gain: 0.6, duration: 1.2 })],
@@ -188,6 +187,7 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     ],
   },
 
+  /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
     sounds: [proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 })],
     variants: {

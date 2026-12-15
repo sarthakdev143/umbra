@@ -125,8 +125,7 @@ const objective = await page.evaluate(() => {
   stand();
   // The hold is released before the investigator picks the objective up, or
   // it puts them back where they were.
-  (window as unknown as { __objectiveHold?: number }).__objectiveHold =
-    window.setInterval(stand, 16);
+  window.__objectiveHold = window.setInterval(stand, 16);
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
   // Looking down at the object: a positive pitch turns the camera up, so the
   // objective is below the investigator and the pitch is negative.
@@ -138,8 +137,7 @@ if (objective) {
   await shot('objective');
   // Let the investigator go, then take the objective.
   await page.evaluate(() => {
-    const hold = (window as unknown as { __objectiveHold?: number }).__objectiveHold;
-    if (hold) window.clearInterval(hold);
+    if (window.__objectiveHold) window.clearInterval(window.__objectiveHold);
   });
   await page.keyboard.press('KeyE');
   await wait(2000);
