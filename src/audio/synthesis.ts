@@ -1089,6 +1089,228 @@ export function humanScream(
 }
 
 /* -------------------------------------------------------------------------- */
+/* 13. The noises the recorded assets never arrived with                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A ghost's cry.
+ *
+ * The human cry dragged down and detuned, with more breath in it. The game
+ * asked for a recorded monster scream that the asset pipeline never
+ * published, so the loudest thing in the night — the ghost announcing that it
+ * has come for somebody — was silent. This carries it.
+ */
+export function ghostCry(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  const voice = b.osc('sawtooth', 165);
+  const voice2 = b.osc('sawtooth', 171);
+  const mix = b.gain(0.5);
+  // Lower and wider than a human throat: a formant that is not a throat.
+  const f1 = b.filter('bandpass', 430, 5);
+  const f2 = b.filter('bandpass', 1180, 7);
+  const env = b.gain(0.0001);
+
+  b.connect(voice, mix);
+  b.connect(voice2, mix);
+  b.connect(mix, f1);
+  b.connect(mix, f2);
+  b.connect(f1, env);
+  b.connect(f2, env);
+  b.connect(env, b.output);
+
+  // The breath is most of it.
+  const breath = b.noise('white', 2);
+  const breathBp = b.filter('bandpass', 1500, 1.1);
+  const breathGain = b.gain(0.2 * g);
+  b.connect(breath, breathBp);
+  b.connect(breathBp, breathGain);
+  b.connect(breathGain, b.output);
+
+  const at = ctx.currentTime + 0.01;
+  voice.frequency.setValueAtTime(165, at);
+  voice.frequency.exponentialRampToValueAtTime(230, at + 0.18);
+  voice.frequency.exponentialRampToValueAtTime(140, at + 0.7);
+  voice.frequency.exponentialRampToValueAtTime(62, at + 1.8);
+  voice2.frequency.setValueAtTime(171, at);
+  voice2.frequency.exponentialRampToValueAtTime(236, at + 0.18);
+  voice2.frequency.exponentialRampToValueAtTime(146, at + 0.7);
+  voice2.frequency.exponentialRampToValueAtTime(68, at + 1.8);
+
+  // The growl under it.
+  const growl = b.osc('sine', 5);
+  const growlDepth = b.gain(26);
+  b.connect(growl, growlDepth);
+  b.connectParam(growlDepth, voice.frequency);
+
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(0.45 * g, at + 0.05);
+  env.gain.exponentialRampToValueAtTime(0.3 * g, at + 0.6);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + 2.1);
+
+  b.start(voice, at);
+  b.start(voice2, at);
+  b.start(growl, at);
+  b.startNoise(breath, at, Math.random());
+
+  b.duration = 2.4;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/**
+ * A heavy step on boards.
+ *
+ * The ghost's footfall is the warning the player gets before it is seen, so
+ * it is a thump with a scuff in it rather than a tap.
+ */
+export function ghostStep(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+  const rate = opts.rate ?? 1;
+
+  const thump = b.osc('sine', 78 * rate);
+  const env = b.gain(0.0001);
+  b.connect(thump, env);
+  b.connect(env, b.output);
+
+  const scuff = b.noise('white', 0.4);
+  const scuffLp = b.filter('lowpass', 900, 0.9);
+  const scuffGain = b.gain(0.22 * g);
+  b.connect(scuff, scuffLp);
+  b.connect(scuffLp, scuffGain);
+  b.connect(scuffGain, b.output);
+
+  const at = ctx.currentTime + 0.005;
+  thump.frequency.setValueAtTime(96 * rate, at);
+  thump.frequency.exponentialRampToValueAtTime(52 * rate, at + 0.16);
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(0.5 * g, at + 0.012);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + 0.34);
+
+  b.start(thump, at);
+  b.startNoise(scuff, at, Math.random());
+  b.duration = 0.45;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/** A hollow knock: a toy dropped on the floor. */
+export function toyDrop(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  const knock = b.osc('triangle', 240);
+  const env = b.gain(0.0001);
+  b.connect(knock, env);
+  b.connect(env, b.output);
+
+  const click = b.noise('white', 0.12);
+  const clickBp = b.filter('bandpass', 1400, 3);
+  const clickGain = b.gain(0.25 * g);
+  b.connect(click, clickBp);
+  b.connect(clickBp, clickGain);
+  b.connect(clickGain, b.output);
+
+  const at = ctx.currentTime + 0.005;
+  knock.frequency.setValueAtTime(240, at);
+  knock.frequency.exponentialRampToValueAtTime(150, at + 0.1);
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(0.45 * g, at + 0.008);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + 0.26);
+
+  b.start(knock, at);
+  b.startNoise(click, at, Math.random());
+  b.duration = 0.35;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/** A switch: a click and a ping. */
+export function switchClick(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  const tick = b.noise('white', 0.05);
+  const tickHp = b.filter('highpass', 2200, 0.8);
+  const tickGain = b.gain(0.5 * g);
+  b.connect(tick, tickHp);
+  b.connect(tickHp, tickGain);
+  b.connect(tickGain, b.output);
+
+  const ping = b.osc('square', 1700);
+  const pingEnv = b.gain(0.0001);
+  b.connect(ping, pingEnv);
+  b.connect(pingEnv, b.output);
+
+  const at = ctx.currentTime + 0.003;
+  pingEnv.gain.setValueAtTime(0.0001, at);
+  pingEnv.gain.exponentialRampToValueAtTime(0.12 * g, at + 0.004);
+  pingEnv.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+
+  b.start(ping, at);
+  b.startNoise(tick, at, Math.random());
+  b.duration = 0.12;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/** A door pushed shut: the low boom and the wood of it. */
+export function doorSlam(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  const boom = b.osc('sine', 92);
+  const boomEnv = b.gain(0.0001);
+  b.connect(boom, boomEnv);
+  b.connect(boomEnv, b.output);
+
+  const wood = b.noise('white', 0.3);
+  const woodBp = b.filter('bandpass', 430, 2.2);
+  const woodGain = b.gain(0.35 * g);
+  b.connect(wood, woodBp);
+  b.connect(woodBp, woodGain);
+  b.connect(woodGain, b.output);
+
+  const at = ctx.currentTime + 0.005;
+  boom.frequency.setValueAtTime(110, at);
+  boom.frequency.exponentialRampToValueAtTime(48, at + 0.2);
+  boomEnv.gain.setValueAtTime(0.0001, at);
+  boomEnv.gain.exponentialRampToValueAtTime(0.5 * g, at + 0.01);
+  boomEnv.gain.exponentialRampToValueAtTime(0.0001, at + 0.5);
+
+  b.start(boom, at);
+  b.startNoise(wood, at, Math.random());
+  b.duration = 0.6;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /* 13. Footsteps — surface aware filtered noise transients                      */
 /* -------------------------------------------------------------------------- */
 
@@ -1319,6 +1541,19 @@ const registry: Record<string, GeneratorEntry> = {
   doorcreak: { kind: 'oneshot', duration: 1.25, create: (c, o) => doorCreak(c, o) },
   door: { kind: 'oneshot', duration: 1.25, create: (c, o) => doorCreak(c, o) },
   scream: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
+  screammonster: { kind: 'oneshot', duration: 2.4, create: (c, o) => ghostCry(c, o) },
+  ghostcry: { kind: 'oneshot', duration: 2.4, create: (c, o) => ghostCry(c, o) },
+  ghostfootstep: { kind: 'oneshot', duration: 0.45, create: (c, o) => ghostStep(c, o) },
+  heavystep: { kind: 'oneshot', duration: 0.45, create: (c, o) => ghostStep(c, o) },
+  toydrop: { kind: 'oneshot', duration: 0.35, create: (c, o) => toyDrop(c, o) },
+  switchclick: { kind: 'oneshot', duration: 0.12, create: (c, o) => switchClick(c, o) },
+  lightswitch: { kind: 'oneshot', duration: 0.12, create: (c, o) => switchClick(c, o) },
+  doorslam: { kind: 'oneshot', duration: 0.6, create: (c, o) => doorSlam(c, o) },
+  heartbeatsingle: {
+    kind: 'oneshot',
+    duration: 1.2,
+    create: (c, o) => heartbeat(c, o),
+  },
   humanscream: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
   screamhuman: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
 };
