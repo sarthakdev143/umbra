@@ -2482,8 +2482,10 @@ function updateAudio(dt: number): void {
 function objectiveComplete(): boolean {
   const kind = G.objectiveKind;
   if (kind === 'identify') {
-    const found = new Set(G.journalEntries.map((e) => e.evidence));
-    return identifyGhost(G.ghostRoster, found) !== null;
+    // The contract is won when the team submits the ghost from the board, not
+    // the moment the board notices: the reading that names it is the last
+    // thing the investigator does, not the last thing the game does.
+    return false;
   }
   if (kind === 'bone' || kind === 'urn' || kind === 'relic') {
     return (
