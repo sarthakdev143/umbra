@@ -431,26 +431,10 @@ async function boot(): Promise<void> {
       G.session?.chat(text, G.selfId);
     },
     onIdentify: (ghostId) => {
-      // The team says which ghost it is, and the contract is won.
-      if (!G.transport?.isHost) {
-        // The ghost lives on the host, so the team tells the host.
-        G.transport?.send('all', {
-          t: 'act',
-          kind: 'identify',
-          payload: { ghostId },
-        });
-        return;
-      }
-      if (G.phase !== 'in_game') return;
-      // The ghost in the building is the one that counts: the board can narrow
-      // to a ghost that is not in this house, and the results must not say so.
-      const real = G.session?.match.ghostId;
-      if (real && real !== ghostId) {
-        G.ui?.toast('That is not the ghost in this building.');
-        return;
-      }
-      const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
-      void finishMatch('win', 'You identified ' + name);
+      // The team says which ghost it is. The ghost lives on the host, so the
+      // act travels there; the session echoes it here, so the investigator
+      // who submitted it sees the contract they won.
+      G.session?.act('identify', { ghostId });
     },
     onOpenJournal: () => {
       if (!G.session) return;
@@ -890,6 +874,22 @@ function startSession(transport: Transport): void {
       // The event was raised on this machine, so it is shown here rather than
       // waiting for the snapshot to come back around.
       handleWorldEvents([event]);
+      // Somebody died. This is how the ghost says so.
+      //
+      // The snapshot carries the dead flag of the player who is reading that
+      // same snapshot, so waiting for it meant the investigator never fell
+      // over: in a game of one the ghost could take you and nothing at all
+      // happened.
+      if (event.kind === 'playerDeath') {
+        const who = typeof event.id === 'string' ? event.id : null;
+        if (who === G.selfId) {
+          killLocalPlayer();
+          return;
+        }
+        const bot = G.bots.find((b) => b.id === who);
+        if (bot) bot.state.dead = true;
+        return;
+      }
       // Some objectives are completed by an act rather than by evidence.
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
@@ -941,10 +941,9 @@ function startSession(transport: Transport): void {
           G.ui?.toast('You saw it: ' + witnessed);
         }
       }
-      // The host never receives its own snapshot, so its own death is applied here.
-      if (event.kind === 'playerDeath' && event.id === G.selfId) {
-        killLocalPlayer();
-      }
+      // A death is applied where the event arrives, not here: the host never
+      // receives its own snapshot, and the snapshot's own events never carried
+      // a death anyway.
     },
     onEvidence: () => {
       // The reading is on the board. When the readings leave one ghost, the
@@ -961,11 +960,19 @@ function startSession(transport: Transport): void {
     },
     onAct: (from, kind, payload) => {
       if (kind === 'identify') {
-        // A client submitted the ghost. The ghost lives on the host, so the
+        // Somebody submitted the ghost. The ghost lives on the host, so the
         // contract is finished here.
         const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
         if (typeof ghostId !== 'string') return;
         if (G.phase !== 'in_game') return;
+        // The ghost in the building is the one that counts: the board can
+        // narrow to a ghost that is not in this house, and the results must
+        // not say so.
+        const real = G.session?.match.ghostId;
+        if (real && real !== ghostId) {
+          G.ui?.toast('That is not the ghost in this building.');
+          return;
+        }
         const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
         void finishMatch('win', 'You identified ' + name);
         return;
