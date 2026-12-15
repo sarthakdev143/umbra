@@ -127,7 +127,7 @@ const objective = await page.evaluate(() => {
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
   // Looking down at the object: a positive pitch turns the camera up, so the
   // objective is below the investigator and the pitch is negative.
-  player.pitch = -0.45;
+  player.pitch = -0.8;
   return { x: ox, y: oy, z: oz };
 });
 if (objective) {
@@ -433,6 +433,9 @@ await wait(600);
 await page.keyboard.press('Escape');
 await wait(2000);
 await shot('pause');
+// The pause menu is over the results screen, so it is closed first.
+await page.keyboard.press('Escape');
+await wait(1500);
 
 /**
  * The end of the contract.
