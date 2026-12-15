@@ -336,12 +336,26 @@ test.describe('the contract loop', () => {
         box.left + box.width / 2,
         box.top + box.height / 2,
       );
+      const panel = button.closest('.panel') as HTMLElement | null;
+      const panelBox = panel ? panel.getBoundingClientRect() : null;
       return {
         pointerEvents: style.pointerEvents,
         position: style.position,
         zIndex: style.zIndex,
         chain,
         at: at ? at.tagName + '#' + at.id + '.' + at.className : 'none',
+        button: { x: box.left, y: box.top, w: box.width, h: box.height },
+        panel: panelBox
+          ? {
+              x: panelBox.left,
+              y: panelBox.top,
+              w: panelBox.width,
+              h: panelBox.height,
+              client: panel.clientHeight,
+              scroll: panel.scrollHeight,
+              overflow: getComputedStyle(panel).overflow,
+            }
+          : null,
       };
     });
     console.log('identify hit test', JSON.stringify(hit));
