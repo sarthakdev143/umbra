@@ -496,6 +496,10 @@
 
       #chat {
         position: absolute;
+        /* The chat lives outside the HUD so a team can talk in the lobby, so
+           it needs its own place in the stack: above the screens, below the
+           loading curtain. */
+        z-index: 45;
         left: 26px;
         bottom: 240px;
         width: 340px;
@@ -511,6 +515,7 @@
       }
       #chat-input {
         position: absolute;
+        z-index: 45;
         left: 26px;
         bottom: 206px;
         width: 340px;
@@ -612,6 +617,7 @@
 
       #toast {
         position: absolute;
+        z-index: 45;
         left: 50%;
         top: 78px;
         transform: translateX(-50%);
