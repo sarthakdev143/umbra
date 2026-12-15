@@ -15,6 +15,7 @@ import { createGhostController } from '../src/game/ghosts/controller.js';
 import { GHOST_RULES } from '../src/game/ghosts/rules.js';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import {
+  identifyGhost,
   identifyingEvidence,
   narrowGhosts,
   usefulEvidence,
@@ -311,6 +312,26 @@ check(
   'every ghost is still possible with its own readings',
   stillPossible === roster.length,
   `${stillPossible} of ${roster.length}`,
+);
+
+// The board names the ghost when its own three readings have been made.
+let named = 0;
+for (const ghost of roster) {
+  const found = identifyGhost(roster, identifyingEvidence(ghost));
+  if (found && found.id === ghost.id) named += 1;
+}
+check(
+  'every ghost is named by its own readings',
+  named === roster.length,
+  `${named} of ${roster.length}`,
+);
+
+// A reading the ghost does not have rules it out.
+const contradicted = narrowGhosts(roster, ['uv', 'writing', 'fingerprints']);
+check(
+  'a reading the ghost does not have rules it out',
+  contradicted.length < two.length,
+  `${contradicted.length} of ${roster.length} remain`,
 );
 
 const hints = usefulEvidence(roster, ['uv', 'writing']);

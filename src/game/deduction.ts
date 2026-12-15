@@ -38,15 +38,14 @@ export function narrowGhosts(
 ): DeducibleGhost[] {
   const have = new Set(found);
   if (have.size === 0) return roster.slice();
-  // A ghost stays a candidate while every reading is one of its identifying
-  // evidence. A reading that is not on its list rules the ghost out.
+  // A ghost stays a candidate while every reading is one of its evidence. A
+  // reading the ghost does not have rules it out.
   //
   // The old rule asked for all three readings at once, so any partial set
   // ruled out every ghost and the board said that none of them remained.
   return roster.filter((g) => {
-    const ids = identifyingEvidence(g);
     for (const e of have) {
-      if (!ids.includes(e)) return false;
+      if (!g.evidence.includes(e)) return false;
     }
     return true;
   });
@@ -61,7 +60,13 @@ export function identifyGhost(
   roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
 ): DeducibleGhost | null {
-  const candidates = narrowGhosts(roster, found);
+  const have = new Set(found);
+  // The ghost is named when all three of its identifying readings have been
+  // made. The readings can be more than three: the tells narrow the field
+  // without naming it.
+  const candidates = roster.filter((g) =>
+    identifyingEvidence(g).every((e) => have.has(e)),
+  );
   return candidates.length === 1 ? candidates[0] : null;
 }
 
