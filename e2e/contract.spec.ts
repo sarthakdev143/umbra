@@ -102,6 +102,7 @@ const read = (page: Page) =>
 
 /** Start a solo contract and return once the HUD is live. */
 const startSolo = async (page: Page) => {
+  page.on('console', (m) => console.log('[page]', m.type(), m.text()));
   await boot(page, '?relay=' + encodeURIComponent(RELAY));
   await page.click('#btn-create');
   await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
@@ -344,6 +345,14 @@ test.describe('the contract loop', () => {
     console.log('identify hit test', JSON.stringify(hit));
 
     await identify.click();
+
+    // What the game thinks happened.
+    console.log(
+      'phase after the click',
+      await page.evaluate(
+        () => (window as unknown as { __umbra: { phase: string } }).__umbra.phase,
+      ),
+    );
 
     // The win screen must appear: the contract is complete.
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });

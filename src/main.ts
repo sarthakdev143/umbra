@@ -434,6 +434,7 @@ async function boot(): Promise<void> {
       // The team says which ghost it is. The ghost lives on the host, so the
       // act travels there; the session echoes it here, so the investigator
       // who submitted it sees the contract they won.
+      console.info('[umbra] identify submitted', ghostId, G.phase);
       G.session?.act('identify', { ghostId });
     },
     onOpenJournal: () => {
@@ -963,6 +964,14 @@ function startSession(transport: Transport): void {
         // Somebody submitted the ghost. The ghost lives on the host, so the
         // contract is finished here.
         const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
+        console.info(
+          '[umbra] identify act',
+          ghostId,
+          'phase',
+          G.phase,
+          'in the house',
+          G.session?.match.ghostId,
+        );
         if (typeof ghostId !== 'string') return;
         if (G.phase !== 'in_game') return;
         // The ghost in the building is the one that counts: the board can
