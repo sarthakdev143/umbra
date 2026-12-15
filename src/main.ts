@@ -2473,16 +2473,22 @@ function frame(now: number): void {
           // A bot uses a tool where it stands and records what it learns.
           useTool: (toolId: string) => {
             const eq = G.equipment;
-            if (!eq) return;
+            if (!eq) return false;
             const reading = eq.use(toolId, equipmentContextAt(bot.state.pos));
-            if (reading && !reading.negative) {
-              G.session?.recordEvidence(
-                reading.evidence,
-                reading.tool,
-                reading.value,
-                bot.id,
-              );
-            }
+            if (!reading || reading.negative) return false;
+            G.session?.recordEvidence(
+              reading.evidence,
+              reading.tool,
+              reading.value,
+              bot.id,
+            );
+            return true;
+          },
+
+          // The investigators talk to the room, so the team hears what they
+          // found and where the ghost was.
+          say: (text: string) => {
+            G.session?.chat(text, bot.id);
           },
         };
         bot.update(dt, botCtx);
