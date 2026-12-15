@@ -309,6 +309,39 @@ test.describe('the contract loop', () => {
       };
     });
     console.log('identify geometry', JSON.stringify(geometry));
+    const hit = await page.evaluate(() => {
+      const button = document.getElementById('btn-identify');
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      const chain: string[] = [];
+      let node: HTMLElement | null = button as HTMLElement;
+      while (node && chain.length < 6) {
+        const s = getComputedStyle(node);
+        chain.push(
+          (node.id || node.className || node.tagName) +
+            ':' +
+            s.pointerEvents +
+            '/' +
+            s.position +
+            '/' +
+            s.zIndex,
+        );
+        node = node.parentElement;
+      }
+      const at = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return {
+        pointerEvents: style.pointerEvents,
+        position: style.position,
+        zIndex: style.zIndex,
+        chain,
+        at: at ? at.tagName + '#' + at.id + '.' + at.className : 'none',
+      };
+    });
+    console.log('identify hit test', JSON.stringify(hit));
 
     await identify.click();
 
@@ -372,6 +405,10 @@ test.describe('the contract loop', () => {
           };
         }
       ).__umbra;
+      // The ghost goes for whoever has the least nerve left, and the team is
+      // full of investigators at full nerve. The investigator is the one it
+      // has to come for.
+      if (g.player.sanity !== undefined) g.player.sanity = 1;
       g.G.ghost.forceHunt();
       const ghost = g.G.ghost.position;
       const player = g.player.position;
