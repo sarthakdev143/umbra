@@ -111,6 +111,10 @@ const startSolo = async (page: Page) => {
 };
 
 test.describe('the contract loop', () => {
+  // A solo contract, from the room to the win screen, on a runner that
+  // renders in software. The default hundred and twenty seconds is not
+  // enough for that any more.
+  test.setTimeout(300_000);
   test('boots clean, makes a room and starts a contract', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
@@ -263,6 +267,30 @@ test.describe('the contract loop', () => {
     const identify = page.locator('#btn-identify');
     await expect(identify).toBeVisible({ timeout: 30_000 });
 
+    // The board has to name the ghost that is in the building. Waiting for
+    // the name, and saying which ghost was expected, turns a mystery
+    // timeout into a statement about what went wrong.
+    const ghostName = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              ghostRoster: { id: string; name: string }[];
+              ghost: { ghostId: string } | null;
+            };
+          };
+        }
+      ).__umbra;
+      const id = g.G.ghost?.ghostId;
+      return g.G.ghostRoster.find((r) => r.id === id)?.name ?? id ?? '';
+    });
+    await expect
+      .poll(async () => (await identify.textContent()) ?? '', {
+        timeout: 60_000,
+        intervals: [500],
+      })
+      .toContain(ghostName);
+
     // Where the button is, and what is under the pointer. The runner draws at
     // about a frame a second, so the hit test can be looking at an old frame.
     const geometry = await page.evaluate(() => {
@@ -352,7 +380,25 @@ test.describe('the contract loop', () => {
       ghost.z = player.z + 0.8;
     });
 
-    // It must kill.
+    // It must hunt first, and then it must kill. Waiting for the hunt and
+    // saying what the ghost was doing turns a mystery into a statement.
+    await expect
+      .poll(
+        async () => {
+          const mode = await page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { G: { ghost: { state: { mode: string } } | null } };
+                }
+              ).__umbra.G.ghost?.state.mode ?? 'none',
+          );
+          return mode;
+        },
+        { timeout: 60_000, intervals: [500] },
+      )
+      .toBe('hunt');
+
     await expect
       .poll(
         async () =>
