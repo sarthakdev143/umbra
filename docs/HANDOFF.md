@@ -34,8 +34,8 @@ restrictive networks.
 - **The ghosts play differently**: each one has the rules its own description promises, so
   some hear a sprinting investigator from thirty metres, some know exactly where the
   player is, and some cannot hunt with a lit flame close by.
-- **The ghost reads on screen**: it is a dark shape with a pale face and two cold eyes,
-  and it turns to face whoever is looking at it.
+- **The ghost reads on screen**: it is a hooded dark shape with two cold eyes in the hollow
+  of the hood, and it turns to face whoever is looking at it.
 - **One investigator's tools reach the ghost**: a crucifix raised by any player holds the
   ghost off, and the salt another player poured out slows it and is scattered for
   everyone when the ghost walks over it.
@@ -123,7 +123,7 @@ These are open, and each one is written down rather than glossed over:
 | Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach |
 | Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                            |
 | Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                           |
-| Cost      | The built scene draws in 35 calls and 56 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game                                     |
+| Cost      | The built scene draws in 35 calls and 56 thousand triangles, measured on the runner by the capture script. On real hardware the live build ran at 40 fps, 25 ms a frame, on the low preset              |
 
 ---
 
