@@ -117,6 +117,12 @@ export class WsTransport implements Transport {
         if (payload.kind === 'msg') {
           this.emit('message', { from, msg: payload.msg });
         } else if (payload.kind === 'auth') {
+          // Only the host writes the authoritative state.
+          //
+          // The relay carries whatever anybody sends it, so without this check
+          // any peer in the room could take the contract away from the host
+          // and hand the team a building of their own.
+          if (!this.isHost && from !== this.hostPeerId()) break;
           this.authValues.set(payload.key, payload.value);
           this.emit(
             '__auth__' as TransportEvent,
@@ -160,6 +166,17 @@ export class WsTransport implements Transport {
     }
     set.add(cb as (p: unknown) => void);
     return () => set!.delete(cb as (p: unknown) => void);
+  }
+
+  /**
+   * The peer that owns the room: the first one to join it.
+   *
+   * The relay does not say who the host is, but the room is filled in the
+   * order people joined it and the first one owns it.
+   */
+  private hostPeerId(): string | null {
+    for (const id of this.peers.keys()) return id;
+    return null;
   }
 
   private setUserValueLocal(key: string, id: string, value: unknown): void {
