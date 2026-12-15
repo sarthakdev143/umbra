@@ -269,6 +269,15 @@ class GhostBrain implements GhostController {
     // and then comes is the shape of the thing: the timer is the floor, the
     // team's nerve is the accelerator.
     this.huntTimer += dt;
+    // The breather between two hunts counts down here.
+    //
+    // It was set in four places and read in one, but nothing ever counted it
+    // down, so the moment the ghost finished its first hunt the rest of the
+    // contract was over for it: the cooldown stayed above zero for ever and
+    // it could never come again. This is why the ghost patrolled the
+    // building all night and never once chased anybody, whatever the team's
+    // sanity did.
+    if (this.huntCooldown > 0) this.huntCooldown -= dt;
     if (this.mode !== 'frozen' && this.mode !== 'hunt') {
       if (this.forcedHunt) {
         this.forcedHunt = false;
