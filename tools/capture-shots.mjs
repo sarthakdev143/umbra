@@ -123,7 +123,10 @@ const objective = await page.evaluate(() => {
   // not, so the picture is of the object and not of a ceiling.
   const stand = () => player.placeAt({ x: sx, y: oy + 1.01, z: sz });
   stand();
-  window.setInterval(stand, 16);
+  // The hold is released before the investigator picks the objective up, or
+  // it puts them back where they were.
+  (window as unknown as { __objectiveHold?: number }).__objectiveHold =
+    window.setInterval(stand, 16);
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
   // Looking down at the object: a positive pitch turns the camera up, so the
   // objective is below the investigator and the pitch is negative.
@@ -133,6 +136,13 @@ const objective = await page.evaluate(() => {
 if (objective) {
   await wait(2500);
   await shot('objective');
+  // Let the investigator go, then take the objective.
+  await page.evaluate(() => {
+    const hold = (window as unknown as { __objectiveHold?: number }).__objectiveHold;
+    if (hold) window.clearInterval(hold);
+  });
+  await page.keyboard.press('KeyE');
+  await wait(2000);
 }
 
 /**
@@ -461,7 +471,14 @@ await page.evaluate(() => {
   // And carry it out to the truck.
   player.placeAt({ x: van.x, y: player.position.y, z: van.z });
 });
-await wait(3000);
+// The contract ends when the objective reaches the truck.
+await page
+  .waitForFunction(
+    () => document.getElementById('results')?.classList.contains('active'),
+    { timeout: 30_000 },
+  )
+  .catch(() => undefined);
+await wait(1500);
 await shot('results');
 
 if (problems.length) {

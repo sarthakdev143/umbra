@@ -498,11 +498,15 @@ class EquipmentSystemImpl implements EquipmentSystem {
           label: 'The projector caught the ghost: ' + next,
         };
       }
+      // Nothing on the projector. The old code claimed a D.O.T.S. reading here
+      // anyway, and because most ghosts cannot produce one it ruled the ghost
+      // in the building out of the evidence board.
       return {
         evidence: 'dots',
         tool: 'dots',
-        value: 1,
-        label: 'The D.O.T.S. projector caught a silhouette',
+        value: 0,
+        label: 'Nothing on the D.O.T.S. projector',
+        negative: true,
       };
     }
     return {

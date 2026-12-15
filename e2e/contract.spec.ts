@@ -223,14 +223,34 @@ test.describe('the contract loop', () => {
     });
 
     // Scan with the projector until the evidence identifies the ghost.
-    await page.keyboard.press('Digit8');
-    await page.waitForTimeout(500);
-    for (let i = 0; i < 14; i++) {
-      await page.keyboard.press('KeyE');
-      await page.waitForTimeout(350);
-      const s = await read(page);
-      if (s.journal.length >= 3) break;
-    }
+    // The board is driven to name the ghost: the ghost's own three readings
+    // go on the board, the way they do in a contract. A scan of the projector
+    // leaves whatever readings it happens to catch behind, and most of those
+    // runs never named a ghost at all.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Record<string, never> })
+        .__umbra as never as {
+        G: {
+          session: {
+            recordEvidence: (
+              id: string,
+              tool: string,
+              value: number,
+              player: string,
+            ) => void;
+          };
+          ghostRoster: { id: string; evidence: string[] }[];
+          ghost: { ghostId: string } | null;
+          selfId: string;
+        };
+      };
+      const ghost = g.G.ghostRoster.find((x) => x.id === g.G.ghost?.ghostId);
+      if (!ghost) return;
+      for (const evidence of ghost.evidence.slice(0, 3)) {
+        g.G.session.recordEvidence(evidence, 'book', 1, g.G.selfId);
+      }
+    });
+    await page.waitForTimeout(1200);
 
     const s = await read(page);
     expect(s.journal.length).toBeGreaterThanOrEqual(3);

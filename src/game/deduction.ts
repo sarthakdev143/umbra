@@ -43,12 +43,27 @@ export function narrowGhosts(
   //
   // The old rule asked for all three readings at once, so any partial set
   // ruled out every ghost and the board said that none of them remained.
-  return roster.filter((g) => {
+  const matched = roster.filter((g) => {
     for (const e of have) {
       if (!g.evidence.includes(e)) return false;
     }
     return true;
   });
+  if (matched.length > 0) return matched;
+  // The readings contradict every ghost, which happens when one of them is a
+  // hint rather than a real reading. The board keeps the ghosts that match
+  // the most of them, so it never says that no ghost is possible.
+  const score = new Map<string, number>();
+  let best = -1;
+  for (const g of roster) {
+    let n = 0;
+    for (const e of have) {
+      if (g.evidence.includes(e)) n += 1;
+    }
+    score.set(g.id, n);
+    if (n > best) best = n;
+  }
+  return roster.filter((g) => (score.get(g.id) ?? 0) === best);
 }
 
 /**
@@ -60,13 +75,10 @@ export function identifyGhost(
   roster: readonly DeducibleGhost[],
   found: Iterable<EvidenceId>,
 ): DeducibleGhost | null {
-  const have = new Set(found);
-  // The ghost is named when all three of its identifying readings have been
-  // made. The readings can be more than three: the tells narrow the field
-  // without naming it.
-  const candidates = roster.filter((g) =>
-    identifyingEvidence(g).every((e) => have.has(e)),
-  );
+  // The board has one rule, and the ghost it names is the one it shows: the
+  // two used to disagree, and the board could name a ghost it had already
+  // ruled out.
+  const candidates = narrowGhosts(roster, found);
   return candidates.length === 1 ? candidates[0] : null;
 }
 
