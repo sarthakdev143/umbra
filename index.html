@@ -563,6 +563,29 @@
         min-width: 2.6em;
       }
 
+      /* The rule the player is living under, on the screen they open when
+         they want to think. */
+      .rules {
+        margin-top: 20px;
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+        text-align: left;
+      }
+      .rules .title {
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0.22em;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .rules p {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 1.8;
+        color: var(--muted);
+      }
+
       /* The report after the night. */
       .result-grid {
         display: grid;
@@ -1137,6 +1160,15 @@
           <button class="btn danger" id="btn-leave-contract">Leave the contract</button>
         </div>
         <div id="tool-legend"></div>
+        <div class="rules">
+          <div class="title">The nerve</div>
+          <p>
+            Light is safe. Stand under a lamp and your nerve comes back. Your own torch
+            shows you the room, and the room takes something back — the dark takes more.
+            The ghost hunts when the team breaks, and it has a patience of its own, so
+            it comes even when everyone is holding on.
+          </p>
+        </div>
         <p class="hint" style="margin-top: 18px">
           Esc resumes · M opens the plan · Tab opens the evidence board · 1-0 pick a
           tool. Leaving ends the contract for everyone.
