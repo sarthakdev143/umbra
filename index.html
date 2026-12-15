@@ -848,6 +848,11 @@
          The row they sit in was taking the click instead of the button, so
          the one control the contract depends on could not be pressed at
          all. */
+      #journal .row {
+        /* The row is not a control: it must not be able to take the click
+           that belongs to the button inside it. */
+        pointer-events: none;
+      }
       #journal .row .btn {
         position: relative;
         z-index: 2;
