@@ -209,9 +209,15 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     ],
   },
 
-  /* The player died — a scream where they fell. */
+  /* The player died — a scream where they fell.
+     The recorded scream is not published yet, and a missing file is a silent
+     no-op, so the player died without a sound at all. The synthesised one
+     carries it, and the recorded one will take over when it lands. */
   playerDeath: {
-    sounds: [rec('scream_human', { space: 'spatial', gain: 1, duration: 1.5 })],
+    sounds: [
+      proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 }),
+      rec('scream_human', { space: 'spatial', gain: 0.8, duration: 1.5 }),
+    ],
   },
 
   /* The ghost died — its death cry. */

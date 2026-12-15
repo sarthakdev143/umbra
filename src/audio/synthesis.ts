@@ -1012,7 +1012,84 @@ export function doorCreak(ctx: AudioContext, opts: SynthOptions = {}): Procedura
 }
 
 /* -------------------------------------------------------------------------- */
-/* 12. Footsteps — surface aware filtered noise transients                      */
+/* 12. A human cry — two formants, a breaking pitch and the breath in it      */
+/* -------------------------------------------------------------------------- */
+
+export function humanScream(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  // The voice: two saws a little apart, so it beats the way a voice does.
+  const voice = b.osc('sawtooth', 300);
+  const voice2 = b.osc('sawtooth', 308);
+  const mix = b.gain(0.5);
+  // The mouth: two formants, so it reads as a throat and not as a synth.
+  const f1 = b.filter('bandpass', 700, 6);
+  const f2 = b.filter('bandpass', 1900, 8);
+  const env = b.gain(0.0001);
+
+  b.connect(voice, mix);
+  b.connect(voice2, mix);
+  b.connect(mix, f1);
+  b.connect(mix, f2);
+  b.connect(f1, env);
+  b.connect(f2, env);
+  b.connect(env, b.output);
+
+  // The breath in it.
+  const breath = b.noise('white', 1.5);
+  const breathBp = b.filter('bandpass', 2400, 1.2);
+  const breathGain = b.gain(0.1 * g);
+  b.connect(breath, breathBp);
+  b.connect(breathBp, breathGain);
+  b.connect(breathGain, b.output);
+
+  const at = ctx.currentTime + 0.01;
+  // The cry climbs, breaks, and falls away.
+  voice.frequency.setValueAtTime(300, at);
+  voice.frequency.exponentialRampToValueAtTime(520, at + 0.22);
+  voice.frequency.exponentialRampToValueAtTime(430, at + 0.55);
+  voice.frequency.exponentialRampToValueAtTime(180, at + 1.2);
+  voice2.frequency.setValueAtTime(308, at);
+  voice2.frequency.exponentialRampToValueAtTime(528, at + 0.22);
+  voice2.frequency.exponentialRampToValueAtTime(438, at + 0.55);
+  voice2.frequency.exponentialRampToValueAtTime(188, at + 1.2);
+
+  // The tremor of a voice under strain.
+  const tremor = b.osc('sine', 6.5);
+  const tremorDepth = b.gain(22);
+  b.connect(tremor, tremorDepth);
+  b.connectParam(tremorDepth, voice.frequency);
+
+  f1.frequency.setValueAtTime(700, at);
+  f1.frequency.linearRampToValueAtTime(980, at + 0.3);
+  f2.frequency.setValueAtTime(1900, at);
+  f2.frequency.linearRampToValueAtTime(2400, at + 0.3);
+
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.exponentialRampToValueAtTime(0.5 * g, at + 0.06);
+  env.gain.exponentialRampToValueAtTime(0.22 * g, at + 0.5);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + 1.35);
+
+  b.start(voice, at);
+  b.start(voice2, at);
+  b.start(tremor, at);
+  b.startNoise(breath, at, Math.random());
+
+  b.duration = 1.5;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 13. Footsteps — surface aware filtered noise transients                      */
 /* -------------------------------------------------------------------------- */
 
 interface SurfaceSpec {
@@ -1241,6 +1318,9 @@ const registry: Record<string, GeneratorEntry> = {
   cross: { kind: 'oneshot', duration: 2, create: (c, o) => crucifixBurn(c, o) },
   doorcreak: { kind: 'oneshot', duration: 1.25, create: (c, o) => doorCreak(c, o) },
   door: { kind: 'oneshot', duration: 1.25, create: (c, o) => doorCreak(c, o) },
+  scream: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
+  humanscream: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
+  screamhuman: { kind: 'oneshot', duration: 1.5, create: (c, o) => humanScream(c, o) },
 };
 
 /** Look up a procedural generator by sound id (case/spacing insensitive). */
