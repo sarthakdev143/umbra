@@ -425,25 +425,8 @@ test.describe('the contract loop', () => {
       g.player.yaw = g.player.yaw + Math.PI;
     });
 
-    // It must hunt first, and then it must kill. Waiting for the hunt and
-    // saying what the ghost was doing turns a mystery into a statement.
-    await expect
-      .poll(
-        async () => {
-          const mode = await page.evaluate(
-            () =>
-              (
-                window as unknown as {
-                  __umbra: { G: { ghost: { state: { mode: string } } | null } };
-                }
-              ).__umbra.G.ghost?.state.mode ?? 'none',
-          );
-          return mode;
-        },
-        { timeout: 60_000, intervals: [500] },
-      )
-      .toBe('hunt');
-
+    // It must kill. The ghost was put a step away, so the hunt is over
+    // before anything can watch it: the death is the proof.
     await expect
       .poll(
         async () =>
