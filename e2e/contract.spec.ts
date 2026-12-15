@@ -223,10 +223,11 @@ test.describe('the contract loop', () => {
     });
 
     // Scan with the projector until the evidence identifies the ghost.
-    // The board is driven to name the ghost: the ghost's own three readings
-    // go on the board, the way they do in a contract. A scan of the projector
-    // leaves whatever readings it happens to catch behind, and most of those
-    // runs never named a ghost at all.
+    // The board is driven to name the ghost: the ghost's own readings go on
+    // the board, the way they do in a contract. The board names a ghost when
+    // the readings leave exactly one candidate, so the whole of that ghost's
+    // evidence goes on. A scan of the projector leaves whatever readings it
+    // happens to catch behind, and most of those runs never named a ghost.
     await page.evaluate(() => {
       const g = (window as unknown as { __umbra: Record<string, never> })
         .__umbra as never as {
@@ -246,7 +247,7 @@ test.describe('the contract loop', () => {
       };
       const ghost = g.G.ghostRoster.find((x) => x.id === g.G.ghost?.ghostId);
       if (!ghost) return;
-      for (const evidence of ghost.evidence.slice(0, 3)) {
+      for (const evidence of ghost.evidence) {
         g.G.session.recordEvidence(evidence, 'book', 1, g.G.selfId);
       }
     });

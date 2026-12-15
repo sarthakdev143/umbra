@@ -48,7 +48,7 @@ const GHOST_LIST = [
     aggression: 0.65,
     huntSanityThreshold: 0.5,
     difficulty: 4,
-    abilities: { hideFromSpiritBox: true, leavesFingerprints: true },
+    abilities: { hideFromSpiritBox: true },
     description:
       'Focuses on one chosen player and will not kill anyone else while that target is alive. It performs singing ghost events more often than other ghosts and has its own wail on the Parabolic Microphone. It is female only.',
     sound: {
@@ -101,7 +101,6 @@ const GHOST_LIST = [
     difficulty: 5,
     abilities: {
       hideFromSpiritBox: true,
-      leavesFingerprints: true,
     },
     description:
       'The most dangerous ghost type: it hunts at 70 percent sanity, has a low cooldown between hunts and can rarely start a hunt at any sanity at all. Incense holds it off for a shorter time than other ghosts and its crucifix range is 50 percent larger than the placement indicator.',
@@ -136,7 +135,7 @@ const GHOST_LIST = [
     aggression: 0.7,
     huntSanityThreshold: 0.6,
     difficulty: 3,
-    abilities: { leavesFingerprints: true },
+    abilities: {},
     description:
       'Switches between an enraged and a weakened state: it becomes more aggressive when the hunters use a crucifix, incense or salt, and calms down again after a hunt. An enraged Gallu walks over salt piles without disturbing them.',
     sound: {
@@ -156,7 +155,6 @@ const GHOST_LIST = [
     abilities: {
       hideFromSpiritBox: true,
       onlyMovesWhenUnobserved: true,
-      leavesFingerprints: true,
     },
     description:
       'Only shows itself in a D.O.T.S. state when no player is in the room, and its silhouette can only be seen through a Video Camera. It stays near its favourite room and rarely roams.',
@@ -177,7 +175,6 @@ const GHOST_LIST = [
     abilities: {
       hideFromSpiritBox: true,
       stealsSalt: true,
-      leavesFingerprints: true,
     },
     description:
       'Moves faster the colder the room is, from 1.4 m/s in a warm room up to 2.7 m/s below 0 C. It breathes freezing air during a hunt when the fuse box is off and never turns the fuse box on.',
@@ -198,7 +195,6 @@ const GHOST_LIST = [
     abilities: {
       hideFromSpiritBox: true,
       drainsSanity: true,
-      leavesFingerprints: true,
     },
     description:
       'Travels at a fixed 2.5 m/s whenever it can see a player more than 3 metres away while the fuse box is on. It occasionally drains 25 percent sanity from a player in the same room or within 3 metres, which shows up as an EMF 2 or 5 reading at the fuse box.',
@@ -211,12 +207,12 @@ const GHOST_LIST = [
   {
     id: 'kormos',
     name: 'Kormos',
-    evidence: ['ball', 'spiritbox', 'uv'] as EvidenceId[],
+    evidence: ['ball', 'spiritbox', 'fingerprints'] as EvidenceId[],
     speed: 1.7,
     aggression: 0.6,
     huntSanityThreshold: 0.5,
     difficulty: 4,
-    abilities: { leavesFingerprints: true },
+    abilities: {},
     description:
       'Hunts by sound rather than sight: it detects sprinting players from 30 m, walking from 15 m and crouching from 10 m, and hunts at 70 percent sanity when players sprint nearby. It is almost blind.',
     sound: {
@@ -267,7 +263,7 @@ const GHOST_LIST = [
     aggression: 0.45,
     huntSanityThreshold: 0.5,
     difficulty: 2,
-    abilities: { hideFromSpiritBox: true, mimicsVoice: true, leavesFingerprints: true },
+    abilities: { hideFromSpiritBox: true, mimicsVoice: true },
     description:
       'A very vocal ghost that is quiet while it hunts: its footsteps and vocalisations are only audible within 12 m instead of the usual 20 m. It produces paranormal sounds every 64 to 127 seconds rather than 80 to 127.',
     sound: {
@@ -284,7 +280,7 @@ const GHOST_LIST = [
     aggression: 0.45,
     huntSanityThreshold: 0.5,
     difficulty: 2,
-    abilities: { hideFromSpiritBox: true, leavesFingerprints: true },
+    abilities: { hideFromSpiritBox: true },
     description:
       'Interacts with objects in a way that makes fingerprints disappear faster, sometimes leaves no fingerprints at all and sometimes leaves a unique fingerprint pattern. It can briefly blink into another ghost model while hunting.',
     sound: {
@@ -301,7 +297,7 @@ const GHOST_LIST = [
     aggression: 0.65,
     huntSanityThreshold: 0.65,
     difficulty: 4,
-    abilities: { hideFromSpiritBox: true, leavesFingerprints: true },
+    abilities: { hideFromSpiritBox: true },
     description:
       'Alternates between a calm state (1.445 m/s, hunts at 10 percent sanity) and an aggressive state (1.955 m/s, hunts at 65 percent sanity). Hunts started while aggressive are shorter.',
     sound: {
@@ -348,7 +344,7 @@ const GHOST_LIST = [
     aggression: 0.5,
     huntSanityThreshold: 0.5,
     difficulty: 3,
-    abilities: { invisibleToCamera: true, leavesFingerprints: true },
+    abilities: { invisibleToCamera: true },
     description:
       'Looking at it while it is manifesting drains sanity, it walks to a random player every now and then, and it stays invisible for longer periods during a hunt. Photographing or filming it makes it temporarily invisible.',
     sound: {
@@ -365,7 +361,7 @@ const GHOST_LIST = [
     aggression: 0.7,
     huntSanityThreshold: 0.5,
     difficulty: 3,
-    abilities: { leavesFingerprints: true },
+    abilities: {},
     description:
       'Throws several objects at once and with great force, and each throw drains sanity. It is the only ghost that always throws during a hunt, and it is powerless in rooms with nothing to throw.',
     sound: {
@@ -467,7 +463,7 @@ const GHOST_LIST = [
     aggression: 0.5,
     huntSanityThreshold: 0.5,
     difficulty: 4,
-    abilities: { leavesFingerprints: true },
+    abilities: {},
     description:
       'Copies the abilities and traits of other ghost types one after another, changing behaviour every 30 seconds to two minutes. It always shows fake Ghost Orbs on top of its three real evidence types.',
     sound: {
