@@ -102,7 +102,9 @@ const read = (page: Page) =>
 
 /** Start a solo contract and return once the HUD is live. */
 const startSolo = async (page: Page) => {
-  page.on('console', (m) => console.log('[page]', m.type(), m.text()));
+  page.on('console', (m) => {
+    if (m.text().startsWith('[umbra]')) console.log('[page]', m.text());
+  });
   await boot(page, '?relay=' + encodeURIComponent(RELAY));
   await page.click('#btn-create');
   await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });

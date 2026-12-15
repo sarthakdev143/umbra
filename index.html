@@ -852,6 +852,12 @@
         /* The row is not a control: it must not be able to take the click
            that belongs to the button inside it. */
         pointer-events: none;
+        /* And it must keep its height.
+           The board is a column that clips whatever does not fit, and a full
+           board squeezed the row until the button was clipped out of the
+           panel: the control the contract depends on was there to look at and
+           could not be pressed. */
+        flex: none;
       }
       #journal .row .btn {
         position: relative;
