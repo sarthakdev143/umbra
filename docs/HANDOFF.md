@@ -104,10 +104,12 @@ These are open, and each one is written down rather than glossed over:
   carries two audio files. A missing file is a silent no-op, so the ghost announced its hunt, its
   footfall and the things it threw in silence until they were synthesised. The recorded ones will
   take over when the pipeline lands them.
-- The frame rate on real GPU hardware has never been measured. Every number this repository
-  has produced comes from software rendering on a hosted runner. The F3 overlay reports the
-  frame rate, the draw calls and the triangle count of the machine the game is running on,
-  so the number can be read on real hardware from inside the game.
+- The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
+  calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
+  preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
+  gives every room a lamp of its own. Every other number this repository has produced comes
+  from software rendering on a hosted runner, which is not the game. The F3 overlay reports
+  the same figures from inside the game.
 
 ---
 
