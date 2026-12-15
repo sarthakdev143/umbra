@@ -85,9 +85,12 @@ export class Journal {
 
 /** Which objective kinds are legal for a given difficulty. */
 export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
-  if (difficulty === 'challenge') return ['identify', 'bone', 'urn'];
-  if (difficulty === 'insane') return ['identify', 'bone', 'urn', 'photo', 'smudge'];
-  return ['identify', 'bone', 'urn', 'photo', 'smudge', 'hunt', 'escape'];
+  // The relic is in every pool: the lobby was offering it at every tier
+  // while it was in no pool at all, so it was on offer and legal nowhere.
+  if (difficulty === 'challenge') return ['identify', 'bone', 'urn', 'relic'];
+  if (difficulty === 'insane')
+    return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
+  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge', 'hunt', 'escape'];
 }
 
 export const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
