@@ -14,15 +14,18 @@ restrictive networks.
 
 - Create or join a room (up to 4 investigators), pick one of **8 real locations**, pick an
   **objective**, pick a **difficulty**, load into a procedurally generated building.
-- Walk, sprint, crouch, look, and carry a **torch** that dims as its battery drains.
+- Walk, sprint, crouch, look, and carry a **torch** that dims as its battery drains. The battery
+  is bought in the shop and the torch in your hand keeps the one you paid for.
 - Investigate with **13 tools**: EMF reader, spirit box, thermometer, UV light, D.O.T.S.
   projector, salt, smudge sticks, crucifix, firelight, video camera, sanity pills and the
   ghost writing book.
 - A **host-authoritative ghost** — one of **30** — roams, stalks, hunts, throws objects,
   flickers lights and kills. Every ghost has its own speed, aggression, hunt threshold and
   evidence table.
-- Deduce the ghost from the **evidence board**. There are **14 evidence types**, and every
-  ghost is identifiable from its first three.
+- Deduce the ghost from the **evidence board**. There are **14 evidence types**, every ghost can
+  be named from the readings it leaves behind, and no two ghosts leave the same readings. The
+  board never rules a ghost out with a reading that ghost could not have left: the evidence a
+  ghost carries is the promise of what it shows.
 - Earn money, spend it in the **truck shop** on tools and per-tool upgrades, then take the
   next contract at a higher difficulty.
 - **The tools fight back**: a raised crucifix holds a hunting ghost off, a burning smudge
@@ -49,9 +52,10 @@ restrictive networks.
 - An **audio director** runs the continuous layers (the EMF buzz climbing with the needle,
   the spirit box carrier, the heartbeat quickening with insanity, breathing, the sanity
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
-- The **ghost has a body**: a dark figure with a pale face and a cold rim of light, which
-  resolves when it is close, in the torch beam, or hunting. It walks with footsteps, so a
-  ghost that is hunting is something the investigator hears before they see.
+- The **ghost has a body**: a hooded dark figure with two cold eyes in the hollow of the hood
+  and a cold rim of light, whose hem dissolves into the floor. It resolves when it is close, in
+  the torch beam, or hunting. It walks with footsteps, so a ghost that is hunting is something
+  the investigator hears before they see.
 - The **building can be read**: the floor plan (M) is drawn from the level's own rooms,
   doorways and walkable floor, so it is the building rather than a picture of one. It follows
   the floor the investigator stands on and marks them, the truck, the team, the objective and
@@ -62,6 +66,12 @@ restrictive networks.
   the grain was frozen and the sanity never reached the picture at all.
 - The **board says what to look for**: the evidence board narrows the roster with every
   reading and names the readings that would rule the most ghosts out.
+- **The nerve is the clock.** One rule moves every investigator: the torch shows you the room
+  and the room takes something back, the dark takes more, and lamplight pays part of it back.
+  The ghost hunts when the team breaks, and it has a patience of its own, so it comes even
+  when the team is holding on.
+- **Every room is lit**: a pendant, a sconce, a bulb or a lantern, chosen by the room, so the
+  building reads without the torch and the torch is what lets you see the far corner.
 
 ---
 
@@ -87,6 +97,9 @@ These are open, and each one is written down rather than glossed over:
   as separate world events.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.
 - A departing host ends the contract rather than migrating authority to another player.
+- The upgrade catalogue is written twice, once for the shop and once for the tools, and the two
+  have to be kept in step by hand. A tool whose upgrade is in one and not the other sells the
+  player a number that changes nothing.
 - The frame rate on real GPU hardware has never been measured. Every number this repository
   has produced comes from software rendering on a hosted runner. The F3 overlay reports the
   frame rate, the draw calls and the triangle count of the machine the game is running on,
@@ -96,15 +109,15 @@ These are open, and each one is written down rather than glossed over:
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                                                       |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, PMREM image-based lighting from a night HDRI, a grade pass that reacts to sanity                                            |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                              |
-| Textures  | ambientCG + Poly Haven photogrammetry PBR (16 sets: colour, normal, roughness, AO, displacement)                                                                             |
-| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus 83 recorded SFX, HRTF panning, per-emitter occlusion and a per-ghost voice reach |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                 |
-| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                |
-| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game          |
+| Layer     | Choice                                                                                                                                                                                                  |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                         |
+| Textures  | ambientCG photogrammetry PBR — a plank floor and a puddle at the moment, so every other surface falls back to a flat colour and a hand-tuned roughness                                                  |
+| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                            |
+| Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                           |
+| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game                                     |
 
 ---
 

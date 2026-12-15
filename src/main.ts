@@ -844,6 +844,18 @@ async function joinRoom(code: string): Promise<void> {
 }
 
 function startSession(transport: Transport): void {
+  // A connection that dies has to say so.
+  //
+  // The player used to be left in a room that was never going to happen, with
+  // nothing to say and nothing to do about it.
+  transport.on('status', (s) => {
+    if (s.state !== 'failed' && s.state !== 'closed') return;
+    // A contract that is still running is worth a warning. Leaving a
+    // contract on purpose is not a disconnection.
+    if (G.phase !== 'in_game' && G.phase !== 'lobby') return;
+    G.ui?.setLobbyError('The connection to the room was lost.');
+    G.ui?.toast('The connection to the room was lost');
+  });
   // The voice channel follows the room, so joining the room joins the channel.
   G.voice = G.voiceFactory ? G.voiceFactory.createVoiceController(transport) : null;
   if (G.voice) {
