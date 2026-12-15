@@ -47,4 +47,11 @@ console.log(
     GHOST_ROSTER.length +
     ' ghosts cannot be named by the board.',
 );
+console.log(
+  'CHECK: every ghost can be named by the board: ' + (broken === 0 ? 'yes' : 'NO'),
+);
+if (broken > 0) {
+  console.error('FAIL: ' + broken + ' ghosts cannot be named');
+  process.exitCode = 1;
+}
 console.log('');

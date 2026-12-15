@@ -102,3 +102,27 @@ for (const key of Object.keys(
   );
 }
 console.log('');
+
+// The rule has to be a rule: the torch costs nerve, the dark costs more than
+// a room with a lamp in it, and lamplight pays some of it back.
+const dark = sanityRatePerSecond({ lightLevel: 0, torchOn: true });
+const darkOff = sanityRatePerSecond({ lightLevel: 0, torchOn: false });
+const underLamp = sanityRatePerSecond({ lightLevel: 0.65, torchOn: true });
+const holds = dark < 0 && underLamp > 0 && underLamp > dark;
+console.log('');
+console.log(
+  'CHECK: the torch costs nerve and the lamplight pays it back: ' +
+    (holds ? 'yes' : 'NO'),
+);
+if (!holds) {
+  console.error(
+    'FAIL: the sanity rule does not hold (' +
+      dark.toFixed(2) +
+      ', ' +
+      darkOff.toFixed(2) +
+      ', ' +
+      underLamp.toFixed(2) +
+      ')',
+  );
+  process.exitCode = 1;
+}
