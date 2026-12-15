@@ -212,6 +212,9 @@ const ghost = await page.evaluate(() => {
   const level = g.G.level;
   const physics = g.G.physics;
   const camera = g.G.render?.camera;
+  // The height of the investigator's eye, so the ghost can be held on the
+  // floor they are standing on.
+  const eyeY = camera ? camera.position.y : 1.6;
   if (!ghost || !player || !level) return null;
   const gx = ghost.state.pos.x;
   const gy = ghost.state.pos.y;
@@ -232,7 +235,6 @@ const ghost = await page.evaluate(() => {
   if (d <= 2.4 && walkable(px, pz)) {
     spot = { x: px, z: pz };
   } else {
-    const eyeY = camera ? camera.position.y : 1.6;
     search: for (const r of [2, 2.8, 1.5, 3.6]) {
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
