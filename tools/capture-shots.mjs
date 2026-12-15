@@ -350,6 +350,13 @@ const ghost = await page.evaluate(() => {
 
   player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
   player.yaw = Math.atan2(-(gx - spot.x), -(gz - spot.z));
+  // Aim at the ghost's chest, not at the floor it stands on.
+  //
+  // The ghost's origin is its feet, so aiming at its position points the
+  // camera at the floorboards and the picture is of a wall. The pitch was
+  // whatever the last shot left behind, which is how the ghost ended up
+  // out of frame half the time.
+  player.pitch = Math.atan2(gy + 1.15 - eyeY, Math.hypot(gx - spot.x, gz - spot.z));
 
   // The ghost is held where it is, so it cannot wander out of the picture, and
   // on the floor the investigator is standing on, so the picture is of a ghost
