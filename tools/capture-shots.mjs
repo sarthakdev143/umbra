@@ -94,16 +94,18 @@ const objective = await page.evaluate(() => {
   const player = g.player;
   const camera = g.G.render?.camera;
   if (!item?.pos || !player || !camera) return null;
-  // The objective has to be on the floor the investigator is standing on, or
-  // the picture is of a ceiling.
-  if (Math.abs(item.pos.y - camera.position.y) > 1.4) return null;
   const ox = item.pos.x;
+  const oy = item.pos.y;
   const oz = item.pos.z;
-  const sx = ox - 1.7;
-  const sz = oz - 1.2;
-  player.placeAt({ x: sx, y: player.position.y, z: sz });
+  const sx = ox - 1.6;
+  const sz = oz - 1.1;
+  // The investigator is held on the floor the objective is on, upstairs or
+  // not, so the picture is of the object and not of a ceiling.
+  const stand = () => player.placeAt({ x: sx, y: oy + 1.01, z: sz });
+  stand();
+  window.setInterval(stand, 16);
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
-  return { x: ox, z: oz };
+  return { x: ox, y: oy, z: oz };
 });
 if (objective) {
   await wait(2500);
