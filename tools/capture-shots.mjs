@@ -125,7 +125,8 @@ const objective = await page.evaluate(() => {
   stand();
   window.setInterval(stand, 16);
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
-  player.pitch = -0.45;
+  // Looking down at the object: in this engine a positive pitch looks down.
+  player.pitch = 0.45;
   return { x: ox, y: oy, z: oz };
 });
 if (objective) {
