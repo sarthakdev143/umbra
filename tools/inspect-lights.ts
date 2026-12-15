@@ -225,8 +225,11 @@ console.log(
     pad('darkest peak lux', 18) +
     'unlit rooms',
 );
+let unlitRooms = 0;
 for (const other of MAP_SPECS) {
   const m = measure(other);
+  const unlit = m.rows.filter((r) => r.reach === 0).length;
+  unlitRooms += unlit;
   console.log(
     pad(other.id, 16) +
       pad(m.rows.length, 7) +
@@ -234,6 +237,14 @@ for (const other of MAP_SPECS) {
       pad(num(m.pointLights / m.rows.length), 9) +
       pad(Math.max(...m.rows.map((r) => r.reach)), 11) +
       pad(num(m.darkest.peak), 18) +
-      m.rows.filter((r) => r.reach === 0).length,
+      unlit,
   );
+}
+console.log('');
+console.log(
+  'CHECK: every room of every map has a light: ' + (unlitRooms === 0 ? 'yes' : 'NO'),
+);
+if (unlitRooms > 0) {
+  console.error('FAIL: ' + unlitRooms + ' rooms have no light at all');
+  process.exitCode = 1;
 }
