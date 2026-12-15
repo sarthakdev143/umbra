@@ -19,7 +19,7 @@ import type {
 } from '../core/types';
 import { CONFIG } from '../core/config';
 import { Rng } from '../core/rng';
-import type { NetMessage, Transport } from '../net/protocol';
+import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 
 export interface SessionCallbacks {
@@ -54,6 +54,8 @@ export class GameSession {
   private cb: SessionCallbacks;
   private tick = 0;
   private snapAccum = 0;
+  /** Seconds since the state was last published. */
+  private stateAccum = 0;
   private inputAccum = 0;
   private pendingEvents: WorldEvent[] = [];
   private unsubs: Array<() => void> = [];
@@ -140,6 +142,20 @@ export class GameSession {
     this.cb.onChat?.(localId, text);
   }
 
+  /**
+   * Send a player action.
+   *
+   * The act travels to the host, which owns the ghost. The sender hears it
+   * here as well, because the relay does not send a message back to the
+   * machine that sent it: without this echo the investigator who submitted
+   * the ghost waited for a contract that had already been won on the other
+   * machine, and in a game of one the act went nowhere at all.
+   */
+  act(kind: ActKind, payload: unknown): void {
+    this.transport.send('all', { t: 'act', kind, payload });
+    this.cb.onAct?.(this.transport.selfId, kind, payload);
+  }
+
   /** Host: record evidence in the shared journal. */
   recordEvidence(
     id: EvidenceId,
@@ -223,6 +239,17 @@ export class GameSession {
   /** Host tick bookkeeping. */
   advance(dt: number): void {
     this.tick++;
+    // The state goes out on a timer as well as on every change.
+    //
+    // It used to be published only when something changed, so a peer that
+    // joined after the last change never heard who was in the room: the
+    // lobby stayed empty and the player list was a row of nothing. A late
+    // joiner has to be able to ask.
+    this.stateAccum += dt;
+    if (this.stateAccum >= 0.5) {
+      this.stateAccum = 0;
+      if (this.transport.isHost) this.publishState();
+    }
     this.snapAccum += dt;
     const snapPeriod = 1 / CONFIG.net.snapshotHz;
     while (this.snapAccum >= snapPeriod) {
