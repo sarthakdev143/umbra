@@ -532,6 +532,84 @@
         border-color: var(--amber);
       }
 
+      /* The belt along the bottom is two letters per tool and nothing says
+         what they mean, so the pause screen names every one of them. */
+      #tool-legend {
+        margin-top: 18px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px 20px;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+      #tool-legend .legend-row {
+        display: flex;
+        gap: 9px;
+        align-items: baseline;
+      }
+      #tool-legend .legend-key {
+        color: var(--amber);
+        min-width: 1em;
+      }
+      #tool-legend .legend-glyph {
+        color: var(--text);
+        min-width: 2.6em;
+      }
+
+      /* The report after the night. */
+      .result-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px 18px;
+        margin: 18px 0;
+        text-align: left;
+      }
+      .result-grid > div {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .result-grid span {
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0.22em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .result-grid b {
+        font-family: var(--mono);
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--text);
+      }
+      .result-readings {
+        margin: 4px 0 18px;
+        text-align: left;
+      }
+      .result-readings .title {
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0.22em;
+        color: var(--muted);
+      }
+      .result-readings ul {
+        margin: 8px 0 0;
+        padding: 0;
+        list-style: none;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text);
+      }
+      .result-readings li {
+        padding: 3px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .result-readings .who {
+        color: var(--muted);
+      }
+
       #toast {
         position: absolute;
         left: 50%;
@@ -1052,8 +1130,9 @@
           <button class="btn" id="btn-pause-settings">Settings</button>
           <button class="btn danger" id="btn-leave-contract">Leave the contract</button>
         </div>
+        <div id="tool-legend"></div>
         <p class="hint" style="margin-top: 18px">
-          Esc resumes · M opens the plan · Tab opens the evidence board · 1-9 pick a
+          Esc resumes · M opens the plan · Tab opens the evidence board · 1-0 pick a
           tool. Leaving ends the contract for everyone.
         </p>
       </div>
@@ -1079,21 +1158,25 @@
       <div id="perf"></div>
       <div id="hotbar"></div>
       <div id="prompt"></div>
-      <div id="chat"></div>
-      <input
-        id="chat-input"
-        type="text"
-        maxlength="140"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Press T to say something"
-      />
       <div id="voice">
         <span class="dot-live"></span><span id="voice-label">TRANSMITTING</span>
       </div>
 
       <div id="toast"></div>
     </div>
+
+    <!-- The chat and the toast live outside the HUD: the HUD is hidden while
+         the team is in the lobby, and that is exactly when they want to talk. -->
+    <div id="chat"></div>
+    <input
+      id="chat-input"
+      type="text"
+      maxlength="140"
+      autocomplete="off"
+      spellcheck="false"
+      placeholder="Press T to say something"
+    />
+    <div id="toast"></div>
 
     <div id="lockhint">
       <div>Click to look around</div>
