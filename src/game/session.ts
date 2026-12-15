@@ -32,6 +32,8 @@ export interface SessionCallbacks {
   onJournal?: (entries: JournalEntry[]) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
+  /** The team has submitted the ghost from the evidence board. */
+  onIdentify?: (ghostId: string) => void;
   /** An event raised on this machine, so the host hears its own world too. */
   onEvent?: (event: WorldEvent) => void;
   /**

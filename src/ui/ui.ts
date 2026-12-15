@@ -34,6 +34,7 @@ export interface UiHandlers {
   onStart?: () => void;
   onLeave?: () => void;
   onOpenJournal?: () => void;
+  onIdentify?: (ghostId: string) => void;
   onCloseMap?: () => void;
   onOpenShop?: () => void;
   onLeaveContract?: () => void;
@@ -60,6 +61,8 @@ export class UIController {
 
   private h: UiHandlers = {};
   private toastTimer = 0;
+  /** The ghost the board has narrowed down, if it has narrowed down. */
+  private identifyGhost: string | null = null;
 
   constructor(handlers: UiHandlers = {}) {
     this.h = handlers;
@@ -124,6 +127,9 @@ export class UIController {
     on('btn-copy-code', () => this.h.onCopyCode?.());
     on('btn-copy-link', () => this.h.onCopyLink?.());
     on('btn-journal-close', () => this.hide('journal'));
+    on('btn-identify', () => {
+      if (this.identifyGhost) this.h.onIdentify?.(this.identifyGhost);
+    });
     on('btn-map-close', () => this.h.onCloseMap?.());
     on('btn-shop-close', () => this.hide('shop'));
     on('btn-resume', () => this.hide('pause'));
@@ -342,6 +348,18 @@ export class UIController {
       chip.textContent = c.name;
       chips.appendChild(chip);
     }
+    // The submission button appears when the readings leave one ghost. The
+    // contract is won when the team says so, not when the board notices.
+    this.identifyGhost = solvedId;
+    const identify = document.getElementById(
+      'btn-identify',
+    ) as HTMLButtonElement | null;
+    if (identify) {
+      const name = candidates.find((c) => c.id === 'ghost:' + solvedId)?.name ?? '';
+      identify.style.display = solvedId ? '' : 'none';
+      identify.textContent = name ? 'Identify ' + name : 'Submit the ghost';
+    }
+
     const title = q('journal-candidates').querySelector('.title');
     if (title) {
       title.textContent =

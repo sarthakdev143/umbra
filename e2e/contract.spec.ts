@@ -228,15 +228,20 @@ test.describe('the contract loop', () => {
     for (let i = 0; i < 14; i++) {
       await page.keyboard.press('KeyE');
       await page.waitForTimeout(350);
-      const won = await page
-        .locator('#results')
-        .evaluate((el) => el.classList.contains('active'))
-        .catch(() => false);
-      if (won) break;
+      const s = await read(page);
+      if (s.journal.length >= 3) break;
     }
 
     const s = await read(page);
     expect(s.journal.length).toBeGreaterThanOrEqual(3);
+
+    // The board names the ghost, and the team submits it. The contract is
+    // won when an investigator says so, not when the board notices.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#journal')).toHaveClass(/active/, { timeout: 20_000 });
+    const identify = page.locator('#btn-identify');
+    await expect(identify).toBeVisible({ timeout: 30_000 });
+    await identify.click();
 
     // The win screen must appear: the contract is complete.
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });

@@ -882,16 +882,24 @@ function startSession(transport: Transport): void {
       }
     },
     onEvidence: () => {
-      // Host only: the moment the evidence identifies the ghost, the contract is done.
+      // The reading is on the board. When the readings leave one ghost, the
+      // board offers to submit it, and the contract is won when an
+      // investigator says so rather than when the board notices.
       if (!G.transport?.isHost) return;
       if (G.phase !== 'in_game') return;
-      if (G.objectiveKind === 'identify') {
-        const found = new Set(G.journalEntries.map((e) => e.evidence));
-        const solved = identifyGhost(G.ghostRoster, found);
-        if (solved) {
-          void finishMatch('win', 'You identified ' + solved.name);
-        }
+      if (G.objectiveKind !== 'identify') return;
+      const found = new Set(G.journalEntries.map((e) => e.evidence));
+      const solved = identifyGhost(G.ghostRoster, found);
+      if (solved) {
+        G.ui?.toast('The board names ' + solved.name + '. Open it to submit.');
       }
+    },
+    onIdentify: (ghostId) => {
+      // The team says which ghost it is, and the contract is won.
+      if (!G.transport?.isHost) return;
+      if (G.phase !== 'in_game') return;
+      const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
+      void finishMatch('win', 'You identified ' + name);
     },
     onAct: (from, kind, payload) => {
       if (kind === 'saltScatter') {
