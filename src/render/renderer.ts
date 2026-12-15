@@ -140,9 +140,7 @@ export class RenderSystem {
     this.flashlight.shadow.mapSize.set(1024, 1024);
     // A torch does not throw a cut edge: the shadow is blurred over a few
     // texels, so a door frame casts a soft band and not a black blade.
-    this.flashlight.shadow.radius = 4;
-    this.flashlight.shadow.blurSamples = 8;
-    this.flashlight.shadow.bias = 0;
+    this.flashlight.shadow.radius = 10;
     this.flashlight.shadow.autoUpdate = true;
     this.flashlight.shadow.camera.near = 0.15;
     this.flashlight.shadow.camera.far = CONFIG.flashlight.distance;
@@ -241,11 +239,10 @@ export class RenderSystem {
     this.renderer.toneMappingExposure = 0.85;
     this.gradePass = null;
     this.renderer.shadowMap.enabled = this.profile.shadows;
-    // Variance shadow maps: the shadow is blurred over a few samples, so a
-    // door frame throws a soft band and not a black blade. Percentage-closer
-    // soft shadows are sharper still, but they cost seventeen samples a
-    // fragment, and this game has to run on a laptop.
-    this.renderer.shadowMap.type = THREE.VSMShadowMap;
+    // Percentage-closer soft shadows cost seventeen samples a fragment, and
+    // variance shadow maps bleed into wide dark wedges, so the shadows are
+    // filtered the cheap way and spread over a few texels.
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = true;
 
     this.buildComposer();

@@ -97,14 +97,34 @@ const objective = await page.evaluate(() => {
   const ox = item.pos.x;
   const oy = item.pos.y;
   const oz = item.pos.z;
-  const sx = ox - 1.6;
-  const sz = oz - 1.1;
+  const nav = level.nav;
+  const walkable = (x, z) => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return !!nav.walkable[cz * nav.width + cx];
+  };
+  // A step back, where the investigator can stand: the objective is on the
+  // floor of a room, and half the time the middle of the room is inside a
+  // wardrobe.
+  let sx = ox - 1.1;
+  let sz = oz;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const x = ox - Math.sin(a) * 1.1;
+    const z = oz - Math.cos(a) * 1.1;
+    if (!walkable(x, z)) continue;
+    sx = x;
+    sz = z;
+    break;
+  }
   // The investigator is held on the floor the objective is on, upstairs or
   // not, so the picture is of the object and not of a ceiling.
   const stand = () => player.placeAt({ x: sx, y: oy + 1.01, z: sz });
   stand();
   window.setInterval(stand, 16);
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
+  player.pitch = -0.45;
   return { x: ox, y: oy, z: oz };
 });
 if (objective) {
@@ -207,7 +227,33 @@ const view = await page.evaluate(() => {
       far = r;
     }
   }
-  player.placeAt({ x: here.pos.x, y: player.position.y, z: here.pos.z });
+  const nav = level.nav;
+  const walkable = (x, z) => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return !!nav.walkable[cz * nav.width + cx];
+  };
+  // Stand where the investigator can stand and where the far room is in
+  // sight: a photograph of a wall is not a photograph of the building.
+  let spot = null;
+  for (let i = 0; i < 24 && !spot; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const x = here.pos.x + Math.sin(a) * 1.6;
+    const z = here.pos.z + Math.cos(a) * 1.6;
+    if (!walkable(x, z)) continue;
+    if (physics) {
+      const gap = Math.hypot(far.pos.x - x, far.pos.z - z);
+      const reach = physics.firstHitDistance(
+        { x, y: 1.6, z },
+        { x: far.pos.x, y: 1.6, z: far.pos.z },
+      );
+      if (reach < gap - 0.4) continue;
+    }
+    spot = { x, z };
+  }
+  if (!spot) spot = { x: here.pos.x, z: here.pos.z };
+  player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
   return {
     from: here.type,
     to: far.type,
