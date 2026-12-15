@@ -38,12 +38,24 @@ export function narrowGhosts(
 ): DeducibleGhost[] {
   const have = new Set(found);
   if (have.size === 0) return roster.slice();
-  return roster.filter((g) => identifyingEvidence(g).every((e) => have.has(e)));
+  // A ghost stays a candidate while every reading is one of its identifying
+  // evidence. A reading that is not on its list rules the ghost out.
+  //
+  // The old rule asked for all three readings at once, so any partial set
+  // ruled out every ghost and the board said that none of them remained.
+  return roster.filter((g) => {
+    const ids = identifyingEvidence(g);
+    for (const e of have) {
+      if (!ids.includes(e)) return false;
+    }
+    return true;
+  });
 }
 
 /**
  * The single ghost the evidence points at, or null while it is still ambiguous.
- * Also returns null when the evidence is impossible for every ghost.
+ * Also returns null when the evidence is impossible for every ghost, which
+ * happens when the readings contradict one another.
  */
 export function identifyGhost(
   roster: readonly DeducibleGhost[],
