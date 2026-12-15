@@ -175,10 +175,14 @@ export function updateEvidence(
   signals.set('freezing', hasEvidence(def, 'freezing') ? prox(RANGES.freezing) : 0);
 
   // Fingerprints: an ability (or an explicit tell) plus close range.
-  const leavesPrints =
-    def.abilities.leavesFingerprints === true ||
-    hasEvidence(def, 'fingerprints') ||
-    hasEvidence(def, 'uv');
+  // A ghost leaves prints only when its evidence says so.
+  //
+  // It used to be an ability of its own, and any ghost with ultraviolet in
+  // its evidence left prints as well. Both of those ghosts then produced a
+  // reading that was not in their evidence, the board took that reading as a
+  // contradiction, and eleven ghosts ruled themselves out: the player could
+  // never name them, and their contracts could never be won by naming them.
+  const leavesPrints = hasEvidence(def, 'fingerprints');
   signals.set('fingerprints', leavesPrints ? prox(RANGES.fingerprints) : 0);
 
   // Footprints: a tell that only shows up in the salt right under the ghost.
