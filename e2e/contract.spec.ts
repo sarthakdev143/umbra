@@ -261,7 +261,7 @@ test.describe('the contract loop', () => {
     });
     console.log('identify geometry', JSON.stringify(geometry));
 
-    await identify.click({ force: true });
+    await identify.click();
 
     // The win screen must appear: the contract is complete.
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
