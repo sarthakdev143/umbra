@@ -497,7 +497,9 @@ function buildLightRig(
   // the picture rather than as moonlight.
   moon.shadow.intensity = 0.32;
   // The moonlight through a window frame is a soft band, not a blade.
-  moon.shadow.radius = 3;
+  moon.shadow.radius = 4;
+  moon.shadow.blurSamples = 8;
+  moon.shadow.bias = 0;
   group.add(moon);
   group.add(moon.target);
   lights.push({
