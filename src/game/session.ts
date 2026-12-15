@@ -69,6 +69,10 @@ export class GameSession {
   }
 
   private wire(): void {
+    // A machine that has just joined asks the room what it is. Nothing ever
+    // asked, so a client only learned the room by waiting for the host to
+    // publish something, and the lobby stayed empty until it did.
+    this.transport.requestAuthoritative();
     this.unsubs.push(
       this.transport.on('message', ({ from, msg }) => {
         void this.onMessage(from, msg);

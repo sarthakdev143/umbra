@@ -133,6 +133,19 @@ export class WsTransport implements Transport {
           );
         } else if (payload.kind === 'user') {
           this.setUserValueLocal(payload.key, from, payload.value);
+        } else if (payload.kind === 'auth-req') {
+          // Somebody joined and asked what the room is. The host answers that
+          // one peer, and the relay delivers it to that peer alone.
+          if (!this.isHost) break;
+          for (const [key, value] of this.authValues) {
+            this.ws.send(
+              JSON.stringify({
+                t: 'to',
+                payload: { kind: 'auth', key, value },
+                to: from,
+              }),
+            );
+          }
         } else if (payload.kind === 'voice') {
           this.emit('voice-signal', { id: from, signal: payload.signal });
         }
