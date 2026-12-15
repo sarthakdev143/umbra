@@ -10,6 +10,31 @@ every contributor works under.
 Report what actually happened, not what was intended. A claim is only made when
 the evidence was observed in this session. If it was not checked, say so.
 
+## The bar
+
+Umbra is not finished because the code compiles. It is finished when the game plays the
+way a studio made it: every system connected to every other one, every sound matched to the
+thing that caused it, every mesh made for the room it stands in, and nothing left that is
+broken, hidden or unwired.
+
+The method is a loop of critique and repair:
+
+1. Look at the game — the screenshots the runner captures and the live build. Read them the
+   way a player would and write down what is wrong.
+2. Name the defect and fix its root cause, not its symptom.
+3. Prove it with evidence gathered in this session.
+4. Go again.
+
+## Never stop
+
+Stopping is not permitted while work remains. The list of gaps is a work queue, not a report:
+each one is closed, or turned into the next concrete piece of work, before the turn ends. A
+gap that cannot be closed yet is written down with the reason, and the reason becomes the
+next thing to work on.
+
+Ask for what is needed — assets, models, tools, hardware — and keep working on everything that
+does not depend on the answer.
+
 ## The compute policy
 
 This project is developed on a machine with no GPU. A browser there renders in
