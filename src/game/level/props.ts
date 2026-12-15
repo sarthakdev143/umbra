@@ -1761,14 +1761,50 @@ function urnModel(): PropModel {
 
 function boneModel(): PropModel {
   const p: PropPart[] = [];
+  // A long bone is thicker at the ends than in the middle, so the shaft is
+  // two shallow cones meeting in the middle rather than a pipe.
   p.push(
-    cylPart('ceramic', 0.018, 0.018, 0.2, 8, 0, 0.02, 0, 0, 0, Math.PI / 2, C.paper),
+    cylPart(
+      'ceramic',
+      0.014,
+      0.0105,
+      0.095,
+      10,
+      -0.047,
+      0.016,
+      0,
+      0,
+      0,
+      Math.PI / 2,
+      C.paper,
+    ),
   );
-  p.push(spherePart('ceramic', 0.032, -0.1, 0.02, 0, 8, C.paper));
-  p.push(spherePart('ceramic', 0.032, 0.1, 0.02, 0, 8, C.paper));
+  p.push(
+    cylPart(
+      'ceramic',
+      0.0105,
+      0.014,
+      0.095,
+      10,
+      0.047,
+      0.016,
+      0,
+      0,
+      0,
+      Math.PI / 2,
+      C.paper,
+    ),
+  );
+  // One end is a knuckle: a wide condyle with a smaller bump beside it. The
+  // other is two flatter condyles with a notch between them. Two balls on a
+  // stick is a dumbbell, and the objective bone is a bone.
+  p.push(spherePart('ceramic', 0.026, -0.108, 0.026, 0, 12, C.paper));
+  p.push(spherePart('ceramic', 0.015, -0.086, 0.026, 0.03, 10, C.paper));
+  p.push(spherePart('ceramic', 0.021, 0.104, 0.026, 0.017, 10, C.paper));
+  p.push(spherePart('ceramic', 0.021, 0.104, 0.026, -0.017, 10, C.paper));
   return {
     parts: p,
-    half: { x: 0.13, y: 0.04, z: 0.035 },
+    half: { x: 0.135, y: 0.028, z: 0.036 },
     collide: true,
     throwable: true,
     movable: true,
