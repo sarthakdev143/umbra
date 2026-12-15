@@ -220,6 +220,62 @@ check(
   `${spiritBlind.toFixed(1)}s against ${demonBlind.toFixed(1)}s`,
 );
 
+/**
+ * How far a ghost walks in twelve seconds.
+ *
+ * A salt pile holds a ghost down, so it covers less ground; the Wraith walks
+ * over salt untouched.
+ */
+function distanceWalked(ghostId: string, withSalt: boolean): number {
+  const def = getGhost(ghostId);
+  if (!def) throw new Error('no such ghost: ' + ghostId);
+  const player = makePlayer();
+  // The investigator stands by the truck, so the ghost has a short walk and
+  // the salt pile is under its feet.
+  player.pos = { x: level.vanSpawn.x + 2, y: 0, z: level.vanSpawn.z + 2 };
+  const ctx: GhostContext = {
+    players: [player],
+    level,
+    dt: 1 / 30,
+    time: 0,
+    findPath: (from, to) => findPath(level.nav, from, to),
+    emit: () => undefined,
+    random: () => 0.5,
+    saltPiles: withSalt
+      ? [{ pos: { x: level.vanSpawn.x, y: 0, z: level.vanSpawn.z }, radius: 12 }]
+      : undefined,
+  };
+  const ghost = createGhostController(def, ctx);
+  const dt = 1 / 30;
+  ghost.forceHunt();
+  let walked = 0;
+  let last = { x: ghost.position.x, z: ghost.position.z };
+  for (let i = 0; i < 12 * 30; i++) {
+    ctx.time += dt;
+    ghost.update(dt, ctx);
+    const p = ghost.position;
+    walked += Math.hypot(p.x - last.x, p.z - last.z);
+    last = { x: p.x, z: p.z };
+  }
+  return walked;
+}
+
+// A salt pile holds a ghost down, and the Wraith walks over salt.
+const spiritWalk = distanceWalked('spirit', false);
+const spiritSalted = distanceWalked('spirit', true);
+check(
+  'a salt pile holds a ghost down',
+  spiritSalted < spiritWalk * 0.9,
+  `${spiritSalted.toFixed(1)}m against ${spiritWalk.toFixed(1)}m`,
+);
+const wraithWalk = distanceWalked('wraith', false);
+const wraithSalted = distanceWalked('wraith', true);
+check(
+  'the Wraith walks over salt',
+  Math.abs(wraithSalted - wraithWalk) < 0.5,
+  `${wraithSalted.toFixed(1)}m against ${wraithWalk.toFixed(1)}m`,
+);
+
 /* ------------------------------------------------------------- deduction */
 
 // The evidence board narrows with every reading, and it never rules out every
