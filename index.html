@@ -64,47 +64,9 @@
         pointer-events: none;
       }
 
-      #vignette {
-        background: radial-gradient(
-          ellipse at center,
-          transparent 38%,
-          rgba(0, 0, 0, 0.55) 78%,
-          rgba(0, 0, 0, 0.9) 100%
-        );
-        mix-blend-mode: multiply;
-      }
-
-      #grain {
-        opacity: 0.055;
-        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='0.7'/></svg>");
-        animation: grainShift 0.7s steps(4) infinite;
-      }
-      @keyframes grainShift {
-        0% {
-          transform: translate(0, 0);
-        }
-        25% {
-          transform: translate(-3%, 2%);
-        }
-        50% {
-          transform: translate(2%, -3%);
-        }
-        75% {
-          transform: translate(-2%, -2%);
-        }
-        100% {
-          transform: translate(3%, 1%);
-        }
-      }
-
-      #scanlines {
-        opacity: 0.16;
-        background: repeating-linear-gradient(
-          to bottom,
-          rgba(0, 0, 0, 0) 0 2px,
-          rgba(0, 0, 0, 0.5) 2px 4px
-        );
-      }
+      /* The vignette, the grain and the warp live in the colour grade, where
+         they can answer the investigator's sanity. A second, static layer of
+         each on top of that is what put the dirt on the lens. */
 
       #damage {
         background: radial-gradient(
@@ -940,9 +902,6 @@
   <body>
     <canvas id="scene"></canvas>
 
-    <div class="overlay" id="vignette"></div>
-    <div class="overlay" id="scanlines"></div>
-    <div class="overlay" id="grain"></div>
     <div class="overlay" id="damage"></div>
 
     <!-- ============ LOADING ============ -->
