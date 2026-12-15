@@ -830,7 +830,12 @@
         max-height: 90vh;
         display: flex;
         flex-direction: column;
-        overflow: hidden;
+        /* The panel must not clip its own button.
+           A clipped button is not painted and not hit: the click lands on the
+           panel, and the one control the contract depends on cannot be
+           pressed at all. The readings scroll inside the body instead, so
+           nothing needs clipping. */
+        overflow: visible;
       }
       #journal-body {
         overflow-y: auto;
