@@ -71,6 +71,11 @@ const FREEZE_HOLD = 0.4;
 const NEAR_SIGHT = 4;
 /** Close enough to a lamp for the light to give the ghost away, in metres. */
 const NEAR_LIGHT = 4;
+/**
+ * The shortest gap between two hunts, in seconds, even when the team has
+ * fallen apart.
+ */
+const BROKEN_GAP = 45;
 /** Reusable empty path so clearing the path never allocates. */
 const EMPTY_PATH: readonly Vec3[] = [];
 /**
@@ -152,6 +157,8 @@ class GhostBrain implements GhostController {
   private modeTimer = 0;
   private huntTime = 0;
   private huntCooldown = 0;
+  /** Seconds since the ghost last came for somebody. */
+  private huntTimer = 0;
   private heartbeatTimer = 0;
   private screamTimer = 0;
   private huntThrowTimer = 0;
@@ -253,7 +260,15 @@ class GhostBrain implements GhostController {
       this.mode = this.resumeMode;
     }
 
-    // The hunt trigger: the team's average sanity drops below the ghost's threshold.
+    // The hunt trigger: the team's average sanity drops below the ghost's
+    // threshold, or the ghost has been patient long enough.
+    //
+    // The sanity path on its own was not enough. The investigators on the
+    // team hold the average up, so in practice the ghost patrolled the
+    // building all night and never once chased anybody. A ghost that waits
+    // and then comes is the shape of the thing: the timer is the floor, the
+    // team's nerve is the accelerator.
+    this.huntTimer += dt;
     if (this.mode !== 'frozen' && this.mode !== 'hunt') {
       if (this.forcedHunt) {
         this.forcedHunt = false;
@@ -261,7 +276,7 @@ class GhostBrain implements GhostController {
       } else if (
         this.mode !== 'retreat' &&
         this.huntCooldown <= 0 &&
-        this.teamSanity01(ctx) <= this.huntThreshold(ctx) &&
+        this.wantsHunt(ctx) &&
         this.canStartHunt(ctx)
       ) {
         this.beginHunt(ctx, null);
@@ -658,10 +673,46 @@ class GhostBrain implements GhostController {
     return best ? best.id : null;
   }
 
+  /**
+   * Whether the ghost wants to hunt right now.
+   *
+   * Two ways to say yes. The team's average sanity has fallen below the
+   * ghost's threshold, or the ghost has been patient long enough and the
+   * dice say so.
+   */
+  private wantsHunt(ctx: GhostContext): boolean {
+    const broken = this.teamSanity01(ctx) <= this.huntThreshold(ctx);
+    // Even a team that has fallen apart gets a breather between hunts. A
+    // ghost that came every twenty seconds would be a nuisance rather than
+    // a threat, and the night would be one long chase.
+    const wait = broken
+      ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
+      : this.huntInterval(ctx);
+    if (this.huntTimer < wait) return false;
+    // A team that has broken does not get the dice: the ghost comes.
+    if (broken) return true;
+    return ctx.random() < (this.def.huntFrequency ?? 0.6);
+  }
+
+  /**
+   * How long the ghost waits before it comes, in seconds.
+   *
+   * A patient ghost on an easy contract waits nearly two minutes; a furious
+   * one on a hard contract comes inside a minute. A team that is falling
+   * apart brings it sooner.
+   */
+  private huntInterval(ctx: GhostContext): number {
+    const frequency = this.def.huntFrequency ?? 0.6;
+    const base = 120 - frequency * 50;
+    const rattled = 1 - this.teamSanity01(ctx);
+    return base * (1 - 0.4 * rattled);
+  }
+
   private beginHunt(ctx: GhostContext, targetId: PlayerId | null): void {
     this.mode = 'hunt';
     this.huntTime = 0;
     this.huntCooldown = 0;
+    this.huntTimer = 0;
     this.targetId = targetId ?? this.pickHuntTarget(ctx);
     this.repathCountdown = 0;
     this.heartbeatTimer = 0.4;
