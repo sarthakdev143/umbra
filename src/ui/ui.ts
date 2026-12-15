@@ -392,8 +392,9 @@ export class UIController {
     }
 
     q('journal-summary').textContent = entries.length
-      ? entries.length +
-        ' piece(s) of evidence recorded. The board narrows with every reading.'
+      ? entries.length === 1
+        ? 'One reading on the board. The roster narrows with every one.'
+        : entries.length + ' readings on the board. The roster narrows with every one.'
       : 'No evidence recorded yet. Every ghost is still possible.';
 
     // What to look for next: the readings that would rule the most ghosts out.
@@ -512,6 +513,18 @@ export class UIController {
     if (el) el.textContent = message;
   }
 
+  /**
+   * Show a failure in the join panel.
+   *
+   * The join panel is its own screen with its own error line, and the lobby's
+   * error line is on a different one, so a failure has to be written where
+   * the player is actually looking.
+   */
+  setJoinError(message: string): void {
+    const el = document.getElementById('join-err');
+    if (el) el.textContent = message;
+  }
+
   /** Show the voice state: whether this player is transmitting, and who else is. */
   setVoice(talking: boolean): void {
     const el = document.getElementById('voice');
@@ -583,6 +596,37 @@ export class UIController {
       el.title = s.title;
       bar.appendChild(el);
     }
+    this.buildLegend(slots);
+  }
+
+  /**
+   * The legend on the pause screen.
+   *
+   * The belt along the bottom of the screen is two letters per tool and
+   * nothing told a new player what they were, so the pause screen names every
+   * one of them and gives the key that picks it.
+   */
+  private buildLegend(slots: { glyph: string; title: string }[]): void {
+    const el = document.getElementById('tool-legend');
+    if (!el) return;
+    // The belt is rebuilt every frame, but the legend only changes when the
+    // loadout does.
+    const signature = slots.map((s) => s.glyph + s.title).join('|');
+    if (el.getAttribute('data-signature') === signature) return;
+    el.setAttribute('data-signature', signature);
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+    el.innerHTML = slots
+      .map(
+        (s, i) =>
+          '<div class="legend-row"><span class="legend-key">' +
+          (keys[i] ?? '-') +
+          '</span><span class="legend-glyph">' +
+          s.glyph +
+          '</span><span class="legend-name">' +
+          s.title +
+          '</span></div>',
+      )
+      .join('');
   }
 
   /** A busy state for a button, so a click never looks like it did nothing. */

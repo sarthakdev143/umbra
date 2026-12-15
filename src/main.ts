@@ -23,6 +23,7 @@ import type { SpawnableProp } from './game/props';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
+import { getTool } from './game/data/equipment.js';
 import type {
   GhostMode,
   JournalEntry,
@@ -594,16 +595,22 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
       name: G.name,
       color: G.color,
     });
-    await new Promise<void>((resolve) => {
+    // A relay that cannot be reached used to resolve exactly like one that
+    // had been reached, so the player sat in a room that was never going to
+    // happen and was told nothing. It fails out loud now.
+    await new Promise<void>((resolve, reject) => {
       const off = ws.on('status', (s) => {
-        if (s.state === 'connected' || s.state === 'failed') {
+        if (s.state === 'connected') {
           off();
           resolve();
+        } else if (s.state === 'failed') {
+          off();
+          reject(new Error(s.detail ?? 'the relay is unreachable'));
         }
       });
       setTimeout(() => {
         off();
-        resolve();
+        reject(new Error('the relay did not answer in time'));
       }, 6000);
     });
     return ws;
@@ -824,8 +831,12 @@ async function joinRoom(code: string): Promise<void> {
     G.ui?.setBusy(false);
   } catch (err) {
     console.error('[main] join failed', err);
-    const errEl = document.getElementById('join-err');
-    if (errEl) errEl.textContent = 'Could not reach that room. Check the code.';
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Could not reach that room. Check the code.';
+    G.ui?.setJoinError(message);
+    G.ui?.setBusy(false);
     G.ui?.toast('Could not join that room');
   }
 }
@@ -862,7 +873,7 @@ function startSession(transport: Transport): void {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
       // The event was raised on this machine, so it is shown here rather than
       // waiting for the snapshot to come back around.
-      playWorldEvents([event]);
+      handleWorldEvents([event]);
       // Some objectives are completed by an act rather than by evidence.
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
@@ -984,7 +995,7 @@ function startSession(transport: Transport): void {
         for (const ev of events) {
           if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
         }
-        playWorldEvents(events);
+        handleWorldEvents(events);
       }
       for (const p of players) {
         // Bots arrive through the snapshot rather than through peer state.
@@ -2616,20 +2627,56 @@ async function finishMatch(
       : outcome === 'abort'
         ? 'Contract abandoned'
         : 'Contract failed';
+  // The report the player reads after the night: what the ghost was, what
+  // the team found, what it cost, and how long it took. It used to print the
+  // ghost's id in lower case and nothing else.
+  const ghostName =
+    G.ghostRoster.find((g) => g.id === G.session?.match.ghostId)?.name ?? 'Unknown';
+  const readings = G.journalEntries.map((entry) => {
+    const name =
+      G.evidenceDefs.find((e) => e.id === entry.evidence)?.name ?? entry.evidence;
+    const who = G.session?.match.players[entry.playerId]?.name ?? 'the team';
+    return '<li>' + name + '<span class="who"> &mdash; ' + who + '</span></li>';
+  });
+  const standing = collectPlayerStates();
+  const survivors = standing.filter((p) => !p.dead).length;
+  const minutes = Math.floor(G.contractElapsed / 60);
+  const seconds = Math.floor(G.contractElapsed % 60);
+  const tier = G.difficulty.charAt(0).toUpperCase() + G.difficulty.slice(1);
   G.ui?.showResults(
     title,
     '<div>' +
       reason +
       '</div>' +
-      '<div>Ghost &mdash; <b>' +
-      (G.session?.match.ghostId ?? 'unknown') +
+      '<div class="result-grid">' +
+      '<div><span>Ghost</span><b>' +
+      ghostName +
       '</b></div>' +
-      '<div>Evidence collected &mdash; <b>' +
-      G.journalEntries.length +
+      '<div><span>Objective</span><b>' +
+      (OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective) +
       '</b></div>' +
-      '<div>Wallet &mdash; <b>$' +
+      '<div><span>Difficulty</span><b>' +
+      tier +
+      '</b></div>' +
+      '<div><span>Time</span><b>' +
+      minutes +
+      'm ' +
+      seconds +
+      's</b></div>' +
+      '<div><span>Survivors</span><b>' +
+      survivors +
+      ' of ' +
+      standing.length +
+      '</b></div>' +
+      '<div><span>Wallet</span><b>$' +
       money +
       '</b></div>' +
+      '</div>' +
+      '<div class="result-readings"><span class="title">Evidence</span>' +
+      (readings.length
+        ? '<ul>' + readings.join('') + '</ul>'
+        : '<p>Nothing was recorded.</p>') +
+      '</div>' +
       '<div class="' +
       (outcome === 'win' ? 'win' : 'lose') +
       '">' +
@@ -2718,40 +2765,14 @@ function throwProp(ev: WorldEvent): void {
 /**
  * Play the sounds carried by world events and keep the ambience bed in sync.
  */
-function playWorldEvents(events: WorldEvent[]): void {
-  const audio = G.audio;
+function handleWorldEvents(events: WorldEvent[]): void {
+  // The audio director owns the sounds: it maps every world event to a sound
+  // and plays it where it happened. This path used to play them as well, so
+  // every door and every heartbeat was heard twice, and the two copies were
+  // not even the same sound. What is left here is the part that is not a
+  // sound: the prop that leaves the room.
   for (const ev of events) {
-    const pos = ev.pos ?? G.ghostState?.pos;
-    // The ghost's throw: the object leaves the room and goes for the
-    // investigator it was aimed at.
-    if (ev.kind === 'objectThrow') {
-      throwProp(ev);
-      if (audio && pos) audio.playSpatial('objectThrow', pos, { gain: 0.7 });
-      continue;
-    }
-    if (!audio) continue;
-    switch (ev.kind) {
-      case 'ghostEvent':
-        if (pos) audio.playSpatial('ghostWhisper', pos, { gain: 0.8 });
-        break;
-      case 'playerDeath':
-        if (pos) audio.playSpatial('ghostScream', pos, { gain: 1 });
-        break;
-      case 'lightFlicker':
-        audio.playOneShot('lightFlicker', { gain: 0.5 });
-        break;
-      case 'objectBreak':
-        if (pos) audio.playSpatial('objectBreak', pos, { gain: 0.8 });
-        break;
-      case 'door':
-        if (pos) audio.playSpatial('doorCreak', pos, { gain: 0.7 });
-        break;
-      case 'heartbeat':
-        audio.playOneShot('heartbeat', { gain: 0.85 });
-        break;
-      default:
-        break;
-    }
+    if (ev.kind === 'objectThrow') throwProp(ev);
   }
 }
 
@@ -2963,11 +2984,18 @@ function updateHud(): void {
         : 'Gather evidence to identify the ghost',
     readout: readout ? { label: readout.label, value: readout.value } : null,
     prompt: usePrompt(),
-    hotbar: (G.equipment?.inventory ?? []).map((id: string) => ({
-      glyph: id.slice(0, 2).toUpperCase(),
-      active: id === G.equipment?.carrying,
-      title: id,
-    })),
+    hotbar: (G.equipment?.inventory ?? []).map((id: string) => {
+      // The glyph used to be the first two letters of the tool id, which put
+      // "CA" on the belt for both the video camera and the candle and told
+      // a new player nothing. The catalogue knows the real glyph and the
+      // real name.
+      const tool = getTool(id);
+      return {
+        glyph: tool?.glyph ?? id.slice(0, 2).toUpperCase(),
+        active: id === G.equipment?.carrying,
+        title: tool?.name ?? id,
+      };
+    }),
     evidence: G.evidenceDefs.map((e: { id: string; name: string }) => ({
       id: e.id,
       name: e.name,
