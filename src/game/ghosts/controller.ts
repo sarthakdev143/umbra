@@ -155,6 +155,8 @@ class GhostBrain implements GhostController {
   private heartbeatTimer = 0;
   private screamTimer = 0;
   private huntThrowTimer = 0;
+  /** How far the ghost has walked since its last footstep. */
+  private stepDistance = 0;
   private eventTimer = 0;
   private teleportTimer = 0;
   private stunTimer = 0;
@@ -953,8 +955,31 @@ class GhostBrain implements GhostController {
     }
     const dx = this.pos.x - beforeX;
     const dz = this.pos.z - beforeZ;
-    if (dx * dx + dz * dz > 1e-9) this.yaw = Math.atan2(-dx, -dz);
+    const moved = Math.hypot(dx, dz);
+    if (moved > 1e-4) {
+      this.yaw = Math.atan2(-dx, -dz);
+      this.footstep(ctx, moved);
+    }
     void ctx;
+  }
+
+  /**
+   * The ghost's footsteps.
+   *
+   * A ghost that hunts silently gives the player nothing to hear and nothing
+   * to be afraid of. The steps are counted by the distance walked, so they
+   * land with the movement and slow down when the ghost does.
+   */
+  private footstep(ctx: GhostContext, moved: number): void {
+    this.stepDistance += moved;
+    if (this.stepDistance < 0.85) return;
+    this.stepDistance = 0;
+    const room = roomAt(ctx.level, this.pos);
+    ctx.emit({
+      kind: 'footstep',
+      pos: { x: this.pos.x, y: this.pos.y, z: this.pos.z },
+      data: { ghost: this.def.id, surface: room?.surface ?? 'wood' },
+    });
   }
 
   /** Drifts to a room the players recently visited, or a room it likes. */

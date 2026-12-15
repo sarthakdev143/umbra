@@ -100,6 +100,7 @@ function makePlayer(): PlayerState {
 interface Drive {
   throws: number;
   props: string[];
+  steps: number;
   frozenSeconds: number;
   sanity: number;
 }
@@ -132,9 +133,11 @@ function drive(ghostId: string, seconds: number): Drive {
     player.dead = false;
   }
   const thrown = events.filter((e) => e.kind === 'objectThrow');
+  const steps = events.filter((e) => e.kind === 'footstep');
   return {
     throws: thrown.length,
     props: thrown.map((e) => String(e.id ?? '')),
+    steps: steps.length,
     frozenSeconds: 0,
     sanity: player.sanity,
   };
@@ -191,6 +194,13 @@ check(
   'the Poltergeist throws more often than the others',
   poltergeistRun.throws > spiritRun.throws,
   `${poltergeistRun.throws} against ${spiritRun.throws}`,
+);
+
+// A ghost that hunts silently gives the player nothing to hear.
+check(
+  'the ghost makes footsteps',
+  poltergeistRun.steps > 0,
+  `${poltergeistRun.steps} steps`,
 );
 
 const spiritBlind = blindedFor('spirit');
