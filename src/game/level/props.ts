@@ -359,12 +359,12 @@ function sofaModel(): PropModel {
   // a reveal, so the torch light breaks the silhouette instead of bouncing
   // off one upholstered slab.
   p.push(rboxPart('fabric', 1.86, 0.26, 0.82, 0.035, 0, 0.28, 0, 0, C.fabricDark));
-  p.push(rboxPart('trim', 1.62, 0.08, 0.76, 0.014, 0, 0.45, 0, 0, C.wood));
-  p.push(taperPart('fabric', 0.81, 0.16, 0.7, 0.95, -0.415, 0.57, 0.02, 0, C.fabric));
-  p.push(taperPart('fabric', 0.81, 0.16, 0.7, 0.95, 0.415, 0.57, 0.02, 0, C.fabric));
-  p.push(rboxPart('fabric', 1.86, 0.54, 0.18, 0.05, 0, 0.63, -0.32, 0, C.fabricDark));
-  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, -0.415, 0.72, -0.19, 0, C.fabric));
-  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, 0.415, 0.72, -0.19, 0, C.fabric));
+  p.push(rboxPart('trim', 1.62, 0.08, 0.78, 0.014, 0, 0.45, 0, 0, C.wood));
+  p.push(taperPart('fabric', 0.81, 0.16, 0.6, 0.95, -0.415, 0.57, 0.1, 0, C.fabric));
+  p.push(taperPart('fabric', 0.81, 0.16, 0.6, 0.95, 0.415, 0.57, 0.1, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.86, 0.5, 0.18, 0.05, 0, 0.61, -0.32, 0, C.fabricDark));
+  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, -0.415, 0.7, -0.19, 0, C.fabric));
+  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, 0.415, 0.7, -0.19, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, -0.935, 0.5, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, 0.935, 0.5, 0, 0, C.fabric));
   legs(p, 1.86, 0.82, 0.15, 0.032, 0.045);
@@ -384,7 +384,7 @@ function armchairModel(): PropModel {
   // behind it and arms that overhang the frame on both sides.
   p.push(rboxPart('fabric', 0.8, 0.24, 0.76, 0.03, 0, 0.29, 0, 0, C.fabricDark));
   p.push(rboxPart('trim', 0.58, 0.07, 0.6, 0.012, 0, 0.445, 0, 0, C.wood));
-  p.push(taperPart('fabric', 0.56, 0.15, 0.58, 0.95, 0, 0.555, 0.01, 0, C.fabric));
+  p.push(taperPart('fabric', 0.56, 0.15, 0.52, 0.95, 0, 0.555, 0.06, 0, C.fabric));
   p.push(rboxPart('fabric', 0.8, 0.54, 0.16, 0.05, 0, 0.62, -0.3, 0, C.fabricDark));
   p.push(taperPart('fabric', 0.56, 0.32, 0.15, 0.92, 0, 0.71, -0.18, 0, C.fabric));
   p.push(rboxPart('fabric', 0.16, 0.42, 0.8, 0.07, -0.37, 0.49, 0, 0, C.fabric));
@@ -419,9 +419,16 @@ function chairModel(): PropModel {
 
 function coffeeTableModel(): PropModel {
   const p: PropPart[] = [];
+  // The top was a slab floating on four dowels. It now has a chamfered
+  // under-edge, an apron on all four sides and a shelf let between the legs.
   p.push(rboxPart('trim', 1.18, 0.055, 0.62, 0.02, 0, 0.395, 0, 0, C.wood));
-  p.push(rboxPart('trim', 1.0, 0.06, 0.46, 0.01, 0, 0.32, 0, 0, C.woodDark));
-  legs(p, 1.1, 0.54, 0.33, 0.028, 0.04);
+  p.push(rboxPart('trim', 1.12, 0.03, 0.56, 0.012, 0, 0.352, 0, 0, C.woodDark));
+  p.push(boxPart('trim', 1.06, 0.06, 0.035, 0, 0.31, -0.27, 0, C.woodDark));
+  p.push(boxPart('trim', 1.06, 0.06, 0.035, 0, 0.31, 0.27, 0, C.woodDark));
+  p.push(boxPart('trim', 0.035, 0.06, 0.48, -0.53, 0.31, 0, 0, C.woodDark));
+  p.push(boxPart('trim', 0.035, 0.06, 0.48, 0.53, 0.31, 0, 0, C.woodDark));
+  p.push(rboxPart('trim', 1.0, 0.03, 0.46, 0.01, 0, 0.265, 0, 0, C.wood));
+  legs(p, 1.1, 0.54, 0.36, 0.026, 0.036, 'trim', 0.03);
   return {
     parts: p,
     half: { x: 0.59, y: 0.22, z: 0.31 },
@@ -433,10 +440,17 @@ function coffeeTableModel(): PropModel {
 
 function diningTableModel(): PropModel {
   const p: PropPart[] = [];
+  // A plank on four dowels. Now the plank sits on a banded under-edge and a
+  // full apron frame, with a stretcher between the legs, so the table reads
+  // as a piece of joinery rather than a floating surface.
   p.push(rboxPart('trim', 1.92, 0.065, 0.96, 0.02, 0, 0.72, 0, 0, C.wood));
-  p.push(rboxPart('trim', 1.7, 0.09, 0.1, 0.01, 0, 0.64, -0.4, 0, C.woodDark));
-  p.push(rboxPart('trim', 1.7, 0.09, 0.1, 0.01, 0, 0.64, 0.4, 0, C.woodDark));
-  legs(p, 1.78, 0.84, 0.69, 0.045, 0.055);
+  p.push(rboxPart('trim', 1.86, 0.025, 0.9, 0.01, 0, 0.68, 0, 0, C.woodDark));
+  p.push(boxPart('trim', 1.7, 0.1, 0.04, 0, 0.61, -0.41, 0, C.woodDark));
+  p.push(boxPart('trim', 1.7, 0.1, 0.04, 0, 0.61, 0.41, 0, C.woodDark));
+  p.push(boxPart('trim', 0.04, 0.1, 0.78, -0.86, 0.61, 0, 0, C.woodDark));
+  p.push(boxPart('trim', 0.04, 0.1, 0.78, 0.86, 0.61, 0, 0, C.woodDark));
+  p.push(boxPart('trim', 1.72, 0.05, 0.05, 0, 0.2, 0, 0, C.woodDark));
+  legs(p, 1.78, 0.84, 0.67, 0.038, 0.052);
   return {
     parts: p,
     half: { x: 0.96, y: 0.38, z: 0.48 },
@@ -553,32 +567,46 @@ function dresserModel(): PropModel {
   const w = 1.28;
   const h = 0.84;
   const d = 0.52;
-  p.push(
-    rboxPart('trim', w, h - 0.14, d, 0.012, 0, 0.14 + (h - 0.14) / 2, 0, 0, C.wood),
-  );
-  for (let i = 0; i < 3; i++) {
-    const y = 0.26 + i * 0.2;
+  // The carcass is built from separate panels: two sides, a bottom and a
+  // top that overhangs them, so the drawer fronts sit in a frame with a
+  // reveal around every one of them instead of being painted on a slab.
+  p.push(rboxPart('trim', w + 0.04, 0.05, d + 0.04, 0.012, 0, h - 0.025, 0, 0, C.wood));
+  p.push(boxPart('trim', 0.045, 0.67, d, -w / 2 + 0.0225, 0.455, 0, 0, C.wood));
+  p.push(boxPart('trim', 0.045, 0.67, d, w / 2 - 0.0225, 0.455, 0, 0, C.wood));
+  p.push(boxPart('trim', w - 0.09, 0.05, d - 0.02, 0, 0.145, -0.01, 0, C.wood));
+  for (const y of [0.282, 0.481, 0.68]) {
     p.push(
-      rboxPart('trim', w - 0.08, 0.17, 0.03, 0.008, 0, y, d / 2 + 0.005, 0, C.woodDark),
+      rboxPart(
+        'trim',
+        w - 0.11,
+        0.175,
+        0.03,
+        0.008,
+        0,
+        y,
+        d / 2 - 0.028,
+        0,
+        C.woodDark,
+      ),
     );
     p.push(
       cylPart(
         'metal',
-        0.011,
-        0.011,
-        0.18,
-        6,
+        0.018,
+        0.022,
+        0.032,
+        8,
         0,
         y,
-        d / 2 + 0.03,
-        0,
-        0,
+        d / 2 - 0.008,
         Math.PI / 2,
+        0,
+        0,
         C.metal,
       ),
     );
   }
-  legs(p, w - 0.08, d - 0.06, 0.15, 0.026, 0.034, 'trim', 0.05);
+  legs(p, w - 0.08, d - 0.06, 0.12, 0.026, 0.034, 'trim', 0.06);
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -593,19 +621,28 @@ function nightstandModel(): PropModel {
   const w = 0.48;
   const h = 0.58;
   const d = 0.42;
+  // Two sides, a shelf, a back and a top that overhangs them, with the
+  // drawer set into the frame above an open cubby. It used to be one box
+  // with a plate glued to the front of it.
   p.push(
-    rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood),
+    rboxPart('trim', w + 0.03, 0.035, d + 0.03, 0.01, 0, h - 0.0175, 0, 0, C.wood),
+  );
+  p.push(boxPart('trim', 0.035, 0.45, d, -w / 2 + 0.0175, 0.32, 0, 0, C.wood));
+  p.push(boxPart('trim', 0.035, 0.45, d, w / 2 - 0.0175, 0.32, 0, 0, C.wood));
+  p.push(boxPart('trim', w - 0.07, 0.035, d - 0.03, 0, 0.1125, -0.015, 0, C.wood));
+  p.push(
+    boxPart('trim', w - 0.07, 0.45, 0.025, 0, 0.32, -d / 2 + 0.0125, 0, C.woodDark),
   );
   p.push(
     rboxPart(
       'trim',
-      w - 0.06,
-      0.16,
-      0.025,
+      w - 0.07,
+      0.19,
+      0.028,
       0.006,
       0,
-      0.36,
-      d / 2 + 0.004,
+      0.42,
+      d / 2 - 0.02,
       0,
       C.woodDark,
     ),
@@ -613,20 +650,20 @@ function nightstandModel(): PropModel {
   p.push(
     cylPart(
       'metal',
-      0.01,
-      0.01,
-      0.11,
-      6,
+      0.014,
+      0.018,
+      0.026,
+      8,
       0,
-      0.36,
-      d / 2 + 0.028,
-      0,
-      0,
+      0.42,
+      d / 2 + 0.002,
       Math.PI / 2,
+      0,
+      0,
       C.metal,
     ),
   );
-  legs(p, w - 0.06, d - 0.06, 0.13, 0.022, 0.028, 'trim', 0.04);
+  legs(p, w - 0.06, d - 0.06, 0.095, 0.02, 0.026, 'trim', 0.035);
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -828,38 +865,80 @@ function fridgeModel(): PropModel {
   const w = 0.72;
   const h = 1.84;
   const d = 0.7;
-  p.push(rboxPart('metal', w, h, d, 0.02, 0, h / 2, 0, 0, C.plastic));
+  // The cabinet sits on a recessed kick, and each door stands proud of a
+  // dark gasket that shows as an outline around it. The handles are bar
+  // handles held off the door, not ridges painted onto it.
   p.push(
-    rboxPart(
-      'metal',
-      w - 0.02,
-      h * 0.62,
-      0.04,
-      0.012,
-      0,
-      h * 0.69,
-      d / 2 + 0.008,
-      0,
-      C.plastic,
-    ),
+    rboxPart('metal', w, h - 0.07, d, 0.022, 0, 0.07 + (h - 0.07) / 2, 0, 0, C.plastic),
   );
   p.push(
-    rboxPart(
-      'metal',
-      w - 0.02,
-      h * 0.34,
-      0.04,
-      0.012,
-      0,
-      h * 0.17,
-      d / 2 + 0.008,
-      0,
-      C.plastic,
-    ),
+    rboxPart('metalDark', w - 0.07, 0.07, d - 0.09, 0.006, 0, 0.035, 0, 0, C.dark),
   );
-  p.push(cylPart('metal', 0.014, 0.014, 0.5, 6, w / 2 - 0.09, h * 0.62, d / 2 + 0.05));
-  p.push(cylPart('metal', 0.014, 0.014, 0.28, 6, w / 2 - 0.09, h * 0.2, d / 2 + 0.05));
-  p.push(rboxPart('metalDark', w - 0.06, 0.06, d - 0.08, 0.01, 0, 0.03, 0, 0, C.metal));
+  for (const door of [
+    { y: 1.45, dh: 0.62 },
+    { y: 0.72, dh: 0.6 },
+  ]) {
+    p.push(
+      rboxPart(
+        'metalDark',
+        w - 0.02,
+        door.dh + 0.02,
+        0.008,
+        0.004,
+        0,
+        door.y,
+        d / 2 + 0.004,
+        0,
+        C.dark,
+      ),
+    );
+    p.push(
+      rboxPart(
+        'metal',
+        w - 0.04,
+        door.dh,
+        0.04,
+        0.014,
+        0,
+        door.y,
+        d / 2 + 0.005,
+        0,
+        C.plastic,
+      ),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.015,
+        0.015,
+        door.dh * 0.55,
+        8,
+        w / 2 - 0.1,
+        door.y,
+        d / 2 + 0.05,
+        0,
+        0,
+        0,
+        C.metal,
+      ),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.012,
+        0.012,
+        0.05,
+        6,
+        w / 2 - 0.1,
+        door.y,
+        d / 2 + 0.022,
+        Math.PI / 2,
+        0,
+        0,
+        C.metal,
+      ),
+    );
+  }
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -874,42 +953,79 @@ function stoveModel(): PropModel {
   const w = 0.62;
   const h = 0.9;
   const d = 0.62;
-  p.push(rboxPart('metal', w, h, d, 0.012, 0, h / 2, 0, 0, C.plastic));
+  // A white box with discs on top. Now the cabinet stands on a dark kick,
+  // the oven door is a separate panel with a glass light and a bar handle
+  // across it, and the knobs sit on a dark control fascia.
+  p.push(
+    rboxPart('metal', w, h - 0.07, d, 0.014, 0, 0.07 + (h - 0.07) / 2, 0, 0, C.plastic),
+  );
+  p.push(
+    rboxPart('metalDark', w - 0.06, 0.07, d - 0.06, 0.005, 0, 0.035, 0, 0, C.dark),
+  );
   p.push(
     rboxPart(
       'metalDark',
-      w - 0.04,
-      h * 0.6,
+      w - 0.05,
+      h * 0.55,
       0.035,
       0.01,
       0,
       h * 0.36,
-      d / 2 + 0.006,
+      d / 2 + 0.008,
       0,
       C.metal,
     ),
   );
   p.push(
     rboxPart(
-      'metalDark',
+      'glass',
+      w - 0.13,
+      0.16,
+      0.02,
+      0.005,
+      0,
+      h * 0.36,
+      d / 2 + 0.032,
+      0,
+      C.glass,
+    ),
+  );
+  p.push(
+    cylPart(
+      'metal',
+      0.016,
+      0.016,
       w - 0.12,
+      8,
+      0,
+      h * 0.36 + 0.2,
+      d / 2 + 0.03,
+      0,
+      0,
+      Math.PI / 2,
+      C.metal,
+    ),
+  );
+  p.push(
+    rboxPart(
+      'metalDark',
+      w - 0.05,
       0.16,
       0.02,
       0.006,
       0,
-      h * 0.36,
-      d / 2 + 0.03,
+      h * 0.8,
+      d / 2 + 0.002,
       0,
-      C.glass,
+      C.dark,
     ),
   );
   for (let i = 0; i < 4; i++) {
     const x = -w / 4 + (i % 2) * (w / 2);
     const z = -d / 4 + Math.floor(i / 2) * (d / 2);
     p.push(
-      cylPart('metalDark', 0.075, 0.075, 0.012, 12, x, h + 0.006, z, 0, 0, 0, C.metal),
+      cylPart('metalDark', 0.07, 0.05, 0.022, 12, x, h + 0.011, z, 0, 0, 0, C.metal),
     );
-    p.push(cylPart('metalDark', 0.05, 0.05, 0.016, 10, x, h + 0.016, z));
   }
   for (let i = 0; i < 4; i++) {
     p.push(
@@ -920,7 +1036,7 @@ function stoveModel(): PropModel {
         0.025,
         8,
         -w / 4 + i * (w / 6),
-        h * 0.78,
+        h * 0.8,
         d / 2 + 0.02,
         Math.PI / 2,
         0,
@@ -944,36 +1060,84 @@ function sinkCabinetModel(): PropModel {
   const w = 0.88;
   const h = 0.92;
   const d = 0.64;
-  p.push(rboxPart('trim', w, h - 0.1, d, 0.012, 0, 0.1 + (h - 0.1) / 2, 0, 0, C.wood));
-  p.push(rboxPart('trim', w - 0.04, 0.04, d, 0.008, 0, h - 0.02, 0, 0, C.stone));
+  // A cabinet, not a block: a recessed toe kick the worktop overhangs, two
+  // doors with a reveal between them and knobs, a stone counter with a
+  // splashback, and a real basin bowl instead of a painted rectangle.
   p.push(
-    rboxPart(
-      'ceramic',
-      w - 0.2,
-      0.02,
-      d - 0.16,
-      0.02,
-      0,
-      h + 0.005,
-      0.02,
-      0,
-      C.ceramic,
-    ),
+    rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', w - 0.07, 0.12, d - 0.08, 0.006, 0, 0.06, -0.03, 0, C.woodDark),
+  );
+  p.push(
+    rboxPart('stone', w + 0.02, 0.05, d + 0.02, 0.012, 0, h - 0.025, 0, 0, C.stone),
   );
   p.push(
     rboxPart(
-      'metalDark',
-      w - 0.28,
-      0.12,
-      d - 0.24,
+      'stone',
+      w + 0.02,
+      0.14,
       0.03,
+      0.008,
       0,
-      h - 0.05,
-      0.02,
+      h + 0.07,
+      -d / 2 + 0.015,
       0,
-      C.metal,
+      C.stone,
     ),
   );
+  for (const sx of [-1, 1]) {
+    p.push(
+      rboxPart(
+        'trim',
+        0.39,
+        0.66,
+        0.03,
+        0.008,
+        sx * 0.205,
+        0.47,
+        d / 2 - 0.01,
+        0,
+        C.woodDark,
+      ),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.013,
+        0.017,
+        0.026,
+        8,
+        sx * 0.205,
+        0.47,
+        d / 2 + 0.014,
+        Math.PI / 2,
+        0,
+        0,
+        C.metal,
+      ),
+    );
+  }
+  const bowl = lathePart(
+    'ceramic',
+    [
+      [0, 0],
+      [0.14, 0],
+      [0.175, 0.03],
+      [0.178, 0.055],
+      [0.162, 0.06],
+      [0.14, 0.028],
+      [0, 0.016],
+    ],
+    18,
+    0,
+    h - 0.005,
+    0.02,
+    C.ceramic,
+  );
+  // The lathe is round; a kitchen basin is an oval, so it is stretched.
+  bowl.geo.scale(1.7, 1, 1);
+  p.push(bowl);
   p.push(cylPart('metal', 0.018, 0.018, 0.3, 8, 0, h + 0.14, -d / 2 + 0.1));
   p.push(
     cylPart(

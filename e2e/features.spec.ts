@@ -81,6 +81,85 @@ test.describe('objective item', () => {
   });
 });
 
+test.describe("the investigator's tools", () => {
+  test('a tool in the hand makes a sound', async ({ browser }) => {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+
+    const relay = '?relay=' + encodeURIComponent(RELAY);
+    await boot(page, relay);
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2500);
+
+    // Listen to what the audio engine is asked to play.
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: { audio: { playOneShot: (id: string, opts?: unknown) => void } };
+          };
+        }
+      ).__umbra;
+      const audio = g.G.audio;
+      const played: string[] = [];
+      (window as unknown as { __played?: string[] }).__played = played;
+      const original = audio.playOneShot.bind(audio);
+      audio.playOneShot = (id: string, opts?: unknown) => {
+        played.push(id);
+        original(id, opts);
+      };
+    });
+
+    // Take the D.O.T.S. projector out and use it.
+    await page.keyboard.press('Digit8');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('KeyE');
+
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () => (window as unknown as { __played?: string[] }).__played ?? [],
+          ),
+        { timeout: 30_000, intervals: [500] },
+      )
+      .not.toHaveLength(0);
+
+    await ctx.close();
+  });
+});
+
+test.describe('the text chat', () => {
+  test('a line can be typed and sent to the room', async ({ browser }) => {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+
+    const relay = '?relay=' + encodeURIComponent(RELAY);
+    await boot(page, relay);
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+
+    // T opens the line to talk on.
+    await page.keyboard.press('KeyT');
+    await expect(page.locator('#chat-input')).toBeVisible({ timeout: 15_000 });
+
+    // The line is typed and sent.
+    await page.locator('#chat-input').fill('anyone there');
+    await page.locator('#chat-input').press('Enter');
+    await expect(page.locator('#chat-input')).toHaveValue('', { timeout: 15_000 });
+
+    // And the room has it.
+    await expect(page.locator('#chat')).toContainText('anyone there', {
+      timeout: 20_000,
+    });
+
+    await ctx.close();
+  });
+});
+
 test.describe('voice chat', () => {
   test('the microphone is acquired and push-to-talk engages', async ({ browser }) => {
     const ctx = await browser.newContext();

@@ -386,6 +386,8 @@ const G = {
   fallRescues: 0,
   carrying: new Map<string, string>(),
   pendingEvents: [] as WorldEvent[],
+  /** The sound the investigator made for themselves, heard on the next frame. */
+  localSound: undefined as { kind: string } | undefined,
   smudgeLeft: 2,
   /** Salt piles other investigators have poured out, for the ghost to walk over. */
   remoteSalt: [] as { pos: Vec3; radius: number }[],
@@ -421,9 +423,21 @@ async function boot(): Promise<void> {
       void finishMatch('abort', 'You left the contract');
     },
     onCloseMap: () => G.ui?.setMapOpen(false),
+    onChatInput: (text) => {
+      // The line goes to the room.
+      G.session?.chat(text, G.selfId);
+    },
     onIdentify: (ghostId) => {
       // The team says which ghost it is, and the contract is won.
-      if (!G.transport?.isHost) return;
+      if (!G.transport?.isHost) {
+        // The ghost lives on the host, so the team tells the host.
+        G.transport?.send('all', {
+          t: 'act',
+          kind: 'identify',
+          payload: { ghostId },
+        });
+        return;
+      }
       if (G.phase !== 'in_game') return;
       const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
       void finishMatch('win', 'You identified ' + name);
@@ -907,6 +921,16 @@ function startSession(transport: Transport): void {
       }
     },
     onAct: (from, kind, payload) => {
+      if (kind === 'identify') {
+        // A client submitted the ghost. The ghost lives on the host, so the
+        // contract is finished here.
+        const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
+        if (typeof ghostId !== 'string') return;
+        if (G.phase !== 'in_game') return;
+        const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
+        void finishMatch('win', 'You identified ' + name);
+        return;
+      }
       if (kind === 'saltScatter') {
         // The host says the ghost walked over this pile.
         const act = payload as { pos?: Vec3 } | undefined;
@@ -2280,9 +2304,11 @@ function frame(now: number): void {
           }
         : null,
       active: true,
-      events: { events: G.pendingEvents.splice(0) },
+      events: { events: G.pendingEvents.splice(0), local: G.localSound },
       dt,
     });
+    // The sound of a tool is heard once, on the frame it was used.
+    G.localSound = undefined;
 
     // The objective item: carried out of the building, or lost to the ghost.
     if (G.objectives && p) {
@@ -2759,6 +2785,9 @@ function handleActions(dt: number): void {
     const eq = G.equipment;
     if (eq && eq.carrying) {
       const reading = eq.use(eq.carrying, equipmentContext());
+      // The sound of the tool in the investigator's own hands. The director
+      // plays it: nothing else ever told the audio that a tool was used.
+      G.localSound = { kind: 'tool:' + eq.carrying };
       if (reading && !reading.negative) {
         // The broadcast reaches every other player; the finder records it locally
         // because a broadcast never echoes back to its sender.

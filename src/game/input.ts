@@ -32,6 +32,17 @@ export class InputManager {
 
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      // A text field has the keyboard: typing in the chat line must not walk
+      // the investigator around the house.
+      const field = e.target as HTMLElement | null;
+      if (
+        field &&
+        (field.tagName === 'INPUT' ||
+          field.tagName === 'TEXTAREA' ||
+          field.isContentEditable)
+      ) {
+        return;
+      }
       const code = e.code;
       this.keys.add(code);
       this.pressed.add(code);

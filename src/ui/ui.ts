@@ -127,6 +127,21 @@ export class UIController {
     on('btn-copy-code', () => this.h.onCopyCode?.());
     on('btn-copy-link', () => this.h.onCopyLink?.());
     on('btn-journal-close', () => this.hide('journal'));
+    const chatInput = document.getElementById('chat-input') as HTMLInputElement | null;
+    chatInput?.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        const text = chatInput.value.trim();
+        chatInput.value = '';
+        chatInput.classList.remove('active');
+        chatInput.blur();
+        if (text) this.h.onChatInput?.(text);
+      } else if (e.key === 'Escape') {
+        chatInput.value = '';
+        chatInput.classList.remove('active');
+        chatInput.blur();
+      }
+    });
     on('btn-identify', () => {
       if (this.identifyGhost) this.h.onIdentify?.(this.identifyGhost);
     });
@@ -169,6 +184,16 @@ export class UIController {
       if (e.code === 'Enter' && this.isVisible('journal')) this.hide('journal');
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
+      }
+      // T opens the line to talk on.
+      if (e.code === 'KeyT' && !this.isVisible('journal')) {
+        e.preventDefault();
+        const input = document.getElementById('chat-input') as HTMLInputElement | null;
+        if (!input) return;
+        input.classList.add('active');
+        input.focus();
+        // The mouse belongs to the keyboard while the line is open.
+        if (document.pointerLockElement) document.exitPointerLock();
       }
     });
 
@@ -481,10 +506,18 @@ export class UIController {
     this.show('shop');
   }
 
+  /** Show a failure in the lobby, where the player can see it. */
+  setLobbyError(message: string): void {
+    const el = document.getElementById('lobby-err');
+    if (el) el.textContent = message;
+  }
+
   /** Show the voice state: whether this player is transmitting, and who else is. */
   setVoice(talking: boolean): void {
     const el = document.getElementById('voice');
     if (el) el.classList.toggle('active', talking);
+    const label = document.getElementById('voice-label');
+    if (label) label.textContent = talking ? 'TRANSMITTING' : 'MIC OFF';
   }
 
   /* ------------------------------------------------------------------ HUD */
