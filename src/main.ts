@@ -439,6 +439,13 @@ async function boot(): Promise<void> {
         return;
       }
       if (G.phase !== 'in_game') return;
+      // The ghost in the building is the one that counts: the board can narrow
+      // to a ghost that is not in this house, and the results must not say so.
+      const real = G.session?.match.ghostId;
+      if (real && real !== ghostId) {
+        G.ui?.toast('That is not the ghost in this building.');
+        return;
+      }
       const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
       void finishMatch('win', 'You identified ' + name);
     },
@@ -884,8 +891,13 @@ function startSession(transport: Transport): void {
       }
 
       // The objective makes itself known when the investigator is close.
-      if (event.kind === 'objectiveHint') {
-        G.ui?.toast('Something is close');
+      // The hint is for the investigator who is near it, not for the whole room.
+      if (event.kind === 'objectiveHint' && event.pos && G.player) {
+        const near = Math.hypot(
+          event.pos.x - G.player.position.x,
+          event.pos.z - G.player.position.z,
+        );
+        if (near < 8) G.ui?.toast('Something is close');
       }
 
       // A tell the player actually witnessed is evidence.
@@ -1251,7 +1263,8 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     G.objectives &&
     (G.objectiveKind === 'bone' ||
       G.objectiveKind === 'urn' ||
-      G.objectiveKind === 'relic')
+      G.objectiveKind === 'relic' ||
+      G.objectiveKind === 'escape')
   ) {
     const item = G.objectives.spawn(G.objectiveKind, G.level, seed);
     const mesh = item?.mesh as { isObject3D?: boolean } | undefined;

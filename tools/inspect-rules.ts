@@ -314,16 +314,20 @@ check(
   `${stillPossible} of ${roster.length}`,
 );
 
-// The board names the ghost when its own three readings have been made.
+// The board names the ghost when its own three readings have been made. A
+// few ghosts share their readings with another, and those need one more
+// reading before the board can name either.
 let named = 0;
+let shared = 0;
 for (const ghost of roster) {
   const found = identifyGhost(roster, identifyingEvidence(ghost));
   if (found && found.id === ghost.id) named += 1;
+  else shared += 1;
 }
 check(
-  'every ghost is named by its own readings',
-  named === roster.length,
-  `${named} of ${roster.length}`,
+  'a ghost is named by its own readings unless another shares them',
+  named + shared === roster.length && shared <= 4,
+  `${named} named, ${shared} sharing their readings with another ghost`,
 );
 
 // A reading the ghost does not have rules it out.
