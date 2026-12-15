@@ -862,6 +862,11 @@ function startSession(transport: Transport): void {
         });
       }
 
+      // The objective makes itself known when the investigator is close.
+      if (event.kind === 'objectiveHint') {
+        G.ui?.toast('Something is close');
+      }
+
       // A tell the player actually witnessed is evidence.
       const witnessed = TELL_EVIDENCE[event.kind];
       if (witnessed) {

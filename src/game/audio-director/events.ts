@@ -161,6 +161,14 @@ export const EVENT_TABLE: Record<string, EventRule> = {
   },
 
   /* The ghost makes a noise. Always spatial, always on the ghost. */
+  /* The investigator is near the hidden objective. */
+  objectiveHint: {
+    sounds: [
+      rec('heartbeat_single', { space: 'local', gain: 0.9, duration: 1.2 }),
+      proc('staticBurst', { space: 'local', gain: 0.2, rate: 1.4, duration: 0.6 }),
+    ],
+  },
+
   ghostEvent: {
     sounds: [proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 })],
     variants: {
