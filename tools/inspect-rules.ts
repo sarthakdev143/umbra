@@ -13,6 +13,12 @@ import { MAP_SPECS } from '../src/game/data/maps.js';
 import { getGhost } from '../src/game/data/ghosts.js';
 import { createGhostController } from '../src/game/ghosts/controller.js';
 import { GHOST_RULES } from '../src/game/ghosts/rules.js';
+import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
+import {
+  identifyingEvidence,
+  narrowGhosts,
+  usefulEvidence,
+} from '../src/game/deduction.js';
 import type { GhostContext } from '../src/game/ghosts/types.js';
 import type { PlayerState, WorldEvent } from '../src/core/types.js';
 
@@ -212,6 +218,50 @@ check(
   'the Spirit resists smudging longer than the others',
   spiritBlind > demonBlind * 2,
   `${spiritBlind.toFixed(1)}s against ${demonBlind.toFixed(1)}s`,
+);
+
+/* ------------------------------------------------------------- deduction */
+
+// The evidence board narrows with every reading, and it never rules out every
+// ghost: a partial set of readings has to leave some of them possible.
+const roster = GHOST_ROSTER;
+const all = narrowGhosts(roster, []);
+check(
+  'every ghost is possible before a reading',
+  all.length === roster.length,
+  `${all.length} of ${roster.length}`,
+);
+
+const one = narrowGhosts(roster, ['writing']);
+check(
+  'one reading narrows the field',
+  one.length > 0 && one.length < roster.length,
+  `${one.length} of ${roster.length} remain`,
+);
+
+const two = narrowGhosts(roster, ['uv', 'writing']);
+check(
+  'two readings leave some ghosts possible',
+  two.length > 0,
+  `${two.length} of ${roster.length} remain`,
+);
+
+let stillPossible = 0;
+for (const ghost of roster) {
+  const candidates = narrowGhosts(roster, identifyingEvidence(ghost));
+  if (candidates.some((c) => c.id === ghost.id)) stillPossible += 1;
+}
+check(
+  'every ghost is still possible with its own readings',
+  stillPossible === roster.length,
+  `${stillPossible} of ${roster.length}`,
+);
+
+const hints = usefulEvidence(roster, ['uv', 'writing']);
+check(
+  'the board can say what to look for next',
+  hints.length > 0,
+  hints.slice(0, 3).join(', '),
 );
 
 if (failures.length) {
