@@ -24,6 +24,7 @@ import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
+import { lightLevelAt } from './game/sanity.js';
 import type {
   GhostMode,
   JournalEntry,
@@ -1233,6 +1234,9 @@ async function startMatch(): Promise<void> {
         1,
         Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
       ),
+      // How often the ghost is allowed to come for somebody on its own, when
+      // the team has not yet broken.
+      huntFrequency: profile?.huntFrequency ?? 0.6,
     };
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
@@ -2254,6 +2258,12 @@ function frame(now: number): void {
 
   if (G.phase === 'in_game' && !G.ui?.isPaused()) {
     G.contractElapsed += dt;
+    // How much of the level's own light reaches the investigator, so the
+    // sanity rule can tell a lamp-lit room from a dark corridor.
+    const at = G.player?.position;
+    if (G.player && at) {
+      G.player.lightLevel = lightLevelAt(G.level?.lights ?? [], at);
+    }
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
     updateAudio(dt);

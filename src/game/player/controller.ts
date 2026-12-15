@@ -13,6 +13,7 @@ import type { InputManager } from '../input';
 import type { PhysicsWorld } from '../../physics/world';
 import type { RenderSystem } from '../../render/renderer';
 import { CONFIG } from '../../core/config';
+import { sanityRatePerSecond } from '../sanity';
 import { clamp } from '../../core/math';
 
 /**
@@ -48,6 +49,13 @@ export class PlayerController {
   crouch = false;
   sprint = false;
   sanity: number = CONFIG.sanity.max;
+  /**
+   * How much of the level's light reaches the player, 0..1.
+   *
+   * The frame loop sets it every frame from the level's own lights, so the
+   * sanity rule can tell a lamp-lit room from a dark corridor.
+   */
+  lightLevel = 0;
   stamina: number = CONFIG.stamina.max;
   flashlightOn = true;
   battery: number = CONFIG.flashlight.batteryMax;
@@ -184,10 +192,15 @@ export class PlayerController {
 
   private updateSanity(dt: number): void {
     if (this.dead) return;
-    // Ambient dread drains sanity slowly; light and the player's own torch restore it.
-    const drain = CONFIG.sanity.decayInDark * 0.35 * dt;
-    const regain = this.flashlightOn ? CONFIG.sanity.recoverNearLight * 0.22 * dt : 0;
-    this.sanity = clamp(this.sanity - drain + regain, 0, CONFIG.sanity.max);
+    // The rule lives in one place, so the investigators on the team cannot
+    // drift apart: the ghost reads the team's average sanity, and a teammate
+    // who recovered faster would hold that average up and keep the ghost
+    // asleep all night.
+    const rate = sanityRatePerSecond({
+      lightLevel: this.lightLevel,
+      torchOn: this.flashlightOn,
+    });
+    this.sanity = clamp(this.sanity + rate * dt, 0, CONFIG.sanity.max);
   }
 
   /** Extra sanity pressure from the ghost's proximity (host-driven). */

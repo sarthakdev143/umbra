@@ -58,8 +58,6 @@ export interface GhostAbilities {
   cannotMoveInLight?: boolean;
   /** Killing the player also destroys their carried camera. */
   killsFromCamera?: boolean;
-  /** Leaves fingerprint-style evidence. */
-  leavesFingerprints?: boolean;
   /** Freezes a player in place. */
   freezesPlayer?: boolean;
   /** Can teleport short distances when unseen. */
@@ -79,6 +77,13 @@ export interface GhostDef {
   aggression: number;
   /** Hunts when a target's sanity is at or below this value. */
   huntSanityThreshold: number;
+  /**
+   * How often the ghost is allowed to come for somebody, 0..1.
+   *
+   * It comes when the team breaks, and it comes on its own when it has been
+   * patient long enough; this is how often it is allowed to do the latter.
+   */
+  huntFrequency?: number;
   /** 1..5, drives contract payout and bot caution. */
   difficulty: number;
   abilities: GhostAbilities;

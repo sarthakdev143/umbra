@@ -20,7 +20,9 @@
  * seconds.
  */
 
+import { CONFIG } from '../core/config';
 import type { ToolId, Vec3 } from '../core/types';
+import { lightLevelAt, sanityRatePerSecond } from '../game/sanity';
 import type { LevelData, PlacedRoom } from '../game/level/types';
 import type { NavGrid } from '../game/data/schema';
 
@@ -495,10 +497,22 @@ export class BotBehaviourEngine implements BotBehaviour {
     return false;
   }
 
-  /** Sanity falls near the ghost and recovers once it is gone. */
+  /**
+   * Sanity follows the same rule as the player's.
+   *
+   * It used to recover 1.1 points a second on its own, so the bots sat at a
+   * hundred all night and the team's average never fell — and the ghost only
+   * hunts when the team's average sanity falls. The bots were holding the
+   * hunt off. Now they burn nerve in the dark like anyone else, and the
+   * ghost's own presence presses on them as well.
+   */
   private updateSanity(dt: number, ghostDist: number): void {
     const near = Number.isFinite(ghostDist) ? Math.max(0, 1 - ghostDist / 12) : 0;
-    let sanity = this.sanity - near * 7 * dt + 1.1 * dt;
+    const lightLevel = lightLevelAt(this.level?.lights ?? [], this.pos);
+    const rate =
+      sanityRatePerSecond({ lightLevel, torchOn: true }) -
+      CONFIG.sanity.decayNearGhost * near;
+    let sanity = this.sanity + rate * dt;
     if (sanity < 0) sanity = 0;
     else if (sanity > 100) sanity = 100;
     this.sanity = sanity;
