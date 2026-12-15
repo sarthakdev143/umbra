@@ -39,6 +39,8 @@ export type ActKind =
   | 'salt'
   | 'saltScatter'
   | 'crucifix'
+  /** The team submitted the ghost from the evidence board. */
+  | 'identify'
   | 'light';
 
 export type NetMessage =

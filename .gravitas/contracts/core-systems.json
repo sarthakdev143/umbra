@@ -90,6 +90,14 @@
     {
       "id": "AC-022",
       "statement": "The team names the ghost on the evidence board and submits it, and the contract is won when they say so rather than when the board notices."
+    },
+    {
+      "id": "AC-023",
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells — the ball, the candle, the doll and the crucifix — are heard."
+    },
+    {
+      "id": "AC-024",
+      "statement": "A line can be typed and sent to the room, and the room's lines are shown."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -129,7 +137,10 @@
         "AC-018",
         "AC-019",
         "AC-020",
-        "AC-021"
+        "AC-021",
+        "AC-022",
+        "AC-023",
+        "AC-024"
       ],
       "timeout": 300
     },
@@ -157,7 +168,10 @@
         "AC-018",
         "AC-019",
         "AC-020",
-        "AC-021"
+        "AC-021",
+        "AC-022",
+        "AC-023",
+        "AC-024"
       ],
       "timeout": 300
     },
@@ -185,7 +199,10 @@
         "AC-018",
         "AC-019",
         "AC-020",
-        "AC-021"
+        "AC-021",
+        "AC-022",
+        "AC-023",
+        "AC-024"
       ],
       "timeout": 300
     },
@@ -213,7 +230,10 @@
         "AC-018",
         "AC-019",
         "AC-020",
-        "AC-021"
+        "AC-021",
+        "AC-022",
+        "AC-023",
+        "AC-024"
       ],
       "timeout": 600
     },
@@ -226,7 +246,15 @@
         "e2e/features.spec.ts",
         "e2e/multiplayer.spec.ts"
       ],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-005", "AC-022"],
+      "criterion_ids": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-005",
+        "AC-022",
+        "AC-023",
+        "AC-024"
+      ],
       "timeout": 1500
     },
     {

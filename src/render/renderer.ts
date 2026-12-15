@@ -415,18 +415,31 @@ export class RenderSystem {
     const override = this.gradeOverride;
     const dread = this.dread;
     // The grain is finer when the frame is rendered below native and upscaled.
+    // The sanity the game is written around: the picture starts to warp when
+    // the investigator begins to hallucinate and closes in when they are about
+    // to black out. The thresholds in the configuration are the ones the rest
+    // of the game uses, so the picture and the rules agree.
+    const sanity = 1 - dread;
+    const warpAt = CONFIG.sanity.hallucinationThreshold / 100;
+    const blackoutAt = CONFIG.sanity.blackoutThreshold / 100;
+    const warp = Math.max(
+      0,
+      Math.min(1, (sanity - warpAt) / Math.max(0.01, 1 - warpAt)),
+    );
+    const blackout = Math.max(
+      0,
+      Math.min(1, (blackoutAt - sanity) / Math.max(0.01, blackoutAt)),
+    );
     const grain =
       (override ? override.grain : 0.016 + 0.045 * dread) *
       Math.max(0.45, this.renderScale);
     applyPostFxParams(pass, {
-      sanity: override ? override.sanity : 1 - dread,
+      sanity: override ? override.sanity : sanity,
       time: override ? override.time : performance.now() / 1000,
-      vignette: override ? override.vignette : 0.88 + 0.55 * dread,
+      vignette: override ? override.vignette : 0.86 + 0.5 * dread + blackout * 1.3,
       grain,
-      aberration: override ? override.aberration : 0.18 + 1.1 * dread,
-      hallucination: override
-        ? override.hallucination
-        : Math.max(0, (dread - 0.55) / 0.45) * 0.7,
+      aberration: override ? override.aberration : 0.18 + 0.9 * dread + warp * 0.8,
+      hallucination: override ? override.hallucination : warp * 0.7,
       flash: this.flash,
     });
   }

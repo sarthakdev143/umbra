@@ -161,6 +161,25 @@ export const EVENT_TABLE: Record<string, EventRule> = {
   },
 
   /* The ghost makes a noise. Always spatial, always on the ghost. */
+  /* The ghost's signature tells: the ball, the candle, the doll. */
+  ghostBall: {
+    sounds: [rec('toy_drop', { space: 'spatial', gain: 0.6, duration: 1.2 })],
+  },
+  ghostCandle: {
+    sounds: [rec('switch_click', { space: 'spatial', gain: 0.5, duration: 0.8 })],
+  },
+  ghostDoll: {
+    sounds: [
+      proc('staticBurst', { space: 'spatial', gain: 0.35, rate: 0.8, duration: 0.9 }),
+      rec('door_slam', { space: 'spatial', gain: 0.3, duration: 0.8 }),
+    ],
+  },
+
+  /* An investigator raised a crucifix. */
+  crucifix: {
+    sounds: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2.2 })],
+  },
+
   /* The investigator is near the hidden objective. */
   objectiveHint: {
     sounds: [
