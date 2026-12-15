@@ -266,7 +266,7 @@ const ghost = await page.evaluate(() => {
     if (!gh) return;
     gh.position.x = gx;
     gh.position.z = gz;
-    gh.position.y = eyeY - 1.62;
+    gh.position.y = (ghost.eyeY ?? 1.6) - 1.62;
   };
   hold();
   window.setInterval(hold, 16);
@@ -277,6 +277,7 @@ const ghost = await page.evaluate(() => {
     visible: ghost.state.visible,
     distance: Math.round(d),
     stood: Math.round(Math.hypot(gx - spot.x, gz - spot.z) * 10) / 10,
+    eyeY,
   };
 });
 console.log('ghost', JSON.stringify(ghost));
