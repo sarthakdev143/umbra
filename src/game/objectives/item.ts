@@ -66,7 +66,7 @@ const SPIN_RATE: Record<ObjectiveItemKind, number> = {
 };
 
 /** Bob amplitude and frequency of the idle animation. */
-const BOB_HEIGHT = 0.045;
+const BOB_HEIGHT = 0.012;
 const BOB_SPEED = 1.9;
 
 const scratchVec = new THREE.Vector3();

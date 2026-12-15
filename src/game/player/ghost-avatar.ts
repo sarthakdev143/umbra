@@ -1,22 +1,112 @@
 /**
  * The ghost's body.
  *
- * The ghost is a presence rather than a character, but it still has to read.
- * A pale figure on a pale wall is nothing at all, so the shape is nearly black:
- * what the player sees is a dark silhouette with a pale face and two cold eyes,
- * the way the thing is meant to be seen. It turns to face whoever is looking,
- * because a ghost that is always looking away is only a shape.
+ * The silhouette
+ * -------------
+ * A shrouded, hooded figure, 1.94 m from the floorboards to the peak of the
+ * cowl:
+ *
+ *   - a robe, lathed from one continuous profile, that narrows to 0.44 m
+ *     across at the waist and flares out to a hem 0.60 m across at the floor;
+ *   - shoulders 0.50 m across at 1.38 m, where the cowl rises out of them and
+ *     peaks at 1.94 m;
+ *   - a 60 degree gap cut into the front of the cowl, closed above the face
+ *     by a brow, so what is left between them is a hollow;
+ *   - a dark ellipsoid inside that hollow, so the face is a void and never a
+ *     pale ball on a stick;
+ *   - two cold eyes floating in the void, the only bright things on it;
+ *   - two sleeves hanging at the sides, so the shape reads as a person.
+ *
+ * Why the old body failed
+ * -----------------------
+ * It was a capsule for a torso, a pale sphere for a head and a ConeGeometry
+ * for a skirt. A cone with a flat base is a traffic cone and a pale sphere on
+ * a stick is a lollipop: together they read as a piece of road equipment
+ * rather than a presence in the room. The cone's base also floated: it stopped
+ * 0.10 m above the floor and the body drifted another 0.05 m up and down, so
+ * the figure hung in the air over the floorboards with a hard edge under it.
+ *
+ * How the hem dissolves
+ * ---------------------
+ * The robe reaches a little below the floor and the fragment shader fades the
+ * alpha of everything below 0.22 m, so the bottom of the robe melts into the
+ * floorboards instead of ending in a rim of geometry. The fade is keyed off
+ * the mesh's own Y, which is why every piece of the figure is modelled at its
+ * true height above the floor rather than positioned around a local origin.
+ *
+ * Where the floor is
+ * ------------------
+ * The controller copies the finished floor height of the room the ghost is in
+ * (room.baseY, and the navigation grid's waypoints) into the ghost's
+ * position, so the group origin sits exactly on the floorboards and local
+ * y = 0 is the floor. The hem is modelled to land there.
  */
 
 import * as THREE from 'three';
+
+/** The robe: radius and height above the floor, hem first. */
+const ROBE_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0.0, -0.03],
+  [0.13, -0.02],
+  [0.215, 0.005],
+  [0.275, 0.07],
+  [0.3, 0.18],
+  [0.298, 0.29],
+  [0.283, 0.43],
+  [0.258, 0.59],
+  [0.236, 0.76],
+  [0.222, 0.92],
+  [0.218, 1.07],
+  [0.228, 1.2],
+  [0.246, 1.31],
+  [0.252, 1.38],
+  [0.238, 1.44],
+  [0.17, 1.49],
+  [0.13, 1.51],
+];
+
+/** The cowl: radius and height above the floor, shoulders first. */
+const HOOD_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0.215, 1.38],
+  [0.222, 1.47],
+  [0.22, 1.56],
+  [0.206, 1.64],
+  [0.182, 1.72],
+  [0.15, 1.8],
+  [0.108, 1.87],
+  [0.055, 1.92],
+  [0.0, 1.94],
+];
+
+/** Index of the cowl profile point that is the rim of the face opening. */
+const COWL_RIM = 3;
+
+/** How wide the gap cut into the front of the cowl is, in radians. */
+const FACE_GAP = Math.PI / 3;
+
+/** Height at which the robe has faded away completely. */
+const HEM_LOW = 0;
+
+/** Height at which the robe is solid again. */
+const HEM_HIGH = 0.22;
+
+/** Turns [radius, height] pairs into the points a lathe revolves. */
+function lathePoints(
+  profile: ReadonlyArray<readonly [number, number]>,
+): THREE.Vector2[] {
+  const points: THREE.Vector2[] = [];
+  for (const [radius, height] of profile) {
+    points.push(new THREE.Vector2(radius, height));
+  }
+  return points;
+}
 
 export class GhostAvatar {
   readonly group = new THREE.Group();
   private body = new THREE.Group();
   private material: THREE.MeshStandardMaterial;
-  private faceMaterial: THREE.MeshStandardMaterial;
+  private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
-  private lastY = 0;
 
   constructor(color = 0xd8e4f0) {
     // The body: almost black, with a cold light in it so it is never a hole
@@ -30,6 +120,9 @@ export class GhostAvatar {
       roughness: 0.9,
       metalness: 0,
       depthWrite: false,
+      // The cowl has to be seen from the inside: the hollow under the hood is
+      // the face, and the player has to be able to look into it.
+      side: THREE.DoubleSide,
     });
     // A cold light along the edges of the shape. The middle stays dark and
     // the outline catches the light, which is what makes a black figure read
@@ -37,10 +130,32 @@ export class GhostAvatar {
     //
     // A glow around the whole ghost was tried first and it was wrong: a
     // sphere of light in front of a figure is a bubble, not a ghost.
+    //
+    // The same patch dissolves the hem. Everything below the hem band fades
+    // out, so the robe melts into the floorboards instead of ending on a rim
+    // of geometry. The fade is read off the mesh's own Y, which is why every
+    // piece of the figure is modelled at its true height above the floor.
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = { value: new THREE.Color(0x9fc6f0) };
+      shader.uniforms.uHemLow = { value: HEM_LOW };
+      shader.uniforms.uHemHigh = { value: HEM_HIGH };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vLocalY;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvLocalY = position.y;',
+        );
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
+        .replace(
+          '#include <common>',
+          [
+            '#include <common>',
+            'uniform vec3 uRim;',
+            'uniform float uHemLow;',
+            'uniform float uHemHigh;',
+            'varying float vLocalY;',
+          ].join('\n'),
+        )
         .replace(
           '#include <emissivemap_fragment>',
           [
@@ -48,62 +163,97 @@ export class GhostAvatar {
             'float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);',
             'totalEmissiveRadiance += uRim * rim * 1.7;',
           ].join('\n'),
+        )
+        .replace(
+          '#include <alphatest_fragment>',
+          [
+            '#include <alphatest_fragment>',
+            'diffuseColor.a *= smoothstep(uHemLow, uHemHigh, vLocalY);',
+          ].join('\n'),
         );
     };
 
-    // The face: the one pale thing in the room.
-    this.faceMaterial = new THREE.MeshStandardMaterial({
-      color,
-      emissive: 0x6d8296,
-      emissiveIntensity: 0.28,
+    // The hollow under the hood. It does not rim and it barely glows: the
+    // face is a hole in the figure, not a mask painted on it.
+    this.voidMaterial = new THREE.MeshStandardMaterial({
+      color: 0x02040a,
+      emissive: 0x060a12,
+      emissiveIntensity: 0.35,
       transparent: true,
       opacity: 0.9,
-      roughness: 0.6,
+      roughness: 1,
       metalness: 0,
       depthWrite: false,
     });
 
-    const torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.17, 0.5, 6, 12),
-      this.material,
-    );
-    torso.position.y = 1.15;
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.13, 14, 12),
-      this.faceMaterial,
-    );
-    head.position.set(0, 1.62, 0);
-    head.scale.set(0.86, 1.05, 0.92);
-
-    const skirt = new THREE.Mesh(
-      new THREE.ConeGeometry(0.26, 0.7, 12, 1, true),
-      this.material,
-    );
-    skirt.position.y = 0.45;
-
-    const armGeo = new THREE.CapsuleGeometry(0.05, 0.46, 4, 8);
-    const armL = new THREE.Mesh(armGeo, this.material);
-    armL.position.set(0.22, 1.12, 0);
-    const armR = new THREE.Mesh(armGeo, this.material);
-    armR.position.set(-0.22, 1.12, 0);
-
-    this.body.add(torso, head, skirt, armL, armR);
-
     // Two cold eyes. They only burn when the ghost is hunting.
     this.eyeMaterial = new THREE.MeshBasicMaterial({
-      color: 0xd6e8ff,
+      color,
       transparent: true,
       opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+
+    // The robe: one lathe, so the silhouette curves all the way from the
+    // shoulders to the floor instead of meeting it in a hard edge.
+    const robe = new THREE.Mesh(
+      new THREE.LatheGeometry(lathePoints(ROBE_PROFILE), 24),
+      this.material,
+    );
+
+    // The cowl: a shell that wraps the head with a gap at the front, and a
+    // brow that closes that gap above the face. What is left between the two
+    // is the hollow the eyes float in.
+    const hoodShell = new THREE.Mesh(
+      new THREE.LatheGeometry(
+        lathePoints(HOOD_PROFILE),
+        24,
+        Math.PI + FACE_GAP / 2,
+        Math.PI * 2 - FACE_GAP,
+      ),
+      this.material,
+    );
+    const hoodBrow = new THREE.Mesh(
+      new THREE.LatheGeometry(
+        lathePoints(HOOD_PROFILE.slice(COWL_RIM)),
+        12,
+        Math.PI - FACE_GAP / 2,
+        FACE_GAP,
+      ),
+      this.material,
+    );
+
+    // The void in the hollow, set back inside the cowl so the opening keeps
+    // its depth.
+    const voidGeo = new THREE.SphereGeometry(1, 16, 12);
+    voidGeo.scale(0.115, 0.15, 0.11);
+    const faceVoid = new THREE.Mesh(voidGeo, this.voidMaterial);
+    faceVoid.position.set(0, 1.5, 0);
+
+    // The sleeves: the arms under the robe. They are modelled at their true
+    // height so the hem fade can never reach them.
+    const sleeveGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
+    sleeveGeo.translate(0, 1.09, 0);
+    const sleeveL = new THREE.Mesh(sleeveGeo, this.material);
+    sleeveL.position.set(0.23, 0, 0);
+    const sleeveR = new THREE.Mesh(sleeveGeo, this.material);
+    sleeveR.position.set(-0.23, 0, 0);
+
+    // Two cold eyes in the hollow.
     const eyeGeo = new THREE.SphereGeometry(0.022, 8, 6);
     const eyeL = new THREE.Mesh(eyeGeo, this.eyeMaterial);
-    eyeL.position.set(0.045, 1.645, -0.115);
+    eyeL.position.set(0.045, 1.545, -0.105);
     const eyeR = new THREE.Mesh(eyeGeo, this.eyeMaterial);
-    eyeR.position.set(-0.045, 1.645, -0.115);
-    this.body.add(eyeL, eyeR);
+    eyeR.position.set(-0.045, 1.545, -0.105);
+
+    this.body.add(robe, hoodShell, hoodBrow, faceVoid, sleeveL, sleeveR, eyeL, eyeR);
+
+    // These are painted in a fixed order rather than left to the depth sort:
+    // the hollow over the cowl, then the eyes over the hollow.
+    faceVoid.renderOrder = 1;
+    eyeL.renderOrder = 2;
+    eyeR.renderOrder = 2;
 
     this.group.add(this.body);
     this.group.name = 'ghost';
@@ -127,7 +277,7 @@ export class GhostAvatar {
     const current = this.material.opacity;
     const next = current + (target - current) * Math.min(1, dt * 3);
     this.material.opacity = next;
-    this.faceMaterial.opacity = next;
+    this.voidMaterial.opacity = next;
     this.eyeMaterial.opacity = next * (hunting ? 0.95 : 0.12);
     this.group.visible = next > 0.03;
 
@@ -141,9 +291,13 @@ export class GhostAvatar {
       }
     }
 
-    // It drifts as it moves.
-    this.lastY = pos.y;
-    this.body.position.y = Math.sin(performance.now() * 0.0011) * 0.05;
+    // It drifts as it moves: a small lift and a slow lean. The robe reaches
+    // below the floor, so the lift never opens a gap under the figure and the
+    // hem stays where the floor is.
+    const drift = performance.now() * 0.0011;
+    this.body.position.y = Math.sin(drift) * 0.025;
+    this.body.rotation.z = Math.sin(drift * 0.63) * 0.018;
+    this.body.rotation.x = Math.cos(drift * 0.47) * 0.012;
   }
 
   dispose(): void {

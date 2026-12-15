@@ -6,6 +6,14 @@
  * floor, so the lowest point of the model is at local y = 0 and the caller can
  * place it with `group.position.set(x, floorY, z)`.
  *
+ * THE FLOOR
+ * The caller (src/game/objectives/item.ts) sets the item on the floor height
+ * plus a fixed clearance and puts the group's origin there, so the models are
+ * built with their lowest point exactly on that placement plane: nothing is
+ * modelled below local y = 0, and every item rests on a flat, worn patch
+ * rather than on a balancing point. That is what keeps the item reading as
+ * something lying on the floor instead of hovering over it.
+ *
  * The three materials are deliberately distinct so the player can tell the items
  * apart at a glance in the dark:
  *
@@ -31,10 +39,32 @@ export function createObjectiveMesh(kind: ObjectiveItemKind): THREE.Group {
 
 /* ------------------------------------------------------------------- bone */
 
+/** The measurements of the bone, in metres. */
+const BONE = {
+  /** How far the shaft reaches either side of the middle. */
+  halfLength: 0.104,
+  /** The height of the shaft's centre where it meets the ends. */
+  shaftBaseY: 0.0148,
+  /** How much the middle of the shaft lifts: a long bone is never straight. */
+  shaftArch: 0.0055,
+  /** The shaft is thinnest here and flares out towards the ends. */
+  shaftRadiusMid: 0.0098,
+  shaftRadiusEnd: 0.0128,
+  /** Rings along the shaft and sides around it. */
+  rings: 11,
+  sides: 8,
+} as const;
+
 /**
- * A long pale bone lying flat on the floor: a slim shaft with two knobby ends
- * and two swellings along the middle so the silhouette is not a plain tube.
- * Roughly 44 cm long.
+ * A long bone lying flat on the floor: a bowed shaft that tapers towards the
+ * middle, a big round head with a bump on one side at one end, and two flat
+ * condyles with a notch between them at the other.
+ *
+ * The two ends are deliberately different shapes and neither of them is a
+ * sphere. A shaft between two identical balls is a dumbbell, and a dumbbell
+ * is not something a ghost hunter picks up.
+ *
+ * Roughly 28 cm long.
  */
 export function createBoneMesh(): THREE.Group {
   const group = new THREE.Group();
@@ -47,27 +77,33 @@ export function createBoneMesh(): THREE.Group {
     emissiveIntensity: 0.16,
   });
 
-  const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.036, 0.3, 10, 1),
-    bone,
-  );
-  shaft.rotation.z = Math.PI / 2; // lay the shaft along X
-  shaft.position.y = 0.05;
-  group.add(shaft);
-
-  for (const side of [-1, 1]) {
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), bone);
-    knob.scale.set(1.05, 0.92, 1);
-    knob.position.set(side * 0.168, 0.05, 0);
-    group.add(knob);
+  // The shaft: bowed, and thinning towards the middle.
+  const spine: THREE.Vector3[] = [];
+  const radii: number[] = [];
+  for (let i = 0; i < BONE.rings; i++) {
+    const t = (i / (BONE.rings - 1)) * 2 - 1; // -1 at one end, 1 at the other
+    const bow = BONE.shaftArch * (1 - t * t);
+    spine.push(new THREE.Vector3(t * BONE.halfLength, BONE.shaftBaseY + bow, 0));
+    // The flare is concentrated near the ends: a long bone widens into
+    // its head rather than swelling in the middle.
+    radii.push(
+      BONE.shaftRadiusMid + (BONE.shaftRadiusEnd - BONE.shaftRadiusMid) * t * t * t,
+    );
   }
 
-  for (const x of [-0.062, 0.062]) {
-    const swell = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), bone);
-    swell.scale.set(0.85, 1, 1);
-    swell.position.set(x, 0.05, 0);
-    group.add(swell);
-  }
+  const parts = [
+    sweptTube(spine, radii, BONE.sides),
+    // The head end: a round knuckle, with a bump off to one side of it.
+    groundLump(0.03, 0.0215, 0.026, -0.113, 0),
+    groundLump(0.018, 0.0145, 0.015, -0.093, 0.018),
+    // The far end: two flat condyles with a notch between them.
+    groundLump(0.024, 0.0165, 0.016, 0.113, -0.0185),
+    groundLump(0.024, 0.0165, 0.016, 0.113, 0.0185),
+  ];
+
+  const mesh = new THREE.Mesh(mergeParts(parts), bone);
+  mesh.name = 'objective:bone:body';
+  group.add(mesh);
 
   group.name = 'objective:bone';
   return group;
@@ -75,10 +111,44 @@ export function createBoneMesh(): THREE.Group {
 
 /* -------------------------------------------------------------------- urn */
 
+/** The profile of the urn: radius and height, in metres. */
+const URN_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0.05, 0],
+  [0.064, 0.012],
+  [0.082, 0.034],
+  [0.1, 0.076],
+  [0.108, 0.13],
+  [0.103, 0.176],
+  [0.086, 0.22],
+  [0.062, 0.254],
+  [0.05, 0.278],
+  [0.047, 0.3],
+  [0.059, 0.313],
+  [0.064, 0.326],
+  [0.057, 0.333],
+  [0.049, 0.329],
+];
+
+/** The profile of the lid that sits over the mouth. */
+const URN_LID: ReadonlyArray<readonly [number, number]> = [
+  [0, 0.296],
+  [0.04, 0.298],
+  [0.058, 0.308],
+  [0.068, 0.322],
+  [0.062, 0.334],
+  [0.04, 0.35],
+  [0.018, 0.359],
+  [0, 0.361],
+];
+
 /**
- * A rounded terracotta vessel: a lathed profile with a foot, a belly, a
- * shoulder, a narrow neck and a flared lip, closed by a conical lid with a
- * knob. Roughly 40 cm tall.
+ * A terracotta vessel: a foot, a belly, a shoulder that curves in, a narrow
+ * neck, a lip that flares out over it, a domed lid with a knob, and a pair of
+ * loop handles on the shoulder.
+ *
+ * The whole body is a solid of revolution, so the silhouette is the same from
+ * every angle. Roughly 38 cm tall.
  */
 export function createUrnMesh(): THREE.Group {
   const group = new THREE.Group();
@@ -91,30 +161,37 @@ export function createUrnMesh(): THREE.Group {
     emissiveIntensity: 0.18,
   });
 
-  const profile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.075, 0.0),
-    new THREE.Vector2(0.1, 0.025),
-    new THREE.Vector2(0.124, 0.09),
-    new THREE.Vector2(0.128, 0.15),
-    new THREE.Vector2(0.115, 0.21),
-    new THREE.Vector2(0.085, 0.26),
-    new THREE.Vector2(0.058, 0.285),
-    new THREE.Vector2(0.05, 0.3),
-    new THREE.Vector2(0.052, 0.325),
-    new THREE.Vector2(0.062, 0.335),
-    new THREE.Vector2(0.058, 0.345),
+  const parts: THREE.BufferGeometry[] = [
+    new THREE.LatheGeometry(
+      URN_PROFILE.map(([radius, height]) => new THREE.Vector2(radius, height)),
+      12,
+    ),
+    new THREE.LatheGeometry(
+      URN_LID.map(([radius, height]) => new THREE.Vector2(radius, height)),
+      10,
+    ),
+    new THREE.IcosahedronGeometry(0.014, 0).translate(0, 0.368, 0),
   ];
-  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 18), clay);
-  group.add(body);
 
-  const lid = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.06, 16), clay);
-  lid.position.y = 0.372;
-  group.add(lid);
+  // A loop handle on each side, sunk into the shoulder and the neck.
+  for (const side of [-1, 1]) {
+    const handle = [
+      new THREE.Vector3(0, 0.202, 0.058),
+      new THREE.Vector3(0, 0.206, 0.098),
+      new THREE.Vector3(0, 0.226, 0.124),
+      new THREE.Vector3(0, 0.252, 0.122),
+      new THREE.Vector3(0, 0.27, 0.092),
+      new THREE.Vector3(0, 0.268, 0.056),
+    ];
+    for (const point of handle) point.z *= side;
+    parts.push(
+      sweptTube(handle, [0.0075, 0.0075, 0.0075, 0.0075, 0.0075, 0.0075], 5, HANDLE_UP),
+    );
+  }
 
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 8), clay);
-  knob.position.y = 0.406;
-  group.add(knob);
+  const mesh = new THREE.Mesh(mergeParts(parts), clay);
+  mesh.name = 'objective:urn:body';
+  group.add(mesh);
 
   group.name = 'objective:urn';
   return group;
@@ -123,9 +200,11 @@ export function createUrnMesh(): THREE.Group {
 /* ------------------------------------------------------------------ relic */
 
 /**
- * A small angular idol: a stone plinth, an upright tablet and a faceted hood,
- * with two faintly glowing eyes. Roughly 34 cm tall. The relic is the hard
- * objective, so it is the only item the ghost cannot break.
+ * A carved stone idol: a rough plinth, a tapered body, shoulders, a faceted
+ * hood, and two faintly glowing eyes set into the front of the face.
+ *
+ * The relic is the hard objective, so it is the only item the ghost cannot
+ * break. Roughly 32 cm tall.
  */
 export function createRelicMesh(): THREE.Group {
   const group = new THREE.Group();
@@ -146,25 +225,179 @@ export function createRelicMesh(): THREE.Group {
     emissiveIntensity: 0.9,
   });
 
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.13), stone);
-  plinth.position.y = 0.0225;
-  group.add(plinth);
+  const parts: THREE.BufferGeometry[] = [
+    // The plinth it stands on.
+    new THREE.CylinderGeometry(0.072, 0.092, 0.05, 6).translate(0, 0.025, 0),
+    // The body, tapering upwards the way a carved figure does.
+    new THREE.CylinderGeometry(0.04, 0.06, 0.16, 6).translate(0, 0.13, 0),
+    // The shoulders.
+    new THREE.CylinderGeometry(0.055, 0.046, 0.03, 6).translate(0, 0.225, 0),
+    // The hood, turned so a flat face looks down the front.
+    new THREE.ConeGeometry(0.052, 0.085, 6)
+      .rotateY(Math.PI / 6)
+      .translate(0, 0.2825, 0),
+  ];
 
-  const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.21, 0.04), stone);
-  tablet.position.y = 0.15;
-  group.add(tablet);
+  const body = new THREE.Mesh(mergeParts(parts), stone);
+  body.name = 'objective:relic:stone';
+  group.add(body);
 
-  const hood = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.09, 4), stone);
-  hood.rotation.y = Math.PI / 4;
-  hood.position.y = 0.3;
-  group.add(hood);
-
-  for (const side of [-1, 1]) {
-    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.006), eye);
-    pupil.position.set(side * 0.024, 0.17, 0.021);
-    group.add(pupil);
-  }
+  const eyes = new THREE.Mesh(
+    mergeParts([
+      new THREE.BoxGeometry(0.011, 0.013, 0.006).translate(-0.013, 0.252, 0.04),
+      new THREE.BoxGeometry(0.011, 0.013, 0.006).translate(0.013, 0.252, 0.04),
+    ]),
+    eye,
+  );
+  eyes.name = 'objective:relic:eyes';
+  group.add(eyes);
 
   group.name = 'objective:relic';
   return group;
+}
+
+/* ---------------------------------------------------------------- helpers */
+
+/** The reference direction the urn handles are swept in. */
+const HANDLE_UP = new THREE.Vector3(1, 0, 0);
+
+/**
+ * A lumpy ellipsoid with a flat bottom.
+ *
+ * The ends of a bone are knuckled, not spherical, and they rest on the floor
+ * on a worn flat patch. Flattening the underside gives the item a real
+ * contact patch instead of a balancing point, which is what stops a model
+ * from reading as a prop hovering over the floor.
+ *
+ * The lump is centred so that its lowest point sits on local y = 0.
+ */
+function groundLump(
+  radiusX: number,
+  radiusY: number,
+  radiusZ: number,
+  centreX: number,
+  centreZ: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 8, 6);
+  geo.scale(radiusX, radiusY, radiusZ);
+  geo.translate(centreX, radiusY, centreZ);
+  const position = geo.getAttribute('position');
+  for (let i = 0; i < position.count; i++) {
+    if (position.getY(i) < 0) position.setY(i, 0);
+  }
+  position.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sweeps a circular section along a spine, one radius per spine point.
+ *
+ * A bone shaft bows and tapers, and a stack of cylinders cannot say either of
+ * those things: the joints between them show and the outline stays straight.
+ */
+function sweptTube(
+  spine: THREE.Vector3[],
+  radii: number[],
+  sides: number,
+  up: THREE.Vector3 = new THREE.Vector3(0, 1, 0),
+): THREE.BufferGeometry {
+  const rings = spine.length;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  const tangent = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const section = new THREE.Vector3();
+
+  for (let i = 0; i < rings; i++) {
+    const before = spine[Math.max(0, i - 1)];
+    const after = spine[Math.min(rings - 1, i + 1)];
+    tangent.subVectors(after, before).normalize();
+    right.crossVectors(tangent, up);
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    else right.normalize();
+    section.crossVectors(right, tangent).normalize();
+
+    for (let j = 0; j <= sides; j++) {
+      const angle = (j / sides) * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const nx = right.x * cos + section.x * sin;
+      const ny = right.y * cos + section.y * sin;
+      const nz = right.z * cos + section.z * sin;
+      positions.push(
+        spine[i].x + nx * radii[i],
+        spine[i].y + ny * radii[i],
+        spine[i].z + nz * radii[i],
+      );
+      normals.push(nx, ny, nz);
+    }
+  }
+
+  const stride = sides + 1;
+  for (let i = 0; i < rings - 1; i++) {
+    for (let j = 0; j < sides; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = (i + 1) * stride + j + 1;
+      const d = (i + 1) * stride + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+
+  // Close the two ends, so the shaft is solid where it enters the ends.
+  const first = spine[0];
+  const last = spine[rings - 1];
+  const startTangent = new THREE.Vector3().subVectors(spine[1], first).normalize();
+  const endTangent = new THREE.Vector3().subVectors(last, spine[rings - 2]).normalize();
+
+  const startCentre = positions.length / 3;
+  positions.push(first.x, first.y, first.z);
+  normals.push(-startTangent.x, -startTangent.y, -startTangent.z);
+  const endCentre = positions.length / 3;
+  positions.push(last.x, last.y, last.z);
+  normals.push(endTangent.x, endTangent.y, endTangent.z);
+
+  for (let j = 0; j < sides; j++) {
+    indices.push(startCentre, j, j + 1);
+    const base = (rings - 1) * stride;
+    indices.push(endCentre, base + j + 1, base + j);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Merges the parts of one item into a single buffer, so an item costs one
+ * draw call instead of one per lump.
+ */
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const flat = parts.map((geo) => (geo.index ? geo.toNonIndexed() : geo));
+
+  let total = 0;
+  for (const geo of flat) total += geo.getAttribute('position').count;
+
+  const position = new Float32Array(total * 3);
+  const normal = new Float32Array(total * 3);
+  let offset = 0;
+  for (const geo of flat) {
+    const source = geo.getAttribute('position');
+    const sourceNormal = geo.getAttribute('normal');
+    position.set(source.array as Float32Array, offset * 3);
+    normal.set(sourceNormal.array as Float32Array, offset * 3);
+    offset += source.count;
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  merged.computeBoundingSphere();
+  return merged;
 }

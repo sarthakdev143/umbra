@@ -450,6 +450,161 @@ function buildProps(
 
 /* ------------------------------------------------------------- lights */
 
+/**
+ * A practical fitting: the lamp a room has of its own.
+ *
+ * The house used to be lit by one budget of eight lamps shared by the whole
+ * building, so the first rooms in the list were lit and every other room was
+ * a black hole that only a torch could look into. Each room now carries a
+ * fitting of its own, and the archetype decides what that fitting is.
+ *
+ * Every fitting is warm. The cold light in the house is the moon, and the
+ * warmth of a lamp in the corner is what tells the player where the room is.
+ */
+interface Fitting {
+  /** What the fitting is, for the log and the inspector. */
+  kind: string;
+  /** Colour of the light. */
+  color: number;
+  /** Candela, the way three.js wants a point light. */
+  intensity: number;
+  /** Metres the light reaches before it is cut off. */
+  distance: number;
+  /** Falloff exponent: 1.6 reaches across a room, 2 falls off like a real bulb. */
+  decay: number;
+  /** Height of the fitting above the room floor. */
+  height: number;
+}
+
+/**
+ * A warm pendant over the table: the fitting a house has in every main room.
+ *
+ * Six candela puts the floor under the lamp at roughly the light the torch
+ * throws four metres away, so the room can be read but the torch still wins
+ * the detail and the far corner.
+ */
+const PENDANT: Fitting = {
+  kind: 'pendant',
+  color: 0xffd9a0,
+  intensity: 6,
+  distance: 8,
+  decay: 1.6,
+  height: 2.25,
+};
+
+/** A small wall light: a bathroom has no room for a pendant. */
+const SCONCE: Fitting = {
+  kind: 'sconce',
+  color: 0xffc98a,
+  intensity: 3.6,
+  distance: 5,
+  decay: 1.7,
+  height: 1.95,
+};
+
+/** A bare bulb on a flex: a garage, a cellar, the working end of the house. */
+const BULB: Fitting = {
+  kind: 'bulb',
+  color: 0xffc27a,
+  intensity: 5,
+  distance: 7.5,
+  decay: 1.6,
+  height: 2.3,
+};
+
+/** A hurricane lantern: the rooms that are really outdoors. */
+const LANTERN: Fitting = {
+  kind: 'lantern',
+  color: 0xff9a4d,
+  intensity: 3.2,
+  distance: 6.5,
+  decay: 1.7,
+  height: 1.7,
+};
+
+/**
+ * The fitting a room archetype carries when it has no lamp of its own.
+ *
+ * A room that already has a ceiling lamp prop is lit by that lamp, so this
+ * table only decides the rooms the furniture did not furnish.
+ */
+const FITTINGS: Record<string, Fitting> = {
+  // A pendant in the rooms a house lives in.
+  foyer: PENDANT,
+  hallway: PENDANT,
+  stairwell: PENDANT,
+  living_room: PENDANT,
+  kitchen: PENDANT,
+  dining_room: PENDANT,
+  bedroom: PENDANT,
+  master_bedroom: PENDANT,
+  library: PENDANT,
+  study: PENDANT,
+  hobby_room: PENDANT,
+  work_room: PENDANT,
+  reception: PENDANT,
+  dormitory: PENDANT,
+  day_room: PENDANT,
+  ward: PENDANT,
+  cabin: PENDANT,
+  nurse_station: PENDANT,
+  principal_office: PENDANT,
+  guard_office: PENDANT,
+  warden_office: PENDANT,
+  security_office: PENDANT,
+  visitation_room: PENDANT,
+  operating_room: PENDANT,
+  morgue: PENDANT,
+  classroom: PENDANT,
+  science_lab: PENDANT,
+  gym: PENDANT,
+  cafeteria: PENDANT,
+  locker_room: PENDANT,
+  cell_block: PENDANT,
+  infirmary: PENDANT,
+  courtyard: PENDANT,
+  // A wall light where a house keeps its light low.
+  bathroom: SCONCE,
+  pantry: SCONCE,
+  utility_room: SCONCE,
+  laundry_room: SCONCE,
+  cell: SCONCE,
+  // A bare bulb over the working rooms.
+  garage: BULB,
+  basement: BULB,
+  attic: BULB,
+  greenhouse: BULB,
+  chicken_coop: BULB,
+  hayloft: BULB,
+  stable: BULB,
+  // A lantern outdoors.
+  yard: LANTERN,
+  barn: LANTERN,
+  campsite: LANTERN,
+  campfire: LANTERN,
+  tent: LANTERN,
+  path: LANTERN,
+};
+
+/**
+ * The ceiling lamp a room already has, if the generator kept one.
+ *
+ * Its position wins, so the pool of light sits under the fitting the player
+ * can see instead of floating in the middle of the room.
+ */
+function ceilingLampIn(room: PlacedRoom, props: PropInstance[]): PropInstance | null {
+  for (const prop of props) {
+    if (prop.kind !== 'ceiling_lamp') continue;
+    // The lamp has to belong to this storey: rooms on different floors share
+    // the same footprint.
+    if (prop.pos.y < room.baseY + 1.5 || prop.pos.y > room.baseY + 2.8) continue;
+    if (prop.pos.x < room.rect.minX || prop.pos.x > room.rect.maxX) continue;
+    if (prop.pos.z < room.rect.minZ || prop.pos.z > room.rect.maxZ) continue;
+    return prop;
+  }
+  return null;
+}
+
 function buildLightRig(
   plan: BuildingPlan,
   group: THREE.Group,
@@ -507,22 +662,47 @@ function buildLightRig(
     distance: 0,
   });
 
-  // Warm lamp light in some rooms.
+  // Every room carries a fitting of its own: one point light per room, and
+  // no room without one. The light count in the scene is therefore bounded by
+  // the room count, and the renderer only ever shades the handful of them
+  // nearest the camera (main.ts keeps that count constant).
+  for (const floor of plan.floors) {
+    for (const room of floor.rooms) {
+      const lamp = ceilingLampIn(room, props);
+      // A room that already has a ceiling lamp is lit by that lamp; the rest
+      // get the fitting their archetype calls for.
+      const fitting = lamp !== null ? PENDANT : (FITTINGS[room.type] ?? PENDANT);
+      const light = new THREE.PointLight(
+        fitting.color,
+        fitting.intensity,
+        fitting.distance,
+        fitting.decay,
+      );
+      light.name = `level:practical:${room.id}`;
+      light.position.set(
+        lamp !== null ? lamp.pos.x : room.pos.x,
+        lamp !== null ? lamp.pos.y : room.baseY + fitting.height,
+        lamp !== null ? lamp.pos.z : room.pos.z,
+      );
+      light.userData.baseIntensity = fitting.intensity;
+      light.userData.fitting = fitting.kind;
+      group.add(light);
+    }
+  }
+
+  // The fittings the ghost's rules know about.
+  //
+  // This list stays short on purpose. The ghost reads a lit area as a light
+  // inside its own radius and a flame as a light within four metres, so a
+  // lamp in every room would make the house as bright to the ghost as it is
+  // to the player and the Onryo would never hunt. The picture gets the room
+  // lights; the rules keep the fittings that are really alight, with the
+  // numbers the prop itself declares.
   let lampBudget = 8;
   for (const prop of props) {
     if (!prop.light || lampBudget <= 0) continue;
     if (prop.kind !== 'ceiling_lamp') continue;
     lampBudget--;
-    const light = new THREE.PointLight(
-      prop.light.color,
-      prop.light.intensity,
-      prop.light.distance,
-      1.8,
-    );
-    light.name = `level:lamp:${prop.id}`;
-    light.position.set(prop.pos.x, prop.pos.y, prop.pos.z);
-    light.userData.baseIntensity = prop.light.intensity;
-    group.add(light);
     lights.push({
       pos: { x: prop.pos.x, y: prop.pos.y, z: prop.pos.z },
       color: prop.light.color,
@@ -600,7 +780,7 @@ function buildLightRig(
     const z = run.axis === 'x' ? run.fixed : along;
     const inward = run.axis === 'x' ? 0 : Math.sign(centre.x - x) || 1;
     const inwardZ = run.axis === 'x' ? Math.sign(centre.z - z) || 1 : 0;
-    const beam = new THREE.SpotLight(0x9fb8e0, 1.1, 14, 0.7, 0.75, 1.2);
+    const beam = new THREE.SpotLight(0x9fb8e0, 1.6, 15, 0.7, 0.75, 1.2);
     beam.name = `level:moonbeam:${i}`;
     beam.position.set(
       x + inward * 0.9,
@@ -613,8 +793,8 @@ function buildLightRig(
     lights.push({
       pos: { x: beam.position.x, y: beam.position.y, z: beam.position.z },
       color: 0x9fb8e0,
-      intensity: 1.1,
-      distance: 14,
+      intensity: 1.6,
+      distance: 15,
     });
   }
 
