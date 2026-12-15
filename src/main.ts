@@ -610,10 +610,12 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
           reject(new Error(s.detail ?? 'the relay is unreachable'));
         }
       });
+      // A runner with a full load on it can take a while to answer. Six
+      // seconds was short enough to fail a join that was about to work.
       setTimeout(() => {
         off();
         reject(new Error('the relay did not answer in time'));
-      }, 6000);
+      }, 20000);
     });
     return ws;
   }
