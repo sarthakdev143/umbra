@@ -174,6 +174,36 @@ function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
   return shape;
 }
 
+/**
+ * A slab whose top face is smaller than its base — a cushion that has been sat
+ * on. The sloping sides catch the light, so a seat reads as upholstery and not
+ * as a crate, and it costs no more than a plain box.
+ */
+export function taperPart(
+  slot: MatSlot,
+  w: number,
+  h: number,
+  d: number,
+  taper: number,
+  x = 0,
+  y = 0,
+  z = 0,
+  ry = 0,
+  color?: THREE.Color,
+): PropPart {
+  const geo = boxGeometry(w, h, d);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) > 0) {
+      pos.setX(i, pos.getX(i) * taper);
+      pos.setZ(i, pos.getZ(i) * taper);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return part(slot, geo, x, y, z, 0, ry, 0, color);
+}
+
 export function cylPart(
   slot: MatSlot,
   rTop: number,
@@ -280,6 +310,7 @@ const C = {
   fabricDark: new THREE.Color(0x4a4640),
   leather: new THREE.Color(0x54392a),
   metal: new THREE.Color(0x9aa0a6),
+  dark: new THREE.Color(0x2f3338),
   ceramic: new THREE.Color(0xe8e6e0),
   glass: new THREE.Color(0xa9c4d2),
   plastic: new THREE.Color(0xc2c5c8),
@@ -322,15 +353,21 @@ const legs = (
 
 function sofaModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(rboxPart('fabric', 2.02, 0.26, 0.86, 0.05, 0, 0.3, 0, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.96, 0.17, 0.76, 0.08, -0.52, 0.51, 0.04, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.96, 0.17, 0.76, 0.08, 0.52, 0.51, 0.04, 0, C.fabric));
-  p.push(rboxPart('fabric', 2.02, 0.54, 0.2, 0.07, 0, 0.6, -0.35, 0, C.fabricDark));
-  p.push(rboxPart('fabric', 0.96, 0.34, 0.16, 0.08, -0.52, 0.68, -0.24, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.96, 0.34, 0.16, 0.08, 0.52, 0.68, -0.24, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.09, -0.93, 0.51, 0, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.09, 0.93, 0.51, 0, 0, C.fabric));
-  legs(p, 1.94, 0.78, 0.17);
+  // The frame is what makes a sofa read as a sofa: a plinth, a wooden deck
+  // let into the frame, cushions that taper towards the front, a back that
+  // stands behind the seat, and arms that overhang both. Every junction has
+  // a reveal, so the torch light breaks the silhouette instead of bouncing
+  // off one upholstered slab.
+  p.push(rboxPart('fabric', 1.86, 0.26, 0.82, 0.035, 0, 0.28, 0, 0, C.fabricDark));
+  p.push(rboxPart('trim', 1.62, 0.08, 0.76, 0.014, 0, 0.45, 0, 0, C.wood));
+  p.push(taperPart('fabric', 0.81, 0.16, 0.7, 0.95, -0.415, 0.57, 0.02, 0, C.fabric));
+  p.push(taperPart('fabric', 0.81, 0.16, 0.7, 0.95, 0.415, 0.57, 0.02, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.86, 0.54, 0.18, 0.05, 0, 0.63, -0.32, 0, C.fabricDark));
+  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, -0.415, 0.72, -0.19, 0, C.fabric));
+  p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, 0.415, 0.72, -0.19, 0, C.fabric));
+  p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, -0.935, 0.5, 0, 0, C.fabric));
+  p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, 0.935, 0.5, 0, 0, C.fabric));
+  legs(p, 1.86, 0.82, 0.15, 0.032, 0.045);
   return {
     parts: p,
     half: { x: 1.06, y: 0.42, z: 0.46 },
@@ -342,13 +379,17 @@ function sofaModel(): PropModel {
 
 function armchairModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(rboxPart('fabric', 0.84, 0.24, 0.8, 0.05, 0, 0.31, 0, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.78, 0.16, 0.7, 0.08, 0, 0.5, 0.03, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.84, 0.56, 0.18, 0.07, 0, 0.6, -0.33, 0, C.fabricDark));
-  p.push(rboxPart('fabric', 0.76, 0.32, 0.15, 0.08, 0, 0.68, -0.22, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.16, 0.42, 0.82, 0.08, -0.38, 0.5, 0, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.16, 0.42, 0.82, 0.08, 0.38, 0.5, 0, 0, C.fabric));
-  legs(p, 0.78, 0.74, 0.19);
+  // The same construction as the sofa, one size down: a plinth, a wooden
+  // seat deck let into the frame, a tapered seat cushion, a back that stands
+  // behind it and arms that overhang the frame on both sides.
+  p.push(rboxPart('fabric', 0.8, 0.24, 0.76, 0.03, 0, 0.29, 0, 0, C.fabricDark));
+  p.push(rboxPart('trim', 0.58, 0.07, 0.6, 0.012, 0, 0.445, 0, 0, C.wood));
+  p.push(taperPart('fabric', 0.56, 0.15, 0.58, 0.95, 0, 0.555, 0.01, 0, C.fabric));
+  p.push(rboxPart('fabric', 0.8, 0.54, 0.16, 0.05, 0, 0.62, -0.3, 0, C.fabricDark));
+  p.push(taperPart('fabric', 0.56, 0.32, 0.15, 0.92, 0, 0.71, -0.18, 0, C.fabric));
+  p.push(rboxPart('fabric', 0.16, 0.42, 0.8, 0.07, -0.37, 0.49, 0, 0, C.fabric));
+  p.push(rboxPart('fabric', 0.16, 0.42, 0.8, 0.07, 0.37, 0.49, 0, 0, C.fabric));
+  legs(p, 0.8, 0.76, 0.17, 0.028, 0.038);
   return {
     parts: p,
     half: { x: 0.44, y: 0.44, z: 0.42 },
@@ -676,12 +717,20 @@ function shelfModel(): PropModel {
 
 function bedModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(rboxPart('trim', 1.64, 0.28, 2.06, 0.02, 0, 0.22, 0, 0, C.woodDark));
-  p.push(rboxPart('fabric', 1.56, 0.26, 2.0, 0.1, 0, 0.49, 0, 0, C.paper));
-  p.push(rboxPart('fabric', 1.62, 0.14, 1.28, 0.09, 0, 0.65, 0.3, 0, C.fabric));
-  p.push(rboxPart('fabric', 0.64, 0.16, 0.36, 0.08, 0, 0.69, -0.72, 0, C.paper));
-  p.push(rboxPart('trim', 1.72, 0.74, 0.1, 0.025, 0, 0.58, -1.06, 0, C.wood));
-  legs(p, 1.5, 1.94, 0.1, 0.03, 0.04);
+  // A bed is a frame, not a slab: two side rails and a foot rail with the
+  // mattress nested inside them, a headboard with a padded panel, and a
+  // duvet turned back at the top so the sheet shows as a separate band.
+  p.push(boxPart('trim', 0.07, 0.26, 2.06, -0.785, 0.31, 0, 0, C.wood));
+  p.push(boxPart('trim', 0.07, 0.26, 2.06, 0.785, 0.31, 0, 0, C.wood));
+  p.push(boxPart('trim', 1.64, 0.26, 0.07, 0, 0.31, 1.0, 0, C.wood));
+  p.push(boxPart('trim', 1.72, 0.74, 0.08, 0, 0.59, -1.07, 0, C.woodDark));
+  p.push(rboxPart('fabric', 1.46, 0.46, 0.05, 0.02, 0, 0.62, -1.01, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.47, 0.24, 1.96, 0.06, 0, 0.53, 0, 0, C.paper));
+  p.push(rboxPart('fabric', 1.54, 0.16, 1.3, 0.06, 0, 0.71, 0.32, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.54, 0.07, 0.26, 0.03, 0, 0.755, -0.32, 0, C.paper));
+  p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, -0.34, 0.72, -0.76, 0, C.paper));
+  p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, 0.34, 0.72, -0.76, 0, C.paper));
+  legs(p, 1.5, 1.94, 0.18, 0.035, 0.05);
   return {
     parts: p,
     half: { x: 0.87, y: 0.4, z: 1.08 },

@@ -421,6 +421,13 @@ async function boot(): Promise<void> {
       void finishMatch('abort', 'You left the contract');
     },
     onCloseMap: () => G.ui?.setMapOpen(false),
+    onIdentify: (ghostId) => {
+      // The team says which ghost it is, and the contract is won.
+      if (!G.transport?.isHost) return;
+      if (G.phase !== 'in_game') return;
+      const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
+      void finishMatch('win', 'You identified ' + name);
+    },
     onOpenJournal: () => {
       if (!G.session) return;
       const roster = G.ghostRoster;
@@ -898,13 +905,6 @@ function startSession(transport: Transport): void {
       if (solved) {
         G.ui?.toast('The board names ' + solved.name + '. Open it to submit.');
       }
-    },
-    onIdentify: (ghostId) => {
-      // The team says which ghost it is, and the contract is won.
-      if (!G.transport?.isHost) return;
-      if (G.phase !== 'in_game') return;
-      const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
-      void finishMatch('win', 'You identified ' + name);
     },
     onAct: (from, kind, payload) => {
       if (kind === 'saltScatter') {
