@@ -422,10 +422,11 @@ export class RenderSystem {
     const sanity = 1 - dread;
     const warpAt = CONFIG.sanity.hallucinationThreshold / 100;
     const blackoutAt = CONFIG.sanity.blackoutThreshold / 100;
-    const warp = Math.max(
-      0,
-      Math.min(1, (sanity - warpAt) / Math.max(0.01, 1 - warpAt)),
-    );
+    // The warp used to run the other way: it was at its strongest when the
+    // investigator was steady and at nothing when they were terrified, so
+    // the picture was permanently out of its mind and the fear never showed
+    // in it. The warp belongs to the low end of the sanity.
+    const warp = Math.max(0, Math.min(1, (warpAt - sanity) / Math.max(0.01, warpAt)));
     const blackout = Math.max(
       0,
       Math.min(1, (blackoutAt - sanity) / Math.max(0.01, blackoutAt)),
