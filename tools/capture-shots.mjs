@@ -92,8 +92,9 @@ const objective = await page.evaluate(() => {
   const g = window.__umbra;
   const item = g.G.objectives?.item;
   const player = g.player;
+  const level = g.G.level;
   const camera = g.G.render?.camera;
-  if (!item?.pos || !player || !camera) return null;
+  if (!item?.pos || !player || !level || !camera) return null;
   const ox = item.pos.x;
   const oy = item.pos.y;
   const oz = item.pos.z;
@@ -214,6 +215,7 @@ const view = await page.evaluate(() => {
   const g = window.__umbra;
   const level = g.G.level;
   const player = g.player;
+  const physics = g.G.physics;
   if (!level || !player) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
