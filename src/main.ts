@@ -2110,9 +2110,10 @@ function updateFloorPlan(): void {
   // The truck.
   const van = G.level?.vanSpawn;
   if (van) markers.push({ kind: 'van', pos: van });
-  // The objective that was placed in the building.
+  // The objective that was placed in the building, but only once the
+  // investigator has it: the plan does not hand out where the bone is.
   const item = G.objectives?.item;
-  if (item?.pos) {
+  if (item?.pos && G.objectives?.carrierId === G.selfId) {
     markers.push({ kind: 'objective', pos: item.pos, label: G.objectiveKind });
   }
 

@@ -257,13 +257,16 @@ const ghost = await page.evaluate(() => {
   player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
   player.yaw = Math.atan2(-(gx - spot.x), -(gz - spot.z));
 
-  // The ghost is held where it is, so it cannot wander out of the picture.
+  // The ghost is held where it is, so it cannot wander out of the picture, and
+  // on the floor the investigator is standing on, so the picture is of a ghost
+  // and not of a ceiling.
   const hold = () => {
     const live = window.__umbra;
     const gh = live.G.ghost;
     if (!gh) return;
     gh.position.x = gx;
     gh.position.z = gz;
+    gh.position.y = eyeY - 1.62;
   };
   hold();
   window.setInterval(hold, 16);
