@@ -61,6 +61,8 @@ export class UIController {
 
   private h: UiHandlers = {};
   private toastTimer = 0;
+  /** The names of the people in the room, so the board can name them. */
+  private playerNames: Record<string, string> = {};
   /** The ghost the board has narrowed down, if it has narrowed down. */
   private identifyGhost: string | null = null;
 
@@ -289,6 +291,10 @@ export class UIController {
     q('lobby-title').textContent = isHost
       ? 'Waiting for investigators'
       : 'Connected — waiting for the host';
+    this.playerNames = {};
+    for (const [id, p] of Object.entries(players)) {
+      this.playerNames[id] = p.name || 'Investigator';
+    }
     const list = q('playerlist');
     list.innerHTML = '';
     for (const p of Object.values(players)) {
@@ -358,7 +364,9 @@ export class UIController {
         '<div>' +
         (found.has(e.id) ? e.name : '— — —') +
         '</div><div class="who">' +
-        (who ? 'found by ' + who.playerId.slice(0, 6) : 'unconfirmed') +
+        (who
+          ? 'found by ' + (this.playerNames[who.playerId] ?? who.playerId.slice(0, 6))
+          : 'unconfirmed') +
         '</div>';
       grid.appendChild(card);
     }
