@@ -262,15 +262,6 @@ export class PhysicsWorld {
     this.props.delete(id);
   }
 
-  propPositions(): Map<string, Vec3> {
-    const out = new Map<string, Vec3>();
-    for (const [id, p] of this.props) {
-      const t = p.body.translation();
-      out.set(id, { x: t.x, y: t.y, z: t.z });
-    }
-    return out;
-  }
-
   /** Apply an impulse to a prop (throwing). */
   throwProp(id: string, impulse: Vec3, spin: Vec3): void {
     const p = this.props.get(id);

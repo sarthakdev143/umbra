@@ -208,16 +208,6 @@ export class PannerPool {
     this.options = { ...DEFAULTS, ...options };
   }
 
-  /** Chains currently parked in the pool (reusable). */
-  get pooled(): number {
-    return this.free.length;
-  }
-
-  /** Chains ever created. */
-  get created(): number {
-    return this.free.length + this.activeCount;
-  }
-
   private build(): SpatialChain {
     const input = this.ctx.createGain();
     input.gain.value = 1;
