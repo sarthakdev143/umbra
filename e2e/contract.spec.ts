@@ -378,6 +378,14 @@ test.describe('the contract loop', () => {
       ghost.x = player.x + 0.8;
       ghost.y = player.y;
       ghost.z = player.z + 0.8;
+      // Turn the torch off and look away.
+      //
+      // The ghost in this house is drawn at random, and some of them stop
+      // dead when an investigator is looking at them or has the torch on
+      // them. A ghost that is pinned cannot come for anybody, so the test
+      // was passing or failing on the luck of the draw.
+      if (g.player.flashlightOn) g.player.flashlightOn = false;
+      g.player.yaw = g.player.yaw + Math.PI;
     });
 
     // It must hunt first, and then it must kill. Waiting for the hunt and
