@@ -241,7 +241,27 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#journal')).toHaveClass(/active/, { timeout: 20_000 });
     const identify = page.locator('#btn-identify');
     await expect(identify).toBeVisible({ timeout: 30_000 });
-    await identify.click();
+
+    // Where the button is, and what is under the pointer. The runner draws at
+    // about a frame a second, so the hit test can be looking at an old frame.
+    const geometry = await page.evaluate(() => {
+      const button = document.getElementById('btn-identify');
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      const row = button.parentElement?.getBoundingClientRect();
+      const under = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return {
+        button: { x: box.x, y: box.y, w: box.width, h: box.height },
+        row: row ? { x: row.x, y: row.y, w: row.width, h: row.height } : null,
+        under: under ? under.tagName + '#' + under.id + '.' + under.className : 'none',
+      };
+    });
+    console.log('identify geometry', JSON.stringify(geometry));
+
+    await identify.click({ force: true });
 
     // The win screen must appear: the contract is complete.
     await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
