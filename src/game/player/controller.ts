@@ -59,6 +59,10 @@ export class PlayerController {
   stamina: number = CONFIG.stamina.max;
   flashlightOn = true;
   battery: number = CONFIG.flashlight.batteryMax;
+  /** The torch's capacity in seconds, which the shop can raise. */
+  batteryCapacity: number = CONFIG.flashlight.batteryMax;
+  /** How fast the torch burns its battery, which the shop can lower. */
+  batteryDrain: number = CONFIG.flashlight.drainPerSec;
   dead = false;
   carrying: string | null = null;
 
@@ -97,6 +101,25 @@ export class PlayerController {
       this.body,
     );
     this.lastPos.set(start.x, start.y, start.z);
+  }
+
+  /**
+   * Give the torch the capacity and the drain rate the player's upgrades
+   * bought.
+   *
+   * The shop sells a better battery and the number on the HUD changed when
+   * it did, but the torch in the player's hand kept the battery it came
+   * with: the upgrade was a number on a card and nothing else.
+   */
+  setTorchBattery(capacity?: number, drainPerSec?: number): void {
+    if (capacity !== undefined && capacity > 0) this.batteryCapacity = capacity;
+    if (drainPerSec !== undefined && drainPerSec > 0) this.batteryDrain = drainPerSec;
+    this.battery = this.batteryCapacity;
+  }
+
+  /** The battery as a percentage of what it holds, 0..100. */
+  get batteryPercent(): number {
+    return Math.max(0, Math.min(100, (this.battery / this.batteryCapacity) * 100));
   }
 
   /** Teleport (used on respawn and on map load). */
@@ -259,13 +282,13 @@ export class PlayerController {
 
   private updateTorch(dt: number): void {
     if (this.flashlightOn) {
-      this.battery = Math.max(0, this.battery - CONFIG.flashlight.drainPerSec * dt);
+      this.battery = Math.max(0, this.battery - this.batteryDrain * dt);
       if (this.battery <= 0) this.flashlightOn = false;
     }
     const light = this.render.flashlight;
     light.visible = this.flashlightOn && !this.dead;
     // The beam dims and narrows as the battery drains.
-    const t = this.battery / CONFIG.flashlight.batteryMax;
+    const t = this.battery / this.batteryCapacity;
     light.intensity = CONFIG.flashlight.intensity * (0.35 + 0.65 * t);
     const spill = this.render.torchSpill;
     spill.visible = light.visible;
