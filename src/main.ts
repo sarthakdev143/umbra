@@ -3027,10 +3027,24 @@ function usePrompt(): string | null {
   return '<kbd>E</kbd> use ' + name.toLowerCase();
 }
 
+/**
+ * The read-out under the crosshair.
+ *
+ * The flashlight's said how much the battery held, which is not how much was
+ * left in it, and the meter beside it is a percentage of a number the player
+ * never sees. It says the seconds that are actually left.
+ */
+function flashlightReadout(): { label: string; value: string } | null {
+  const readout = G.equipment?.readout() ?? null;
+  if (!readout || G.equipment?.carrying !== 'flashlight') return readout;
+  const left = Math.max(0, Math.round(G.player?.battery ?? 0));
+  return { label: readout.label, value: 'In hand · ' + left + ' s left' };
+}
+
 function updateHud(): void {
   const p = G.player;
   if (!p) return;
-  const readout = G.equipment?.readout() ?? null;
+  const readout = flashlightReadout();
   const found = new Set(G.journalEntries.map((e) => e.evidence));
   G.ui?.updateHud({
     sanity: p.sanity,
