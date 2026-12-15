@@ -100,6 +100,10 @@ These are open, and each one is written down rather than glossed over:
 - The upgrade catalogue is written twice, once for the shop and once for the tools, and the two
   have to be kept in step by hand. A tool whose upgrade is in one and not the other sells the
   player a number that changes nothing.
+- The recorded sounds the event table asks for have mostly never been published: the manifest
+  carries two audio files. A missing file is a silent no-op, so the ghost announced its hunt, its
+  footfall and the things it threw in silence until they were synthesised. The recorded ones will
+  take over when the pipeline lands them.
 - The frame rate on real GPU hardware has never been measured. Every number this repository
   has produced comes from software rendering on a hosted runner. The F3 overlay reports the
   frame rate, the draw calls and the triangle count of the machine the game is running on,
