@@ -262,8 +262,8 @@ export class FloorPlanMap {
   /**
    * The walkable floor of the building, drawn row by row.
    *
-   * Only the ground floor carries a walkable grid, so upstairs the plan is
-   * the rooms alone.
+   * Every floor carries its own walkable grid, so the corridors upstairs are
+   * drawn the same way the corridors downstairs are.
    */
   private drawFloor(
     ctx: CanvasRenderingContext2D,

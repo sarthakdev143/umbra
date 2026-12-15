@@ -24,6 +24,7 @@ import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
+import { applyUpgrades } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
 import type {
   GhostMode,
@@ -1317,6 +1318,14 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   const levels = G.economy?.upgrades ?? {};
   if (Object.keys(levels).length) {
     G.equipment?.setUpgrades(levels as Record<string, number>);
+  }
+
+  // The torch's battery is bought in the shop, so the torch in the player's
+  // hand has to be given the capacity that was bought.
+  const torchStats = applyUpgrades(levels as Record<string, number>);
+  const capacity = torchStats['flashlight.batteryCapacity'];
+  if (capacity !== undefined) {
+    G.player?.setTorchBattery(capacity, torchStats['flashlight.drainRate']);
   }
 
   // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
@@ -2985,7 +2994,7 @@ function updateHud(): void {
   G.ui?.updateHud({
     sanity: p.sanity,
     stamina: p.stamina,
-    battery: p.battery,
+    battery: p.batteryPercent,
     objective: G.objective,
     objectiveSub: G.objectives?.carrierId
       ? 'Carrying the objective — get it to the van'
