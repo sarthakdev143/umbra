@@ -671,7 +671,9 @@ export class UIController {
     const el = document.getElementById('chat');
     if (!el) return;
     const line = document.createElement('div');
-    line.innerHTML = '<b>' + id.slice(0, 6) + '</b> ' + escapeHtml(text);
+    // The name, not the id: a line from t8w3i tells the team nothing.
+    const who = this.playerNames[id] ?? id.slice(0, 6);
+    line.innerHTML = '<b>' + escapeHtml(who) + '</b> ' + escapeHtml(text);
     el.appendChild(line);
     while (el.childElementCount > 7) el.removeChild(el.firstChild!);
   }

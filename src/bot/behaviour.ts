@@ -53,7 +53,9 @@ export interface BotContext {
   random: () => number;
 
   /** Optional: use a tool. The host supplies this so bots gather evidence. */
-  useTool?: (toolId: ToolId) => void;
+  useTool?: (toolId: ToolId) => boolean | void;
+  /** Optional: say something to the room. */
+  say?: (text: string) => void;
   /** Optional: the tool the bot is holding. */
   carrying?: ToolId | null;
   /** Optional: the tools the bot can cycle through. */
@@ -200,6 +202,8 @@ export class BotBehaviourEngine implements BotBehaviour {
   private toolIndex = 0;
   /** Rooms the team is standing in right now. */
   private readonly teamRooms: string[] = [];
+  /** Seconds before this investigator says anything else. */
+  private sayCooldown = 0;
   /** Position of the last room check, so the lookup is not every frame. */
   private readonly lastVisit: Vec3 = { x: 0, y: 0, z: 0 };
   /** Watchdog: seconds and metres travelled since the last check. */
@@ -222,6 +226,7 @@ export class BotBehaviourEngine implements BotBehaviour {
 
     this.clock += dt;
     this.level = ctx.level;
+    this.sayCooldown -= dt;
     if (!this.carrying) this.carrying = ctx.carrying ?? DEFAULT_TOOLS[0];
 
     const ghostDist = this.ghostDistance(ctx);
@@ -236,12 +241,14 @@ export class BotBehaviourEngine implements BotBehaviour {
         this.mode = 'extract';
         this.targetRoomId = null;
         this.setTarget(ctx.vanPos, ctx);
+        this.speak(ctx, 'It is done. Getting out.');
       }
     } else if (this.threatened(ghostDist)) {
       if (this.mode !== 'flee') {
         this.mode = 'flee';
         this.targetRoomId = null;
         this.setTarget(this.fleeTarget(ctx), ctx);
+        this.speak(ctx, 'It is here. Run!');
       }
     }
 
@@ -552,8 +559,23 @@ export class BotBehaviourEngine implements BotBehaviour {
     if (this.toolTimer > 0) return;
     const tool = this.pickTool(ctx);
     if (!tool) return;
-    use(tool);
+    const took = use(tool);
     this.toolTimer = TOOL_COOLDOWN;
+    // A reading that came back positive is worth telling the team about.
+    if (took === true) this.speak(ctx, 'I have a reading on it.');
+  }
+
+  /**
+   * Say something to the room.
+   *
+   * An investigator who never speaks is furniture. The team hears what the
+   * investigators found and where the ghost was, which is the difference
+   * between four people in a building and three statues.
+   */
+  private speak(ctx: BotContext, text: string): void {
+    if (this.sayCooldown > 0) return;
+    this.sayCooldown = 12;
+    ctx.say?.(text);
   }
 
   /** The tool the bot reaches for. It cycles so it gathers different evidence. */
