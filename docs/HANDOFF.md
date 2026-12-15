@@ -49,8 +49,9 @@ restrictive networks.
 - An **audio director** runs the continuous layers (the EMF buzz climbing with the needle,
   the spirit box carrier, the heartbeat quickening with insanity, breathing, the sanity
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
-- The **ghost has a body**: a pale figure that resolves when it is close, in the torch beam,
-  or hunting.
+- The **ghost has a body**: a dark figure with a pale face and a cold rim of light, which
+  resolves when it is close, in the torch beam, or hunting. It walks with footsteps, so a
+  ghost that is hunting is something the investigator hears before they see.
 - The **building can be read**: the floor plan (M) is drawn from the level's own rooms,
   doorways and walkable floor, so it is the building rather than a picture of one. It follows
   the floor the investigator stands on and marks them, the truck, the team, the objective and

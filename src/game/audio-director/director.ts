@@ -110,7 +110,7 @@ const PRESENCE_MAX = 15;
  * a prop it throws are the world's sounds, and a player's death cry is the
  * player's — only the ghost's own noises answer to its voice range.
  */
-const GHOST_VOICE_EVENTS = new Set(['ghostEvent', 'ghostDeath']);
+const GHOST_VOICE_EVENTS = new Set(['ghostEvent', 'footstep', 'ghostDeath']);
 
 /**
  * How far a ghost's own sounds carry, in metres.
