@@ -183,7 +183,7 @@ export class RenderSystem {
       new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: new THREE.Color(0xffe6bc) },
-          uOpacity: { value: 0.05 },
+          uOpacity: { value: 0.085 },
         },
         vertexShader: [
           'varying vec2 vUv;',

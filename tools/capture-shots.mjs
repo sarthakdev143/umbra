@@ -73,10 +73,42 @@ await shot('shop');
 await page.click('#btn-shop-close');
 await wait(600);
 
+// A contract that has something to carry out of the building.
+await page.selectOption('#lobby-objective', 'bone');
+await wait(500);
+
 await page.click('#btn-start');
 await active('#hud');
 await wait(7000);
 await shot('hud');
+
+/**
+ * The objective: the thing the team has to carry out of the building.
+ *
+ * The investigator stands a couple of metres from it and looks at it, so the
+ * photograph is of the object and not of the room it is in.
+ */
+const objective = await page.evaluate(() => {
+  const g = window.__umbra;
+  const item = g.G.objectives?.item;
+  const player = g.player;
+  const camera = g.G.render?.camera;
+  if (!item?.pos || !player || !camera) return null;
+  // The objective has to be on the floor the investigator is standing on, or
+  // the picture is of a ceiling.
+  if (Math.abs(item.pos.y - camera.position.y) > 1.4) return null;
+  const ox = item.pos.x;
+  const oz = item.pos.z;
+  const sx = ox - 1.7;
+  const sz = oz - 1.2;
+  player.placeAt({ x: sx, y: player.position.y, z: sz });
+  player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
+  return { x: ox, z: oz };
+});
+if (objective) {
+  await wait(2500);
+  await shot('objective');
+}
 
 /**
  * How much room the opening view has, in metres.
@@ -353,20 +385,26 @@ await shot('pause');
 /**
  * The end of the contract.
  *
- * The team identifies the ghost, which is how a contract is won, so the
- * photograph is of a won contract and not of an abandoned one.
+ * The objective is picked up and carried out to the truck, which is how a
+ * contract is won, so the photograph is of a won contract and not of an
+ * abandoned one.
  */
 await page.evaluate(() => {
   const g = window.__umbra;
-  const ghost = g.G.ghost;
-  const session = g.G.session;
-  if (!ghost || !session) return;
-  const roster = g.G.ghostRoster.find((x) => x.id === ghost.ghostId);
-  if (!roster) return;
-  // The ghost's own three readings identify it, and the contract is won.
-  for (const id of roster.evidence.slice(0, 3)) {
-    session.recordEvidence(id, 'book', 1, g.G.selfId);
-  }
+  const item = g.G.objectives?.item;
+  const player = g.player;
+  if (!item?.pos || !player) return;
+  // Stand on the item, so it is picked up.
+  player.placeAt({ x: item.pos.x, y: player.position.y, z: item.pos.z });
+});
+await wait(2500);
+await page.evaluate(() => {
+  const g = window.__umbra;
+  const player = g.player;
+  const van = g.G.level?.vanSpawn;
+  if (!player || !van) return;
+  // And carry it out to the truck.
+  player.placeAt({ x: van.x, y: player.position.y, z: van.z });
 });
 await wait(3000);
 await shot('results');
