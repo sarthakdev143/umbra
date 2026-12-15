@@ -117,7 +117,7 @@ These are open, and each one is written down rather than glossed over:
 | Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach |
 | Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                            |
 | Levels    | BSP building generator — 39 furniture archetypes, 26 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                           |
-| Cost      | The built scene draws in 41 calls and 62 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game                                     |
+| Cost      | The built scene draws in 35 calls and 56 thousand triangles, measured on the runner by the capture script. The frame time there is software rendering, not the game                                     |
 
 ---
 
