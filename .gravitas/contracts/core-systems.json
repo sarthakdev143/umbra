@@ -268,7 +268,7 @@
     {
       "id": "VAL-010",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-rules.ts"],
-      "criterion_ids": ["AC-007", "AC-017"],
+      "criterion_ids": ["AC-007", "AC-017", "AC-021"],
       "timeout": 600
     },
     {
