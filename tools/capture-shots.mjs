@@ -350,9 +350,25 @@ await page.keyboard.press('Escape');
 await wait(2000);
 await shot('pause');
 
-/** The end of the contract. */
-await page.click('#btn-leave-contract');
-await wait(2500);
+/**
+ * The end of the contract.
+ *
+ * The team identifies the ghost, which is how a contract is won, so the
+ * photograph is of a won contract and not of an abandoned one.
+ */
+await page.evaluate(() => {
+  const g = window.__umbra;
+  const ghost = g.G.ghost;
+  const session = g.G.session;
+  if (!ghost || !session) return;
+  const roster = g.G.ghostRoster.find((x) => x.id === ghost.ghostId);
+  if (!roster) return;
+  // The ghost's own three readings identify it, and the contract is won.
+  for (const id of roster.evidence.slice(0, 3)) {
+    session.recordEvidence(id, 'book', 1, g.G.selfId);
+  }
+});
+await wait(3000);
 await shot('results');
 
 if (problems.length) {
