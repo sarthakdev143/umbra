@@ -835,6 +835,11 @@
       #journal-body {
         overflow-y: auto;
         min-height: 0;
+        /* The board must not change height as the readings come in.
+           A row that moves is a button that cannot be pressed: the click
+           lands where the button used to be, and the panel is what answers.
+           The readings scroll inside this instead. */
+        height: 46vh;
         margin-top: 14px;
         padding-right: 6px;
       }
