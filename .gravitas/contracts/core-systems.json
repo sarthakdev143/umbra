@@ -86,6 +86,10 @@
     {
       "id": "AC-021",
       "statement": "The evidence board narrows the roster as the readings come in, and a partial set of readings never rules out every ghost."
+    },
+    {
+      "id": "AC-022",
+      "statement": "The team names the ghost on the evidence board and submits it, and the contract is won when they say so rather than when the board notices."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -222,7 +226,7 @@
         "e2e/features.spec.ts",
         "e2e/multiplayer.spec.ts"
       ],
-      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-005"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-005", "AC-022"],
       "timeout": 1500
     },
     {
