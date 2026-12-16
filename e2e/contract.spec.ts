@@ -189,9 +189,21 @@ test.describe('the contract loop', () => {
   test('evidence can be gathered, narrows the roster and wins the contract', async ({
     page,
   }) => {
-    await startSolo(page);
+    // The projector reports the silhouette of a ghost that can be projected,
+    // and it only reads the ghost while the ghost is in the beam. The draw is
+    // pinned to a ghost with that evidence and the ghost is held in front of
+    // the investigator, because a ghost that wanders out of the beam leaves no
+    // reading behind and the test was passing on the luck of the draw.
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await pinGhost(page, 'aswang');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2000);
 
-    // Bring the ghost next to the investigator so its signals are readable.
+    // Bring the ghost next to the investigator so its signals are readable,
+    // and keep it there.
     await page.evaluate(() => {
       const g = (
         window as unknown as { __umbra: { G: { ghost: { position: unknown } } } }
@@ -204,9 +216,24 @@ test.describe('the contract loop', () => {
           __umbra: { player: { position: { x: number; y: number; z: number } } };
         }
       ).__umbra.player.position;
-      ghost.position.x = player.x + 1.2;
-      ghost.position.y = player.y;
-      ghost.position.z = player.z + 1.2;
+      const x = player.x + 1.2;
+      const y = player.y;
+      const z = player.z + 1.2;
+      ghost.position.x = x;
+      ghost.position.y = y;
+      ghost.position.z = z;
+      window.setInterval(() => {
+        const live = (
+          window as unknown as {
+            __umbra: {
+              G: { ghost: { position: { x: number; y: number; z: number } } };
+            };
+          }
+        ).__umbra;
+        live.G.ghost.position.x = x;
+        live.G.ghost.position.y = y;
+        live.G.ghost.position.z = z;
+      }, 16);
     });
 
     // Hold the D.O.T.S. projector and scan repeatedly.

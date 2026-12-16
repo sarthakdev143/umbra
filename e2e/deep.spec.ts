@@ -415,6 +415,26 @@ test.describe('the ghost performs its tells', () => {
   });
 });
 
+/**
+ * Draw a particular ghost. The contract picks one at random, so the draw is
+ * pinned; everything after it is the game's own behaviour.
+ */
+const pinGhost = async (page: Page, id: string) => {
+  await page.evaluate((wanted: string) => {
+    const g = (window as unknown as { __umbra: Umbra }).__umbra;
+    const original = Math.random;
+    (window as unknown as { __restoreRandom?: () => void }).__restoreRandom = () => {
+      Math.random = original;
+    };
+    Math.random = () => {
+      const roster = g.G.ghostRoster ?? [];
+      const index = roster.findIndex((ghost) => ghost.id === wanted);
+      if (index < 0) return 0.5;
+      return (index + 0.5) / roster.length;
+    };
+  }, id);
+};
+
 test.describe('a smudge drives the ghost away', () => {
   test('a burned smudge breaks the hunt and stops the ghost closing in', async ({
     page,
@@ -422,6 +442,10 @@ test.describe('a smudge drives the ghost away', () => {
     test.setTimeout(600_000);
 
     await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    // The smudge reading belongs to the ghost that was blinded by the smoke,
+    // and only the ghosts whose evidence lists it leave that reading behind.
+    // The draw is pinned to one of them.
+    await pinGhost(page, 'spirit');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
 
