@@ -137,6 +137,20 @@ interface EquipmentLike {
   /** Move the selection along the loadout, wrapping at the ends. */
   cycleSelection(delta: number): void;
   tick(dt: number, ctx: unknown): void;
+  /**
+   * A reading the ghost itself left, if it left one this frame.
+   *
+   * The host is the only machine that simulates the ghost, so it is the only
+   * one that can tell whether the ghost disturbed the salt or put a flame out.
+   */
+  takeGhostReading?: () => {
+    evidence: string;
+    tool: string;
+    value: number;
+    label: string;
+  } | null;
+  /** The ghost scattered a salt pile another investigator poured. */
+  noteSaltDisturbed?: (ctx: unknown) => void;
   readonly carrying: string | null;
   readonly inventory: string[];
   readout(): { label: string; value: string; level?: number } | null;
@@ -952,7 +966,15 @@ function startSession(transport: Transport): void {
 
       // A tell the player actually witnessed is evidence.
       const witnessed = TELL_EVIDENCE[event.kind];
-      if (witnessed) {
+      // A ghost leaves only the evidence its own roster gives it. The tell
+      // was written for any ghost near a light, so a ghost that cannot leave
+      // that reading was ruled out by a reading it never left.
+      const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
+      const canLeave =
+        !witnessed ||
+        !tellGhost ||
+        G.ghostRoster.some((g) => g.id === tellGhost && g.evidence.includes(witnessed));
+      if (witnessed && canLeave) {
         spawnWitnessProp(event.kind, event.pos);
         const pos = event.pos ?? G.ghostState?.pos;
         const near =
@@ -2412,6 +2434,22 @@ function frame(now: number): void {
     if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
 
     G.equipment?.tick(dt, equipmentContext());
+
+    // A tell the ghost left itself: the salt it scattered, the flame it put
+    // out. The host is the only machine that simulates the ghost, so it is
+    // the only one that can see them happen.
+    if (G.transport?.isHost) {
+      const reading = G.equipment?.takeGhostReading?.();
+      if (reading) {
+        G.session?.recordEvidence(
+          reading.evidence,
+          reading.tool,
+          reading.value,
+          G.selfId,
+        );
+        G.ui?.toast(reading.label);
+      }
+    }
 
     // The audio director decides what the player hears.
     const p = G.player;
