@@ -15,15 +15,16 @@
  */
 
 import type { EvidenceId, ToolId, Vec3 } from '../../core/types';
-import type {
-  EquipmentContext,
-  EquipmentReading,
-  EquipmentSystem,
-  EvidenceReading,
-} from './types';
+import type { EquipmentContext, EquipmentSystem, EvidenceReading } from './types';
 import { TOOL_DEFS } from '../data/equipment.ts';
-import { BASE_RANGE, applyUpgrades, upgradeValues } from './upgrades.ts';
-import type { ToolStatName, UpgradeLevels } from './upgrades.ts';
+import { consumableLifetime, readingMisleads } from '../rules/difficulty.ts';
+import {
+  BASE_RANGE,
+  PUBLISHED_RANGE,
+  applyUpgrades,
+  upgradeValues,
+} from './upgrades.ts';
+import type { ToolStatOf, ToolWithStats, UpgradeLevels } from './upgrades.ts';
 
 type Signal = ReadonlyMap<string, number>;
 
@@ -67,6 +68,63 @@ const GHOST_TELLS: Readonly<Record<GhostTell, { tool: ToolId; label: string }>> 
   salt: { tool: 'salt', label: 'The salt was disturbed' },
   candle: { tool: 'candle', label: 'The ghost put out a flame' },
   smudge: { tool: 'smudge', label: 'The ghost was blinded by the incense' },
+};
+
+/**
+ * The reading a tool gives when the tier makes it lie.
+ *
+ * A lie has to be a reading the tool could really give: the point of the
+ * tier is to send the team after the wrong ghost, not to put a nonsense
+ * line in the journal. Each one is the tool's own false positive.
+ *
+ * The board leaves an unreliable reading out of the ruling (see
+ * src/game/deduction.ts), so a lie can never rule the ghost that is in the
+ * building out of the contract - it only sends the team looking in the
+ * wrong direction.
+ */
+const FALSE_POSITIVES: Readonly<Record<string, () => EvidenceReading>> = {
+  emf: () => ({
+    evidence: 'emf5',
+    tool: 'emf',
+    value: 5,
+    label: 'EMF reached Level 5',
+  }),
+  spiritbox: () => ({
+    evidence: 'spiritbox',
+    tool: 'spiritbox',
+    value: 1,
+    label: 'The spirit box answered',
+  }),
+  thermometer: () => ({
+    evidence: 'freezing',
+    tool: 'thermometer',
+    value: -2,
+    label: 'The temperature dropped to -2°C',
+  }),
+  uv: () => ({
+    evidence: 'fingerprints',
+    tool: 'uv',
+    value: 1,
+    label: 'Fingerprints under the UV light',
+  }),
+  dots: () => ({
+    evidence: 'dots',
+    tool: 'dots',
+    value: 1,
+    label: 'A silhouette crossed the projector beams',
+  }),
+  book: () => ({
+    evidence: 'writing',
+    tool: 'book',
+    value: 1,
+    label: 'The ghost wrote on the wall',
+  }),
+  camera: () => ({
+    evidence: 'ball',
+    tool: 'camera',
+    value: 1,
+    label: 'A ghost orb on the camera feed',
+  }),
 };
 
 /** How much of the distance the spirit box pays for a reply, at base range. */
@@ -226,6 +284,13 @@ class EquipmentSystemImpl implements EquipmentSystem {
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null {
     // The context may carry the player's levels, so they are always in step.
     this.applyLevels(ctx.upgrades);
+    return this.maybeMislead(tool, this.read(tool, ctx), ctx);
+  }
+
+  /**
+   * What the tool really reads.
+   */
+  private read(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null {
     switch (tool) {
       case 'emf':
         return this.useEmf(ctx);
@@ -258,6 +323,43 @@ class EquipmentSystemImpl implements EquipmentSystem {
     }
   }
 
+  /**
+   * The tier can make a reading lie.
+   *
+   * The roll comes from the context's own random source, so a match is
+   * reproducible and the rules layer holds no randomness of its own.
+   *
+   * A lie is only worth telling when it would change what the board sees:
+   * a lie that says the same thing as the true reading would only throw a
+   * good reading away.
+   *
+   * The lie is marked unreliable, and the board leaves unreliable readings
+   * out of the ruling (src/game/deduction.ts), so a lie can never rule the
+   * ghost that is in the building out of the contract.
+   */
+  private maybeMislead(
+    tool: ToolId,
+    reading: EvidenceReading | null,
+    ctx: EquipmentContext,
+  ): EvidenceReading | null {
+    const tier = ctx.tier;
+    if (!tier || tier.evidenceMislead <= 0) return reading;
+    if (!reading || reading.unreliable) return reading;
+    if (!readingMisleads(tier, ctx.random())) return reading;
+    const makeLie = FALSE_POSITIVES[tool];
+    if (!makeLie) return reading;
+    const lie = makeLie();
+    // The board only sees the evidence and whether it was a result, so a
+    // lie that changes neither tells the team nothing new.
+    if (
+      lie.evidence === reading.evidence &&
+      Boolean(lie.negative) === Boolean(reading.negative)
+    ) {
+      return reading;
+    }
+    return { ...lie, unreliable: true };
+  }
+
   tick(dt: number, ctx: EquipmentContext): void {
     this.applyLevels(ctx.upgrades);
     const signal = ctx.signals;
@@ -270,9 +372,12 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
     // The thermometer lags the true temperature. A better thermometer reads a
     // wider span, so it falls past the freezing point from further away.
-    const coldSignal =
-      signal.get('freezing') ??
-      proximity(ctx.ghostDistance, this.stat('thermometer', 'range'));
+    const coldSignal = this.fieldAt(
+      ctx,
+      this.stat('thermometer', 'range'),
+      signal.get('freezing') ?? 0,
+      'freezing',
+    );
     this.temperatureTarget =
       18 - coldSignal * (16 + this.stat('thermometer', 'readPrecision'));
     this.temperature +=
@@ -366,11 +471,60 @@ class EquipmentSystemImpl implements EquipmentSystem {
    */
   private spiritBoxChance(ctx: EquipmentContext, boxSignal: number): number {
     const reach = this.stat('spiritbox', 'range');
-    const cost =
-      SPIRITBOX_DISTANCE_COST *
-      proximity(ctx.ghostDistance, BASE_RANGE.spiritbox) *
-      (BASE_RANGE.spiritbox / reach);
-    return Math.max(0, boxSignal - cost + this.stat('spiritbox', 'responseRate'));
+    // The box hears the ghost over its own reach, so a better box hears it
+    // from further away.
+    const field = this.fieldAt(ctx, reach, boxSignal, 'spiritbox');
+    if (field <= 0) return 0;
+    // The distance is what the answer costs: asking from further away is
+    // less likely to be answered.
+    const cost = SPIRITBOX_DISTANCE_COST * proximity(ctx.ghostDistance, reach);
+    return Math.max(0, field - cost + this.stat('spiritbox', 'responseRate'));
+  }
+
+  /**
+   * The field a range-based tool sees, over the tool's own reach.
+   *
+   * The ghost publishes every field over a fixed range, so a tool that
+   * reaches further would hear nothing past it: the upgrade would change a
+   * number and nothing else. The tool therefore measures the field over its
+   * own reach.
+   *
+   * The distance is not the only thing the published field says. A zero
+   * field means either that the ghost is too far or that this ghost leaves
+   * no such evidence at all, and only the second one must never turn into a
+   * reading: a ghost that leaves no freezing evidence may not show a
+   * freezing thermometer. The caller settles it by naming the ghost's
+   * evidence (EquipmentContext.ghostEvidence); without that answer the
+   * published field decides, exactly as it did before.
+   */
+  private fieldAt(
+    ctx: EquipmentContext,
+    reach: number,
+    published: number,
+    evidence: EvidenceId,
+  ): number {
+    const canLeave = ctx.ghostEvidence
+      ? ctx.ghostEvidence.includes(evidence)
+      : undefined;
+    if (canLeave === false) return 0;
+    if (published > 0) return proximity(ctx.ghostDistance, reach);
+    // The ghost published nothing at all: it is either out of the published
+    // range or unable to leave this evidence.
+    const publishedRange = PUBLISHED_RANGE[evidence] ?? 0;
+    if (ctx.ghostDistance < publishedRange) return 0;
+    if (canLeave === true) return proximity(ctx.ghostDistance, reach);
+    return 0;
+  }
+
+  /**
+   * How long a consumable lasts on this tier.
+   *
+   * A harder tier burns through the gear faster: the candle and the smudge
+   * go out sooner, the salt wears down faster and the medicine does less.
+   * Without a tier the base game stands and nothing decays.
+   */
+  private consumableLife(ctx: EquipmentContext, amount: number): number {
+    return ctx.tier ? consumableLifetime(ctx.tier, amount) : amount;
   }
 
   private levelForSignal(signal: number): number {
@@ -511,6 +665,18 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useCamera(ctx: EquipmentContext): EvidenceReading | null {
+    // A camera cannot film what cannot be filmed. The Phantom is never on
+    // the feed, and a ghost that has just been photographed is not on it
+    // either, so the camera has nothing to report.
+    if (ctx.ghostVisibleToCamera === false) {
+      return {
+        evidence: 'ball',
+        tool: 'camera',
+        value: 0,
+        label: 'Nothing in frame',
+        negative: true,
+      };
+    }
     // A flat battery and a better lens both widen what the camera can frame.
     const range =
       BASE_RANGE.camera *
@@ -520,15 +686,22 @@ class EquipmentSystemImpl implements EquipmentSystem {
     // range is the tighter of the two, so the range decides.
     if (ctx.ghostDistance < range) {
       ctx.emit({ kind: 'photograph', pos: ctx.ghostPos ?? ctx.position });
-      return {
-        evidence: 'dots',
-        tool: 'camera',
-        value: 1,
-        label: 'You photographed the ghost',
-      };
+      // The D.O.T.S. projector is the tool that puts a silhouette on the
+      // board: a photograph is not board evidence, it is the photo
+      // objective, and it travels as the photograph event. The one thing
+      // the camera really does see is the ghost orb.
+      if ((ctx.signals.get('ball') ?? 0) > SIGNAL_THRESHOLD) {
+        return {
+          evidence: 'ball',
+          tool: 'camera',
+          value: 1,
+          label: 'A ghost orb on the camera feed',
+        };
+      }
+      return null;
     }
     return {
-      evidence: 'dots',
+      evidence: 'ball',
       tool: 'camera',
       value: 0,
       label: 'Nothing in frame',
@@ -546,7 +719,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private useSmudge(ctx: EquipmentContext): EvidenceReading | null {
     // The stick burns for a long time, but the blindness it causes is short: it
     // is the smoke left on the floor that keeps the ghost out of the room.
-    const burn = this.stat('smudge', 'burnDuration');
+    // A harder tier burns the stick away faster, and the smoke with it.
+    const burn = this.consumableLife(ctx, this.stat('smudge', 'burnDuration'));
     const blind = Math.min(12, Math.max(4, burn / 10));
     const burned = ctx.burnSmudge(ctx.position, blind);
     if (burned) {
@@ -554,7 +728,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
       // own radius.
       this.smudges.push({
         pos: { ...ctx.position },
-        t: this.stat('smudge', 'burnDuration'),
+        t: burn,
         radius: this.stat('smudge', 'burnArea'),
       });
       // Lighting the stick is not evidence. The reading belongs to the ghost
@@ -572,10 +746,24 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private usePills(ctx: EquipmentContext): EvidenceReading | null {
-    const amount = this.stat('pills', 'sanityRestore');
+    // A tier that forbids medicine says so instead of quietly doing nothing:
+    // the investigator has to know why the pill did not help.
+    if (ctx.tier?.noMedication) {
+      return {
+        evidence: 'pills',
+        tool: 'pills',
+        value: 0,
+        label: 'The medication does nothing on this tier',
+        negative: true,
+      };
+    }
+    // The medicine wears off with the gear: a harder tier restores less.
+    const amount = Math.round(
+      this.consumableLife(ctx, this.stat('pills', 'sanityRestore')),
+    );
     const restored = ctx.restoreSanity?.(amount) ?? false;
     return {
-      evidence: 'smudge',
+      evidence: 'pills',
       tool: 'pills',
       value: amount,
       label: restored
@@ -593,11 +781,14 @@ class EquipmentSystemImpl implements EquipmentSystem {
     const radius = SALT_COVERAGE_BASE + extra * SALT_COVERAGE_PER_KG;
     const deployed = ctx.deploySalt(ctx.position, radius);
     if (deployed) {
+      // The salt wears down faster on a harder tier: the pile survives
+      // fewer passes of the ghost.
+      const resistance = 1 + Math.floor(extra / SALT_RESISTANCE_STEP + 1e-9);
       this.saltPiles.push({
         pos: { ...ctx.position },
         amount,
         radius,
-        resistance: 1 + Math.floor(extra / SALT_RESISTANCE_STEP + 1e-9),
+        resistance: Math.max(1, Math.round(this.consumableLife(ctx, resistance))),
         hits: 0,
         broken: false,
       });
@@ -638,7 +829,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
     this.candles.push({
       pos: { ...ctx.position },
       lit: true,
-      t: this.stat('candle', 'burnDuration'),
+      // A harder tier burns the candle away faster.
+      t: this.consumableLife(ctx, this.stat('candle', 'burnDuration')),
     });
     // The candle is the investigator's own light. It used to announce itself
     // with a light flicker, and that flicker is the ghost's tell, so every
@@ -823,8 +1015,14 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   /* ------------------------------------------------- internals (not in the API) */
 
-  /** The resolved value of one stat of one tool. */
-  private stat(tool: string, name: ToolStatName): number {
+  /**
+   * The resolved value of one stat of one tool.
+   *
+   * The stat names are tied to the tool on purpose: a tool can only read
+   * the stats it declares in TOOL_STATS, so the shop cannot sell an
+   * upgrade the tool never looks at.
+   */
+  private stat<T extends ToolWithStats>(tool: T, name: ToolStatOf<T>): number {
     return this.stats[tool + '.' + name] ?? 0;
   }
 

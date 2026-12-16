@@ -3,6 +3,7 @@
  */
 
 import type { EvidenceId, PlayerId, ToolId, Vec3 } from '../../core/types';
+import type { TierProfile } from '../rules/tier.js';
 
 /**
  * The reading produced by a tool. Two names are kept in use:
@@ -18,6 +19,15 @@ export interface EvidenceReading {
   label: string;
   /** True when the reading is a negative (no result). */
   negative?: boolean;
+  /**
+   * True when the tier made this reading lie.
+   *
+   * A misleading reading is still shown and still recorded, but the board
+   * does not count it: the deduction leaves unreliable readings out, so a
+   * reading that lies can never rule the ghost that is in the building out
+   * of the contract.
+   */
+  unreliable?: boolean;
 }
 
 export interface EquipmentContext {
@@ -42,6 +52,37 @@ export interface EquipmentContext {
   signals: ReadonlyMap<string, number>;
   /** The player's current sanity, 0..100. */
   sanity: number;
+  /**
+   * The tier the contract is played on.
+   *
+   * The tier is the small contract the rules layer shares with the ghost and
+   * the equipment, so the equipment does not have to know about the lobby.
+   * Absent means the base game: nothing decays, medicine works and every
+   * reading tells the truth.
+   */
+  tier?: TierProfile;
+  /**
+   * The evidence the ghost in the building leaves behind, when the caller
+   * knows it.
+   *
+   * The ghost publishes every field over a fixed range, so a zero field
+   * means either that the ghost is too far or that this ghost leaves no
+   * such evidence at all. Only the evidence list tells the two apart, and
+   * a tool that reaches past the published range needs it: a ghost that
+   * leaves no freezing evidence may not show a freezing thermometer.
+   *
+   * Absent keeps the published field as the only answer, which is what the
+   * game did before.
+   */
+  ghostEvidence?: readonly EvidenceId[];
+  /**
+   * True when the camera can actually see the ghost right now.
+   *
+   * A ghost that cannot be filmed (the Phantom) is not on the camera feed,
+   * so the camera has nothing to report. Absent keeps the camera's own
+   * distance check, which is what it did before this field existed.
+   */
+  ghostVisibleToCamera?: boolean;
   /** The player's upgrade levels, keyed by tool id. */
   upgrades?: Record<string, number>;
   /** Restore sanity, e.g. when the player takes a sanity pill. */

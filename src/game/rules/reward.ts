@@ -101,7 +101,8 @@ function clamp(value: number, min: number, max: number): number {
  * @param difficulty      The tier the contract was played on.
  * @param objective       The objective that was completed.
  * @param ghostDifficulty The ghost's own difficulty rating (1..5).
- * @param survived        True when the contract was won.
+ * @param survived        True when the contract was won. A contract that
+ *                        was lost earns the base and nothing else.
  * @param playersAlive    How many players were still standing at the end.
  * @param base            The base award; defaults to BASE_REWARD.
  */
@@ -114,6 +115,20 @@ export function contractReward(
   base: number = BASE_REWARD,
 ): RewardBreakdown {
   const baseAward = Math.max(0, Math.round(base));
+
+  // A contract that was lost earns the base and nothing else: the tier,
+  // the objective and the ghost are what a won contract is paid for, and
+  // the survival bonus needs a team that came out of the building.
+  if (!survived) {
+    return {
+      base: baseAward,
+      difficulty: 0,
+      objective: 0,
+      ghost: 0,
+      survival: 0,
+      total: baseAward,
+    };
+  }
 
   const scaled = baseAward * getDifficultyProfile(difficulty).reward;
   const withObjective = scaled * objectiveMultiplier(objective);

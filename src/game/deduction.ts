@@ -8,6 +8,26 @@
 import type { EvidenceId } from '../core/types';
 
 /**
+ * A reading on the board.
+ *
+ * The journal entry (src/core/types.ts) satisfies this: it names the
+ * evidence and says whether the reading was unreliable.
+ */
+export interface DeductionEntry {
+  evidence: EvidenceId;
+  /** True when the tier made the reading lie. */
+  unreliable?: boolean;
+}
+
+/**
+ * What the board can be given: an evidence id, or a whole journal entry.
+ *
+ * A set of evidence ids still works, so the callers that only have the
+ * ids keep working.
+ */
+export type DeductionEvidence = EvidenceId | DeductionEntry;
+
+/**
  * The minimum a ghost needs to expose to be narrowed by evidence.
  * Keeping this structural decouples the deduction logic from the full roster type.
  */
@@ -31,12 +51,34 @@ export function identifyingEvidence(ghost: DeducibleGhost): EvidenceId[] {
   return ghost.evidence.slice(0, IDENTIFYING_EVIDENCE_COUNT);
 }
 
+/**
+ * The readings the board may rule with.
+ *
+ * A reading the tier made lie is left out. It is still shown on the board,
+ * so the investigators can see what the tool said, but it does not rule any
+ * ghost out: that is what stops a lie from ruling the ghost that is in the
+ * building out of the contract.
+ */
+export function reliableEvidence(found: Iterable<DeductionEvidence>): EvidenceId[] {
+  const out: EvidenceId[] = [];
+  for (const item of found) {
+    if (typeof item === 'string') {
+      if (!out.includes(item)) out.push(item);
+      continue;
+    }
+    if (!item || typeof item.evidence !== 'string') continue;
+    if (item.unreliable) continue;
+    if (!out.includes(item.evidence)) out.push(item.evidence);
+  }
+  return out;
+}
+
 /** Every ghost that is still consistent with the evidence found so far. */
 export function narrowGhosts(
   roster: readonly DeducibleGhost[],
-  found: Iterable<EvidenceId>,
+  found: Iterable<DeductionEvidence>,
 ): DeducibleGhost[] {
-  const have = new Set(found);
+  const have = new Set(reliableEvidence(found));
   if (have.size === 0) return roster.slice();
   // A ghost stays a candidate while every reading is one of its evidence. A
   // reading the ghost does not have rules it out.
@@ -73,7 +115,7 @@ export function narrowGhosts(
  */
 export function identifyGhost(
   roster: readonly DeducibleGhost[],
-  found: Iterable<EvidenceId>,
+  found: Iterable<DeductionEvidence>,
 ): DeducibleGhost | null {
   // The board has one rule, and the ghost it names is the one it shows: the
   // two used to disagree, and the board could name a ghost it had already
@@ -88,7 +130,7 @@ export function identifyGhost(
  */
 export function deductionProgress(
   roster: readonly DeducibleGhost[],
-  found: Iterable<EvidenceId>,
+  found: Iterable<DeductionEvidence>,
 ): number {
   if (roster.length === 0) return 0;
   const candidates = narrowGhosts(roster, found).length;
@@ -98,9 +140,9 @@ export function deductionProgress(
 /** Evidence that would still narrow the search, best first. */
 export function usefulEvidence(
   roster: readonly DeducibleGhost[],
-  found: Iterable<EvidenceId>,
+  found: Iterable<DeductionEvidence>,
 ): EvidenceId[] {
-  const have = new Set(found);
+  const have = new Set(reliableEvidence(found));
   const scores = new Map<EvidenceId, number>();
   for (const ghost of narrowGhosts(roster, have)) {
     for (const e of identifyingEvidence(ghost)) {

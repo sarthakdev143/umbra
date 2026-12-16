@@ -69,6 +69,37 @@ export interface ToolStats extends Record<UpgradeEffectKind, number> {
 /** The name of one resolved stat. */
 export type ToolStatName = UpgradeEffectKind;
 
+/**
+ * The stats every tool measures.
+ *
+ * The shop may only sell an upgrade that moves one of these: a number the
+ * tool never reads is a number the player paid for and did not get. This
+ * table is the one answer to what a tool measures, so the shop's catalogue
+ * and the equipment cannot drift apart - catalogueMismatches() below is the
+ * check that they have not.
+ */
+export const TOOL_STATS = {
+  flashlight: ['batteryCapacity', 'drainRate'],
+  emf: ['readSensitivity'],
+  spiritbox: ['responseRate', 'range'],
+  thermometer: ['readPrecision', 'range'],
+  salt: ['saltAmount'],
+  uv: ['revealRadius'],
+  camera: ['batteryCapacity', 'drainRate', 'photoQuality'],
+  dots: ['projectionRange'],
+  candle: ['burnDuration'],
+  crucifix: ['protectionRadius'],
+  smudge: ['burnDuration', 'burnArea'],
+  pills: ['sanityRestore'],
+  book: ['writeRate'],
+} as const satisfies Record<string, readonly ToolStatName[]>;
+
+/** A tool that measures stats. */
+export type ToolWithStats = keyof typeof TOOL_STATS;
+
+/** The stats one tool measures. */
+export type ToolStatOf<T extends ToolWithStats> = (typeof TOOL_STATS)[T][number];
+
 /* ------------------------------------------------------------ what is where */
 
 /**
@@ -79,11 +110,13 @@ export type ToolStatName = UpgradeEffectKind;
  *     the light dimming live in src/game/player/controller.ts. This module
  *     publishes the resolved capacity and drain rate so that layer can use
  *     them; the camera battery is owned by the equipment system itself.
- *   - range (spirit box) and projectionRange (D.O.T.S.): the ghost evidence
- *     layer (src/game/ghosts/evidence.ts) publishes the ghost's field over a
- *     fixed range, and it also decides whether a ghost that hides from the
- *     spirit box can be heard at all. The upgrades widen the equipment side
- *     of both; the full reach needs that layer to widen its own ranges.
+ *   - range (spirit box, thermometer) and projectionRange (D.O.T.S.): the
+ *     ghost evidence layer (src/game/ghosts/evidence.ts) publishes the
+ *     ghost's field over a fixed range, and it also decides whether a ghost
+ *     that hides from the spirit box can be heard at all. The tool measures
+ *     the field over its own reach, so the upgrade widens what the tool can
+ *     hear; whether the ghost leaves that evidence at all is answered by
+ *     the caller (EquipmentContext.ghostEvidence).
  *   - writeRate (book): the catalogue describes the extra chance the *ghost*
  *     writes in the book. The ghost owns that chance, so this module applies
  *     the player side of it: the book picks the writing up more easily.
@@ -98,14 +131,19 @@ export type ToolStatName = UpgradeEffectKind;
 /* ------------------------------------------------------------------- bases */
 
 /**
- * The ranges the ghost evidence layer uses (src/game/ghosts/evidence.ts).
- * Mirrored here so the upgrades can extend them without importing that module.
+ * How far each tool reaches, before any upgrade is bought.
+ *
+ * The spirit box answers within five metres of the box (S12 in
+ * docs/reference/mechanics.md), so five metres is the reach it starts from.
+ * The ghost's own voice carries a little further than that, which
+ * PUBLISHED_RANGE below records; the upgrade track widens the box's reach
+ * past it.
  */
 export const BASE_RANGE = {
   /** The EMF field falls off over this distance, in metres. */
   emf: 14,
   /** How far the spirit box hears the ghost, in metres. */
-  spiritbox: 6,
+  spiritbox: 5,
   /** How far the ghost's cold reaches, in metres. */
   thermometer: 9,
   /** How far the UV light reaches, in metres. */
@@ -115,6 +153,22 @@ export const BASE_RANGE = {
   /** How far the camera can frame the ghost, in metres. */
   camera: 11,
 } as const;
+
+/**
+ * The ranges the ghost publishes its fields over.
+ *
+ * Mirrors src/game/ghosts/evidence.ts. A published field is zero both when
+ * the ghost is too far and when the ghost leaves no such evidence at all,
+ * and only the distance tells the two apart. A tool that reaches past the
+ * published range needs that distance to tell a far ghost from a ghost that
+ * leaves no such evidence.
+ */
+export const PUBLISHED_RANGE: Readonly<Record<string, number>> = {
+  /** The spirit box's field, in metres. */
+  spiritbox: 6,
+  /** The freezing field, in metres. */
+  freezing: 9,
+};
 
 /** Kilograms of salt in one pile before any upgrade. */
 export const SALT_BASE_AMOUNT = 0.5;
@@ -211,10 +265,13 @@ export function upgradeValues(levels: UpgradeLevels): Record<string, number> {
  */
 export function applyUpgrades(levels: UpgradeLevels): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const toolId of Object.keys(BASE)) {
+  // The stats come from TOOL_STATS, not from the base table: a stat the tool
+  // measures is resolved even when the base table has no value for it, and
+  // the check below says so if that ever happens.
+  for (const toolId of Object.keys(TOOL_STATS) as ToolWithStats[]) {
     const base = BASE[toolId];
     const totals = effectTotals(toolId, levelOf(levels, toolId));
-    for (const name of Object.keys(base) as ToolStatName[]) {
+    for (const name of TOOL_STATS[toolId]) {
       out[toolId + '.' + name] = (base[name] ?? 0) + totals[name];
     }
     const capacity = out[toolId + '.batteryCapacity'];
@@ -223,4 +280,84 @@ export function applyUpgrades(levels: UpgradeLevels): Record<string, number> {
       out[toolId + '.runtime'] = capacity / drain;
   }
   return out;
+}
+
+/* ------------------------------------------------------- the two catalogues */
+
+/**
+ * A stat the shop sells that the equipment does not measure, or a stat the
+ * equipment measures that the shop never sells.
+ */
+export interface CatalogueMismatch {
+  /** The tool the disagreement is about. */
+  readonly tool: string;
+  /** The stat the two disagree about. */
+  readonly stat: string;
+  /** What the disagreement is. */
+  readonly problem: string;
+}
+
+/**
+ * The stats a tool measures that the shop does not sell.
+ *
+ * They are the tool's own: the camera's battery drain is the camera's own
+ * business, and the torch's battery lives in the player controller. Every
+ * other stat a tool measures has a track behind it.
+ */
+const BASE_ONLY_STATS: Readonly<Record<string, readonly ToolStatName[]>> = {
+  camera: ['drainRate'],
+};
+
+/**
+ * Where the shop's catalogue and the equipment's stats disagree.
+ *
+ * The shop's catalogue (src/game/economy/upgrades.ts) sells the levels and
+ * what each level grants; this module owns what the tools measure. A tool
+ * whose upgrade is in one and not the other sells the player a number that
+ * changes nothing, so the two are compared here and the result is asserted
+ * by tools/inspect-tier.ts.
+ *
+ * Empty when they agree.
+ */
+export function catalogueMismatches(): readonly CatalogueMismatch[] {
+  const problems: CatalogueMismatch[] = [];
+
+  // Everything the shop sells has to be something the tool reads.
+  for (const [tool, kinds] of TRACK_KINDS) {
+    const measured: readonly ToolStatName[] = TOOL_STATS[tool as ToolWithStats] ?? [];
+    for (const kind of kinds) {
+      if (measured.includes(kind)) continue;
+      problems.push({
+        tool,
+        stat: kind,
+        problem: 'the shop sells it, but the tool never reads it',
+      });
+    }
+  }
+
+  // And everything the tool reads has to be something the shop sells, or a
+  // stat of the tool's own with a named owner.
+  for (const tool of Object.keys(TOOL_STATS) as ToolWithStats[]) {
+    const kinds = TRACK_KINDS.get(tool) ?? [];
+    const baseOnly = BASE_ONLY_STATS[tool] ?? [];
+    const base = BASE[tool] ?? {};
+    for (const stat of TOOL_STATS[tool]) {
+      if (!kinds.includes(stat) && !baseOnly.includes(stat)) {
+        problems.push({
+          tool,
+          stat,
+          problem: 'the tool measures it, but the shop never sells it',
+        });
+      }
+      if (base[stat] === undefined) {
+        problems.push({
+          tool,
+          stat,
+          problem: 'the tool measures it, but it has no base value',
+        });
+      }
+    }
+  }
+
+  return problems;
 }
