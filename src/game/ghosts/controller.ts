@@ -1367,9 +1367,15 @@ class GhostBrain implements GhostController {
     if (this.mode === 'hunt') return true;
 
     // Some ghosts can only be seen through a camera. The Goryo's silhouette
-    // never appears to the naked eye: the camera is the only pair of eyes
-    // that finds it.
-    if (this.rule.cameraOnly) return false;
+    // never appears to the naked eye while it walks the house: the camera is
+    // the only pair of eyes that finds it.
+    if (this.rule.cameraOnly) {
+      const carried = this.ctx.carrying ?? new Map<PlayerId, string>();
+      for (const tool of carried.values()) {
+        if (tool === 'camera') return true;
+      }
+      return false;
+    }
 
     // A ghost that has just been filmed has vanished: for a moment it is
     // not there at all.

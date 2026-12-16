@@ -190,6 +190,10 @@ test.describe('multiplayer', () => {
 
     // Put the ghost in front of the investigator on the host, which is the
     // machine that runs the ghost.
+    //
+    // The ghost is held there: it roams, and a runner that draws at about a
+    // frame a second would let it walk out of the picture before the camera
+    // came out of the bag.
     await a.evaluate(() => {
       const g = (
         window as unknown as {
@@ -201,9 +205,24 @@ test.describe('multiplayer', () => {
       ).__umbra;
       const ghost = g.G.ghost.position;
       const player = g.player.position;
-      ghost.x = player.x + 1.5;
-      ghost.y = player.y;
-      ghost.z = player.z;
+      const x = player.x + 1.5;
+      const y = player.y;
+      const z = player.z;
+      ghost.x = x;
+      ghost.y = y;
+      ghost.z = z;
+      window.setInterval(() => {
+        const live = (
+          window as unknown as {
+            __umbra: {
+              G: { ghost: { position: { x: number; y: number; z: number } } };
+            };
+          }
+        ).__umbra;
+        live.G.ghost.position.x = x;
+        live.G.ghost.position.y = y;
+        live.G.ghost.position.z = z;
+      }, 16);
     });
 
     // The camera is the seventh slot of the loadout.

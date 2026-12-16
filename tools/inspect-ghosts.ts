@@ -649,7 +649,6 @@ console.log('\nThe camera.');
   // come for anybody.
   player.yaw = Math.PI;
   const rig = makeRig(level, [player]);
-  rig.ctx.carrying = new Map<PlayerId, string>([['p1', 'camera']]);
   const goryo = createGhostController(def('goryo'), rig.ctx);
   drive(goryo, rig, 1);
   check(
@@ -657,11 +656,17 @@ console.log('\nThe camera.');
     goryo.state.visible === false,
     'the camera is the only pair of eyes that finds it',
   );
+
+  // With the camera in hand it resolves: that is the only way to see it.
+  rig.ctx.carrying = new Map<PlayerId, string>([['p1', 'camera']]);
+  drive(goryo, rig, 0.2);
+  check('the Goryo is seen through a camera', goryo.state.visible === true);
   check('the Goryo is seen through a camera', isVisibleToCamera(goryo) === true);
 
   // And it manifests when it hunts: the real game says so ("it will still
   // manifest normally during ghost events and hunts"), and a ghost that
   // kills you without ever being seen is a bug, not a ghost.
+  rig.ctx.carrying = new Map<PlayerId, string>();
   goryo.forceHunt();
   // One frame: the ghost comes for somebody, and the picture is taken while
   // it is coming.
