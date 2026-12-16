@@ -159,6 +159,10 @@ class GhostBrain implements GhostController {
   private huntCooldown = 0;
   /** Seconds since the ghost last came for somebody. */
   private huntTimer = 0;
+  /**
+   * The jitter on the next hunt, so the ghost's patience is not a metronome.
+   */
+  private huntJitter = 1;
   private heartbeatTimer = 0;
   private screamTimer = 0;
   private huntThrowTimer = 0;
@@ -698,9 +702,11 @@ class GhostBrain implements GhostController {
       ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
       : this.huntInterval(ctx);
     if (this.huntTimer < wait) return false;
-    // A team that has broken does not get the dice: the ghost comes.
-    if (broken) return true;
-    return ctx.random() < (this.def.huntFrequency ?? 0.6);
+    // The dice used to be rolled every frame, so the ghost came within a
+    // frame of its patience running out whatever the difficulty said. The
+    // frequency is the cadence now: it sets how long the ghost waits, and a
+    // team that has broken brings it sooner.
+    return true;
   }
 
   /**
@@ -714,7 +720,7 @@ class GhostBrain implements GhostController {
     const frequency = this.def.huntFrequency ?? 0.6;
     const base = 120 - frequency * 50;
     const rattled = 1 - this.teamSanity01(ctx);
-    return base * (1 - 0.4 * rattled);
+    return base * (1 - 0.4 * rattled) * this.huntJitter;
   }
 
   private beginHunt(ctx: GhostContext, targetId: PlayerId | null): void {
@@ -722,6 +728,8 @@ class GhostBrain implements GhostController {
     this.huntTime = 0;
     this.huntCooldown = 0;
     this.huntTimer = 0;
+    // The next wait is a little different every time.
+    this.huntJitter = 0.85 + ctx.random() * 0.3;
     this.targetId = targetId ?? this.pickHuntTarget(ctx);
     this.repathCountdown = 0;
     this.heartbeatTimer = 0.4;
