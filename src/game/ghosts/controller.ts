@@ -36,7 +36,6 @@ import {
   drainSanity,
   evaluateEnvironment,
   fillEventPool,
-  freezePlayer,
   movementBlock,
   performEvent,
   preferredRoomTypes,
@@ -55,7 +54,14 @@ import {
   steerTo,
 } from './util.js';
 import { createTellRuntime, tickTells, type TellRuntime } from './tells.js';
-import { ruleFor, senseRangeFor, type GhostRule } from './rules.js';
+import {
+  agedSpeed,
+  agedThreshold,
+  ageStepsToOldest,
+  ruleFor,
+  senseRangeFor,
+  type GhostRule,
+} from './rules.js';
 
 /** How close a player has to be before the ghost starts stalking them. */
 const STALK_RANGE = 12;
@@ -178,11 +184,23 @@ class GhostBrain implements GhostController {
   private calm = true;
   /** How long it has been in this state, in seconds. */
   private stateTimer = 0;
+  /** How many age steps the ghost has taken, for the ghosts that age. */
+  private ageSteps = 0;
+  /** How long it has been since the ghost last aged. */
+  private ageTimer = 0;
+  /** Seconds of post-filming invisibility left on the ghost. */
+  private vanishSecondsLeft = 0;
+  /**
+   * How many flames this ghost has put out.
+   *
+   * The Onryo counts them: every third one lets it come for the team at any
+   * sanity, whatever their nerve is doing.
+   */
+  flamesBlown = 0;
 
   /** Bookkeeping. */
   private forcedHunt = false;
   private readonly killed = new Set<PlayerId>();
-  private readonly frozenPlayers = new Map<PlayerId, number>();
   private readonly sanityEventTimers = new Map<PlayerId, number>();
   private readonly roomVisits = new Map<string, number>();
   private readonly playerRooms = new Map<PlayerId, string>();
@@ -221,6 +239,7 @@ class GhostBrain implements GhostController {
     this.snapshot.pos.z = this.pos.z;
 
     this.stateTimer = this.rule.stateSeconds ?? 25;
+    this.ageTimer = this.rule.ageing?.stepSeconds ?? 0;
     this.eventTimer = 2 + ctx.random() * 3;
     this.teleportTimer = 3 + ctx.random() * 4;
     this.roamTimer = 0;
@@ -233,6 +252,9 @@ class GhostBrain implements GhostController {
     this.time += dt;
     this.ctx = ctx;
 
+    // The clock on the disappearance a ghost gets when it is filmed.
+    if (this.vanishSecondsLeft > 0) this.vanishSecondsLeft -= dt;
+
     this.trackVisits(ctx);
     evaluateEnvironment(ctx, this.pos, this.env);
 
@@ -242,6 +264,16 @@ class GhostBrain implements GhostController {
       if (this.stateTimer <= 0) {
         this.stateTimer = this.rule.stateSeconds ?? 25;
         this.calm = !this.calm;
+      }
+    }
+
+    // The ghosts that age fall a step at a time as the night goes on.
+    if (this.rule.ageing) {
+      this.ageTimer -= dt;
+      if (this.ageTimer <= 0) {
+        this.ageTimer = this.rule.ageing.stepSeconds;
+        const oldest = ageStepsToOldest(this.rule);
+        if (this.ageSteps < oldest) this.ageSteps += 1;
       }
     }
 
@@ -289,10 +321,16 @@ class GhostBrain implements GhostController {
       } else if (
         this.mode !== 'retreat' &&
         this.huntCooldown <= 0 &&
-        this.wantsHunt(ctx) &&
-        this.canStartHunt(ctx)
+        this.wantsHunt(ctx)
       ) {
-        this.beginHunt(ctx, null);
+        if (this.canStartHunt(ctx)) {
+          this.beginHunt(ctx, null);
+        } else if (this.huntsAtAnySanity()) {
+          // The hunt the third flame paid for was stopped by a crucifix or by
+          // a flame. The real game spends the count when the ghost tries, so
+          // it has to put out three more flames before it comes again.
+          this.flamesBlown = 0;
+        }
       }
     }
 
@@ -336,6 +374,9 @@ class GhostBrain implements GhostController {
     if (told.ball) pulseEvidence(this.evidence, 'ball', 2);
     if (told.candle) pulseEvidence(this.evidence, 'candle', 2);
     if (told.doll) pulseEvidence(this.evidence, 'doll', 3);
+    // The Onryo counts the flames it puts out: every third one lets it come
+    // for the team at any sanity.
+    if (told.candle) this.flamesBlown += 1;
 
     const nearest = this.env.nearest;
     updateEvidence(
@@ -383,9 +424,31 @@ class GhostBrain implements GhostController {
     if (this.mode === 'hunt') {
       this.mode = 'retreat';
       this.modeTimer = 4;
-      this.huntCooldown = 10;
+      this.huntCooldown = this.permanentHunt() ? 0 : 10;
       this.huntTime = 0;
     }
+  }
+
+  get vanishSeconds(): number {
+    return Math.max(0, this.vanishSecondsLeft);
+  }
+
+  /**
+   * Notes that the ghost was photographed or filmed.
+   *
+   * The ghost's own rule decides how long it stays gone: the Phantom
+   * disappears when it is filmed, and a ghost that does not vanish when
+   * filmed ignores the call. That keeps the host free to make the call for
+   * whatever ghost was in front of the camera.
+   */
+  noteFilmed(seconds?: number): void {
+    const duration = seconds ?? this.rule.vanishesWhenFilmed ?? 0;
+    if (duration <= 0) return;
+    this.vanishSecondsLeft = Math.max(this.vanishSecondsLeft, duration);
+  }
+
+  get huntThreshold(): number {
+    return this.huntThresholdFor(this.ctx);
   }
 
   /** Incense blinds the ghost for a moment. */
@@ -532,9 +595,12 @@ class GhostBrain implements GhostController {
     if (this.huntThrowTimer <= 0) {
       // Most ghosts throw now and then. The Poltergeist throws through
       // every hunt, and it throws several objects at once.
-      this.huntThrowTimer = this.rule.alwaysThrows
-        ? CONFIG.ghost.throwCooldownSec * 0.5
-        : CONFIG.ghost.throwCooldownSec * 2;
+      const throwCooldown =
+        (this.rule.alwaysThrows
+          ? CONFIG.ghost.throwCooldownSec * 0.5
+          : CONFIG.ghost.throwCooldownSec * 2) /
+        Math.max(0.1, this.def.tier?.eventFrequency ?? 1);
+      this.huntThrowTimer = throwCooldown;
       const thrown = new Set<string>();
       const count = this.rule.alwaysThrows ? (this.rule.throwCount ?? 1) : 1;
       for (let i = 0; i < count; i++) {
@@ -606,10 +672,7 @@ class GhostBrain implements GhostController {
     if (this.resumeMode === 'hunt' && this.mode === 'frozen') {
       // A pinned ghost keeps the hunt alive, it just cannot close the distance.
       this.tickHunt(dt, ctx, false);
-      return;
     }
-    // A stuck ghost still reaches out and freezes the player it is standing next to.
-    freezePlayer(this.def, ctx, this.pos, this.frozenPlayers, this.time);
   }
 
   /* ------------------------------------------------------------- abilities */
@@ -617,10 +680,6 @@ class GhostBrain implements GhostController {
   private tickAbilities(dt: number, ctx: GhostContext): void {
     const def = this.def;
     drainSanity(def, ctx, dt, this.pos, this.sanityEventTimers);
-
-    if (def.abilities.freezesPlayer === true) {
-      freezePlayer(def, ctx, this.pos, this.frozenPlayers, this.time);
-    }
 
     if (
       def.abilities.teleports === true &&
@@ -694,13 +753,19 @@ class GhostBrain implements GhostController {
    * dice say so.
    */
   private wantsHunt(ctx: GhostContext): boolean {
-    const broken = this.teamSanity01(ctx) <= this.huntThreshold(ctx);
+    const broken = this.teamSanity01(ctx) <= this.huntThresholdFor(ctx);
     // Even a team that has fallen apart gets a breather between hunts. A
     // ghost that came every twenty seconds would be a nuisance rather than
     // a threat, and the night would be one long chase.
-    const wait = broken
-      ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
-      : this.huntInterval(ctx);
+    //
+    // A tier that says the ghost never stops hunting takes that floor even
+    // when the team is holding on: it comes at the floor cadence whatever
+    // the investigators' nerve is doing.
+    const wait = this.huntsAtAnySanity()
+      ? 0
+      : broken || this.permanentHunt()
+        ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
+        : this.huntInterval(ctx);
     if (this.huntTimer < wait) return false;
     // The dice used to be rolled every frame, so the ghost came within a
     // frame of its patience running out whatever the difficulty said. The
@@ -725,6 +790,9 @@ class GhostBrain implements GhostController {
 
   private beginHunt(ctx: GhostContext, targetId: PlayerId | null): void {
     this.mode = 'hunt';
+    // The count of blown-out flames is spent: the hunt it paid for happened.
+    // A hunt that the patience alone brought does not spend it.
+    if (this.huntsAtAnySanity()) this.flamesBlown = 0;
     this.huntTime = 0;
     this.huntCooldown = 0;
     this.huntTimer = 0;
@@ -746,7 +814,7 @@ class GhostBrain implements GhostController {
     this.targetId = null;
     this.mode = 'retreat';
     this.modeTimer = 3 + this.def.aggression * 3;
-    this.huntCooldown = this.modeTimer + 4;
+    this.huntCooldown = this.breather(this.modeTimer + 4);
     this.huntTime = 0;
     this.path = EMPTY_PATH;
     this.pathIndex = 0;
@@ -762,17 +830,9 @@ class GhostBrain implements GhostController {
       id: target.id,
       data: { ghost: this.def.id, cause: 'hunt', sound: this.def.sound.hunt },
     });
-    if (this.def.abilities.killsFromCamera === true) {
-      ctx.emit({
-        kind: 'objectBreak',
-        pos: target.pos,
-        id: target.id,
-        data: { tool: 'camera', ghost: this.def.id },
-      });
-    }
     this.mode = 'retreat';
     this.modeTimer = 4 + this.def.aggression * 4;
-    this.huntCooldown = this.modeTimer + 6 + ctx.random() * 6;
+    this.huntCooldown = this.breather(this.modeTimer + 6 + ctx.random() * 6);
     this.huntTime = 0;
     this.targetId = null;
     this.path = EMPTY_PATH;
@@ -783,7 +843,7 @@ class GhostBrain implements GhostController {
   private beginRetreat(ctx: GhostContext): void {
     this.mode = 'retreat';
     this.modeTimer = 4 + this.def.aggression * 4;
-    this.huntCooldown = this.modeTimer + 6 + ctx.random() * 6;
+    this.huntCooldown = this.breather(this.modeTimer + 6 + ctx.random() * 6);
     this.huntTime = 0;
     this.targetId = null;
     this.path = EMPTY_PATH;
@@ -806,6 +866,11 @@ class GhostBrain implements GhostController {
   private huntSpeed(ctx: GhostContext, target: PlayerState | null): number {
     const rule = this.rule;
     const general = this.generalHuntSpeed();
+    if (rule.ageing) {
+      // The ghosts that age are not the ghosts that keep two paces: they
+      // get slower a step at a time as the contract goes on.
+      return agedSpeed(rule, this.ageSteps);
+    }
     if (rule.states) {
       // The ghost keeps one of two paces, and swaps between them.
       const speed = this.calm ? rule.states.calm.speed : rule.states.aggressive.speed;
@@ -865,7 +930,7 @@ class GhostBrain implements GhostController {
   }
 
   /** The sanity at which this ghost starts hunting. */
-  private huntThreshold(ctx: GhostContext): number {
+  private huntThresholdFor(ctx: GhostContext): number {
     // The ghosts that keep two states hunt at a different sanity in each.
     if (this.rule.states) {
       const base = this.calm
@@ -873,17 +938,25 @@ class GhostBrain implements GhostController {
         : this.rule.states.aggressive.threshold;
       return Math.max(0, base - this.toolEnrage(ctx));
     }
+    // The ghosts that age hunt at a lower sanity as they age.
+    if (this.rule.ageing) {
+      return agedThreshold(this.rule, this.ageSteps);
+    }
     // Some ghosts hunt harder in a lit room.
     if (this.rule.huntThresholdInLight !== undefined && this.env.areaLit) {
       return this.rule.huntThresholdInLight;
     }
-    // Some ghosts hunt at any sanity once enough investigators have died.
-    const after = this.rule.huntsAtAnySanityAfterDeaths;
-    if (after !== undefined) {
-      let dead = 0;
-      for (const p of ctx.players) if (p.dead) dead += 1;
-      if (dead >= after) return 1;
+    // The Yokai hears a room that is being talked in.
+    if (
+      this.rule.huntThresholdWhileTalking !== undefined &&
+      this.someoneTalkingHere(ctx)
+    ) {
+      return this.rule.huntThresholdWhileTalking;
     }
+    // The Onryo hunts at any sanity once it has put out its third flame. The
+    // count is the flames the ghost itself blew out, not the deaths: the
+    // deaths only make it blow the flames out more often.
+    if (this.huntsAtAnySanity()) return 1;
     return Math.max(0, this.def.huntSanityThreshold - this.toolEnrage(ctx));
   }
 
@@ -894,6 +967,9 @@ class GhostBrain implements GhostController {
     if (flame !== undefined) {
       for (const light of ctx.level.lights) {
         if (light.intensity <= 0.05) continue;
+        // Only a flame holds the ghost off. A lamp fitting is not a flame,
+        // and the Onryo is not afraid of an ordinary light.
+        if (light.flame !== true) continue;
         const d = Math.hypot(light.pos.x - this.pos.x, light.pos.z - this.pos.z);
         if (d <= flame) return false;
       }
@@ -901,6 +977,26 @@ class GhostBrain implements GhostController {
     // Some ghosts will not hunt a room that has somebody in it.
     if (this.rule.cannotHuntSameRoom && this.playerInSameRoom(ctx)) return false;
     return true;
+  }
+
+  /**
+   * True when somebody is talking in the room the ghost is standing in.
+   *
+   * The ghost cannot hear who is speaking on its own, so the voice state
+   * comes in on the context and the room decides whether it counts.
+   */
+  private someoneTalkingHere(ctx: GhostContext): boolean {
+    const speaking = ctx.speaking;
+    if (!speaking || speaking.size === 0) return false;
+    const room = roomAt(ctx.level, this.pos);
+    if (!room) return false;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      if (!speaking.has(p.id)) continue;
+      const other = roomAt(ctx.level, p.pos);
+      if (other && other.id === room.id) return true;
+    }
+    return false;
   }
 
   /** True when an investigator shares the ghost's room. */
@@ -945,6 +1041,17 @@ class GhostBrain implements GhostController {
   }
 
   /**
+   * True when the ghost has put out enough flames to hunt at any sanity.
+   *
+   * The Onryo counts the flames it blows out, and every third one lets it
+   * come for the team whatever their nerve is doing.
+   */
+  private huntsAtAnySanity(): boolean {
+    const after = this.rule.huntsAtAnySanityAfterFlames;
+    return after !== undefined && this.flamesBlown >= after;
+  }
+
+  /**
    * True when a raised crucifix covers the ghost.
    *
    * The crucifix is the one tool that stops a ghost outright: it cannot come
@@ -974,11 +1081,31 @@ class GhostBrain implements GhostController {
 
   /** How often the ghost works the world over. */
   private eventInterval(): number {
-    return (
+    const base =
       CONFIG.ghost.throwCooldownSec *
       (1.35 - 0.7 * this.def.aggression) *
-      (1.15 - 0.05 * this.def.difficulty)
-    );
+      (1.15 - 0.05 * this.def.difficulty);
+    // The tier divides the interval: a harder contract has the ghost
+    // throwing and flickering the lights more often.
+    const frequency = this.def.tier?.eventFrequency ?? 1;
+    return base / Math.max(0.1, frequency);
+  }
+
+  /**
+   * True when the tier says the ghost never stops hunting.
+   */
+  private permanentHunt(): boolean {
+    return this.def.tier?.permanentHunt === true;
+  }
+
+  /**
+   * The breather the ghost takes after a hunt.
+   *
+   * A tier that says the ghost never stops hunting takes none at all: the
+   * next hunt may start as soon as the patience floor allows it.
+   */
+  private breather(seconds: number): number {
+    return this.permanentHunt() ? 0 : seconds;
   }
 
   /* ----------------------------------------------------------- navigation */
@@ -1231,18 +1358,24 @@ class GhostBrain implements GhostController {
    */
   private computeVisible(): boolean {
     // A hunting ghost is never hidden.
+    //
+    // The Goryo is the case that proves the rule: its silhouette never shows
+    // to the naked eye while it walks the house, but the real game says it
+    // "will still manifest normally during ghost events and hunts", and a
+    // ghost that kills you without ever being seen is not a ghost, it is a
+    // bug.
     if (this.mode === 'hunt') return true;
 
-    const ctx = this.ctx;
+    // Some ghosts can only be seen through a camera. The Goryo's silhouette
+    // never appears to the naked eye: the camera is the only pair of eyes
+    // that finds it.
+    if (this.rule.cameraOnly) return false;
 
-    // Some ghosts can only be seen through a camera.
-    if (this.rule.cameraOnly) {
-      const carried = ctx.carrying ?? new Map<PlayerId, string>();
-      for (const tool of carried.values()) {
-        if (tool === 'camera') return true;
-      }
-      return false;
-    }
+    // A ghost that has just been filmed has vanished: for a moment it is
+    // not there at all.
+    if (this.vanishSecondsLeft > 0) return false;
+
+    const ctx = this.ctx;
 
     // The torch beam catches it. A torch that is switched off catches nothing.
     const torchLive = ctx.playerFlashlightOn !== false;
@@ -1291,10 +1424,21 @@ class GhostBrain implements GhostController {
   }
 }
 
-/** Ghosts that cannot be filmed need the session to skip the camera feed. */
+/**
+ * Whether a video camera can see the ghost right now.
+ *
+ * A camera is a pair of eyes of its own: it needs no torch and nobody
+ * standing next to it. What stops it is the ghost. The Phantom cannot be
+ * filmed at all, and a ghost that has just been filmed drops out of the
+ * picture until it comes back.
+ *
+ * The equipment layer cannot see the ghost controller, so the host works
+ * the answer out here and hands the equipment a plain boolean:
+ * `ghostVisibleToCamera` on the equipment context.
+ */
 export function isVisibleToCamera(controller: GhostController): boolean {
   if (controller.def.abilities.invisibleToCamera === true) return false;
-  return controller.state.visible;
+  return controller.vanishSeconds <= 0;
 }
 
 /**

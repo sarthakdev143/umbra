@@ -55,6 +55,13 @@ export interface GhostSnapshot {
   pos: Vec3;
   yaw: number;
   visible: boolean;
+  /**
+   * True when a camera can see the ghost right now.
+   *
+   * Some ghosts cannot be filmed, and filming one makes it vanish for a
+   * while, so the host publishes the answer with the snapshot.
+   */
+  cameraVisible?: boolean;
   activity: number;
   targetId: PlayerId | null;
 }
