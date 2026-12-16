@@ -1093,6 +1093,52 @@ export function humanScream(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * Glass: a bright crack and the pieces on the floor.
+ *
+ * The recorded break was never published, so the glass the ghost threw
+ * shattered in silence.
+ */
+export function glassBreak(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+
+  const crack = b.noise('white', 0.5);
+  const crackBp = b.filter('bandpass', 4200, 1.2);
+  const crackGain = b.gain(0.0001);
+  b.connect(crack, crackBp);
+  b.connect(crackBp, crackGain);
+  b.connect(crackGain, b.output);
+
+  // The pieces settling on the floor.
+  const tinkle = b.osc('triangle', 3200);
+  const tinkleEnv = b.gain(0.0001);
+  b.connect(tinkle, tinkleEnv);
+  b.connect(tinkleEnv, b.output);
+
+  const at = ctx.currentTime + 0.01;
+  crackGain.gain.setValueAtTime(0.55 * g, at);
+  crackGain.gain.exponentialRampToValueAtTime(0.0001, at + 0.32);
+  tinkle.frequency.setValueAtTime(3200, at);
+  tinkleEnv.gain.setValueAtTime(0.0001, at);
+  tinkleEnv.gain.exponentialRampToValueAtTime(0.15 * g, at + 0.04);
+  tinkleEnv.gain.exponentialRampToValueAtTime(0.0001, at + 0.5);
+
+  b.startNoise(crack, at, Math.random());
+  b.start(tinkle, at);
+
+  b.duration = 0.6;
+  return {
+    output: b.output,
+    duration: b.duration,
+    stop: (when?: number) => b.stopAll(when),
+    dispose: () => b.dispose(),
+  };
+}
+
+/**
  * A ghost's cry.
  *
  * The human cry dragged down and detuned, with more breath in it. The game
@@ -1519,6 +1565,13 @@ const registry: Record<string, GeneratorEntry> = {
   sanitydrone: { kind: 'continuous', duration: 4, create: (c, o) => sanityDrone(c, o) },
   drone: { kind: 'continuous', duration: 4, create: (c, o) => sanityDrone(c, o) },
   staticburst: { kind: 'oneshot', duration: 0.35, create: (c, o) => staticBurst(c, o) },
+  staticnoise: { kind: 'oneshot', duration: 0.35, create: (c, o) => staticBurst(c, o) },
+  clickclassic: {
+    kind: 'oneshot',
+    duration: 0.12,
+    create: (c, o) => switchClick(c, o),
+  },
+  glassbreak: { kind: 'oneshot', duration: 0.6, create: (c, o) => glassBreak(c, o) },
   static: { kind: 'oneshot', duration: 0.35, create: (c, o) => staticBurst(c, o) },
   camerashutter: {
     kind: 'oneshot',
@@ -1561,5 +1614,26 @@ const registry: Record<string, GeneratorEntry> = {
 /** Look up a procedural generator by sound id (case/spacing insensitive). */
 export function getGenerator(id: string): GeneratorEntry | undefined {
   const key = id.toLowerCase().replace(/[\s_-]/g, '');
-  return registry[key];
+  const found = registry[key];
+  if (found) return found;
+  // Every ghost has a voice of its own in the roster and none of them was ever
+  // published as a recording, so all ninety of them were silence. They are the
+  // same cry with a different voice, which is what the roster asked for
+  // anyway: each ghost sounds like itself.
+  if (key.startsWith('ghost')) {
+    const pitch = 0.78 + (voiceHash(key) % 41) / 100;
+    return {
+      kind: 'oneshot',
+      duration: 1.6,
+      create: (c, o) => ghostCry(c, { ...o, rate: (o.rate ?? 1) * pitch }),
+    };
+  }
+  return undefined;
+}
+
+/** A stable number for a name, so a voice always sounds the same. */
+function voiceHash(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
 }

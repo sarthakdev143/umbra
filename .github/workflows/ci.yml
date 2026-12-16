@@ -110,6 +110,7 @@ jobs:
           node tools/run-inspect.mjs tools/inspect-identify.ts
           node tools/run-inspect.mjs tools/inspect-lights.ts
           node tools/run-inspect.mjs tools/inspect-sanity.ts
+          node tools/run-inspect.mjs tools/inspect-sounds.ts
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
