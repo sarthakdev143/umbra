@@ -1,0 +1,78 @@
+/**
+ * The menu, the join panel, the settings and the credits.
+ *
+ * These four screens sit in front of the game, and every button on them is
+ * a word the player reads before they have seen a building.
+ */
+
+export const MENU = {
+  /** The name of the game, on the loading screen and the menu. */
+  'menu.brand': 'UMBRA',
+
+  /** The button that opens a room for other people. */
+  'menu.action.createRoom': 'Create room',
+  /** The button that opens the join panel. */
+  'menu.action.joinRoom': 'Join room',
+  /** The button that starts a night on its own. */
+  'menu.action.solo': 'Play alone',
+  /** The button that opens the how-to-play panel. */
+  'menu.action.howTo': 'How to play',
+  /** The button that opens the settings panel. */
+  'menu.action.settings': 'Settings',
+  /** The button that opens the credits panel. */
+  'menu.action.credits': 'Credits',
+
+  /** The heading of the join panel. */
+  'menu.join.title': 'Enter the code',
+  /** The label over the invite-code box. */
+  'menu.join.label': 'Invite code',
+  /** The example invite code shown in the empty box. */
+  'menu.join.placeholder': 'e.g. K7QX4M~aBcDeFgHiJkLmNoPqRsTuV',
+  /** The button that joins the room. */
+  'menu.join.action': 'Connect',
+  /** The button that goes back to the menu. */
+  'menu.join.back': 'Back',
+  /** The line the join panel shows when the box is empty. */
+  'menu.join.error.empty': 'Enter an invite code.',
+
+  /** The small line above the heading of the settings panel. */
+  'menu.settings.eyebrow': 'Settings',
+
+  /** The heading of the settings panel. */
+  'menu.settings.title': 'How it looks and sounds',
+  /** The label over the quality picker. */
+  'menu.settings.quality': 'Graphics quality',
+  /** The label over the volume slider. */
+  'menu.settings.volume': 'Master volume',
+  /** The label over the sensitivity slider. */
+  'menu.settings.sensitivity': 'Look sensitivity',
+  /** The label over the field-of-view slider. */
+  'menu.settings.fov': 'Field of view',
+  /** The button that closes the settings panel. */
+  'menu.settings.done': 'Done',
+
+  /** The small line above the heading of the credits panel. */
+  'menu.credits.eyebrow': 'Credits',
+
+  /** The body of the credits panel. */
+  'menu.credits.body':
+    'Every asset used in this build is open-licensed or procedurally generated. Sources are listed in public/assets/CREDITS.md.',
+
+  /** The heading of the credits panel. */
+  'menu.credits.title': 'Credits & licences',
+  /** The button that closes the credits panel. */
+  'menu.credits.back': 'Back',
+  /** The line under the name of the game. */
+  'menu.tagline': 'A paranormal investigation',
+  /** The line under the buttons on the menu. */
+  'menu.hint':
+    'Up to four investigators \u00b7 host-authoritative netcode \u00b7 no server required',
+
+  /** The small line above the heading of the join panel. */
+  'menu.join.eyebrow': 'Join a room',
+  /** The note beside the connect button. */
+  'menu.join.hint': 'Enter connects',
+  /** The line under the heading of the join panel. */
+  'menu.join.hint.body':
+    'Paste the full invite code from your host, or open their invite link.',
+} as const;

@@ -228,14 +228,11 @@ export class FloorPlanMap {
       ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
 
       // The name, at the top of the room, so the marks in the middle of it
-      // never sit on the lettering.
-      if (w > 54 && h > 22) {
-        ctx.fillStyle = INK.roomText;
-        ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const label = (room.name || room.type).toUpperCase();
-        ctx.fillText(label, x + w / 2, y + 5, w - 8);
+      // never sit on the lettering. It is drawn on a plate of its own and
+      // shrunk until it fits: a name that runs over the wall of the room it
+      // names is a name nobody can read.
+      if (w > 40 && h > 18) {
+        this.roomLabel(ctx, room.name || room.type, x, y, w);
       }
     }
 
@@ -348,7 +345,7 @@ export class FloorPlanMap {
       ctx.fillStyle = color;
       ctx.fillRect(-5, -5, 10, 10);
       ctx.restore();
-      if (marker.label) this.label(ctx, marker.label, x, y + 16, color);
+      if (marker.label) this.label(ctx, marker.label, x, y + 17, color);
       return;
     }
 
@@ -396,7 +393,46 @@ export class FloorPlanMap {
     if (marker.label) this.label(ctx, marker.label, x, y + 14, color);
   }
 
-  /** A small name beside a mark. */
+  /**
+   * The name of a room.
+   *
+   * The label is measured before it is drawn and shrunk until it fits inside
+   * the room. A room whose name does not fit is left unnamed rather than
+   * drawn across its own wall.
+   */
+  private roomLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+  ): void {
+    const label = (text || '').toUpperCase();
+    if (!label) return;
+    let size = 10;
+    ctx.font = '600 ' + size + 'px ui-monospace, "SF Mono", Menlo, monospace';
+    let width = ctx.measureText(label).width;
+    while (size > 7 && width > w - 10) {
+      size -= 0.5;
+      ctx.font = '600 ' + size + 'px ui-monospace, "SF Mono", Menlo, monospace';
+      width = ctx.measureText(label).width;
+    }
+    if (width > w - 6) return;
+    // A plate under the name, so the name reads over the room's fill.
+    ctx.fillStyle = 'rgba(8, 11, 15, 0.78)';
+    ctx.fillRect(x + w / 2 - width / 2 - 4, y + 3, width + 8, size + 6);
+    ctx.fillStyle = INK.roomText;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, x + w / 2, y + 5);
+  }
+
+  /**
+   * A small name beside a mark.
+   *
+   * The name is written on a plate as well, so it reads over the floor and
+   * over the walls instead of disappearing into them.
+   */
   private label(
     ctx: CanvasRenderingContext2D,
     text: string,
@@ -404,10 +440,14 @@ export class FloorPlanMap {
     y: number,
     color: string,
   ): void {
-    ctx.fillStyle = color;
+    const label = text.toUpperCase();
     ctx.font = '600 9px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text.toUpperCase(), x, y);
+    const width = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(8, 11, 15, 0.82)';
+    ctx.fillRect(x - width / 2 - 4, y - 7, width + 8, 14);
+    ctx.fillStyle = color;
+    ctx.fillText(label, x, y);
   }
 }

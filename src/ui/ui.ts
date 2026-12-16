@@ -6,6 +6,8 @@
  */
 
 import type { EvidenceId, JournalEntry, PlayerInfo } from '../core/types';
+import { CONFIG } from '../core/config';
+import { joinNames, t, type TextKey } from '../game/text/index.js';
 
 export interface HudModel {
   sanity: number;
@@ -18,13 +20,58 @@ export interface HudModel {
   hotbar: { glyph: string; active: boolean; title: string }[];
   evidence: { id: EvidenceId; name: string; found: boolean }[];
   damage: number;
+  /**
+   * Seconds of torch left, when the game knows it.
+   *
+   * Optional: the game did not always know, and the readout still reads.
+   */
+  batterySeconds?: number;
+  /**
+   * The readings that would rule the most ghosts out.
+   *
+   * Optional: the board works it out, and the HUD falls back to the first
+   * readings that are still missing.
+   */
+  evidenceNext?: string[];
 }
 
 export interface Settings {
-  quality: 'low' | 'medium' | 'high' | 'ultra';
+  quality: Quality;
   volume: number;
   sensitivity: number;
   fov: number;
+}
+
+/**
+ * The report after the night.
+ *
+ * The game hands the report over as data and this builds the screen: the
+ * numbers in a clear order, the night's evidence under them, and the two
+ * buttons that matter.
+ */
+export interface ReportModel {
+  /** The line at the top of the report. */
+  title: string;
+  /** The small line above the title. */
+  eyebrow?: string;
+  /** The one sentence that says how the night went. */
+  lead: string;
+  /** The verdict: did the team get out, or not. */
+  outcome: Outcome;
+  /** The verdict in words. */
+  verdict: string;
+  /** What the night was: the ghost, the objective, the difficulty. */
+  facts: { label: string; value: string }[];
+  /** Where the money came from, in the order it was earned. */
+  payout?: { label: string; value: string }[];
+  /** The sum of the payout. */
+  total?: { label: string; value: string };
+  /** What this investigator's share of it was. */
+  share?: { label: string; value: string } | null;
+  /** What the team found during the night. */
+  evidence: { name: string; who: string; unreliable?: boolean }[];
+  /** The line under an empty evidence list. */
+  evidenceEmpty?: string;
 }
 
 export interface UiHandlers {
@@ -40,6 +87,14 @@ export interface UiHandlers {
   onCloseMap?: () => void;
   onOpenShop?: () => void;
   onLeaveContract?: () => void;
+  /**
+   * The report's first button: back to the truck, where the shop is and
+   * where the next contract is set up.
+   *
+   * Optional: without it the button falls back to leaving the room, so it
+   * is never a button that does nothing.
+   */
+  onReturnToTruck?: () => void;
   onSettings?: (s: Settings) => void;
   onCopyCode?: () => void;
   onCopyLink?: () => void;
@@ -53,9 +108,352 @@ const q = <T extends HTMLElement>(id: string): T => {
   return el as T;
 };
 
+/**
+ * Every full-screen panel the game owns.
+ *
+ * A screen is a room: only one of them can be open at a time. The screen
+ * manager hides the rest whenever one is shown, so a panel can never be
+ * left sitting on top of the one the player asked for.
+ */
+const SCREENS = [
+  'loading',
+  'menu',
+  'joinpanel',
+  'settingspanel',
+  'creditspanel',
+  'howto',
+  'lobby',
+  'pause',
+  'journal',
+  'map',
+  'shop',
+  'results',
+];
+
+/**
+ * The screens that need the whole frame.
+ *
+ * The chat is drawn over the screens, so a screen that shows a panel of
+ * text and the chat at the same time prints one on top of the other.
+ */
+const FRAME_SCREENS = [
+  'journal',
+  'map',
+  'pause',
+  'results',
+  'shop',
+  'settingspanel',
+  'joinpanel',
+  'creditspanel',
+  'howto',
+];
+
+/** The key that picks each slot on the belt. */
+const BELT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+
+/**
+ * The short name of each kind of evidence.
+ *
+ * The full name of an evidence type is too long to sit in the corner of
+ * the screen, and a row of dots is not an instrument. The short name is
+ * the name a player says out loud; the full name is on the board and in
+ * the tooltip.
+ */
+const EVIDENCE_SHORT: Readonly<Record<string, TextKey>> = {
+  emf5: 'evidence.short.emf5',
+  spiritbox: 'evidence.short.spiritbox',
+  uv: 'evidence.short.uv',
+  dots: 'evidence.short.dots',
+  writing: 'evidence.short.writing',
+  freezing: 'evidence.short.freezing',
+  fingerprints: 'evidence.short.fingerprints',
+  ball: 'evidence.short.ball',
+  candle: 'evidence.short.candle',
+  salt: 'evidence.short.salt',
+  doll: 'evidence.short.doll',
+  footprints: 'evidence.short.footprints',
+  light: 'evidence.short.light',
+  smudge: 'evidence.short.smudge',
+};
+
+/**
+ * The short name of each tool.
+ *
+ * The belt carries the two-letter glyph and the name underneath it. The
+ * name is short enough to fit in a slot and long enough to be read.
+ */
+const TOOL_SHORT: readonly { match: RegExp; key: TextKey }[] = [
+  { match: /flashlight|torch/i, key: 'tools.short.torch' },
+  { match: /emf/i, key: 'tools.short.emf' },
+  { match: /spirit/i, key: 'tools.short.spiritbox' },
+  { match: /thermo/i, key: 'tools.short.thermometer' },
+  { match: /salt/i, key: 'tools.short.salt' },
+  { match: /uv/i, key: 'tools.short.uv' },
+  { match: /camera/i, key: 'tools.short.camera' },
+  { match: /d\.o\.t\.s|dots|projector/i, key: 'tools.short.dots' },
+  { match: /candle/i, key: 'tools.short.candle' },
+  { match: /crucifix/i, key: 'tools.short.crucifix' },
+  { match: /smudge/i, key: 'tools.short.smudge' },
+  { match: /pill/i, key: 'tools.short.pills' },
+  { match: /writing|book/i, key: 'tools.short.writing' },
+];
+
+/** The short name of a tool, taken from its full name. */
+function shortToolName(name: string): string {
+  for (const entry of TOOL_SHORT) {
+    if (entry.match.test(name)) return t(entry.key);
+  }
+  const first = name.trim().split(/\s+/)[0] ?? name;
+  return first.length > 8 ? first.slice(0, 8) : first;
+}
+
+/**
+ * The words the interface uses about itself.
+ *
+ * These are not things the player reads. They are the keys the settings
+ * panel and the report are keyed by, and they are written down here so
+ * that the text layer does not have to pretend they are English.
+ */
+/* internal-tokens:start */
+const INTERNAL_TOKENS = {
+  quality: ['low', 'medium', 'high', 'ultra'],
+  /** The one the game starts on. */
+  defaultQuality: 'medium',
+  outcome: ['win', 'loss', 'abort'],
+} as const;
+
+/** The graphics quality the game starts on. */
+const DEFAULT_QUALITY: Quality = INTERNAL_TOKENS.defaultQuality;
+
+/** The prefix the board puts in front of the id of a ghost. */
+const GHOST_ID_PREFIX = 'ghost:';
+
+/** The kinds of block the how-to-play panel is made of. */
+const HOWTO_KIND = {
+  paragraph: 'paragraph',
+  bullets: 'bullets',
+  belt: 'belt',
+  keys: 'keys',
+} as const;
+
+/** The graphics quality the player has chosen. */
+export type Quality = (typeof INTERNAL_TOKENS.quality)[number];
+
+/** How the night ended. */
+export type Outcome = (typeof INTERNAL_TOKENS.outcome)[number];
+
+/**
+ * The shape of the how-to-play panel.
+ *
+ * The sentences live in the text layer. This is only the shape of the
+ * panel: which paragraph goes under which heading, which words are
+ * printed in bold, and the order of the belt and of the keys.
+ */
+type HowToBlock =
+  | { readonly kind: 'paragraph'; readonly key: TextKey }
+  | {
+      readonly kind: 'bullets';
+      readonly items: readonly (readonly [TextKey, TextKey])[];
+    }
+  | { readonly kind: 'belt' }
+  | { readonly kind: 'keys' };
+
+/** One section of the how-to-play panel. */
+interface HowToSection {
+  /** The heading of the section. */
+  readonly title: TextKey;
+  /** What is under the heading, in the order it is read. */
+  readonly blocks: readonly HowToBlock[];
+}
+
+/** The sections of the how-to-play panel, in the order they are read. */
+const HOWTO_SECTIONS: readonly HowToSection[] = [
+  {
+    title: 'howto.contract.title',
+    blocks: [
+      { kind: 'paragraph', key: 'howto.contract.p1' },
+      {
+        kind: 'bullets',
+        items: [
+          ['howto.contract.bullet1.lead', 'howto.contract.bullet1.rest'],
+          ['howto.contract.bullet2.lead', 'howto.contract.bullet2.rest'],
+        ],
+      },
+      { kind: 'paragraph', key: 'howto.contract.p2' },
+    ],
+  },
+  {
+    title: 'howto.nerve.title',
+    blocks: [
+      { kind: 'paragraph', key: 'howto.nerve.p1' },
+      { kind: 'paragraph', key: 'howto.nerve.p2' },
+    ],
+  },
+  {
+    title: 'howto.belt.title',
+    blocks: [{ kind: 'belt' }, { kind: 'paragraph', key: 'howto.belt.p1' }],
+  },
+  {
+    title: 'howto.board.title',
+    blocks: [
+      { kind: 'paragraph', key: 'howto.board.p1' },
+      { kind: 'paragraph', key: 'howto.board.p2' },
+    ],
+  },
+  {
+    title: 'howto.pay.title',
+    blocks: [{ kind: 'paragraph', key: 'howto.pay.p1' }],
+  },
+  {
+    title: 'howto.keys.title',
+    blocks: [{ kind: 'keys' }],
+  },
+];
+/* internal-tokens:end */
+
+/** The belt as the panel lists it: the glyph, the name, what it is for. */
+const HOWTO_BELT: readonly (readonly [TextKey, TextKey, TextKey])[] = [
+  [
+    'howto.belt.flashlight.glyph',
+    'howto.belt.flashlight.name',
+    'howto.belt.flashlight.desc',
+  ],
+  ['howto.belt.emf.glyph', 'howto.belt.emf.name', 'howto.belt.emf.desc'],
+  [
+    'howto.belt.spiritbox.glyph',
+    'howto.belt.spiritbox.name',
+    'howto.belt.spiritbox.desc',
+  ],
+  [
+    'howto.belt.thermometer.glyph',
+    'howto.belt.thermometer.name',
+    'howto.belt.thermometer.desc',
+  ],
+  ['howto.belt.salt.glyph', 'howto.belt.salt.name', 'howto.belt.salt.desc'],
+  ['howto.belt.uv.glyph', 'howto.belt.uv.name', 'howto.belt.uv.desc'],
+  ['howto.belt.camera.glyph', 'howto.belt.camera.name', 'howto.belt.camera.desc'],
+  ['howto.belt.dots.glyph', 'howto.belt.dots.name', 'howto.belt.dots.desc'],
+  ['howto.belt.writing.glyph', 'howto.belt.writing.name', 'howto.belt.writing.desc'],
+];
+
+/**
+ * A line of key names and what each of them does.
+ *
+ * The pause screen and the lock hint both show the keys on a cap, and
+ * the words on the caps and the words beside them are all in the text
+ * layer.
+ */
+interface KeyHint {
+  /** The key or keys on the cap. */
+  readonly keys: TextKey;
+  /** What the key does. */
+  readonly action: TextKey;
+  /** True when the name comes before the key, as the lock hint has it. */
+  readonly nameFirst?: boolean;
+}
+
+/** The keys on the pause screen, in the order the screen shows them. */
+const PAUSE_HINT: readonly KeyHint[] = [
+  { keys: 'pause.hint.esc.keys', action: 'pause.hint.esc.action' },
+  { keys: 'pause.hint.m.keys', action: 'pause.hint.m.action' },
+  { keys: 'pause.hint.tab.keys', action: 'pause.hint.tab.action' },
+  { keys: 'pause.hint.f.keys', action: 'pause.hint.f.action' },
+  { keys: 'pause.hint.tools.keys', action: 'pause.hint.tools.action' },
+];
+
+/** The keys on the lock hint, in the order the hint shows them. */
+const CHAT_HINT: readonly KeyHint[] = [
+  {
+    keys: 'hud.chat.hint.move.keys',
+    action: 'hud.chat.hint.move.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.sprint.keys',
+    action: 'hud.chat.hint.sprint.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.crouch.keys',
+    action: 'hud.chat.hint.crouch.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.torch.keys',
+    action: 'hud.chat.hint.torch.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.journal.keys',
+    action: 'hud.chat.hint.journal.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.talk.keys',
+    action: 'hud.chat.hint.talk.action',
+    nameFirst: true,
+  },
+  {
+    keys: 'hud.chat.hint.pushToTalk.keys',
+    action: 'hud.chat.hint.pushToTalk.action',
+    nameFirst: true,
+  },
+];
+
+/** The keys as the panel lists them: the key, and what it does. */
+const HOWTO_KEYS: readonly (readonly [TextKey, TextKey])[] = [
+  ['howto.key.move.keys', 'howto.key.move.action'],
+  ['howto.key.sprint.keys', 'howto.key.sprint.action'],
+  ['howto.key.crouch.keys', 'howto.key.crouch.action'],
+  ['howto.key.torch.keys', 'howto.key.torch.action'],
+  ['howto.key.use.keys', 'howto.key.use.action'],
+  ['howto.key.tool.keys', 'howto.key.tool.action'],
+  ['howto.key.board.keys', 'howto.key.board.action'],
+  ['howto.key.plan.keys', 'howto.key.plan.action'],
+  ['howto.key.talk.keys', 'howto.key.talk.action'],
+  ['howto.key.pushToTalk.keys', 'howto.key.pushToTalk.action'],
+  ['howto.key.pause.keys', 'howto.key.pause.action'],
+];
+
+/** The short name of a kind of evidence, taken from its id. */
+function shortEvidenceName(id: string, name: string): string {
+  const key = EVIDENCE_SHORT[id];
+  if (key) return t(key);
+  const first = name.trim().split(/\s+/)[0] ?? name;
+  return first.length > 9 ? first.slice(0, 9) : first;
+}
+
+/** What a meter is doing, and how bad it is. */
+interface MeterState {
+  /** The word the meter shows. */
+  word: string;
+  /** True when the meter is in the warning band. */
+  warn: boolean;
+  /** True when the meter is in the critical band. */
+  crit: boolean;
+}
+
+/** A word for what a meter is doing, and how bad it is. */
+function meterState(
+  value: number,
+  bands: { at: number; word: string; level?: 'warn' | 'crit' }[],
+  fallback: string,
+): MeterState {
+  for (const band of bands) {
+    if (value < band.at) {
+      return {
+        word: band.word,
+        warn: band.level === 'warn',
+        crit: band.level === 'crit',
+      };
+    }
+  }
+  return { word: fallback, warn: false, crit: false };
+}
+
 export class UIController {
   settings: Settings = {
-    quality: 'medium',
+    quality: DEFAULT_QUALITY,
     volume: 0.8,
     sensitivity: 1,
     fov: 72,
@@ -67,11 +465,19 @@ export class UIController {
   private playerNames: Record<string, string> = {};
   /** The ghost the board has narrowed down, if it has narrowed down. */
   private identifyGhost: string | null = null;
+  /** The last evidence grid that was drawn, so it is not drawn again. */
+  private evidenceSignature = '';
+  /** The last "next reading" line that was written. */
+  private nextSignature = '';
+  /** Where the settings panel came from, and where it goes back to. */
+  private settingsReturn = 'menu';
 
   constructor(handlers: UiHandlers = {}) {
     this.h = handlers;
     this.loadSettings();
     this.bind();
+    this.renderStaticText();
+    this.renderHowTo();
     this.buildHotbar([]);
   }
 
@@ -85,6 +491,7 @@ export class UIController {
     const el = document.getElementById('pause');
     if (!el) return;
     el.classList.toggle('active');
+    this.syncChat();
   }
 
   /** True when the floor plan is open. */
@@ -95,6 +502,7 @@ export class UIController {
   /** Show or hide the floor plan. */
   setMapOpen(open: boolean): void {
     document.getElementById('map')?.classList.toggle('active', open);
+    this.syncChat();
   }
 
   /* ------------------------------------------------------------- binding */
@@ -112,17 +520,22 @@ export class UIController {
       const code = (q<HTMLInputElement>('join-code').value || '').trim();
       const err = q('join-err');
       if (!code) {
-        err.textContent = 'Enter an invite code.';
+        err.textContent = t('menu.join.error.empty');
         return;
       }
       err.textContent = '';
       this.h.onJoinRoom?.(code);
     });
     on('btn-join-back', () => this.show('menu'));
-    on('btn-settings', () => this.show('settingspanel'));
+    on('btn-howto', () => this.show('howto'));
+    on('btn-howto-close', () => this.show('menu'));
+    on('btn-settings', () => this.openSettings('menu'));
     on('btn-settings-close', () => {
       this.pushSettings();
-      this.show('menu');
+      // Back to where the settings were opened from: the menu, or the
+      // pause screen. Sending the player to the menu from the middle of a
+      // contract threw them out of the night they were standing in.
+      this.show(this.settingsReturn);
     });
     on('btn-credits', () => this.show('creditspanel'));
     on('btn-credits-close', () => this.show('menu'));
@@ -155,13 +568,18 @@ export class UIController {
     });
     on('btn-shop-close', () => this.hide('shop'));
     on('btn-resume', () => this.hide('pause'));
-    on('btn-pause-settings', () => this.show('settingspanel'));
+    on('btn-pause-settings', () => this.openSettings('pause'));
     on('btn-leave-contract', () => {
       this.hide('pause');
       this.h.onLeaveContract?.();
     });
     on('btn-shop', () => this.h.onOpenShop?.());
-    on('btn-again', () => this.h.onLeave?.());
+    // The two buttons on the report are not the same button: one goes back
+    // to the truck, the other leaves the room for good.
+    on('btn-again', () => {
+      if (this.h.onReturnToTruck) this.h.onReturnToTruck();
+      else this.h.onLeave?.();
+    });
     on('btn-results-close', () => this.h.onLeave?.());
 
     const joinInput = q<HTMLInputElement>('join-code');
@@ -192,8 +610,19 @@ export class UIController {
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
       }
-      // T opens the line to talk on.
-      if (e.code === 'KeyT' && !this.isVisible('journal')) {
+      // Escape closes the panels that are open, and every one of them says
+      // the key on its own foot.
+      if (e.code === 'Escape') {
+        if (this.isVisible('howto')) this.show('menu');
+        else if (this.isVisible('creditspanel')) this.show('menu');
+        else if (this.isVisible('joinpanel')) this.show('menu');
+        else if (this.isVisible('shop')) this.hide('shop');
+        else if (this.isVisible('results')) {
+          q<HTMLButtonElement>('btn-again').click();
+        }
+      }
+      // T opens the line to talk on, but only where there is room for it.
+      if (e.code === 'KeyT' && !this.frameTaken()) {
         e.preventDefault();
         const input = document.getElementById('chat-input') as HTMLInputElement | null;
         if (!input) return;
@@ -251,22 +680,61 @@ export class UIController {
 
   /* -------------------------------------------------------------- screens */
 
-  private show(id: string): void {
-    this.hide(id === 'menu' ? '' : 'menu');
+  /**
+   * Open the settings panel, remembering where it came from.
+   *
+   * The pause screen has a settings button of its own, and a player who
+   * opened it there must come back to the pause screen and not to the main
+   * menu: the menu is the end of the night.
+   */
+  private openSettings(from: string): void {
+    this.settingsReturn = from;
+    if (from === 'pause') this.hide('pause');
+    this.show('settingspanel');
+  }
+
+  /**
+   * Open a screen and close the others.
+   *
+   * The old version only closed the menu, so the join panel, the settings
+   * panel and the credits panel were all left sitting on top of the menu
+   * when they closed: the button under the pointer did something and the
+   * screen did not change.
+   */
+  private show(id: string, keep: string[] = []): void {
+    for (const screen of SCREENS) {
+      if (screen === id || keep.includes(screen)) continue;
+      document.getElementById(screen)?.classList.remove('active');
+    }
     document.getElementById(id)?.classList.add('active');
-    // The report after the night is the only thing on the screen. The chat
-    // sits above the screens so a team can talk in the lobby, and it was
-    // drawn over the report's buttons and its text.
-    document.getElementById('chat')?.classList.toggle('quiet', id === 'results');
+    this.syncChat();
   }
 
   hide(id: string): void {
     if (id) document.getElementById(id)?.classList.remove('active');
-    if (id === 'results') document.getElementById('chat')?.classList.remove('quiet');
+    this.syncChat();
   }
 
   isVisible(id: string): boolean {
     return !!document.getElementById(id)?.classList.contains('active');
+  }
+
+  /**
+   * The chat steps aside for the screens that need the whole frame.
+   *
+   * The chat is drawn over the screens, so it was printed straight through
+   * the pause screen's own text: two lines of words on top of each other,
+   * and neither could be read.
+   */
+  private syncChat(): void {
+    const open = this.frameTaken();
+    document.getElementById('chat')?.classList.toggle('quiet', open);
+    document.getElementById('chat-input')?.classList.toggle('quiet', open);
+  }
+
+  /** True when a screen has taken the frame and the chat has to step aside. */
+  private frameTaken(): boolean {
+    return FRAME_SCREENS.some((id) => this.isVisible(id));
   }
 
   setLoading(pct: number, msg: string): void {
@@ -292,6 +760,7 @@ export class UIController {
     isHost: boolean,
     maps: { id: string; name: string }[],
     speaking?: ReadonlySet<string>,
+    lead?: string,
   ): void {
     this.hide('loading');
     this.hide('menu');
@@ -299,11 +768,16 @@ export class UIController {
     this.show('lobby');
     q('room-code').textContent = code;
     q('lobby-title').textContent = isHost
-      ? 'Waiting for investigators'
-      : 'Connected — waiting for the host';
+      ? t('lobby.title.host')
+      : t('lobby.title.guest');
+    const leadEl = document.getElementById('lobby-lead');
+    if (leadEl) {
+      leadEl.textContent =
+        lead ?? (isHost ? t('lobby.lead.host') : t('lobby.lead.guest'));
+    }
     this.playerNames = {};
     for (const [id, p] of Object.entries(players)) {
-      this.playerNames[id] = p.name || 'Investigator';
+      this.playerNames[id] = p.name || t('common.player.defaultName');
     }
     const list = q('playerlist');
     list.innerHTML = '';
@@ -314,14 +788,20 @@ export class UIController {
         '<span class="dot" style="background:' +
         (p.color || '#888') +
         '"></span><span>' +
-        (p.name || 'Investigator') +
+        escapeHtml(p.name || t('common.player.defaultName')) +
         '</span>' +
         '<span class="tag' +
         (p.isHost ? ' host' : '') +
         '">' +
-        (p.isHost ? 'HOST' : p.isBot ? 'AI' : 'PLAYER') +
+        (p.isHost
+          ? t('lobby.tag.host')
+          : p.isBot
+            ? t('lobby.tag.ai')
+            : t('lobby.tag.player')) +
         '</span>' +
-        (speaking && speaking.has(p.id) ? '<span class="spk">SPEAKING</span>' : '');
+        (speaking && speaking.has(p.id)
+          ? '<span class="spk">' + t('lobby.tag.speaking') + '</span>'
+          : '');
       list.appendChild(row);
     }
     const sel = q<HTMLSelectElement>('lobby-map');
@@ -347,11 +827,142 @@ export class UIController {
     document.getElementById('lockhint')?.classList.toggle('active', on);
   }
 
+  /**
+   * The report after the night.
+   *
+   * The game hands over the screen as HTML. It is kept working as it was,
+   * and the two ends of it are marked so the report reads the same way the
+   * report built from a model reads.
+   */
   showResults(title: string, bodyHtml: string): void {
     this.hide('lobby');
     this.show('results');
     q('results-title').textContent = title;
-    q('results-body').innerHTML = bodyHtml;
+    const eyebrow = document.getElementById('results-eyebrow');
+    if (eyebrow) {
+      eyebrow.textContent = title.toLowerCase().includes(t('results.eyebrow.paidWhen'))
+        ? t('results.eyebrow.paid')
+        : t('results.eyebrow.default');
+    }
+    const body = q('results-body');
+    body.innerHTML = bodyHtml;
+    const kids = body.children;
+    if (kids.length > 0) kids[0].classList.add('result-lead');
+    if (kids.length > 0) kids[kids.length - 1].classList.add('result-verdict');
+  }
+
+  /**
+   * The report after the night, built from the numbers.
+   *
+   * The game's own report used to be one long string of HTML assembled in
+   * the middle of the contract's end, and the order of it was whatever the
+   * order the strings happened to be in. This builds the same report from
+   * data: the facts of the night, the money, the evidence, the verdict.
+   */
+  showReport(model: ReportModel): void {
+    this.hide('lobby');
+    this.show('results');
+    q('results-title').textContent = model.title;
+    const eyebrow = document.getElementById('results-eyebrow');
+    if (eyebrow) eyebrow.textContent = model.eyebrow ?? t('results.eyebrow.default');
+
+    const body = q('results-body');
+    body.innerHTML = '';
+
+    const lead = document.createElement('div');
+    lead.className = 'result-lead';
+    lead.textContent = model.lead;
+    body.appendChild(lead);
+
+    if (model.facts.length) {
+      const grid = document.createElement('div');
+      grid.className = 'result-grid';
+      for (const fact of model.facts) {
+        const cell = document.createElement('div');
+        const label = document.createElement('span');
+        label.textContent = fact.label;
+        const value = document.createElement('b');
+        value.textContent = fact.value;
+        cell.appendChild(label);
+        cell.appendChild(value);
+        grid.appendChild(cell);
+      }
+      body.appendChild(grid);
+    }
+
+    if (model.payout?.length) {
+      const pay = document.createElement('div');
+      pay.className = 'result-payout';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = t('results.payout.title');
+      pay.appendChild(title);
+      const list = document.createElement('ul');
+      for (const line of model.payout) {
+        const li = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = line.label;
+        const value = document.createElement('span');
+        value.textContent = line.value;
+        li.appendChild(label);
+        li.appendChild(value);
+        list.appendChild(li);
+      }
+      if (model.total) {
+        const li = document.createElement('li');
+        li.className = 'total';
+        const label = document.createElement('span');
+        label.textContent = model.total.label;
+        const value = document.createElement('span');
+        value.textContent = model.total.value;
+        li.appendChild(label);
+        li.appendChild(value);
+        list.appendChild(li);
+      }
+      pay.appendChild(list);
+      if (model.share) {
+        const share = document.createElement('div');
+        share.className = 'share';
+        const label = document.createElement('span');
+        label.textContent = model.share.label;
+        const value = document.createElement('b');
+        value.textContent = model.share.value;
+        share.appendChild(label);
+        share.appendChild(value);
+        pay.appendChild(share);
+      }
+      body.appendChild(pay);
+    }
+
+    const readings = document.createElement('div');
+    readings.className = 'result-readings';
+    const rTitle = document.createElement('span');
+    rTitle.className = 'title';
+    rTitle.textContent = t('results.evidence.title');
+    readings.appendChild(rTitle);
+    if (model.evidence.length) {
+      const list = document.createElement('ul');
+      for (const reading of model.evidence) {
+        const li = document.createElement('li');
+        li.appendChild(document.createTextNode(reading.name));
+        const who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = t('results.evidence.finder', { who: reading.who });
+        li.appendChild(who);
+        list.appendChild(li);
+      }
+      readings.appendChild(list);
+    } else {
+      const empty = document.createElement('p');
+      empty.textContent = model.evidenceEmpty ?? t('results.evidence.empty');
+      readings.appendChild(empty);
+    }
+    body.appendChild(readings);
+
+    const verdict = document.createElement('div');
+    verdict.className = 'result-verdict ' + model.outcome;
+    verdict.textContent = model.verdict;
+    body.appendChild(verdict);
   }
 
   showJournal(
@@ -363,24 +974,29 @@ export class UIController {
     hints: string[] = [],
     progress = 0,
   ): void {
-    const found = new Set(entries.map((e) => e.evidence));
     const grid = q('journal-grid');
     grid.innerHTML = '';
     for (const e of evidence) {
       const card = document.createElement('div');
-      const who = entries.find((x) => x.evidence === e.id);
+      // A reading is unreliable only when EVERY entry for it is unreliable.
+      // The ruling in src/game/deduction.ts keeps a reading that has one
+      // reliable entry, so the card and the ruling have to agree: the card
+      // is greyed out exactly when the board will not count it.
+      const written = entries.filter((x) => x.evidence === e.id);
+      const reliable = written.filter((x) => !x.unreliable);
+      const unreliable = written.length > 0 && reliable.length === 0;
       card.className =
         'ecard' +
-        (found.has(e.id) ? ' found' : '') +
-        (who?.unreliable ? ' unreliable' : '');
+        (written.length > 0 ? ' found' : '') +
+        (unreliable ? ' unreliable' : '');
+      // Every card names its evidence. A card that says nothing is not a
+      // checklist: it is a row of dashes the investigator has to remember
+      // the shape of.
       card.innerHTML =
-        '<div>' +
-        (found.has(e.id) ? e.name : '— — —') +
+        '<div class="en">' +
+        escapeHtml(e.name) +
         '</div><div class="who">' +
-        (who
-          ? (who.unreliable ? 'unreliable, found by ' : 'found by ') +
-            (this.playerNames[who.playerId] ?? who.playerId.slice(0, 6))
-          : 'unconfirmed') +
+        escapeHtml(this.cardNote(written, reliable, unreliable)) +
         '</div>';
       grid.appendChild(card);
     }
@@ -390,7 +1006,7 @@ export class UIController {
     chips.innerHTML = '';
     for (const c of candidates) {
       const chip = document.createElement('span');
-      const solved = solvedId !== null && c.id === 'ghost:' + solvedId;
+      const solved = solvedId !== null && c.id === GHOST_ID_PREFIX + solvedId;
       chip.className = 'chip' + (solved ? ' solved' : '');
       chip.textContent = c.name;
       chips.appendChild(chip);
@@ -402,27 +1018,37 @@ export class UIController {
       'btn-identify',
     ) as HTMLButtonElement | null;
     if (identify) {
-      const name = candidates.find((c) => c.id === 'ghost:' + solvedId)?.name ?? '';
+      const name =
+        candidates.find((c) => c.id === GHOST_ID_PREFIX + solvedId)?.name ?? '';
       identify.style.display = solvedId ? '' : 'none';
-      identify.textContent = name ? 'Identify ' + name : 'Submit the ghost';
+      identify.textContent = name
+        ? t('journal.identify.withName', { name })
+        : t('journal.identify.submit');
     }
 
     const title = q('journal-candidates').querySelector('.title');
     if (title) {
-      title.textContent =
-        'CANDIDATES — ' + candidates.length + ' of ' + totalGhosts + ' REMAIN';
+      title.textContent = t('journal.candidates.title', {
+        count: candidates.length,
+        total: totalGhosts,
+      });
     }
 
-    q('journal-summary').textContent = entries.length
-      ? entries.length === 1
-        ? 'One reading on the board. The roster narrows with every one.'
-        : entries.length + ' readings on the board. The roster narrows with every one.'
-      : 'No evidence recorded yet. Every ghost is still possible.';
+    q('journal-summary').textContent =
+      entries.length === 0
+        ? t('journal.summary.none')
+        : entries.length === 1
+          ? t('journal.summary.one')
+          : t('journal.summary.many', { count: entries.length });
 
     // What to look for next: the readings that would rule the most ghosts out.
     const hint = document.getElementById('journal-hints');
     if (hint) {
-      hint.textContent = hints.length ? 'Look for: ' + hints.join(' \u00b7 ') : '';
+      hint.textContent = hints.length
+        ? t('journal.hints.title', {
+            readings: hints.join(t('journal.hints.separator')),
+          })
+        : '';
     }
 
     // How close the team is to a conclusion.
@@ -431,7 +1057,34 @@ export class UIController {
       const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
       bar.style.width = pct + '%';
     }
-    this.show('journal');
+    // The board can be opened from the pause screen, and then the pause
+    // stays behind it: closing the board has to leave the player where
+    // they were.
+    this.show('journal', ['pause']);
+  }
+
+  /**
+   * The line under an evidence card.
+   *
+   * A reading is unreliable only when every entry for it is unreliable,
+   * which is the rule the ruling uses, so the card and the ruling always
+   * agree. The finder named is the first investigator whose entry the
+   * board counts, and when more than one of them found it, all of them
+   * are named: the card does not pick one silently.
+   */
+  private cardNote(
+    written: readonly JournalEntry[],
+    reliable: readonly JournalEntry[],
+    unreliable: boolean,
+  ): string {
+    if (written.length === 0) return t('journal.card.notFound');
+    const finders = (reliable.length > 0 ? reliable : written).map(
+      (entry) => this.playerNames[entry.playerId] ?? entry.playerId.slice(0, 6),
+    );
+    const names = joinNames([...new Set(finders)]);
+    return unreliable
+      ? t('journal.card.unreliableFoundBy', { finders: names })
+      : t('journal.card.foundBy', { finders: names });
   }
 
   /**
@@ -444,7 +1097,7 @@ export class UIController {
   setPlayerNames(players: Record<string, { name?: string }>): void {
     const names: Record<string, string> = {};
     for (const [id, p] of Object.entries(players)) {
-      names[id] = p.name || 'Investigator';
+      names[id] = p.name || t('common.player.defaultName');
     }
     this.playerNames = names;
   }
@@ -481,6 +1134,10 @@ export class UIController {
     if (moneyEl) moneyEl.textContent = '$' + money;
     const grid = document.getElementById('shop-grid');
     if (!grid) return;
+    // The shop is a long list in a short frame. The scroll of the list is
+    // kept, so buying something does not throw the reader back to the top.
+    const scroller = grid.closest('.panel-scroll') as HTMLElement | null;
+    const scrollTop = scroller?.scrollTop ?? 0;
     grid.innerHTML = '';
 
     for (const item of items) {
@@ -494,8 +1151,12 @@ export class UIController {
         item.price +
         '</span><span>' +
         (item.owned >= item.maxCarry
-          ? '<span class="max">MAX ' + item.owned + '/' + item.maxCarry + '</span>'
-          : '<span>' + item.owned + '/' + item.maxCarry + '</span>') +
+          ? '<span class="max">' +
+            t('shop.owned.max', { owned: item.owned, max: item.maxCarry }) +
+            '</span>'
+          : '<span>' +
+            t('shop.owned.count', { owned: item.owned, max: item.maxCarry }) +
+            '</span>') +
         '</span>';
       card.appendChild(meta);
 
@@ -513,7 +1174,8 @@ export class UIController {
       btns.className = 'shopbtns';
 
       const buy = document.createElement('button');
-      buy.textContent = item.owned >= item.maxCarry ? 'Maxed' : 'Buy';
+      buy.textContent =
+        item.owned >= item.maxCarry ? t('shop.action.maxed') : t('shop.action.buy');
       buy.disabled = !item.canAfford || item.owned >= item.maxCarry;
       buy.addEventListener('click', () => onBuy(item.id));
       btns.appendChild(buy);
@@ -521,8 +1183,8 @@ export class UIController {
       const up = document.createElement('button');
       up.textContent =
         item.upgradeLevel >= item.maxLevel
-          ? 'Upgrade max'
-          : 'Upgrade $' + item.upgradeCost;
+          ? t('shop.action.upgradeMax')
+          : t('shop.action.upgrade', { cost: item.upgradeCost });
       up.disabled = !item.canUpgrade;
       up.addEventListener('click', () => onUpgrade(item.id));
       btns.appendChild(up);
@@ -532,7 +1194,9 @@ export class UIController {
       const lvl = document.createElement('div');
       lvl.className = 'meta';
       lvl.innerHTML =
-        '<span>Upgrade level</span><span class="lvl">' +
+        '<span>' +
+        t('shop.upgrade.level') +
+        '</span><span class="lvl">' +
         item.upgradeLevel +
         ' / ' +
         item.maxLevel +
@@ -542,7 +1206,10 @@ export class UIController {
       grid.appendChild(card);
     }
 
-    this.show('shop');
+    // The shop is opened from the lobby, so the lobby stays behind it and
+    // is there again when the shop closes.
+    this.show('shop', ['lobby']);
+    if (scroller) scroller.scrollTop = scrollTop;
   }
 
   /** Show a failure in the lobby, where the player can see it. */
@@ -568,18 +1235,15 @@ export class UIController {
     const el = document.getElementById('voice');
     if (el) el.classList.toggle('active', talking);
     const label = document.getElementById('voice-label');
-    if (label) label.textContent = talking ? 'TRANSMITTING' : 'MIC OFF';
+    if (label)
+      label.textContent = talking ? t('hud.voice.transmitting') : t('hud.voice.off');
   }
 
   /* ------------------------------------------------------------------ HUD */
 
   updateHud(m: HudModel): void {
-    (document.getElementById('sanityFill') as HTMLElement).style.height =
-      Math.max(0, Math.min(100, m.sanity)) + '%';
-    (document.getElementById('staminaFill') as HTMLElement).style.height =
-      Math.max(0, Math.min(100, m.stamina)) + '%';
-    (document.getElementById('batteryFill') as HTMLElement).style.height =
-      Math.max(0, Math.min(100, m.battery)) + '%';
+    this.updateMeters(m);
+    this.updateEvidence(m);
 
     const obj = document.getElementById('objective');
     if (obj) {
@@ -588,9 +1252,18 @@ export class UIController {
     }
 
     const ro = document.getElementById('readout-value');
-    if (ro) ro.textContent = m.readout ? m.readout.value : '—';
+    if (ro) ro.textContent = m.readout ? m.readout.value : t('common.dash');
     const rl = document.querySelector('#readout .lbl');
-    if (rl) rl.textContent = m.readout ? m.readout.label : 'Equipment';
+    if (rl) rl.textContent = m.readout ? m.readout.label : t('hud.readout.inHand');
+    const rs = document.getElementById('readout-sub');
+    if (rs) {
+      rs.textContent =
+        m.batterySeconds !== undefined
+          ? t('hud.readout.torchSeconds', {
+              seconds: Math.max(0, Math.round(m.batterySeconds)),
+            })
+          : '';
+    }
 
     const prompt = document.getElementById('prompt');
     if (prompt) {
@@ -603,21 +1276,176 @@ export class UIController {
       (dmg as HTMLElement).style.opacity = String(Math.max(0, Math.min(1, m.damage)));
 
     this.buildHotbar(m.hotbar);
+  }
 
-    const hints = document.getElementById('evidence-hints');
-    if (hints) {
-      hints.innerHTML =
-        '<div class="title">EVIDENCE</div>' +
-        m.evidence
-          .map(
-            (e) =>
-              '<div class="' +
-              (e.found ? 'found' : '') +
-              '">' +
-              (e.found ? e.name : '· · · · · ·') +
-              '</div>',
-          )
-          .join('');
+  /**
+   * The three meters.
+   *
+   * A bar on its own says nothing: the investigator cannot tell 40% nerve
+   * from 40% wind. So every meter carries a number and a word for the
+   * state it is in, and the lowest one says what is about to happen.
+   */
+  private updateMeters(m: HudModel): void {
+    const sanity = Math.max(0, Math.min(100, m.sanity));
+    const stamina = Math.max(0, Math.min(100, m.stamina));
+    const battery = Math.max(0, Math.min(100, m.battery));
+
+    const set = (
+      fillId: string,
+      valId: string,
+      stateId: string,
+      rowId: string,
+      value: number,
+      state: MeterState,
+    ): void => {
+      const fill = document.getElementById(fillId);
+      if (fill) (fill as HTMLElement).style.width = value + '%';
+      const val = document.getElementById(valId);
+      if (val) val.textContent = Math.round(value) + '%';
+      const label = document.getElementById(stateId);
+      if (label) label.textContent = state.word;
+      const row = document.getElementById(rowId);
+      if (row) {
+        row.classList.toggle('warn', state.warn);
+        row.classList.toggle('crit', state.crit);
+      }
+    };
+
+    set(
+      'sanityFill',
+      'sanityVal',
+      'sanityState',
+      'meter-sanity',
+      sanity,
+      meterState(
+        sanity,
+        [
+          {
+            at: CONFIG.sanity.blackoutThreshold,
+            word: t('hud.meter.sanity.state.blackingOut'),
+            level: 'crit',
+          },
+          {
+            at: CONFIG.sanity.hallucinationThreshold,
+            word: t('hud.meter.sanity.state.hallucinating'),
+            level: 'crit',
+          },
+          {
+            at: CONFIG.sanity.blindnessThreshold,
+            word: t('hud.meter.sanity.state.dizzy'),
+            level: 'warn',
+          },
+          { at: 60, word: t('hud.meter.sanity.state.shaking') },
+        ],
+        t('hud.meter.sanity.state.steady'),
+      ),
+    );
+
+    set(
+      'staminaFill',
+      'staminaVal',
+      'staminaState',
+      'meter-stamina',
+      stamina,
+      meterState(
+        stamina,
+        [
+          { at: 25, word: t('hud.meter.stamina.state.winded'), level: 'crit' },
+          { at: 60, word: t('hud.meter.stamina.state.tired'), level: 'warn' },
+        ],
+        t('hud.meter.stamina.state.fresh'),
+      ),
+    );
+
+    set(
+      'batteryFill',
+      'torchVal',
+      'torchState',
+      'meter-torch',
+      battery,
+      meterState(
+        battery,
+        [
+          { at: 15, word: t('hud.meter.torch.state.critical'), level: 'crit' },
+          { at: 40, word: t('hud.meter.torch.state.low'), level: 'warn' },
+        ],
+        t('hud.meter.torch.state.charged'),
+      ),
+    );
+
+    // The one line that says what is about to go wrong.
+    const alert = document.getElementById('hud-alert');
+    if (alert) {
+      let text = '';
+      if (sanity < CONFIG.sanity.hallucinationThreshold) {
+        text = t('hud.alert.blackout');
+      } else if (battery < 15) {
+        text = t('hud.alert.torchDead');
+      } else if (stamina < 25) {
+        text = t('hud.alert.winded');
+      }
+      alert.textContent = text;
+      alert.classList.toggle('on', text !== '');
+    }
+  }
+
+  /**
+   * The evidence readout.
+   *
+   * It was a column of dots: a player could not tell which evidence the
+   * team had, which was missing, or what to go and look for. It is an
+   * instrument now — every kind of evidence is named, the ones that are in
+   * are marked, and the next reading to look for is written out.
+   */
+  private updateEvidence(m: HudModel): void {
+    const signature =
+      m.evidence.map((e) => e.id + (e.found ? '1' : '0')).join('|') +
+      '|' +
+      (m.evidenceNext ?? []).join('|');
+    const grid = document.getElementById('evidence-grid');
+    const count = document.getElementById('evidence-count');
+    const next = document.getElementById('evidence-next');
+    const foundCount = m.evidence.filter((e) => e.found).length;
+
+    if (count) count.textContent = foundCount + ' / ' + m.evidence.length;
+
+    if (grid && signature !== this.evidenceSignature) {
+      this.evidenceSignature = signature;
+      grid.innerHTML = '';
+      for (const e of m.evidence) {
+        const item = document.createElement('div');
+        item.className = 'ep-item' + (e.found ? ' found' : '');
+        item.title =
+          e.name + (e.found ? t('hud.evidence.found') : t('hud.evidence.notFound'));
+        const mark = document.createElement('span');
+        mark.className = 'mark';
+        const label = document.createElement('span');
+        label.textContent = shortEvidenceName(e.id, e.name);
+        item.appendChild(mark);
+        item.appendChild(label);
+        grid.appendChild(item);
+      }
+    }
+
+    if (next) {
+      const wanted =
+        m.evidenceNext && m.evidenceNext.length
+          ? m.evidenceNext
+          : m.evidence
+              .filter((e) => !e.found)
+              .slice(0, 2)
+              .map((e) => e.name);
+      const text = wanted.length
+        ? t('hud.evidence.next', {
+            readings: wanted.join(t('hud.evidence.separator')),
+          })
+        : m.evidence.length
+          ? t('hud.evidence.allIn')
+          : t('hud.evidence.none');
+      if (text !== this.nextSignature) {
+        this.nextSignature = text;
+        next.textContent = text;
+      }
     }
   }
 
@@ -626,13 +1454,33 @@ export class UIController {
   ): void {
     const bar = document.getElementById('hotbar');
     if (!bar) return;
-    bar.innerHTML = '';
-    for (const s of slots) {
-      const el = document.createElement('div');
-      el.className = 'slot' + (s.active ? ' active' : '');
-      el.textContent = s.glyph;
-      el.title = s.title;
-      bar.appendChild(el);
+    // The belt is rebuilt every frame, but it only changes when the
+    // loadout does or another slot is taken out.
+    const signature = slots
+      .map((s) => s.glyph + s.title + (s.active ? '*' : ''))
+      .join('|');
+    if (bar.getAttribute('data-signature') !== signature) {
+      bar.setAttribute('data-signature', signature);
+      bar.innerHTML = '';
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        const el = document.createElement('div');
+        el.className = 'slot' + (s.active ? ' active' : '');
+        el.title = s.title + t('hud.belt.key', { key: BELT_KEYS[i] ?? '-' });
+        const key = document.createElement('span');
+        key.className = 'slot-key';
+        key.textContent = BELT_KEYS[i] ?? '-';
+        const glyph = document.createElement('span');
+        glyph.className = 'slot-glyph';
+        glyph.textContent = s.glyph;
+        const name = document.createElement('span');
+        name.className = 'slot-name';
+        name.textContent = shortToolName(s.title);
+        el.appendChild(key);
+        el.appendChild(glyph);
+        el.appendChild(name);
+        bar.appendChild(el);
+      }
     }
     this.buildLegend(slots);
   }
@@ -652,19 +1500,287 @@ export class UIController {
     const signature = slots.map((s) => s.glyph + s.title).join('|');
     if (el.getAttribute('data-signature') === signature) return;
     el.setAttribute('data-signature', signature);
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
     el.innerHTML = slots
       .map(
         (s, i) =>
           '<div class="legend-row"><span class="legend-key">' +
-          (keys[i] ?? '-') +
+          (BELT_KEYS[i] ?? '-') +
           '</span><span class="legend-glyph">' +
-          s.glyph +
+          escapeHtml(s.glyph) +
           '</span><span class="legend-name">' +
-          s.title +
+          escapeHtml(s.title) +
           '</span></div>',
       )
       .join('');
+  }
+
+  /**
+   * The words on the screens that are markup rather than code.
+   *
+   * The menu, the join panel, the settings, the credits, the lobby, the
+   * pause screen and the plan are written down in index.html, and every
+   * word on them is in the text layer as well. This puts the text
+   * layer's words on the screen, so there is one place the game is
+   * written down and one place it is translated.
+   */
+  private renderStaticText(): void {
+    const set = (selector: string, key: TextKey): void => {
+      const el = document.querySelector(selector);
+      if (el) el.textContent = t(key);
+    };
+    const placeholder = (selector: string, key: TextKey): void => {
+      const el = document.querySelector(selector);
+      if (el) el.setAttribute('placeholder', t(key));
+    };
+
+    // The menu.
+    set('#loading .brand', 'menu.brand');
+    set('#menu .brand', 'menu.brand');
+    set('#menu .tagline', 'menu.tagline');
+    set('#menu p.hint', 'menu.hint');
+    set('#btn-create', 'menu.action.createRoom');
+    set('#btn-join', 'menu.action.joinRoom');
+    set('#btn-solo', 'menu.action.solo');
+    set('#btn-howto', 'menu.action.howTo');
+    set('#btn-settings', 'menu.action.settings');
+    set('#btn-credits', 'menu.action.credits');
+
+    // The join panel.
+    set('#joinpanel .panel-head .eyebrow', 'menu.join.eyebrow');
+    set('#joinpanel h2', 'menu.join.title');
+    set('#joinpanel p.hint', 'menu.join.hint.body');
+    set('#joinpanel .panel-foot .hint', 'menu.join.hint');
+    set('#joinpanel label[for="join-code"]', 'menu.join.label');
+    placeholder('#join-code', 'menu.join.placeholder');
+    set('#btn-join-go', 'menu.join.action');
+    set('#btn-join-back', 'menu.join.back');
+
+    // The settings panel.
+    set('#settingspanel .panel-head .eyebrow', 'menu.settings.eyebrow');
+    set('#settingspanel h2', 'menu.settings.title');
+    set('#settingspanel label[for="set-quality"]', 'menu.settings.quality');
+    set('#settingspanel label[for="set-volume"]', 'menu.settings.volume');
+    set('#settingspanel label[for="set-sensitivity"]', 'menu.settings.sensitivity');
+    set('#settingspanel label[for="set-fov"]', 'menu.settings.fov');
+    set('#btn-settings-close', 'menu.settings.done');
+
+    // The credits panel.
+    set('#creditspanel .panel-head .eyebrow', 'menu.credits.eyebrow');
+    set('#creditspanel h2', 'menu.credits.title');
+    set('#credits-body', 'menu.credits.body');
+    set('#btn-credits-close', 'menu.credits.back');
+
+    // The lobby.
+    set('#lobby .panel-head .eyebrow', 'lobby.eyebrow');
+    set('#lobby p.hint', 'lobby.hint');
+    set('#lobby .panel-foot .hint', 'lobby.hint.keys');
+    // The three headings inside the lobby are in the order they are
+    // written: one for the code, one for the people and one for the
+    // contract.
+    const lobbyEyebrows = document.querySelectorAll('#lobby section .eyebrow');
+    const lobbyEyebrowKeys: readonly TextKey[] = [
+      'lobby.eyebrow.invite',
+      'lobby.eyebrow.investigators',
+      'lobby.eyebrow.contract',
+    ];
+    lobbyEyebrowKeys.forEach((key, index) => {
+      const el = lobbyEyebrows[index];
+      if (el) el.textContent = t(key);
+    });
+    set('#btn-copy-code', 'lobby.action.copyCode');
+    set('#btn-copy-link', 'lobby.action.copyLink');
+    set('#btn-shop', 'lobby.action.shop');
+    set('#btn-start', 'lobby.action.start');
+    set('#btn-leave', 'lobby.action.leave');
+    set('#lobby label[for="lobby-map"]', 'lobby.field.location');
+    set('#lobby label[for="lobby-diff"]', 'lobby.field.difficulty');
+    set('#lobby label[for="lobby-objective"]', 'lobby.field.objective');
+
+    // The pause screen.
+    set('#pause .panel-head .eyebrow', 'pause.eyebrow');
+    set('#pause h2', 'pause.title');
+    set('#btn-resume', 'pause.action.resume');
+    set('#btn-pause-settings', 'pause.action.settings');
+    set('#btn-leave-contract', 'pause.action.leave');
+    set('#pause .rules .title', 'pause.rules.title');
+    set('#pause .rules p', 'pause.rules.body');
+    const pauseHint = document.querySelector('#pause .panel-foot .hint');
+    if (pauseHint) this.renderKeyHint(pauseHint, PAUSE_HINT, 'pause.hint.separator');
+
+    // The board.
+    set('#journal .panel-head .eyebrow', 'journal.eyebrow');
+    set('#journal h2', 'journal.title');
+    set('#btn-journal-close', 'journal.action.close');
+
+    // The plan.
+    set('#map h2', 'map.title');
+    set('#map-summary', 'map.summary');
+    set('#btn-map-close', 'map.action.close');
+
+    // The shop.
+    set('#shop h2', 'shop.title');
+    set('#btn-shop-close', 'shop.action.close');
+
+    // The report.
+    set('#results-title', 'results.title.default');
+    set('#btn-again', 'results.action.backToTruck');
+    set('#btn-results-close', 'results.action.leave');
+
+    // The HUD.
+    set('#meter-sanity .mr-name', 'hud.meter.sanity.label');
+    set('#meter-stamina .mr-name', 'hud.meter.stamina.label');
+    set('#meter-torch .mr-name', 'hud.meter.torch.label');
+    set('#evidence-panel .ep-title', 'hud.evidence.title');
+    placeholder('#chat-input', 'hud.chat.placeholder');
+    const lockHint = document.querySelector('#lockhint .hint');
+    if (lockHint) this.renderKeyHint(lockHint, CHAT_HINT, 'hud.chat.hint.separator');
+
+    // The pause screen names the belt above the legend.
+    const legend = document.getElementById('tool-legend');
+    const belt = legend?.previousElementSibling;
+    if (belt instanceof HTMLElement && belt.classList.contains('eyebrow')) {
+      belt.textContent = t('pause.belt.eyebrow');
+    }
+  }
+
+  /**
+   * A line of key names and what each of them does.
+   *
+   * The caps are made here, so the markup stays in one place and the
+   * words on them come from the text layer.
+   */
+  private renderKeyHint(
+    el: Element,
+    hints: readonly KeyHint[],
+    separator: TextKey,
+  ): void {
+    el.innerHTML = '';
+    hints.forEach((hint, index) => {
+      if (index > 0) el.appendChild(document.createTextNode(t(separator)));
+      if (hint.nameFirst === true) {
+        el.appendChild(document.createTextNode(t(hint.action)));
+        el.appendChild(document.createTextNode(t('hud.chat.hint.dash')));
+        el.appendChild(this.keyCap(hint.keys));
+        return;
+      }
+      el.appendChild(this.keyCap(hint.keys));
+      el.appendChild(document.createTextNode(' '));
+      el.appendChild(document.createTextNode(t(hint.action)));
+    });
+  }
+
+  /** A key name on a cap. */
+  private keyCap(key: TextKey): HTMLElement {
+    const cap = document.createElement('kbd');
+    cap.textContent = t(key);
+    return cap;
+  }
+
+  /**
+   * The how-to-play panel.
+   *
+   * The panel is the longest piece of writing in the game, so it is not
+   * written in the markup: every sentence is a key in the text layer and
+   * this draws the panel from those keys.
+   */
+  private renderHowTo(): void {
+    const panel = document.getElementById('howto');
+    if (!panel) return;
+
+    const head = panel.querySelector('.panel-head');
+    if (head) {
+      const eyebrow = head.querySelector('.eyebrow');
+      if (eyebrow) eyebrow.textContent = t('howto.eyebrow');
+      const heading = head.querySelector('h2');
+      if (heading) heading.textContent = t('howto.title');
+      const lead = head.querySelector('.lead');
+      if (lead) lead.textContent = t('howto.lead');
+    }
+
+    const body = panel.querySelector('.howto');
+    if (body) {
+      body.innerHTML = '';
+      for (const section of HOWTO_SECTIONS) {
+        const el = document.createElement('section');
+        const title = document.createElement('div');
+        title.className = 'ht-title';
+        title.textContent = t(section.title);
+        el.appendChild(title);
+        for (const block of section.blocks) {
+          if (block.kind === HOWTO_KIND.paragraph) {
+            const p = document.createElement('p');
+            p.textContent = t(block.key);
+            el.appendChild(p);
+            continue;
+          }
+          if (block.kind === HOWTO_KIND.bullets) {
+            const list = document.createElement('ul');
+            for (const [leadKey, restKey] of block.items) {
+              const li = document.createElement('li');
+              const bold = document.createElement('b');
+              bold.textContent = t(leadKey);
+              li.appendChild(bold);
+              li.appendChild(document.createTextNode(' '));
+              li.appendChild(document.createTextNode(t(restKey)));
+              list.appendChild(li);
+            }
+            el.appendChild(list);
+            continue;
+          }
+          if (block.kind === HOWTO_KIND.belt) {
+            const tools = document.createElement('div');
+            tools.className = 'ht-tools';
+            for (const [glyphKey, nameKey, descKey] of HOWTO_BELT) {
+              const tool = document.createElement('div');
+              tool.className = 'ht-tool';
+              const glyph = document.createElement('span');
+              glyph.className = 'g';
+              glyph.textContent = t(glyphKey);
+              const name = document.createElement('span');
+              name.className = 'n';
+              name.textContent = t(nameKey);
+              const desc = document.createElement('span');
+              desc.className = 'd';
+              desc.textContent = t(descKey);
+              tool.appendChild(glyph);
+              tool.appendChild(name);
+              tool.appendChild(desc);
+              tools.appendChild(tool);
+            }
+            el.appendChild(tools);
+            continue;
+          }
+          const keys = document.createElement('div');
+          keys.className = 'ht-keys';
+          for (const [keyKey, actionKey] of HOWTO_KEYS) {
+            const row = document.createElement('div');
+            const cap = document.createElement('kbd');
+            cap.textContent = t(keyKey);
+            row.appendChild(cap);
+            row.appendChild(document.createTextNode(' '));
+            row.appendChild(document.createTextNode(t(actionKey)));
+            keys.appendChild(row);
+          }
+          el.appendChild(keys);
+        }
+        body.appendChild(el);
+      }
+    }
+
+    const foot = panel.querySelector('.panel-foot');
+    if (foot) {
+      const close = foot.querySelector('#btn-howto-close');
+      if (close) close.textContent = t('howto.action.close');
+      const hint = foot.querySelector('.hint');
+      if (hint) {
+        hint.innerHTML = '';
+        const cap = document.createElement('kbd');
+        cap.textContent = t('howto.key.pause.keys');
+        hint.appendChild(cap);
+        hint.appendChild(document.createTextNode(' '));
+        hint.appendChild(document.createTextNode(t('howto.footer.hint')));
+      }
+    }
   }
 
   /** A busy state for a button, so a click never looks like it did nothing. */
@@ -672,7 +1788,9 @@ export class UIController {
     const btn = document.getElementById('btn-create') as HTMLButtonElement | null;
     if (!btn) return;
     btn.disabled = busy;
-    btn.textContent = busy ? (label ?? 'Connecting…') : 'Create room';
+    btn.textContent = busy
+      ? (label ?? t('common.busy.connecting'))
+      : t('menu.action.createRoom');
   }
 
   /**
