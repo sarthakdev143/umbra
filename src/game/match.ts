@@ -15,7 +15,7 @@ import type {
 } from '../core/types';
 
 export type ObjectiveKind =
-  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
+  'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic' | 'escape';
 
 export interface Objective {
   id: string;
@@ -119,14 +119,13 @@ export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
   if (difficulty === 'challenge') return ['identify', 'bone', 'urn', 'relic'];
   if (difficulty === 'insane')
     return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
-  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge', 'hunt', 'escape'];
+  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge', 'escape'];
 }
 
 export const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   identify: 'Identify the ghost using the evidence board',
   photo: 'Take a photo of the ghost',
   smudge: 'Burn a smudge to force the ghost out',
-  hunt: 'Hunt the ghost and bring its spirit to the van',
   bone: 'Find the bone and bring it to the van',
   urn: 'Find the urn and bring it to the van',
   relic: 'Find the relic and bring it to the van',
