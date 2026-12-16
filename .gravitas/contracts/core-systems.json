@@ -98,6 +98,18 @@
     {
       "id": "AC-024",
       "statement": "A line can be typed and sent to the room, and the room's lines are shown."
+    },
+    {
+      "id": "AC-025",
+      "statement": "The contract's money is split between the investigators: the host works the award out from the ghost's own rating and from who survived, publishes the split, and every machine takes only the share that belongs to it, once."
+    },
+    {
+      "id": "AC-026",
+      "statement": "The difficulty tier reaches the game: the consumables burn faster on a harder tier, a reading can mislead the team without making the contract unwinnable, and the challenge tier hands out the whole kit."
+    },
+    {
+      "id": "AC-027",
+      "statement": "Every ghost plays by its own description: no ability belongs to no ghost, the Onryo hunts at any sanity after the third flame, the Yokai is roused by talk, and Thaye ages."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -140,7 +152,10 @@
         "AC-021",
         "AC-022",
         "AC-023",
-        "AC-024"
+        "AC-024",
+        "AC-025",
+        "AC-026",
+        "AC-027"
       ],
       "timeout": 300
     },
@@ -171,7 +186,10 @@
         "AC-021",
         "AC-022",
         "AC-023",
-        "AC-024"
+        "AC-024",
+        "AC-025",
+        "AC-026",
+        "AC-027"
       ],
       "timeout": 300
     },
@@ -202,7 +220,10 @@
         "AC-021",
         "AC-022",
         "AC-023",
-        "AC-024"
+        "AC-024",
+        "AC-025",
+        "AC-026",
+        "AC-027"
       ],
       "timeout": 300
     },
@@ -233,7 +254,10 @@
         "AC-021",
         "AC-022",
         "AC-023",
-        "AC-024"
+        "AC-024",
+        "AC-025",
+        "AC-026",
+        "AC-027"
       ],
       "timeout": 600
     },
@@ -253,7 +277,8 @@
         "AC-005",
         "AC-022",
         "AC-023",
-        "AC-024"
+        "AC-024",
+        "AC-025"
       ],
       "timeout": 1500
     },
@@ -275,7 +300,8 @@
         "AC-007",
         "AC-008",
         "AC-013",
-        "AC-017"
+        "AC-017",
+        "AC-027"
       ],
       "timeout": 4200
     },
@@ -314,6 +340,24 @@
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/look.spec.ts"],
       "criterion_ids": ["AC-019", "AC-020"],
       "timeout": 1800
+    },
+    {
+      "id": "VAL-013",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-payout.ts"],
+      "criterion_ids": ["AC-025"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-014",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-tier.ts"],
+      "criterion_ids": ["AC-026"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-015",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghosts.ts"],
+      "criterion_ids": ["AC-027"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -328,7 +372,10 @@
     "VAL-009",
     "VAL-010",
     "VAL-011",
-    "VAL-012"
+    "VAL-012",
+    "VAL-013",
+    "VAL-014",
+    "VAL-015"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
