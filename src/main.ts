@@ -3601,7 +3601,10 @@ function handleActions(dt: number): void {
 }
 
 /** The equipment context for a position other than the player's own. */
-function equipmentContextAt(pos: Vec3) {
+function equipmentContextAt(
+  pos: Vec3,
+  restoreSanity?: (amount: number) => boolean,
+) {
   const cam = G.render?.camera;
   const fwd = cam
     ? {
@@ -3638,6 +3641,9 @@ function equipmentContextAt(pos: Vec3) {
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
+    // Whoever is holding the tool gets their own nerve back: the pills are
+    // sold in the truck shop, so they have to do something.
+    restoreSanity,
     emit: () => {},
     deploySalt: () => false,
     burnSmudge: () => false,
@@ -3680,6 +3686,15 @@ function equipmentContext() {
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
+    // The pills put the investigator's nerve back. They were sold in the shop
+    // and they did nothing at all: the equipment asked the context to restore
+    // the sanity and the context had no way to answer.
+    restoreSanity: (amount: number) => {
+      if (!G.player) return false;
+      if (G.player.sanity >= CONFIG.sanity.max) return false;
+      G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
+      return true;
+    },
     emit: (event: { kind: string; pos?: Vec3 }) => {
       G.session?.emit({ kind: event.kind as never, pos: event.pos });
     },
