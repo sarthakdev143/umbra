@@ -68,6 +68,14 @@ export interface ReportModel {
   total?: { label: string; value: string };
   /** What this investigator's share of it was. */
   share?: { label: string; value: string } | null;
+  /**
+   * A line of its own under the facts.
+   *
+   * A fact is a name and a number and it fits in a third of the width. A
+   * sentence does not: the line about the ghost of the night is a sentence,
+   * and it gets the whole width or it gets read in a column.
+   */
+  note?: string;
   /** What the team found during the night. */
   evidence: { name: string; who: string; unreliable?: boolean }[];
   /** The line under an empty evidence list. */
@@ -707,6 +715,9 @@ export class UIController {
       document.getElementById(screen)?.classList.remove('active');
     }
     document.getElementById(id)?.classList.add('active');
+    // The screen and the toast share the top of the frame, so the toast is
+    // put away rather than left sitting on the screen's title.
+    this.dismissToast();
     this.syncChat();
   }
 
@@ -892,6 +903,18 @@ export class UIController {
         grid.appendChild(cell);
       }
       body.appendChild(grid);
+    }
+
+    if (model.note) {
+      const note = document.createElement('div');
+      note.className = 'result-note';
+      const label = document.createElement('span');
+      label.textContent = t('results.note.label');
+      const text = document.createElement('p');
+      text.textContent = model.note;
+      note.appendChild(label);
+      note.appendChild(text);
+      body.appendChild(note);
     }
 
     if (model.payout?.length) {
@@ -1821,6 +1844,21 @@ export class UIController {
     el.classList.add('show');
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  /**
+   * Put the toast away.
+   *
+   * A toast and a screen are both centred at the top of the frame, so a
+   * toast that is still up when a screen opens sits on the screen's title.
+   * The screens say the same things in their own words: the report shows
+   * what the night paid, and the lobby says what went wrong.
+   */
+  private dismissToast(): void {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    clearTimeout(this.toastTimer);
+    el.classList.remove('show');
   }
 
   chat(id: string, text: string): void {

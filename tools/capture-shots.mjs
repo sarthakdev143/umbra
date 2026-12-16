@@ -400,6 +400,11 @@ const ghost = await page.evaluate(() => {
   const gz = spot.z;
 
   player.placeAt({ x: px, y: py, z: pz });
+  // The investigator's nerve is put back before the picture.
+  //
+  // With the ghost this close the nerve drains and the sanity effect takes
+  // the whole frame: the photograph was of the effect and not of the ghost.
+  player.sanity = 100;
   player.yaw = Math.atan2(-(gx - px), -(gz - pz));
   // Aim at the ghost's chest, not at the floor it stands on.
   //
@@ -420,6 +425,14 @@ const ghost = await page.evaluate(() => {
   };
   hold();
   window.setInterval(hold, 16);
+
+  // The ghost is made to hunt.
+  //
+  // A ghost that walks the building has no body: it is only a silhouette
+  // the beam can find, so a photograph of one is a photograph of nothing.
+  // A hunting ghost manifests, and that is the thing the player is meant to
+  // see.
+  ghost.forceHunt?.();
 
   return {
     id: ghost.ghostId,

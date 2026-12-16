@@ -24,6 +24,8 @@ export const RESULTS = {
   'results.payout.title': 'What the contract paid',
   /** The heading above the list of what the team found. */
   'results.evidence.title': 'Evidence',
+  /** The label above the line about the ghost of the night. */
+  'results.note.label': 'What it was',
   /** The name of whoever wrote a reading down. */
   'results.evidence.finder': ' \u2014 {who}',
   /** The line under an empty list of readings. */

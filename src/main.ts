@@ -3634,10 +3634,6 @@ async function finishMatch(
           : 'The team did not make it out.',
     facts: [
       { label: 'Ghost', value: ghostName },
-      // What the ghost was, in a line the player reads at the end of the
-      // night. The lore is shown only now: before the contract is over it
-      // would tell the team which ghost is in the building.
-      ...(ghostLore ? [{ label: 'What it was', value: ghostLore }] : []),
       { label: 'Objective', value: OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective },
       { label: 'Difficulty', value: tier },
       { label: 'Time', value: minutes + 'm ' + seconds + 's' },
@@ -3659,6 +3655,10 @@ async function finishMatch(
           { label: 'Survivors', value: '$' + parts.survival },
         ]
       : undefined,
+    // What the ghost was, in a line the player reads at the end of the
+    // night. The lore is shown only now: before the contract is over it
+    // would tell the team which ghost is in the building.
+    note: ghostLore || undefined,
     total: payout ? { label: 'Total', value: '$' + payout.total } : undefined,
     share: payout
       ? { label: 'Your share', value: '$' + (payout.shares[G.selfId] ?? 0) }
