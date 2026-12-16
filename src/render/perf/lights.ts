@@ -1,0 +1,182 @@
+/**
+ * The light culling rule.
+ *
+ * Every lamp in the building is a light the shader has to carry: three.js
+ * puts every visible light into the fragment shader and evaluates all of them
+ * for every pixel it draws. A building with a lamp in every room therefore
+ * grows a shader as the building grows, and the picture costs more the
+ * further the player walks from the front door.
+ *
+ * The rule is simple, and it is the same at every distance: a fixed number
+ * of point lights and a fixed number of spot lights stay lit, and they are the
+ * ones nearest the camera. The count is fixed on purpose - three.js compiles
+ * a new shader whenever the number of lights of a kind changes, so a count
+ * that moved with the player would stutter the whole way down a corridor.
+ *
+ * The numbers come from the budget, so the rule and the budget cannot
+ * disagree. The game reads the rule every frame and the performance
+ * inspector checks the scene against it.
+ */
+
+import * as THREE from 'three';
+import type { QualityLevel } from '../../core/types';
+import { LIGHT_BUDGET } from './budget';
+
+/** What kind of light a level light is. */
+export type LevelLightKind = 'point' | 'spot' | 'directional' | 'hemisphere' | 'other';
+
+/** A light the building owns, and where it hangs. */
+export interface LevelLight {
+  /** The light itself. The culling sets its `visible` flag. */
+  light: THREE.Light;
+  /** The kind of light, which is what the shader counts separately. */
+  kind: LevelLightKind;
+  /** Where the light is, in world space. */
+  position: THREE.Vector3;
+}
+
+/** How many lights of each kind stay lit at once. */
+export interface LightCullRule {
+  /** How many point lights stay lit at once. */
+  readonly points: number;
+  /** How many spot lights stay lit at once. */
+  readonly spots: number;
+}
+
+/**
+ * The rule at a quality level, taken from the budget.
+ *
+ * @param quality the quality the renderer is running at
+ * @returns the rule for that quality
+ */
+export function ruleFor(quality: QualityLevel): LightCullRule {
+  const light = LIGHT_BUDGET[quality];
+  return { points: light.points, spots: light.spots };
+}
+
+/**
+ * The lights a building put in its scene.
+ *
+ * Every light is collected, not only the point lights: a spot light costs
+ * the shader as much as a point light does, and the moonlight through the
+ * windows used to be counted by nobody.
+ *
+ * @param group the level's own group
+ * @returns the lights it holds
+ */
+export function collectLevelLights(group: THREE.Object3D): LevelLight[] {
+  const lights: LevelLight[] = [];
+  group.traverse((obj) => {
+    const light = obj as THREE.Light & {
+      isPointLight?: boolean;
+      isSpotLight?: boolean;
+      isDirectionalLight?: boolean;
+      isHemisphereLight?: boolean;
+      isLight?: boolean;
+    };
+    if (!light.isLight) return;
+    const kind: LevelLightKind = light.isPointLight
+      ? 'point'
+      : light.isSpotLight
+        ? 'spot'
+        : light.isDirectionalLight
+          ? 'directional'
+          : light.isHemisphereLight
+            ? 'hemisphere'
+            : 'other';
+    lights.push({
+      light: light as THREE.Light,
+      kind,
+      position: new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z),
+    });
+  });
+  return lights;
+}
+
+/** What the culling did. */
+export interface LightCullResult {
+  /** The lights that stayed lit. */
+  readonly drawn: number;
+  /** The lights that were switched off. */
+  readonly dropped: number;
+  /** The point lights that stayed lit. */
+  readonly points: number;
+  /** The spot lights that stayed lit. */
+  readonly spots: number;
+  /** The lights that stayed lit, and how far they are from the camera. */
+  readonly kept: { name: string; kind: LevelLightKind; distance: number }[];
+  /** The lights that were switched off, and how far they are from the camera. */
+  readonly droppedByDistance: {
+    name: string;
+    kind: LevelLightKind;
+    distance: number;
+  }[];
+}
+
+/**
+ * Switch off the lights the player cannot see.
+ *
+ * The lights nearest the camera stay lit, up to the number the rule allows
+ * for their kind. The directional light (the moon) and the hemisphere light
+ * (the fill) are never switched off: they are not places, they are the light
+ * of the place.
+ *
+ * @param lights the lights the building owns
+ * @param cameraPosition where the camera is
+ * @param rule how many lights of each kind may stay lit
+ * @returns what the culling did
+ */
+export function cullLevelLights(
+  lights: readonly LevelLight[],
+  cameraPosition: THREE.Vector3,
+  rule: LightCullRule,
+): LightCullResult {
+  const kept: { name: string; kind: LevelLightKind; distance: number }[] = [];
+  const droppedByDistance: {
+    name: string;
+    kind: LevelLightKind;
+    distance: number;
+  }[] = [];
+  let points = 0;
+  let spots = 0;
+
+  const byDistance = lights
+    .map((entry) => ({
+      entry,
+      distance: entry.position.distanceTo(cameraPosition),
+    }))
+    .sort((a, b) => a.distance - b.distance);
+
+  for (const { entry, distance } of byDistance) {
+    const name = entry.light.name || entry.kind;
+    if (entry.kind === 'point' && points < rule.points) {
+      points++;
+      entry.light.visible = true;
+      kept.push({ name, kind: entry.kind, distance });
+      continue;
+    }
+    if (entry.kind === 'spot' && spots < rule.spots) {
+      spots++;
+      entry.light.visible = true;
+      kept.push({ name, kind: entry.kind, distance });
+      continue;
+    }
+    if (entry.kind === 'directional' || entry.kind === 'hemisphere') {
+      // The moon and the fill are not places: they light every room.
+      entry.light.visible = true;
+      kept.push({ name, kind: entry.kind, distance });
+      continue;
+    }
+    entry.light.visible = false;
+    droppedByDistance.push({ name, kind: entry.kind, distance });
+  }
+
+  return {
+    drawn: kept.length,
+    dropped: droppedByDistance.length,
+    points,
+    spots,
+    kept,
+    droppedByDistance,
+  };
+}

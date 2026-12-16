@@ -17,6 +17,8 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { PostFxParams, QualityLevel } from '../core/types';
 import { CONFIG } from '../core/config';
 import { applyPostFxParams, createGradePass } from './postfx';
+import { MIN_RENDER_SCALE } from './perf/budget';
+import type { RenderReport } from './perf/measure';
 
 export interface QualityProfile {
   pixelRatioCap: number;
@@ -30,7 +32,37 @@ export interface QualityProfile {
   renderScale: number;
 }
 
-const PROFILES: Record<QualityLevel, QualityProfile> = {
+/** The post-processing passes a profile runs, in order. */
+export type PassName = 'render' | 'ssao' | 'bloom' | 'grade' | 'output';
+
+/**
+ * The chain a profile runs.
+ *
+ * The chain is built from this list and from nothing else, so the list and
+ * the chain that is built cannot disagree: the performance inspector checks
+ * this list against the budget, and the renderer builds the chain from it.
+ *
+ * @param profile the quality profile
+ * @returns the passes, in the order they run
+ */
+export function passesFor(profile: QualityProfile): PassName[] {
+  const passes: PassName[] = ['render'];
+  if (profile.ssao) passes.push('ssao');
+  if (profile.bloom) passes.push('bloom');
+  passes.push('grade', 'output');
+  return passes;
+}
+
+/**
+ * The size the renderer falls back to when there is no canvas to ask.
+ *
+ * The renderer is measured without a browser by the performance inspector,
+ * and a window is not there either, so the canvas falls back to a plain
+ * size rather than to nothing.
+ */
+const FALLBACK_SIZE: [number, number] = [1280, 720];
+
+export const PROFILES: Record<QualityLevel, QualityProfile> = {
   low: {
     pixelRatioCap: 1,
     shadows: false,
@@ -98,6 +130,34 @@ export function detectQuality(): QualityLevel {
   }
 }
 
+/**
+ * The render pass, with the scene's own cost counted.
+ *
+ * The post-processing chain draws the scene a second time for the ambient
+ * occlusion and then draws its own full-screen quads, so the frame's total
+ * is not the scene's cost. The budget is written against the scene, so the
+ * count is taken where the scene is drawn and before anything else has been
+ * submitted.
+ */
+class CountingRenderPass extends RenderPass {
+  /** The draw calls the scene submitted, as the renderer counted them. */
+  sceneCalls = 0;
+  /** The triangles the scene submitted. */
+  sceneTriangles = 0;
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean,
+  ): void {
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    this.sceneCalls = renderer.info.render.calls;
+    this.sceneTriangles = renderer.info.render.triangles;
+  }
+}
+
 export class RenderSystem {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -116,7 +176,21 @@ export class RenderSystem {
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private quality: QualityLevel = 'medium';
+  /**
+   * The highest quality the player asked for.
+   *
+   * The adaptive quality may step the renderer down when the frame is slow,
+   * but it may never step it past what the player chose, so the choice is
+   * kept here and the quality that is running is kept there.
+   */
+  private qualityCeiling: QualityLevel = 'medium';
   private profile: QualityProfile = PROFILES.medium;
+  /** The chain that was built, so the overlay can report what actually ran. */
+  private builtChain: PassName[] = [];
+  /** The render pass, which is where the scene's own cost is counted. */
+  private scenePass: CountingRenderPass | null = null;
+  /** Whether a frame has been drawn: the report is null until it has. */
+  private hasRendered = false;
   private canvas!: HTMLCanvasElement;
   private width = 1;
   private height = 1;
@@ -267,35 +341,53 @@ export class RenderSystem {
     this.composer?.dispose();
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(1);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-    if (this.profile.ssao) {
-      this.ssaoPass = new SSAOPass(this.scene, this.camera, this.width, this.height);
-      this.ssaoPass.kernelRadius = 0.45;
-      this.ssaoPass.minDistance = 0.002;
-      this.ssaoPass.maxDistance = 0.12;
-      this.composer.addPass(this.ssaoPass);
-    } else {
-      this.ssaoPass = null;
+    this.ssaoPass = null;
+    this.bloomPass = null;
+    this.builtChain = [];
+    // The chain is built from the list, so what runs and what the list says
+    // are the same thing.
+    for (const pass of passesFor(this.profile)) {
+      switch (pass) {
+        case 'render': {
+          const renderPass = new CountingRenderPass(this.scene, this.camera);
+          this.scenePass = renderPass;
+          this.composer.addPass(renderPass);
+          break;
+        }
+        case 'ssao': {
+          const ssao = new SSAOPass(this.scene, this.camera, this.width, this.height);
+          ssao.kernelRadius = 0.45;
+          ssao.minDistance = 0.002;
+          ssao.maxDistance = 0.12;
+          this.ssaoPass = ssao;
+          this.composer.addPass(ssao);
+          break;
+        }
+        case 'bloom': {
+          const bloom = new UnrealBloomPass(
+            new THREE.Vector2(this.width, this.height),
+            0.42,
+            0.72,
+            0.86,
+          );
+          this.bloomPass = bloom;
+          this.composer.addPass(bloom);
+          break;
+        }
+        case 'grade': {
+          const grade = createGradePass();
+          grade.material.uniforms.uResolution.value = [this.width, this.height];
+          this.gradePass = grade;
+          this.composer.addPass(grade);
+          break;
+        }
+        case 'output': {
+          this.composer.addPass(new OutputPass());
+          break;
+        }
+      }
+      this.builtChain.push(pass);
     }
-
-    if (this.profile.bloom) {
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(this.width, this.height),
-        0.42,
-        0.72,
-        0.86,
-      );
-      this.composer.addPass(this.bloomPass);
-    } else {
-      this.bloomPass = null;
-    }
-
-    this.gradePass = createGradePass();
-    this.gradePass.material.uniforms.uResolution.value = [this.width, this.height];
-    this.composer.addPass(this.gradePass);
-
-    this.composer.addPass(new OutputPass());
   }
 
   /**
@@ -304,7 +396,10 @@ export class RenderSystem {
    * slideshow and a playable frame rate on a weak GPU.
    */
   setRenderScale(scale: number): void {
-    const next = Math.max(0.4, Math.min(1, scale));
+    // The quality profile says how large the render scale is allowed to be:
+    // the low preset does not render at full resolution whatever the
+    // adaptive quality asks for.
+    const next = Math.max(MIN_RENDER_SCALE, Math.min(this.profile.renderScale, scale));
     if (Math.abs(next - this.renderScale) < 0.01) return;
     this.renderScale = next;
     this.resize();
@@ -314,10 +409,54 @@ export class RenderSystem {
     return this.renderScale;
   }
 
+  /**
+   * The largest render scale the current quality allows.
+   *
+   * @returns the ceiling
+   */
+  getMaxRenderScale(): number {
+    return this.profile.renderScale;
+  }
+
   setQuality(q: QualityLevel): void {
+    // The player's choice: it is also the ceiling the adaptive quality may
+    // restore to.
+    this.qualityCeiling = q;
+    this.applyQuality(q, true);
+  }
+
+  /**
+   * The quality the adaptive quality wants.
+   *
+   * The render scale belongs to the adaptive quality, so the scale is only
+   * clamped here and never raised: the governor owns it.
+   *
+   * @param q the quality to run at
+   */
+  setEffectiveQuality(q: QualityLevel): void {
+    this.applyQuality(q, false);
+  }
+
+  /**
+   * The highest quality the player asked for.
+   *
+   * @returns the ceiling
+   */
+  getQualityCeiling(): QualityLevel {
+    return this.qualityCeiling;
+  }
+
+  private applyQuality(q: QualityLevel, adoptScale: boolean): void {
     this.quality = q;
     this.profile = PROFILES[q];
-    this.renderScale = this.profile.renderScale;
+    if (adoptScale) {
+      // The player chose this quality, so the picture goes with it.
+      this.renderScale = this.profile.renderScale;
+    } else {
+      // The adaptive quality chose it: the render scale belongs to the
+      // governor and the profile only says how large it may be.
+      this.renderScale = Math.min(this.renderScale, this.profile.renderScale);
+    }
     if (this.renderer) {
       this.renderer.setPixelRatio(
         Math.min(window.devicePixelRatio, this.profile.pixelRatioCap),
@@ -466,8 +605,15 @@ export class RenderSystem {
   }
 
   resize(): void {
-    const w = this.canvas?.clientWidth || window.innerWidth;
-    const h = this.canvas?.clientHeight || window.innerHeight;
+    // The canvas is not there when the renderer is measured without a
+    // browser, so the size falls back to a plain one rather than to a window
+    // that is not there either.
+    const w =
+      this.canvas?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : FALLBACK_SIZE[0]);
+    const h =
+      this.canvas?.clientHeight ||
+      (typeof window !== 'undefined' ? window.innerHeight : FALLBACK_SIZE[1]);
     this.width = Math.max(1, w);
     this.height = Math.max(1, h);
     this.camera.aspect = this.width / this.height;
@@ -489,6 +635,79 @@ export class RenderSystem {
     this.updateGrade();
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+    this.hasRendered = true;
+  }
+
+  /**
+   * What the last rendered frame cost, as the renderer counted it.
+   *
+   * The draw calls and the triangles are the ones the scene submitted. The
+   * frame's own totals include the post-processing chain, which draws the
+   * scene a second time for the ambient occlusion and then draws its own
+   * full-screen quads, so the two are reported apart.
+   *
+   * @returns the report, or null when no frame has been drawn yet
+   */
+  frameReport(): RenderReport | null {
+    if (!this.hasRendered) return null;
+    const info = this.renderer.info;
+    const lights = this.countLights();
+    return {
+      drawCalls: this.scenePass?.sceneCalls ?? 0,
+      triangles: this.scenePass?.sceneTriangles ?? 0,
+      frameCalls: info.render.calls,
+      frameTriangles: info.render.triangles,
+      lightsDrawn: lights.drawn,
+      shadowCasters: lights.shadow,
+      passes: this.builtChain.length,
+    };
+  }
+
+  /**
+   * The lights the frame submitted to the shader.
+   *
+   * The count walks the scene, which is a few hundred objects: it is the
+   * price of the overlay saying something true about the lights.
+   *
+   * @returns the lights that are lit and the ones that cast a shadow
+   */
+  private countLights(): { drawn: number; shadow: number } {
+    let drawn = 0;
+    let shadow = 0;
+    // A light whose shadow map is switched off casts nothing, so it is not
+    // counted as a shadow caster.
+    const shadowsOn = this.renderer.shadowMap.enabled;
+    const walk = (object: THREE.Object3D, parentVisible: boolean): void => {
+      const visible = parentVisible && object.visible;
+      if (visible) {
+        const light = object as THREE.Light & { isLight?: boolean };
+        if (light.isLight) {
+          drawn++;
+          if (light.castShadow && shadowsOn) shadow++;
+        }
+      }
+      for (const child of object.children) walk(child, visible);
+    };
+    walk(this.scene, true);
+    return { drawn, shadow };
+  }
+
+  /**
+   * The post-processing chain this quality runs.
+   *
+   * @returns the passes, in the order they run
+   */
+  passNames(): PassName[] {
+    return passesFor(this.profile);
+  }
+
+  /**
+   * The chain that was actually built.
+   *
+   * @returns the passes, in the order they run
+   */
+  builtPassNames(): PassName[] {
+    return [...this.builtChain];
   }
 
   dispose(): void {
