@@ -30,7 +30,7 @@ export const GHOST_LORE: Readonly<Record<GhostId, string>> = {
   deildegast:
     'It starts at three metres a second and gives up a tenth of that for every piece of the building your team has moved. Shift the furniture and you have bought yourself time.',
   demon:
-    'It hunts at seventy percent sanity, it barely waits between hunts, and now and then it comes at any sanity at all. Incense holds it off for less than half as long as it holds off the others, and a crucifix reaches half again as far as the marker says.',
+    'It hunts at seventy percent sanity, it barely waits between hunts, and now and then it comes at any sanity at all. Incense holds it off for a little over half as long as it holds off the others, and a crucifix reaches half again as far as the marker says.',
   deogen:
     'It always knows where you are. It crosses the room at three metres a second and slows to four tenths of that when it is on top of you, and up close it is barely a shape until your torch finds it. Ask it from inside a metre and it breathes back about a third of the time.',
   gallu:
@@ -38,7 +38,7 @@ export const GHOST_LORE: Readonly<Record<GhostId, string>> = {
   goryo:
     'It only shows its silhouette when the room is empty, and only the camera sees it. It stays near the room it likes and rarely roams.',
   hantu:
-    'It is slow in a warm room and quick below freezing, and it reads the temperature only while the power is off. It takes the salt you pour out and puts it down somewhere else, and it never lights a lamp.',
+    'It is slow in a warm room and quick below freezing, and it reads the temperature of the room it is standing in. It takes the salt you pour out and puts it down somewhere else, and it never lights a lamp.',
   jinn: 'It crosses open floor at two and a half metres a second while the power is on and it can see somebody from more than three metres away, and then it takes a quarter of your nerve in one go. The fuse box shows the reading.',
   kormos:
     'It hunts by sound. It hears a sprint from thirty metres, a walk from fifteen and a crouch from ten, and it comes at seventy percent sanity while somebody nearby is running.',
@@ -53,7 +53,7 @@ export const GHOST_LORE: Readonly<Record<GhostId, string>> = {
     'It keeps two tempers. Calm, it creeps at a metre forty-five and waits until the team is nearly broken; angry, it runs at a metre ninety-five and hunts at sixty-five percent, and the hunts it starts angry are short.',
   oni: 'It gets busier the closer you are, and it is at its brightest while it hunts. It never makes the airball, the push of air that moves something without touching it, and when it reaches you during one of its own events it takes twice as much.',
   onryo:
-    'It blows the flames out, and it blows them out more often the more of you have died. Every third flame it puts out lets it come at any sanity at all, and a lit flame within four metres holds it off like a crucifix. It never lights a lamp itself.',
+    'It blows the flames out, and every third flame it puts out lets it come at any sanity at all. A lit flame within four metres holds it off like a crucifix. It never lights a lamp itself.',
   phantom:
     'Looking at it while it manifests takes two and a half points of nerve a second off you, and now and then it walks to one of the investigators out of nowhere. It stays gone for stretches even during a hunt, and a photograph puts it away for five seconds.',
   poltergeist:
@@ -63,7 +63,7 @@ export const GHOST_LORE: Readonly<Record<GhostId, string>> = {
   revenant:
     'It walks at a metre a second until it has found somebody, and then it comes at three. When the target is gone it slows back down.',
   shade:
-    'It will not hunt, work the world over or touch the fuse box while anybody shares its room. It hunts at thirty-five percent sanity, lower than anything else in the building.',
+    'It will not hunt, work the world over or touch the fuse box while anybody shares its room. It hunts at thirty-five percent sanity, and it would rather the room were empty.',
   spirit:
     'Nothing about it is special, which is the point. Incense holds it off for three minutes, longer than it holds off anything else in the building.',
   thaye:

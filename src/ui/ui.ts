@@ -1539,6 +1539,7 @@ export class UIController {
 
     // The menu.
     set('#loading .brand', 'menu.brand');
+    set('#loading .tagline', 'menu.tagline');
     set('#menu .brand', 'menu.brand');
     set('#menu .tagline', 'menu.tagline');
     set('#menu p.hint', 'menu.hint');
@@ -1638,6 +1639,9 @@ export class UIController {
     placeholder('#chat-input', 'hud.chat.placeholder');
     const lockHint = document.querySelector('#lockhint .hint');
     if (lockHint) this.renderKeyHint(lockHint, CHAT_HINT, 'hud.chat.hint.separator');
+
+    // The tab of the browser is a word like any other.
+    document.title = t('menu.documentTitle');
 
     // The pause screen names the belt above the legend.
     const legend = document.getElementById('tool-legend');

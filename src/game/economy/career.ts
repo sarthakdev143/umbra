@@ -8,7 +8,10 @@
  *
  * It is written down and read back, not tallied: the headline and the journal
  * are sentences in the game's own voice, because a table of numbers is a
- * spreadsheet and a record of nights is a journal.
+ * spreadsheet and a record of nights is a journal. The sentences themselves
+ * live in the text layer (src/game/text/career.ts), and the numbers are put
+ * into them here, so the wording can be translated without the counting
+ * being touched.
  *
  * PERSISTENCE
  * The record is plain JSON under CAREER_STORAGE_KEY, so it survives a reload
@@ -22,6 +25,7 @@
  */
 
 import type { Difficulty } from '../../core/types.js';
+import { t } from '../text/index.js';
 
 /** How a night ended. */
 export type CareerOutcome = 'win' | 'loss' | 'abort';
@@ -239,19 +243,33 @@ export function saveCareer(career: Career, storage: CareerStorage): void {
 
 /**
  * "One contract" or "nine contracts".
+ *
+ * The words are the text layer's: the code only says which of the two it
+ * wants, and the language says what a contract is called.
  */
-function plural(count: number, one: string, many: string): string {
-  return count === 1 ? one : many;
+function pluralWord(count: number, kind: 'contract' | 'night' | 'ghost'): string {
+  if (kind === 'contract') {
+    return count === 1
+      ? t('career.count.contract.one')
+      : t('career.count.contract.many');
+  }
+  if (kind === 'night') {
+    return count === 1 ? t('career.count.night.one') : t('career.count.night.many');
+  }
+  return count === 1 ? t('career.count.ghost.one') : t('career.count.ghost.many');
 }
 
 /**
  * How long a night took, in the game's voice.
+ *
+ * The minutes and the seconds are numbers; the way they are written down
+ * belongs to the text layer.
  */
 function duration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = Math.floor(seconds % 60);
-  if (minutes <= 0) return rest + 's';
-  return minutes + 'm ' + rest + 's';
+  if (minutes <= 0) return t('career.duration.secondsOnly', { seconds: rest });
+  return t('career.duration.minutesSeconds', { minutes, seconds: rest });
 }
 
 /**
@@ -264,29 +282,18 @@ function duration(seconds: number): string {
 export function careerHeadline(career: Career): string {
   const summary = career.summary();
   if (summary.contracts === 0) {
-    return 'Nothing on the record yet. The first night is the one that sets the tone.';
+    return t('career.headline.empty');
   }
-  const nights =
-    summary.contracts + ' ' + plural(summary.contracts, 'contract', 'contracts');
-  const survived =
-    summary.survived +
-    ' ' +
-    plural(summary.survived, 'night', 'nights') +
-    ' ended with the team walking back to the truck';
-  const named =
-    summary.identified.length +
-    ' ' +
-    plural(summary.identified.length, 'ghost', 'ghosts') +
-    ' named';
-  return (
-    nights +
-    '. ' +
-    survived.charAt(0).toUpperCase() +
-    survived.slice(1) +
-    ', and you have ' +
-    named +
-    '.'
-  );
+  // The whole line is one sentence in the text layer: the code counts and
+  // hands the numbers over, and the layer says it.
+  return t('career.headline.nights', {
+    contracts: summary.contracts,
+    contractWord: pluralWord(summary.contracts, 'contract'),
+    survived: summary.survived,
+    nightWord: pluralWord(summary.survived, 'night'),
+    named: summary.identified.length,
+    ghostWord: pluralWord(summary.identified.length, 'ghost'),
+  });
 }
 
 /**
@@ -297,30 +304,32 @@ export function careerHeadline(career: Career): string {
  */
 export function careerJournal(career: Career): string[] {
   return career.entries().map((night) => {
-    const where = night.place ? 'At ' + night.place + ', ' : '';
+    const where = night.place ? t('career.journal.place', { place: night.place }) : '';
     const named = night.identified
-      ? 'You named the ' + night.ghostName
-      : 'The ' + night.ghostName + ' was never named';
+      ? t('career.journal.named', { ghost: night.ghostName })
+      : t('career.journal.neverNamed', { ghost: night.ghostName });
     const ending =
       night.outcome === 'win'
         ? night.survivors > 0 && night.survivors < night.teamSize
-          ? 'You got out with ' + night.survivors + ' of ' + night.teamSize + '.'
-          : 'Everyone got out.'
+          ? t('career.journal.ending.someOut', {
+              survivors: night.survivors,
+              team: night.teamSize,
+            })
+          : t('career.journal.ending.allOut')
         : night.outcome === 'abort'
-          ? 'You walked out and left it there.'
-          : 'The team did not make it out.';
-    const money = night.paid > 0 ? '$' + night.paid + '.' : 'It paid nothing.';
-    return (
-      where +
-      named +
-      '. ' +
-      ending +
-      ' ' +
-      money +
-      ' It took ' +
-      duration(night.seconds) +
-      '.'
-    );
+          ? t('career.journal.ending.abandoned')
+          : t('career.journal.ending.lost');
+    const money =
+      night.paid > 0
+        ? t('career.journal.money.paid', { amount: night.paid })
+        : t('career.journal.money.nothing');
+    return t('career.journal.line', {
+      where,
+      named,
+      ending,
+      money,
+      duration: duration(night.seconds),
+    });
   });
 }
 
@@ -331,7 +340,7 @@ export function careerJournal(career: Career): string[] {
  */
 export function careerJournalHtml(career: Career): string {
   const lines = careerJournal(career);
-  if (lines.length === 0) return '<p>No contracts yet.</p>';
+  if (lines.length === 0) return '<p>' + escapeHtml(t('career.html.empty')) + '</p>';
   return (
     '<ul>' + lines.map((line) => '<li>' + escapeHtml(line) + '</li>').join('') + '</ul>'
   );
@@ -348,16 +357,19 @@ export function careerGhostsHtml(career: Career): string {
     .map((night) => night.ghostName)
     .filter((name, index, all) => all.indexOf(name) === index);
   if (named.length === 0) {
-    return '<p>You have not named a single ghost yet.</p>';
+    return '<p>' + escapeHtml(t('career.ghosts.empty')) + '</p>';
   }
+  // The names go in as one list: they are the only thing in this line that
+  // is not a word, so the sentence around them belongs to the layer.
+  const names = '<b>' + escapeHtml(named.join(', ')) + '</b>';
   return (
-    '<p>Named: <b>' +
-    escapeHtml(named.join(', ')) +
-    '</b>. You have met ' +
-    summary.met +
-    ' ' +
-    plural(summary.met, 'ghost', 'ghosts') +
-    ' in total.</p>'
+    '<p>' +
+    t('career.ghosts.line', {
+      names,
+      count: summary.met,
+      ghostWord: pluralWord(summary.met, 'ghost'),
+    }) +
+    '</p>'
   );
 }
 

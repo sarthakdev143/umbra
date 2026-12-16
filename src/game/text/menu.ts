@@ -8,6 +8,13 @@
 export const MENU = {
   /** The name of the game, on the loading screen and the menu. */
   'menu.brand': 'UMBRA',
+  /**
+   * The title of the browser tab.
+   *
+   * The tab is the first thing a player sees and the last thing they
+   * look at, so it is a word like any other and it lives here.
+   */
+  'menu.documentTitle': 'UMBRA \u2014 a paranormal investigation',
 
   /** The button that opens a room for other people. */
   'menu.action.createRoom': 'Create room',

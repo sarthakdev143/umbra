@@ -25,17 +25,21 @@
  * of a night that paid nothing is all zeros, so the report can say so and
  * mean it.
  *
- * Pure arithmetic: no state, no randomness, no side effects.
+ * Pure arithmetic: no state, no randomness, no side effects. The one
+ * sentence it returns is read out of the text layer, which is a leaf of pure
+ * data and imports nothing from the game, so the rules layer still depends
+ * on nothing that depends on it.
  */
 
 import type { Difficulty } from '../../core/types.js';
+import { t } from '../text/index.js';
 import { CHALLENGE_RULES } from './challenge.js';
 import { getDifficultyProfile } from './difficulty.js';
 
 /**
  * The objective kinds a contract can have. Mirrors ObjectiveKind in
- * src/game/match.ts; it is redeclared here because the rules layer only depends
- * on src/core and src/game/data.
+ * src/game/match.ts; it is redeclared here because the rules layer does not
+ * depend on the game loop.
  */
 export type RewardObjective =
   'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic' | 'escape';
@@ -219,10 +223,13 @@ export function contractOutcomeReward(
       },
       total: 0,
       paid: false,
+      // The sentence is the text layer's: the numbers are this file's, the
+      // words are src/game/text/reward.ts, and the layer is a leaf of pure
+      // data, so this is not a circle.
       statement:
         outcome === 'abort'
-          ? 'The contract was abandoned. It paid nothing.'
-          : 'The contract was lost. It paid nothing.',
+          ? t('reward.statement.abandoned')
+          : t('reward.statement.lost'),
     };
   }
 
@@ -239,6 +246,6 @@ export function contractOutcomeReward(
     breakdown,
     total: breakdown.total,
     paid: true,
-    statement: 'The contract paid $' + breakdown.total + '.',
+    statement: t('reward.statement.paid', { amount: breakdown.total }),
   };
 }

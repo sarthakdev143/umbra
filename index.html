@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="theme-color" content="#07070a" />
-    <title>UMBRA — a paranormal investigation</title>
+    <title></title>
     <style>
       /* ============================================================
          UMBRA — the house style.
@@ -1612,58 +1612,51 @@
     <div class="overlay" id="damage"></div>
 
     <!-- ============ LOADING ============ -->
+    <!-- The words on this screen are written by the text layer:
+         UIController.renderStaticText() fills every one of them. -->
     <div class="screen active" id="loading">
-      <h1 class="brand">UMBRA</h1>
-      <div class="tagline">A paranormal investigation</div>
+      <h1 class="brand"></h1>
+      <div class="tagline"></div>
       <div class="loadbar"><i id="loadfill"></i></div>
-      <div id="loadmsg">Initialising</div>
+      <div id="loadmsg"></div>
     </div>
 
     <!-- ============ MAIN MENU ============ -->
     <div class="screen" id="menu">
-      <h1 class="brand">UMBRA</h1>
-      <div class="tagline">A paranormal investigation</div>
+      <h1 class="brand"></h1>
+      <div class="tagline"></div>
       <div class="row">
-        <button class="btn primary btn-lg" id="btn-create">Create room</button>
-        <button class="btn btn-lg" id="btn-join">Join room</button>
-        <button class="btn btn-lg" id="btn-solo">Play alone</button>
+        <button class="btn primary btn-lg" id="btn-create"></button>
+        <button class="btn btn-lg" id="btn-join"></button>
+        <button class="btn btn-lg" id="btn-solo"></button>
       </div>
       <div class="row" style="margin-top: var(--s2)">
-        <button class="btn btn-sub" id="btn-howto">How to play</button>
-        <button class="btn btn-sub" id="btn-settings">Settings</button>
-        <button class="btn btn-sub" id="btn-credits">Credits</button>
+        <button class="btn btn-sub" id="btn-howto"></button>
+        <button class="btn btn-sub" id="btn-settings"></button>
+        <button class="btn btn-sub" id="btn-credits"></button>
       </div>
-      <p class="hint" style="margin-top: var(--s6); text-align: center">
-        Up to four investigators · host-authoritative netcode · no server required
-      </p>
+      <p class="hint" style="margin-top: var(--s6); text-align: center"></p>
     </div>
 
     <!-- ============ JOIN ============ -->
     <div class="screen dimmed" id="joinpanel">
       <div class="panel">
         <div class="panel-head">
-          <div class="eyebrow">Join a room</div>
-          <h2>Enter the code</h2>
+          <div class="eyebrow"></div>
+          <h2></h2>
         </div>
         <div class="field">
-          <label for="join-code">Invite code</label>
-          <input
-            id="join-code"
-            placeholder="e.g. K7QX4M~aBcDeFgHiJkLmNoPqRsTuV"
-            autocomplete="off"
-            spellcheck="false"
-          />
+          <label for="join-code"></label>
+          <input id="join-code" autocomplete="off" spellcheck="false" />
         </div>
         <div class="err" id="join-err"></div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-join-go">Connect</button>
-          <button class="btn" id="btn-join-back">Back</button>
+          <button class="btn primary" id="btn-join-go"></button>
+          <button class="btn" id="btn-join-back"></button>
           <span class="spacer"></span>
-          <span class="hint">Enter connects</span>
+          <span class="hint"></span>
         </div>
-        <p class="hint" style="margin-top: var(--s3)">
-          Paste the full invite code from your host, or open their invite link.
-        </p>
+        <p class="hint" style="margin-top: var(--s3)"></p>
       </div>
     </div>
 
@@ -1671,11 +1664,11 @@
     <div class="screen dimmed" id="settingspanel">
       <div class="panel">
         <div class="panel-head">
-          <div class="eyebrow">Settings</div>
-          <h2>How it looks and sounds</h2>
+          <div class="eyebrow"></div>
+          <h2></h2>
         </div>
         <div class="field">
-          <label for="set-quality">Graphics quality</label>
+          <label for="set-quality"></label>
           <select id="set-quality">
             <option value="low">Low</option>
             <option value="medium">Medium</option>
@@ -1684,19 +1677,19 @@
           </select>
         </div>
         <div class="field">
-          <label for="set-volume">Master volume</label>
+          <label for="set-volume"></label>
           <input id="set-volume" type="range" min="0" max="100" value="80" />
         </div>
         <div class="field">
-          <label for="set-sensitivity">Look sensitivity</label>
+          <label for="set-sensitivity"></label>
           <input id="set-sensitivity" type="range" min="20" max="220" value="100" />
         </div>
         <div class="field">
-          <label for="set-fov">Field of view</label>
+          <label for="set-fov"></label>
           <input id="set-fov" type="range" min="60" max="100" value="72" />
         </div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-settings-close">Done</button>
+          <button class="btn primary" id="btn-settings-close"></button>
         </div>
       </div>
     </div>
@@ -1705,15 +1698,12 @@
     <div class="screen dimmed" id="creditspanel">
       <div class="panel">
         <div class="panel-head">
-          <div class="eyebrow">Credits</div>
-          <h2>Credits &amp; licences</h2>
+          <div class="eyebrow"></div>
+          <h2></h2>
         </div>
-        <p class="hint" id="credits-body">
-          Every asset used in this build is open-licensed or procedurally generated.
-          Sources are listed in <b>public/assets/CREDITS.md</b>.
-        </p>
+        <p class="hint" id="credits-body"></p>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-credits-close">Back</button>
+          <button class="btn primary" id="btn-credits-close"></button>
         </div>
       </div>
     </div>
@@ -1725,139 +1715,17 @@
     <div class="screen dimmed" id="howto">
       <div class="panel panel-wide">
         <div class="panel-head">
-          <div class="eyebrow">How to play</div>
-          <h2>Thirty seconds, and you are in</h2>
-          <p class="lead">
-            You are paid to go into a house where something died and has not stopped
-            walking.
-          </p>
+          <div class="eyebrow"></div>
+          <h2></h2>
+          <p class="lead"></p>
         </div>
         <div class="panel-scroll">
-          <div class="howto">
-            <section>
-              <div class="ht-title">The contract</div>
-              <p>
-                A night is a contract, and it is paid. There are two ways to end one.
-              </p>
-              <ul>
-                <li>
-                  <b>Name it.</b> Gather evidence and name the ghost on the board.
-                </li>
-                <li>
-                  <b>Carry it out.</b> Some nights hide an object. Find it and get it to
-                  the van.
-                </li>
-              </ul>
-              <p style="margin-top: 8px">
-                The team that breaks is the team the ghost comes for.
-              </p>
-            </section>
-
-            <section>
-              <div class="ht-title">The nerve</div>
-              <p>
-                Light is safe. Stand under a lamp and your nerve comes back. Your own
-                torch shows you the room, and the room takes something back — the dark
-                takes more than the torch does.
-              </p>
-              <p style="margin-top: 8px">
-                The ghost hunts when the team breaks, and it has a patience of its own,
-                so it comes even when everyone is holding on.
-              </p>
-            </section>
-
-            <section>
-              <div class="ht-title">The belt</div>
-              <div class="ht-tools">
-                <div class="ht-tool">
-                  <span class="g">FL</span><span class="n">Flashlight</span>
-                  <span class="d">shows you the room</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">EM</span><span class="n">EMF Reader</span>
-                  <span class="d">a level, and five is a reading</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">SB</span><span class="n">Spirit Box</span>
-                  <span class="d">ask it a question</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">TC</span><span class="n">Thermometer</span>
-                  <span class="d">a reading below freezing</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">SA</span><span class="n">Salt</span>
-                  <span class="d">it piles up where it walks</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">UV</span><span class="n">UV Light</span>
-                  <span class="d">prints, handprints, footsteps</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">VC</span><span class="n">Video Camera</span>
-                  <span class="d">the ghost on the feed</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">DT</span><span class="n">D.O.T.S.</span>
-                  <span class="d">a silhouette, through the lens</span>
-                </div>
-                <div class="ht-tool">
-                  <span class="g">GB</span><span class="n">Ghost Writing</span>
-                  <span class="d">the pages write on their own</span>
-                </div>
-              </div>
-              <p style="margin-top: 8px">
-                The shop sells the rest: candles, a crucifix, smudge sticks and sanity
-                pills.
-              </p>
-            </section>
-
-            <section>
-              <div class="ht-title">The board and the plan</div>
-              <p>
-                <b>Tab</b> opens the board. Every kind of evidence is on it; the ones
-                the team has are marked, the ones it has not are still out there. The
-                candidates below narrow with every reading, and the board says which
-                reading would rule out the most ghosts. When one ghost is left, name it.
-              </p>
-              <p style="margin-top: 8px">
-                <b>M</b> opens the plan. It follows the floor you are on: the truck, the
-                rooms, your team, and where the ghost was last seen.
-              </p>
-            </section>
-
-            <section>
-              <div class="ht-title">The pay</div>
-              <p>
-                The night pays on the contract: the base award, the difficulty, the
-                objective, the ghost's own rating, and what is left of the team. Every
-                investigator is paid their share of it, and the report after the night
-                shows where every coin came from.
-              </p>
-            </section>
-
-            <section>
-              <div class="ht-title">The keys</div>
-              <div class="ht-keys">
-                <div><kbd>W A S D</kbd> move</div>
-                <div><kbd>Shift</kbd> sprint</div>
-                <div><kbd>Ctrl</kbd> crouch</div>
-                <div><kbd>F</kbd> torch</div>
-                <div><kbd>E</kbd> use what is in hand</div>
-                <div><kbd>1</kbd>–<kbd>0</kbd> pick a tool</div>
-                <div><kbd>Tab</kbd> the board</div>
-                <div><kbd>M</kbd> the plan</div>
-                <div><kbd>T</kbd> talk</div>
-                <div><kbd>V</kbd> push to talk</div>
-                <div><kbd>Esc</kbd> pause</div>
-              </div>
-            </section>
-          </div>
+          <div class="howto"></div>
         </div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-howto-close">Got it</button>
+          <button class="btn primary" id="btn-howto-close"></button>
           <span class="spacer"></span>
-          <span class="hint"><kbd>Esc</kbd> closes this</span>
+          <span class="hint"></span>
         </div>
       </div>
     </div>
@@ -1868,11 +1736,9 @@
     <div class="screen dimmed" id="lobby">
       <div class="panel panel-mid">
         <div class="panel-head">
-          <div class="eyebrow">Contract room</div>
-          <h2 id="lobby-title">Waiting for investigators</h2>
-          <p class="lead" id="lobby-lead">
-            Give the code to the others. The host sets the night.
-          </p>
+          <div class="eyebrow"></div>
+          <h2 id="lobby-title"></h2>
+          <p class="lead" id="lobby-lead"></p>
         </div>
 
         <div class="panel-scroll">
@@ -1884,27 +1750,25 @@
             "
           >
             <section>
-              <div class="eyebrow" style="margin-bottom: var(--s2)">Invite code</div>
-              <div class="codebox" id="room-code">—</div>
+              <div class="eyebrow" style="margin-bottom: var(--s2)"></div>
+              <div class="codebox" id="room-code"></div>
               <div class="row row-start" style="margin-top: var(--s2)">
-                <button class="btn btn-sub" id="btn-copy-code">Copy code</button>
-                <button class="btn btn-sub" id="btn-copy-link">Copy link</button>
+                <button class="btn btn-sub" id="btn-copy-code"></button>
+                <button class="btn btn-sub" id="btn-copy-link"></button>
               </div>
 
-              <div class="eyebrow" style="margin: var(--s5) 0 var(--s2)">
-                Investigators
-              </div>
+              <div class="eyebrow" style="margin: var(--s5) 0 var(--s2)"></div>
               <div id="playerlist"></div>
             </section>
 
             <section>
-              <div class="eyebrow" style="margin-bottom: var(--s2)">The contract</div>
+              <div class="eyebrow" style="margin-bottom: var(--s2)"></div>
               <div class="field" style="margin-top: 0">
-                <label for="lobby-map">Location</label>
+                <label for="lobby-map"></label>
                 <select id="lobby-map"></select>
               </div>
               <div class="field">
-                <label for="lobby-diff">Difficulty</label>
+                <label for="lobby-diff"></label>
                 <select id="lobby-diff">
                   <option value="easy">Easy</option>
                   <option value="medium" selected>Medium</option>
@@ -1913,24 +1777,21 @@
                 </select>
               </div>
               <div class="field">
-                <label for="lobby-objective">Objective</label>
+                <label for="lobby-objective"></label>
                 <select id="lobby-objective"></select>
               </div>
               <div class="err" id="lobby-err"></div>
-              <p class="hint" style="margin-top: var(--s3)">
-                The shop is open until the night starts. Everything bought there is
-                yours for the contract.
-              </p>
+              <p class="hint" style="margin-top: var(--s3)"></p>
             </section>
           </div>
         </div>
 
         <div class="panel-foot">
-          <button class="btn" id="btn-shop">Equipment shop</button>
-          <button class="btn primary" id="btn-start">Begin the investigation</button>
-          <button class="btn danger" id="btn-leave">Leave room</button>
+          <button class="btn" id="btn-shop"></button>
+          <button class="btn primary" id="btn-start"></button>
+          <button class="btn danger" id="btn-leave"></button>
           <span class="spacer"></span>
-          <span class="hint">Tab opens the board · M opens the plan</span>
+          <span class="hint"></span>
         </div>
       </div>
     </div>
@@ -1939,37 +1800,27 @@
     <div class="screen dimmed" id="pause">
       <div class="panel panel-mid">
         <div class="panel-head">
-          <div class="eyebrow">Paused</div>
-          <h2>The house is holding its breath</h2>
+          <div class="eyebrow"></div>
+          <h2></h2>
         </div>
         <div class="row" style="flex-direction: column; align-items: stretch">
-          <button class="btn primary btn-block" id="btn-resume">Resume</button>
-          <button class="btn btn-block" id="btn-pause-settings">Settings</button>
-          <button class="btn danger btn-block" id="btn-leave-contract">
-            Leave the contract
-          </button>
+          <button class="btn primary btn-block" id="btn-resume"></button>
+          <button class="btn btn-block" id="btn-pause-settings"></button>
+          <button class="btn danger btn-block" id="btn-leave-contract"></button>
         </div>
 
         <div class="rule"></div>
 
-        <div class="eyebrow" style="margin-bottom: var(--s2)">The belt</div>
+        <div class="eyebrow" style="margin-bottom: var(--s2)"></div>
         <div id="tool-legend"></div>
 
         <div class="rules">
-          <div class="title">The nerve</div>
-          <p>
-            Light is safe. Stand under a lamp and your nerve comes back. Your own torch
-            shows you the room, and the room takes something back — the dark takes more.
-            The ghost hunts when the team breaks, and it has a patience of its own, so
-            it comes even when everyone is holding on.
-          </p>
+          <div class="title"></div>
+          <p></p>
         </div>
 
         <div class="panel-foot">
-          <span class="hint">
-            <kbd>Esc</kbd> resumes · <kbd>M</kbd> plan · <kbd>Tab</kbd> board ·
-            <kbd>F</kbd> torch · <kbd>1</kbd>–<kbd>0</kbd> pick a tool
-          </span>
+          <span class="hint"></span>
         </div>
       </div>
     </div>
@@ -1978,27 +1829,27 @@
     <div id="hud">
       <div id="crosshair"></div>
 
-      <div id="objective">—<span class="sub"></span></div>
+      <div id="objective"></div>
 
       <!-- The vitals: nerve, wind and torch. -->
       <section id="stats" aria-label="The investigator">
         <div class="meter-row" id="meter-sanity">
-          <span class="mr-name">Sanity</span>
+          <span class="mr-name"></span>
           <span class="mr-bar"><i id="sanityFill"></i></span>
-          <span class="mr-val" id="sanityVal">100%</span>
-          <span class="mr-state" id="sanityState">Steady</span>
+          <span class="mr-val" id="sanityVal"></span>
+          <span class="mr-state" id="sanityState"></span>
         </div>
         <div class="meter-row" id="meter-stamina">
-          <span class="mr-name">Stamina</span>
+          <span class="mr-name"></span>
           <span class="mr-bar"><i id="staminaFill"></i></span>
-          <span class="mr-val" id="staminaVal">100%</span>
-          <span class="mr-state" id="staminaState">Fresh</span>
+          <span class="mr-val" id="staminaVal"></span>
+          <span class="mr-state" id="staminaState"></span>
         </div>
         <div class="meter-row" id="meter-torch">
-          <span class="mr-name">Torch</span>
+          <span class="mr-name"></span>
           <span class="mr-bar"><i id="batteryFill"></i></span>
-          <span class="mr-val" id="torchVal">100%</span>
-          <span class="mr-state" id="torchState">Charged</span>
+          <span class="mr-val" id="torchVal"></span>
+          <span class="mr-state" id="torchState"></span>
         </div>
         <div id="hud-alert"></div>
       </section>
@@ -2006,24 +1857,22 @@
       <!-- What the team knows. -->
       <section id="evidence-panel" aria-label="Evidence">
         <div class="ep-head">
-          <span class="ep-title">Evidence</span>
-          <span class="ep-count" id="evidence-count">0 / 0</span>
+          <span class="ep-title"></span>
+          <span class="ep-count" id="evidence-count"></span>
         </div>
         <div class="ep-grid" id="evidence-grid"></div>
         <div class="ep-next" id="evidence-next"></div>
       </section>
 
       <div id="readout">
-        <span class="lbl">In hand</span>
-        <div id="readout-value">—</div>
+        <span class="lbl"></span>
+        <div id="readout-value"></div>
         <span class="rd-sub" id="readout-sub"></span>
       </div>
 
       <div id="hotbar"></div>
       <div id="prompt"></div>
-      <div id="voice">
-        <span class="dot-live"></span><span id="voice-label">TRANSMITTING</span>
-      </div>
+      <div id="voice"><span class="dot-live"></span><span id="voice-label"></span></div>
 
       <div id="perf"></div>
     </div>
@@ -2037,40 +1886,34 @@
       maxlength="140"
       autocomplete="off"
       spellcheck="false"
-      placeholder="Press T to say something"
     />
     <div id="toast"></div>
 
     <div id="lockhint">
       <div>Click to look around</div>
-      <div class="hint">
-        Move — WASD · Sprint — Shift · Crouch — Ctrl · Torch — F · Journal — Tab · Talk
-        — T · Push to talk — V
-      </div>
+      <div class="hint"></div>
     </div>
 
     <!-- ============ JOURNAL ============ -->
     <div class="screen dimmed" id="journal">
       <div class="panel panel-wide">
         <div class="panel-head">
-          <div class="eyebrow">Evidence board</div>
-          <h2>What the team has found</h2>
-          <p class="lead" id="journal-summary">No evidence recorded yet.</p>
+          <div class="eyebrow"></div>
+          <h2></h2>
+          <p class="lead" id="journal-summary"></p>
         </div>
         <div class="hint" id="journal-hints"></div>
         <div class="progress"><div id="journal-progress"></div></div>
         <div id="journal-body">
           <div class="grid" id="journal-grid"></div>
           <div id="journal-candidates">
-            <div class="title">Candidates</div>
+            <div class="title"></div>
             <div class="chips" id="journal-chips"></div>
           </div>
         </div>
         <div class="panel-foot">
-          <button class="btn" id="btn-journal-close">Close</button>
-          <button class="btn primary" id="btn-identify" style="display: none">
-            Submit the ghost
-          </button>
+          <button class="btn" id="btn-journal-close"></button>
+          <button class="btn primary" id="btn-identify" style="display: none"></button>
           <span class="spacer"></span>
           <span class="hint"><kbd>Tab</kbd> closes the board</span>
         </div>
@@ -2081,9 +1924,9 @@
     <div class="screen dimmed" id="map">
       <div class="panel panel-wide">
         <div class="panel-head">
-          <div class="eyebrow">Floor plan</div>
-          <h2>Where you are</h2>
-          <p class="lead" id="map-summary">The building as it stands.</p>
+          <div class="eyebrow"></div>
+          <h2></h2>
+          <p class="lead" id="map-summary"></p>
         </div>
         <canvas id="map-canvas"></canvas>
         <div class="mapkey">
@@ -2094,7 +1937,7 @@
           <span><i style="background: #b794f6"></i>Objective</span>
         </div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-map-close">Close</button>
+          <button class="btn primary" id="btn-map-close"></button>
           <span class="spacer"></span>
           <span class="hint">
             <kbd>M</kbd> opens the plan · the plan follows the floor you are on
@@ -2107,18 +1950,18 @@
     <div class="screen dimmed" id="shop">
       <div class="panel panel-wide" style="height: min(88vh, 860px)">
         <div class="panel-head">
-          <div class="eyebrow">Equipment</div>
-          <h2>Truck shop</h2>
+          <div class="eyebrow"></div>
+          <h2></h2>
           <div class="shophead">
             <span>Funds available</span>
-            <span class="amt" id="shop-money">$0</span>
+            <span class="amt" id="shop-money"></span>
           </div>
         </div>
         <div class="panel-scroll">
           <div class="shopgrid" id="shop-grid"></div>
         </div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-shop-close">Close shop</button>
+          <button class="btn primary" id="btn-shop-close"></button>
           <span class="spacer"></span>
           <span class="hint">The shop closes when the night starts</span>
         </div>
@@ -2129,15 +1972,15 @@
     <div class="screen dimmed" id="results">
       <div class="panel panel-mid">
         <div class="panel-head">
-          <div class="eyebrow" id="results-eyebrow">Night report</div>
-          <h2 id="results-title">Investigation ended</h2>
+          <div class="eyebrow" id="results-eyebrow"></div>
+          <h2 id="results-title"></h2>
         </div>
         <div class="panel-scroll">
           <div class="resultline" id="results-body"></div>
         </div>
         <div class="panel-foot">
-          <button class="btn primary" id="btn-again">Return to the truck</button>
-          <button class="btn" id="btn-results-close">Leave</button>
+          <button class="btn primary" id="btn-again"></button>
+          <button class="btn" id="btn-results-close"></button>
           <span class="spacer"></span>
           <span class="hint"><kbd>Esc</kbd> returns to the truck</span>
         </div>

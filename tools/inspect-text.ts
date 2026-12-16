@@ -16,13 +16,19 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { TEXT, TEXT_AREAS, TEXT_KEYS } from '../src/game/text/index.js';
+import { TEXT, TEXT_AREAS, TEXT_KEYS, t } from '../src/game/text/index.js';
 import { GHOST_LORE } from '../src/game/data/lore.js';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import { EVIDENCE_DEFS } from '../src/game/data/evidence.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import { GHOST_RULES } from '../src/game/ghosts/rules.js';
 import { reliableEvidence } from '../src/game/deduction.js';
+import {
+  createCareer,
+  careerHeadline,
+  careerJournal,
+} from '../src/game/economy/career.js';
+import { contractOutcomeReward } from '../src/game/rules/reward.js';
 
 const failures: string[] = [];
 
@@ -551,6 +557,653 @@ if (unused.length > 0) {
   note(
     unused.length + ' keys are not asked for yet',
     'they are for the files outside the interface: ' + unused.join(', '),
+  );
+}
+
+/* ------------------------------------------------------------ the page shell */
+
+console.log('\nTHE PAGE SHELL');
+const shellSource = htmlSource;
+check('the page shell is there to be read', shellSource.length > 0);
+
+/**
+ * One element of the page shell.
+ *
+ * The shell is read, not guessed at: the markup is parsed into a tree, so
+ * that every word in it can be looked at and every element the interface
+ * writes to can be found in it.
+ */
+interface ShellElement {
+  /** The tag name, in lower case. */
+  tag: string;
+  /** The id of the element, or an empty string. */
+  id: string;
+  /** The classes on the element. */
+  classes: string[];
+  /** Every attribute on the element. */
+  attrs: Record<string, string>;
+  /** The text inside the element, without the text of its children. */
+  text: string;
+  /** The element this one sits in. */
+  parent: ShellElement | null;
+  /** The elements inside this one. */
+  children: ShellElement[];
+}
+
+/** The tags that never have anything inside them. */
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+/** The attributes of one tag, read out of the markup. */
+function parseAttributes(text: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const pattern =
+    /([A-Za-z_:][-A-Za-z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  for (const match of text.matchAll(pattern)) {
+    attrs[match[1]!.toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? '';
+  }
+  return attrs;
+}
+
+/**
+ * The page shell, read into a tree of elements.
+ *
+ * The style and the script are skipped: they are not words a player reads.
+ */
+function parseShell(html: string): ShellElement[] {
+  const root: ShellElement = {
+    tag: '#root',
+    id: '',
+    classes: [],
+    attrs: {},
+    text: '',
+    parent: null,
+    children: [],
+  };
+  const stack: ShellElement[] = [root];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) break;
+    if (lt > i) stack[stack.length - 1]!.text += html.slice(i, lt);
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    if (html.startsWith('<!', lt)) {
+      const end = html.indexOf('>', lt);
+      i = end < 0 ? html.length : end + 1;
+      continue;
+    }
+    const gt = html.indexOf('>', lt);
+    if (gt < 0) break;
+    const inner = html.slice(lt + 1, gt);
+    if (inner.startsWith('/')) {
+      const tag = inner.slice(1).trim().toLowerCase();
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k]!.tag === tag) {
+          stack.length = k;
+          break;
+        }
+      }
+      i = gt + 1;
+      continue;
+    }
+    const selfClosing = inner.endsWith('/');
+    const body = selfClosing ? inner.slice(0, -1) : inner;
+    const nameMatch = /^([A-Za-z][A-Za-z0-9-]*)/.exec(body);
+    const tag = nameMatch ? nameMatch[1]!.toLowerCase() : 'div';
+    const attrs = parseAttributes(body.slice(tag.length));
+    const element: ShellElement = {
+      tag,
+      id: attrs['id'] ?? '',
+      classes: (attrs['class'] ?? '').split(/\s+/).filter((name) => name.length > 0),
+      attrs,
+      text: '',
+      parent: stack[stack.length - 1]!,
+      children: [],
+    };
+    stack[stack.length - 1]!.children.push(element);
+    if (!selfClosing && !VOID_TAGS.has(tag)) {
+      if (tag === 'script' || tag === 'style') {
+        const close = html.indexOf('</' + tag, gt);
+        i = close < 0 ? html.length : close;
+        continue;
+      }
+      stack.push(element);
+    }
+    i = gt + 1;
+  }
+  return root.children;
+}
+
+/** One part of a selector. */
+interface Compound {
+  tag: string;
+  id: string;
+  classes: string[];
+  attr: { name: string; value: string } | null;
+}
+
+/** One part of a selector, read out of its text. */
+function parseCompound(text: string): Compound {
+  const compound: Compound = { tag: '', id: '', classes: [], attr: null };
+  let rest = text;
+  const attrMatch = /\[([A-Za-z-]+)\s*=\s*"?([^"\]]*)"?\]/.exec(rest);
+  if (attrMatch) {
+    compound.attr = { name: attrMatch[1]!.toLowerCase(), value: attrMatch[2] ?? '' };
+    rest = rest.replace(attrMatch[0], '');
+  }
+  const tagMatch = /^([A-Za-z][A-Za-z0-9-]*)/.exec(rest);
+  if (tagMatch) {
+    compound.tag = tagMatch[1]!.toLowerCase();
+    rest = rest.slice(tagMatch[1]!.length);
+  }
+  const idMatch = /#([A-Za-z0-9_-]+)/.exec(rest);
+  if (idMatch) compound.id = idMatch[1]!;
+  for (const match of rest.matchAll(/\.([A-Za-z0-9_-]+)/g))
+    compound.classes.push(match[1]!);
+  return compound;
+}
+
+/** The parts of a selector, in the order they are written. */
+function parseSelector(selector: string): Compound[] {
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
+  for (const ch of selector) {
+    if (ch === '[') depth++;
+    else if (ch === ']') depth--;
+    if (ch === ' ' && depth === 0) {
+      if (current.length > 0) {
+        parts.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) parts.push(current);
+  return parts.map(parseCompound);
+}
+
+/** True when an element is the thing one part of a selector asks for. */
+function matchesCompound(element: ShellElement, compound: Compound): boolean {
+  if (compound.tag.length > 0 && element.tag !== compound.tag) return false;
+  if (compound.id.length > 0 && element.id !== compound.id) return false;
+  for (const name of compound.classes) {
+    if (!element.classes.includes(name)) return false;
+  }
+  if (compound.attr !== null) {
+    if ((element.attrs[compound.attr.name] ?? '') !== compound.attr.value) return false;
+  }
+  return true;
+}
+
+/** True when an element is the thing a selector asks for. */
+function matchesSelector(element: ShellElement, selector: string): boolean {
+  const parts = parseSelector(selector);
+  if (parts.length === 0) return false;
+  if (!matchesCompound(element, parts[parts.length - 1]!)) return false;
+  let index = parts.length - 2;
+  let node = element.parent;
+  while (index >= 0) {
+    if (node === null) return false;
+    if (matchesCompound(node, parts[index]!)) index--;
+    node = node.parent;
+  }
+  return true;
+}
+
+/** Every element in the shell a selector asks for. */
+function findAll(roots: ShellElement[], selector: string): ShellElement[] {
+  const found: ShellElement[] = [];
+  const walk = (element: ShellElement): void => {
+    if (matchesSelector(element, selector)) found.push(element);
+    for (const child of element.children) walk(child);
+  };
+  for (const root of roots) walk(root);
+  return found;
+}
+
+/** The element with an id. */
+function findById(roots: ShellElement[], id: string): ShellElement | null {
+  for (const root of roots) {
+    const found = findAll([root], '#' + id);
+    if (found.length > 0) return found[0]!;
+  }
+  return null;
+}
+
+/** The words an element carries itself, without the words of its children. */
+function ownWords(element: ShellElement): string {
+  return element.text.replace(/\s+/g, ' ').trim();
+}
+
+/** Every word inside an element, children included. */
+function allWords(element: ShellElement): string {
+  let out = ownWords(element);
+  for (const child of element.children) out += ' ' + allWords(child);
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/** How a shell element is named in a report. */
+function describe(element: ShellElement): string {
+  if (element.id.length > 0) return '#' + element.id;
+  if (element.classes.length > 0) return element.tag + '.' + element.classes[0];
+  return element.tag;
+}
+
+const shellRoots = parseShell(shellSource);
+
+/* ------------------------------------------- what the interface writes to */
+
+/**
+ * The elements the interface writes to, and the key each one takes.
+ *
+ * The selectors are read out of the interface's own source, so the list
+ * cannot go stale: a word that moves to a new element moves with it.
+ */
+const staticWrites: { selector: string; key: string }[] = [];
+for (const match of uiSource.matchAll(
+  /(?:^|[^\w$.])(?:set|placeholder)\(\s*'([^']+)'\s*,\s*'([^']+)'\s*\)/g,
+)) {
+  staticWrites.push({ selector: match[1]!, key: match[2]! });
+}
+for (const match of uiSource.matchAll(/querySelectorAll\(\s*'([^']+)'\s*\)/g)) {
+  staticWrites.push({ selector: match[1]!, key: '' });
+}
+
+/**
+ * The ids the interface writes to at run time.
+ *
+ * A word that is written while the game runs is a word the interface
+ * owns, so the shell must not say it either. The ids are read out of the
+ * interface's own source: the ones it looks up, and the ones it binds a
+ * name to and then writes through that name.
+ */
+const runtimeBindings = new Map<string, { id: string; selector: string }>();
+for (const match of uiSource.matchAll(
+  /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:document\.)?(?:getElementById|q)(?:<[^<>]*>)?\(\s*'([^']+)'\s*[,)]/g,
+)) {
+  runtimeBindings.set(match[1]!, { id: match[2]!, selector: '' });
+}
+for (const match of uiSource.matchAll(
+  /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:document\.)?querySelector\(\s*'([^']+)'\s*\)/g,
+)) {
+  runtimeBindings.set(match[1]!, { id: '', selector: match[2]! });
+}
+
+const writtenElements = new Set<ShellElement>();
+const writtenSelectors: string[] = [];
+
+for (const write of staticWrites) {
+  writtenSelectors.push(write.selector);
+  for (const element of findAll(shellRoots, write.selector))
+    writtenElements.add(element);
+}
+
+for (const [name, target] of runtimeBindings) {
+  const writes =
+    new RegExp('\\b' + name + '\\.(?:textContent|innerHTML)\\s*=').test(uiSource) ||
+    new RegExp('renderKeyHint\\(\\s*' + name + '\\b').test(uiSource) ||
+    new RegExp('\\b' + name + '\\.(?:appendChild|replaceChildren)\\b').test(uiSource);
+  if (!writes) continue;
+  if (target.id.length > 0) {
+    const element = findById(shellRoots, target.id);
+    if (element) writtenElements.add(element);
+    continue;
+  }
+  for (const element of findAll(shellRoots, target.selector))
+    writtenElements.add(element);
+}
+
+// The pause screen names the belt above the legend, and it reaches the
+// legend through the element in front of it.
+const toolLegend = findById(shellRoots, 'tool-legend');
+if (toolLegend && toolLegend.parent) {
+  const siblings = toolLegend.parent.children;
+  const index = siblings.indexOf(toolLegend);
+  const belt = index > 0 ? siblings[index - 1]! : null;
+  if (belt) writtenElements.add(belt);
+}
+
+/* ------------------------------------------------------- what the shell says */
+
+/** Every piece of text in the shell, and the element it sits in. */
+const shellText: { text: string; element: ShellElement; where: string }[] = [];
+function collectShellText(
+  element: ShellElement,
+  where: string,
+  out: { text: string; element: ShellElement; where: string }[],
+): void {
+  const own = ownWords(element);
+  if (own.length > 0) {
+    out.push({ text: own, element, where: where + ' ' + describe(element) });
+  }
+  for (const child of element.children) {
+    collectShellText(child, where + ' ' + describe(element), out);
+  }
+}
+for (const root of shellRoots) collectShellText(root, '', shellText);
+
+/** How many words a piece of text has. */
+function wordCount(text: string): number {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0).length;
+}
+
+const layerValues = TEXT_KEYS.map((key) => String(TEXT[key]));
+const layerSentences = layerValues.filter((value) => wordCount(value) >= 2);
+const layerParagraphs = layerValues.filter((value) => wordCount(value) >= 4);
+
+const duplicatedInShell = shellText.filter(
+  (entry) =>
+    layerSentences.some((value) => value === entry.text) ||
+    layerParagraphs.some((value) => entry.text.includes(value)),
+);
+check(
+  'the page shell spells out no sentence the text layer owns',
+  duplicatedInShell.length === 0,
+  duplicatedInShell
+    .slice(0, 10)
+    .map((entry) => entry.where.trim() + ': "' + entry.text + '"')
+    .join('; '),
+);
+
+const shellWordsInWritten = shellText.filter((entry) =>
+  writtenElements.has(entry.element),
+);
+check(
+  'every word the page shell keeps is one the interface never writes',
+  shellWordsInWritten.length === 0,
+  shellWordsInWritten
+    .slice(0, 10)
+    .map((entry) => entry.where.trim() + ': "' + entry.text + '"')
+    .join('; '),
+);
+
+const writtenWithWords: string[] = [];
+for (const element of writtenElements) {
+  const words = ownWords(element);
+  if (words.length > 0) writtenWithWords.push(describe(element) + ': "' + words + '"');
+}
+check(
+  'the interface overwrites every element it owns, and the shell is empty there',
+  writtenWithWords.length === 0,
+  writtenWithWords.slice(0, 10).join('; '),
+);
+
+const unwrittenKeys = staticWrites.filter(
+  (write) => write.key.length > 0 && !keySet.has(write.key),
+);
+check(
+  'every word the interface writes is in the text layer',
+  unwrittenKeys.length === 0,
+  unwrittenKeys.map((write) => write.key).join(', '),
+);
+
+const unresolved = staticWrites.filter(
+  (write) => findAll(shellRoots, write.selector).length === 0,
+);
+check(
+  'every element the interface writes to is in the page shell',
+  unresolved.length === 0,
+  unresolved.map((write) => write.selector).join(', '),
+);
+
+const howto = findById(shellRoots, 'howto');
+check(
+  'the how-to panel is drawn from the text layer, so the shell keeps no words in it',
+  howto !== null && allWords(howto).length === 0,
+  howto === null ? 'there is no how-to panel' : allWords(howto),
+);
+
+if (shellText.length > 0) {
+  note(
+    shellText.length + " strings are the shell's own",
+    shellText.map((entry) => entry.where.trim() + ': "' + entry.text + '"').join(' | '),
+  );
+}
+
+/* ------------------------------------------------- the career and the payout */
+
+console.log('\nTHE CAREER AND THE PAYOUT');
+
+const careerSource = sourceOf('src/game/economy/career.ts');
+const rewardSource = sourceOf('src/game/rules/reward.ts');
+
+/** The keys a file asks the text layer for. */
+function keysAskedIn(source: string): string[] {
+  const keys: string[] = [];
+  for (const match of source.matchAll(/(?:^|[^\w$.])t\(\s*'([^']+)'/g)) {
+    keys.push(match[1]!);
+  }
+  return keys;
+}
+
+const careerKeys = keysAskedIn(careerSource);
+const rewardKeys = keysAskedIn(rewardSource);
+
+check(
+  'the career asks the text layer for its sentences',
+  careerKeys.length > 0,
+  careerKeys.length + ' keys',
+);
+check(
+  'every key the career asks for is in the text layer',
+  careerKeys.every((key) => keySet.has(key)),
+  careerKeys.filter((key) => !keySet.has(key)).join(', '),
+);
+check(
+  'the payout statement comes from the text layer',
+  rewardKeys.includes('reward.statement.paid'),
+  rewardKeys.join(', '),
+);
+check(
+  'every key the payout asks for is in the text layer',
+  rewardKeys.every((key) => keySet.has(key)),
+  rewardKeys.filter((key) => !keySet.has(key)).join(', '),
+);
+
+/**
+ * The text layer is a leaf.
+ *
+ * It imports nothing but its own modules, so the rules layer can read its
+ * one sentence out of it without a circle: the rules layer depends on the
+ * text layer, and the text layer depends on nothing.
+ */
+const foreignImports: string[] = [];
+for (const name of readdirSync(textDir).filter((file) => file.endsWith('.ts'))) {
+  const source = readFileSync(resolve(textDir, name), 'utf8');
+  for (const match of source.matchAll(/from\s+'([^']+)'/g)) {
+    const specifier = match[1]!;
+    if (specifier.startsWith('.')) continue;
+    foreignImports.push(name + ' imports ' + specifier);
+  }
+}
+check(
+  'the text layer is a leaf: it imports nothing from the game',
+  foreignImports.length === 0,
+  foreignImports.join('; '),
+);
+
+/* The sentences, with the numbers in them. */
+const record = createCareer();
+record.record({
+  contractId: 'contract-1',
+  ghostId: 'aswang',
+  ghostName: 'Aswang',
+  difficulty: 'medium',
+  objective: 'identify',
+  outcome: 'win',
+  paid: 312,
+  seconds: 252,
+  identified: true,
+  teamSize: 3,
+  survivors: 2,
+  place: 'Brownstone High School',
+});
+
+const headline = careerHeadline(record);
+const headlineExpected = t('career.headline.nights', {
+  contracts: 1,
+  contractWord: t('career.count.contract.one'),
+  survived: 1,
+  nightWord: t('career.count.night.one'),
+  named: 1,
+  ghostWord: t('career.count.ghost.one'),
+});
+check(
+  "the career headline is the text layer's sentence",
+  headline === headlineExpected,
+  headline,
+);
+check(
+  'the career headline carries the numbers of the record',
+  headline.includes('1'),
+  headline,
+);
+
+const journal = careerJournal(record);
+const journalLine = journal[0] ?? '';
+const endingExpected = t('career.journal.ending.someOut', { survivors: 2, team: 3 });
+const durationExpected = t('career.duration.minutesSeconds', {
+  minutes: 4,
+  seconds: 12,
+});
+check(
+  'the career journal is one line per contract',
+  journal.length === 1,
+  journal.length + ' lines',
+);
+check(
+  'the career journal carries the numbers of the night',
+  journalLine.includes('Brownstone High School') &&
+    journalLine.includes('Aswang') &&
+    journalLine.includes(endingExpected) &&
+    journalLine.includes(t('career.journal.money.paid', { amount: 312 })) &&
+    journalLine.includes(durationExpected),
+  journalLine,
+);
+
+const won = contractOutcomeReward('win', 'medium', 'identify', 3, 3);
+check(
+  "the payout statement is the text layer's sentence and the total",
+  won.statement === t('reward.statement.paid', { amount: won.total }) &&
+    won.statement.includes(String(won.total)),
+  won.statement,
+);
+const lost = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
+check(
+  'a night that was lost says so in the text layer',
+  lost.statement === t('reward.statement.lost') && lost.paid === false,
+  lost.statement,
+);
+const abandoned = contractOutcomeReward('abort', 'medium', 'identify', 3, 0);
+check(
+  'a night that was abandoned says so in the text layer',
+  abandoned.statement === t('reward.statement.abandoned') && abandoned.paid === false,
+  abandoned.statement,
+);
+
+/* ------------------------------------------------------ the lore and the night */
+
+console.log('\nTHE LORE AND THE NIGHT');
+
+const mainSource = sourceOf('src/main.ts');
+const sessionSource = sourceOf('src/game/session.ts');
+
+/** Every source file in the game, so the lore can be traced. */
+function everySource(
+  dir: string,
+  out: { file: string; source: string }[] = [],
+): {
+  file: string;
+  source: string;
+}[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      everySource(full, out);
+      continue;
+    }
+    if (!entry.name.endsWith('.ts')) continue;
+    out.push({ file: full, source: readFileSync(full, 'utf8') });
+  }
+  return out;
+}
+
+const loreReaders = everySource(resolve(REPO_ROOT, 'src')).filter((entry) =>
+  /from\s+'[^']*lore(\.js)?'/.test(entry.source),
+);
+check(
+  'only the host reads the lore',
+  loreReaders.length === 1 && loreReaders[0]!.file.endsWith('main.ts'),
+  loreReaders.map((entry) => entry.file).join(', '),
+);
+
+const loreCall = mainSource.indexOf('loreFor(');
+check('the host reads the lore', loreCall > 0, 'at character ' + loreCall);
+
+const functionsBefore = [
+  ...mainSource
+    .slice(0, loreCall)
+    .matchAll(/(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(/g),
+];
+const enclosing =
+  functionsBefore.length > 0 ? functionsBefore[functionsBefore.length - 1]![1]! : '';
+check(
+  'the lore is read only in the function that ends the contract',
+  enclosing === 'finishMatch',
+  enclosing,
+);
+
+const phaseLine = mainSource.indexOf("G.phase = 'post_game'");
+check(
+  'the contract is over before the lore is read',
+  phaseLine > 0 && phaseLine < loreCall,
+  'the phase changes at ' + phaseLine + ', the lore is read at ' + loreCall,
+);
+
+const reportCalls = [...mainSource.matchAll(/showReport\(/g)];
+check(
+  'the report is shown once, at the end of the contract',
+  reportCalls.length === 1,
+  reportCalls.length + ' calls',
+);
+
+check(
+  'the board and the journal never read the lore',
+  !uiSource.includes('loreFor') && !uiSource.includes('GHOST_LORE'),
+);
+check(
+  'the room never publishes the lore',
+  !sessionSource.includes('loreFor') && !sessionSource.includes('GHOST_LORE'),
+);
+
+const loreInState = sessionSource.includes('ghostId: this.match.ghostId');
+if (loreInState) {
+  note(
+    "the ghost's id is published to every client",
+    'src/game/session.ts publishes ghostId in the state, so a client can work out which ghost it is. The lore itself only reaches the report, but the id it is filed under does not: the host should publish ghostId only once the phase is post_game.',
   );
 }
 
