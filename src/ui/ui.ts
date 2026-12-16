@@ -254,10 +254,15 @@ export class UIController {
   private show(id: string): void {
     this.hide(id === 'menu' ? '' : 'menu');
     document.getElementById(id)?.classList.add('active');
+    // The report after the night is the only thing on the screen. The chat
+    // sits above the screens so a team can talk in the lobby, and it was
+    // drawn over the report's buttons and its text.
+    document.getElementById('chat')?.classList.toggle('quiet', id === 'results');
   }
 
   hide(id: string): void {
     if (id) document.getElementById(id)?.classList.remove('active');
+    if (id === 'results') document.getElementById('chat')?.classList.remove('quiet');
   }
 
   isVisible(id: string): boolean {
