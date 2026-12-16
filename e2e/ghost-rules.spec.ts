@@ -191,14 +191,34 @@ const watchClosest = async (page: Page): Promise<void> => {
     const g = (
       window as unknown as {
         __umbra: {
-          G: { ghost: { position: { x: number; z: number } } | null };
+          G: {
+            ghost: { position: { x: number; z: number } } | null;
+            equipment: { protectedAt(pos: { x: number; z: number }): boolean } | null;
+          };
           player: { position: { x: number; z: number } } | null;
         };
       }
     ).__umbra;
-    const state = { min: Infinity, max: 0 };
+    const state = {
+      min: Infinity,
+      max: 0,
+      // The closest the ghost came while the crucifix was still up: that is
+      // the promise the tool makes. The closest it came over the whole
+      // window is not, because the crucifix burns down near the ghost and
+      // the runner's clock and the game's clock do not run at the same
+      // speed.
+      minWhileHeld: Infinity,
+      heldOnce: false,
+    };
     (
-      window as unknown as { __umbraClosest?: { min: number; max: number } }
+      window as unknown as {
+        __umbraClosest?: {
+          min: number;
+          max: number;
+          minWhileHeld: number;
+          heldOnce: boolean;
+        };
+      }
     ).__umbraClosest = state;
     window.setInterval(() => {
       const ghost = g.G.ghost;
@@ -210,17 +230,40 @@ const watchClosest = async (page: Page): Promise<void> => {
       );
       if (d < state.min) state.min = d;
       if (d > state.max) state.max = d;
+      // The crucifix holds the ghost off while it burns, so the closest it
+      // came in that time is what the tool promised.
+      const held = g.G.equipment?.protectedAt?.(player.position) ?? false;
+      if (held) {
+        state.heldOnce = true;
+        if (d < state.minWhileHeld) state.minWhileHeld = d;
+      }
     }, 16);
   });
 };
 
-/** How close the ghost came, and how far it went. */
-const readClosest = (page: Page): Promise<{ min: number; max: number }> =>
+/** How close the ghost came, how far it went, and how close while it was held. */
+const readClosest = (
+  page: Page,
+): Promise<{ min: number; max: number; minWhileHeld: number; heldOnce: boolean }> =>
   page.evaluate(() => {
     const state = (
-      window as unknown as { __umbraClosest?: { min: number; max: number } }
+      window as unknown as {
+        __umbraClosest?: {
+          min: number;
+          max: number;
+          minWhileHeld: number;
+          heldOnce: boolean;
+        };
+      }
     ).__umbraClosest;
-    return state ? { min: state.min, max: state.max } : { min: -1, max: -1 };
+    return state
+      ? {
+          min: state.min,
+          max: state.max,
+          minWhileHeld: state.minWhileHeld,
+          heldOnce: state.heldOnce,
+        }
+      : { min: -1, max: -1, minWhileHeld: -1, heldOnce: false };
   });
 
 test.describe('the ghost rules', () => {
@@ -277,8 +320,12 @@ test.describe('the ghost rules', () => {
     await page.waitForTimeout(45_000);
 
     const closest = await readClosest(page);
-    // It never came closer than it started.
-    expect(closest.min).toBeGreaterThan(distance - 0.2);
+    // The crucifix held the ghost off: while it was up, the ghost never came
+    // closer than it started. The whole window is not the measurement, because
+    // the crucifix burns down near the ghost and the game does not run at the
+    // runner's speed.
+    expect(closest.heldOnce, 'the crucifix must have held the ghost off').toBe(true);
+    expect(closest.minWhileHeld).toBeGreaterThan(distance - 0.2);
     // And it did not simply wander off either: it stayed in the room.
     expect(closest.max).toBeLessThan(distance + 6);
     // The investigator is still standing.
