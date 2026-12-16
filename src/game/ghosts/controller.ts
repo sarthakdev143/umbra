@@ -1434,16 +1434,16 @@ class GhostBrain implements GhostController {
  * Whether a video camera can see the ghost right now.
  *
  * A camera is a pair of eyes of its own: it needs no torch and nobody
- * standing next to it. What stops it is the ghost. The Phantom cannot be
- * filmed at all, and a ghost that has just been filmed drops out of the
- * picture until it comes back.
+ * standing next to it. What stops it is the ghost. A ghost that has just been
+ * photographed or filmed drops out of the picture until it comes back, and
+ * that is the Phantom's tell: the real game photographs it, and photographing
+ * it is what makes it vanish.
  *
- * The equipment layer cannot see the ghost controller, so the host works
- * the answer out here and hands the equipment a plain boolean:
+ * The equipment layer cannot see the ghost controller, so the host works the
+ * answer out here and hands the equipment a plain boolean:
  * `ghostVisibleToCamera` on the equipment context.
  */
 export function isVisibleToCamera(controller: GhostController): boolean {
-  if (controller.def.abilities.invisibleToCamera === true) return false;
   return controller.vanishSeconds <= 0;
 }
 
