@@ -92,8 +92,29 @@ function proveDelivery(input: FinishInput): FinishResult {
     return fail('item-unreachable', 'the building has no truck to leave by');
   }
 
+  // Where the item goes.
+  //
+  // It goes in a room the investigators can walk to, and NOT in the room
+  // the truck is parked in front of: an item picked up beside the truck ends
+  // the contract on the spot, and a night that ends in two seconds is not a
+  // night. The placement used to be the objective system's own random one,
+  // which could put the bone in the investigators' laps.
+  const truckRoom = entranceRoom(level);
+  let chosen: { room: PlacedRoom; pos: Vec3 } | null = null;
+  for (const candidate of level.rooms) {
+    if (candidate === truckRoom) continue;
+    const spot = nearestWalkable(level, candidate.floor, candidate.pos);
+    if (!spot) continue;
+    if (reachFailure(level, candidate, spot)) continue;
+    chosen = { room: candidate, pos: spot };
+    break;
+  }
+  if (!chosen) {
+    return fail('item-unreachable', 'no room of this building could hold the ' + kind);
+  }
+
   const objectives = createObjectiveSystem();
-  const item = objectives.spawn(kind, level, input.seed);
+  const item = objectives.spawn(kind, level, input.seed, chosen.pos);
   if (!item) {
     return fail('item-not-placed', 'the ' + kind + ' was not placed in the building');
   }
@@ -103,6 +124,16 @@ function proveDelivery(input: FinishInput): FinishResult {
     return fail(
       'item-unreachable',
       'the ' + kind + ' was placed outside every room of the building',
+    );
+  }
+
+  // The last thing to check: the item must not be lying where the truck can
+  // already see it. Picked up there, the contract would be over before the
+  // investigators had opened a door.
+  if (objectives.isDelivered(item.pos)) {
+    return fail(
+      'item-unreachable',
+      'the ' + kind + ' is lying within reach of the truck',
     );
   }
 

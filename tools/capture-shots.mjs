@@ -445,6 +445,7 @@ const ghost = await page.evaluate(() => {
 });
 console.log('ghost', JSON.stringify(ghost));
 await wait(4000);
+await diagnose('at the ghost');
 await shot('ghost');
 
 /**
