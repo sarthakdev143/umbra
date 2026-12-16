@@ -184,11 +184,11 @@ export class UIController {
       if (e.code === 'Tab') {
         e.preventDefault();
         // Tab toggles the board, so the same key opens and closes it.
-        if (this.isVisible('journal')) this.hide('journal');
+        if (this.isVisible('journal')) this.hideJournal();
         else this.h.onOpenJournal?.();
       }
       if (e.code === 'Escape' && this.isVisible('journal')) this.hideJournal();
-      if (e.code === 'Enter' && this.isVisible('journal')) this.hide('journal');
+      if (e.code === 'Enter' && this.isVisible('journal')) this.hideJournal();
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
       }
