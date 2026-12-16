@@ -94,13 +94,24 @@ copied.
 ## Layout
 
 ```
-src/core        shared types, config, maths, RNG
-src/render      Three.js scene, materials, lighting
-src/physics     Rapier world and character controller
-src/net         transports, protocol, room negotiation
-src/game        session, match state, equipment, economy, objectives, ghosts
-src/ui          screens and HUD
-e2e             Playwright suites, run on Actions
-tools           asset pipeline, CI helpers, the contract gate
-.gravitas       task contracts (committed) and session state (ignored)
+src/core                shared types, events, config, maths, seeded RNG
+src/render              renderer, post-processing chain, night sky
+src/physics             Rapier world, character controller, occlusion tests
+src/net                 transports, protocol, the room ledger, voice chat
+src/audio               the audio engine, synthesis, spatialisation, footsteps, ghost voices
+src/game                session, match state, equipment, economy, objectives, ghosts, levels
+src/game/text           the text layer: every word the game shows
+src/game/rules          the tier table, the challenge rules, the payout
+src/game/audio-director the continuous layers and the world-event sounds
+src/game/objectives     the kinds of contract and the rules that finish them
+src/game/props          the props the game spawns, including the ones the ghost throws
+src/game/level          the building generator, the nav grid and the props
+src/game/player         the investigator and the ghost avatar
+src/game/voice          push-to-talk voice chat
+src/ui                  screens and HUD
+src/bot                 AI investigators
+e2e                    Playwright suites, run on Actions
+server                 the WebSocket relay
+tools                  asset pipeline, CI helpers, inspectors, the contract gate
+.gravitas              task contracts (committed) and session state (ignored)
 ```

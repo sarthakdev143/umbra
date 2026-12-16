@@ -5,6 +5,12 @@ procedural where it does not. This document is the catalogue; the machine-readab
 version is [tools/asset-manifest.json](../../tools/asset-manifest.json), and the
 shipped-assets credits are regenerated into [public/assets/CREDITS.md](../../../public/assets/CREDITS.md).
 
+The catalogue in `tools/asset-manifest.json` holds **16** texture sets, **4** HDRIs and
+**83** recorded sounds, and names the **11** assets it could not source. The
+published manifest in `public/assets/manifest.json` is what the renderer and the
+audio engine read; the full pull runs in CI, so the repository itself holds only
+the plank floor and the procedural puddle.
+
 ## Pipeline
 
 ```bash
@@ -102,10 +108,10 @@ Used for image-based lighting of the night map (PMREM-prefiltered at load time).
 
 | Asset                   | Source            | Source URL                                                                          | Licence           | Path                                  | In-game use                               |
 | ----------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----------------- | ------------------------------------- | ----------------------------------------- |
-| Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
-| Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
-| Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
-| Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
+| moonless_golf | Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
+| narrow_moonlit_road | Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
+| industrial_wooden_attic | Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
+| pond_bridge_night | Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
 
 ## Audio
 

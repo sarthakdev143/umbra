@@ -3,7 +3,7 @@
 Authoritative game data for the Umbra Phasmophobia clone. Everything in
 `src/game/data/` is derived from the sources listed here. Where the real game
 could not be verified, the item is listed under
-[Unverified and deliberate deviations](#unverified-and-deliberate-deviations).
+[Unverified and deliberate deviations](#14-unverified-and-deliberate-deviations).
 
 ---
 
@@ -56,32 +56,32 @@ own.
 | id            | Name        | Canonical evidence           | Tell evidence            | Hunt thr.                            | Speed m/s                             | Difficulty | Abilities                                                      |
 | ------------- | ----------- | ---------------------------- | ------------------------ | ------------------------------------ | ------------------------------------- | ---------- | -------------------------------------------------------------- |
 | `aswang`      | Aswang      | dots, freezing, writing      | -                        | 0.50                                 | 1.7 (max 2.53)                        | 4          | hideFromSpiritBox                                              |
-| `banshee`     | Banshee     | dots, ball, uv               | -                        | 0.50                                 | 1.7                                   | 4          | hideFromSpiritBox, leavesFingerprints                          |
+| `banshee`     | Banshee     | dots, ball, uv               | -                        | 0.50                                 | 1.7                                   | 4          | hideFromSpiritBox |
 | `dayan`       | Dayan       | emf5, ball, spiritbox        | -                        | 0.65                                 | 2.25 (1.2 if the player stands still) | 3          | -                                                              |
-| `deildegast`  | Deildegast  | dots, writing, emf5          | -                        | 0.50                                 | 3.0 down to 0.4 as props are moved    | 4          | hideFromSpiritBox                                              |
-| `demon`       | Demon       | writing, uv, freezing        | smudge                   | 0.70                                 | 1.7                                   | 5          | hideFromSpiritBox, leavesFingerprints                          |
+| `deildegast`  | Deildegast  | dots, writing, emf5          | -                        | 0.50                                 | 3.0, losing 0.1 m/s for every prop moved | 4          | hideFromSpiritBox                                              |
+| `demon`       | Demon       | writing, uv, freezing        | smudge                   | 0.70                                 | 1.7                                   | 5          | hideFromSpiritBox |
 | `deogen`      | Deogen      | dots, writing, spiritbox     | -                        | 0.40                                 | 3.0 far, 0.4 up close                 | 5          | -                                                              |
-| `gallu`       | Gallu       | emf5, uv, spiritbox          | salt                     | 0.60                                 | 1.7                                   | 3          | leavesFingerprints                                             |
-| `goryo`       | Goryo       | dots, emf5, uv               | -                        | 0.50                                 | 1.7                                   | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved, leavesFingerprints |
-| `hantu`       | Hantu       | ball, uv, freezing           | salt                     | 0.50                                 | 1.7 (1.4-2.7 by temperature)          | 4          | hideFromSpiritBox, stealsSalt, leavesFingerprints              |
-| `jinn`        | Jinn        | emf5, uv, freezing           | light                    | 0.50                                 | 2.5 when empowered                    | 4          | hideFromSpiritBox, drainsSanity, leavesFingerprints            |
-| `kormos`      | Kormos      | ball, spiritbox, uv          | -                        | 0.50 (0.70 if players sprint nearby) | 1.7 (x1.3 while tracking by sound)    | 4          | leavesFingerprints                                             |
+| `gallu`       | Gallu       | emf5, uv, spiritbox          | salt                     | 0.60                                 | 1.7                                   | 3          | - |
+| `goryo`       | Goryo       | dots, emf5, uv               | -                        | 0.50                                 | 1.7                                   | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved |
+| `hantu`       | Hantu       | ball, uv, freezing           | salt                     | 0.50                                 | 1.7 (1.4-2.7 by temperature)          | 4          | hideFromSpiritBox, stealsSalt |
+| `jinn`        | Jinn        | emf5, uv, freezing           | light                    | 0.50                                 | 2.5 when empowered                    | 4          | hideFromSpiritBox, drainsSanity |
+| `kormos`      | Kormos      | ball, spiritbox, fingerprints | -                        | 0.50 (0.70 if players sprint nearby) | 1.7, and it hears a sprint from 30 m | 4          | - |
 | `mare`        | Mare        | writing, ball, spiritbox     | light, footprints        | 0.60 (0.40 lit)                      | 1.7                                   | 4          | -                                                              |
 | `moroi`       | Moroi       | writing, freezing, spiritbox | smudge                   | 0.50                                 | 1.7                                   | 4          | drainsSanity                                                   |
-| `myling`      | Myling      | writing, emf5, uv            | -                        | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox, mimicsVoice, leavesFingerprints             |
-| `obake`       | Obake       | emf5, ball, uv               | fingerprints, footprints | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox, leavesFingerprints                          |
-| `obambo`      | Obambo      | writing, uv, dots            | -                        | 0.65 aggressive (0.10 calm)          | 1.445 calm / 1.955 aggressive         | 4          | hideFromSpiritBox, leavesFingerprints                          |
+| `myling`      | Myling      | writing, emf5, uv            | -                        | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox, mimicsVoice |
+| `obake`       | Obake       | emf5, ball, uv               | fingerprints, footprints | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox |
+| `obambo`      | Obambo      | writing, uv, dots            | -                        | 0.65 aggressive (0.10 calm)          | 1.445 calm / 1.955 aggressive         | 4          | hideFromSpiritBox |
 | `oni`         | Oni         | dots, emf5, freezing         | -                        | 0.50                                 | 1.7                                   | 4          | hideFromSpiritBox                                              |
-| `onryo`       | Onryo       | ball, freezing, spiritbox    | candle                   | 0.60 (0.40 near a flame)             | 1.7                                   | 4          | cannotMoveInLight                                              |
-| `phantom`     | Phantom     | dots, uv, spiritbox          | -                        | 0.50                                 | 1.7                                   | 3          | invisibleToCamera, leavesFingerprints                          |
-| `poltergeist` | Poltergeist | writing, uv, spiritbox       | fingerprints, doll       | 0.50                                 | 1.7                                   | 3          | leavesFingerprints                                             |
-| `raiju`       | Raiju       | dots, emf5, ball             | light                    | 0.65 near electronics                | 2.5 near electronics                  | 4          | hideFromSpiritBox                                              |
+| `onryo`       | Onryo       | ball, freezing, spiritbox    | candle                   | 0.60 (a lit flame within 4 m blocks its hunt) | 1.7                                   | 4          | cannotMoveInLight                                              |
+| `phantom`     | Phantom     | dots, uv, spiritbox          | -                        | 0.50                                 | 1.7                                   | 3          | - |
+| `poltergeist` | Poltergeist | writing, uv, spiritbox       | fingerprints, doll       | 0.50                                 | 1.7                                   | 3          | - |
+| `raiju`       | Raiju       | dots, emf5, ball             | light                    | 0.50 (0.65 while the team's equipment is out) | 2.5 near electronics                  | 4          | hideFromSpiritBox                                              |
 | `revenant`    | Revenant    | ball, freezing, writing      | -                        | 0.50                                 | 3.0 hunting, 1.0 blind                | 4          | hideFromSpiritBox                                              |
 | `shade`       | Shade       | emf5, freezing, writing      | -                        | 0.35                                 | 1.7                                   | 1          | hideFromSpiritBox                                              |
 | `spirit`      | Spirit      | emf5, writing, spiritbox     | smudge                   | 0.50                                 | 1.7                                   | 1          | -                                                              |
 | `thaye`       | Thaye       | dots, writing, ball          | -                        | 0.75 down to 0.15 as it ages         | 2.75 down to 1.0 as it ages           | 4          | hideFromSpiritBox                                              |
-| `the_mimic`   | The Mimic   | freezing, spiritbox, uv      | ball (fake orbs)         | 0.50                                 | 1.7                                   | 4          | leavesFingerprints                                             |
-| `the_twins`   | The Twins   | emf5, spiritbox, freezing    | -                        | 0.50                                 | 1.7                                   | 3          | -                                                              |
+| `the_mimic`   | The Mimic   | freezing, spiritbox, uv      | ball (fake orbs)         | 0.50                                 | 1.7                                   | 4          | - |
+| `the_twins`   | The Twins   | emf5, spiritbox, freezing    | -                        | 0.50                                 | 1.7 calm / 3.15 aggressive | 3          | -                                                              |
 | `wraith`      | Wraith      | dots, emf5, spiritbox        | -                        | 0.50                                 | 1.7                                   | 2          | teleports                                                      |
 | `yokai`       | Yokai       | dots, ball, spiritbox        | -                        | 0.50 (0.80 while players talk)       | 1.7                                   | 4          | -                                                              |
 | `yurei`       | Yurei       | dots, ball, freezing         | smudge                   | 0.50                                 | 1.7                                   | 3          | drainsSanity                                                   |
@@ -90,17 +90,27 @@ Notes on the behaviour parameters:
 
 - **Speed** is the real game value (S7). The default 1.7 m/s is the real base
   speed; with line of sight a ghost accelerates by 0.05 x base per second up to
-  1.65 x base (2.8 m/s), and sheds speed at 0.01 x base per second after it
-  loses the player. Blood Moon adds 15%.
+  1.65 x base (2.8 m/s) - `LOS_SPEED_BOOST` in
+  `src/game/ghosts/controller.ts`. Umbra has no Blood Moon, so nothing is
+  added to the base speed.
 - **Hunt sanity threshold** is the average team sanity at or below which the
   ghost may start a hunt. 0.50 is the real default (S8); the per-ghost values
-  are the real ones (S16, S25).
-- **hideFromSpiritBox** is derived, not invented: the Spirit Box only answers
-  if Spirit Box is one of the ghost's evidence types (S12), so every ghost
-  whose canonical set lacks `spiritbox` never responds.
-- **leavesFingerprints** is true only for the ghosts whose real evidence is
-  Ultraviolet - a ghost with Ultraviolet evidence leaves prints on the doors it
-  interacts with (S7, S9).
+  are the real ones (S16, S25). A ghost that has a rule of its own hunts at a
+  second threshold, and the table shows it in brackets.
+- **hideFromSpiritBox** keeps the ghost from publishing the Spirit Box field
+  at all (`src/game/ghosts/behaviours.ts:295`), so the box never answers for
+  it. A ghost whose roster evidence carries no `spiritbox` never answers
+  either: every reading tool asks the ghost which evidence it leaves before it
+  publishes a field (`src/game/equipment/system.ts:547`).
+- **Abilities** are the seven flags the schema carries (`GhostAbilities` in
+  `src/game/data/schema.ts:45`): `hideFromSpiritBox`,
+  `onlyMovesWhenUnobserved`, `stealsSalt`, `mimicsVoice`, `drainsSanity`,
+  `cannotMoveInLight` and `teleports`. A ghost that leaves fingerprints or
+  footprints does it through its evidence table and its entry in
+  `src/game/ghosts/rules.ts`, not through a flag.
+- **Difficulty (1-5)** is the clone's own danger rating that drives contract
+  payout and bot caution. It is derived from the real threat profile
+  (Demon and Deogen at 5, Shade and Spirit at 1).
 - **Difficulty (1-5)** is the clone's own danger rating that drives contract
   payout and bot caution. It is derived from the real threat profile
   (Demon and Deogen at 5, Shade and Spirit at 1).
@@ -136,21 +146,40 @@ are the only two tools with no evidence mapping.
 
 Prices and carry limits are the real shop values (S3, S11, S28).
 
-| id            | Real item          | Price | Max carry | Notes                                                                                         |
-| ------------- | ------------------ | ----- | --------- | --------------------------------------------------------------------------------------------- |
-| `flashlight`  | Flashlight         | $30   | 4         | Battery drains the beam. Droppable.                                                           |
-| `emf`         | EMF Reader         | $45   | 2         | Reads levels 1-5; level 5 is evidence.                                                        |
-| `spiritbox`   | Spirit Box         | $50   | 2         | Needs a dark room and the player within 5 m of the box (S12).                                 |
-| `thermometer` | Thermometer        | $30   | 2         | 0 C / 32 F or lower is Freezing Temperatures.                                                 |
-| `salt`        | Salt               | $15   | 3         | Two uses per container. Reveals footprints, slows ghosts, Tier III turns them around.         |
-| `uv`          | UV Light           | $35   | 2         | Reveals fingerprints, handprints and footprints.                                              |
-| `camera`      | Video Camera       | $50   | 4         | Live feed; shows Ghost Orbs and D.O.T.S. silhouettes. Photos of the voodoo doll pay $7 (S10). |
-| `dots`        | D.O.T.S. Projector | $65   | 2         | Green laser grid; silhouettes of the ghost.                                                   |
-| `candle`      | Firelight          | $15   | 4         | Placeable flame, 2 m range, 33% sanity-drain reduction; blocks the Onryo (S11, S18).          |
-| `crucifix`    | Crucifix           | $30   | 2         | Prevents a hunt from starting inside its radius; never stops a hunt in progress (S27).        |
-| `smudge`      | Incense            | $15   | 4         | Burns for 60 s, blinds a hunting ghost for 5 s (S11).                                         |
-| `pills`       | Sanity Medication  | $20   | 4         | Restores 20-40% sanity depending on difficulty (S5).                                          |
-| `book`        | Ghost Writing Book | $40   | 2         | Place it down and the ghost may write in it.                                                  |
+| id            | Real item          | Price | Max carry | Notes                                                                                          |
+| ------------- | ------------------ | ----- | --------- | ---------------------------------------------------------------------------------------------- |
+| `flashlight`  | Flashlight         | $30   | 4         | Battery drains the beam. Droppable.                                                            |
+| `emf`         | EMF Reader         | $45   | 2         | Reads levels 1-5; level 5 is evidence.                                                         |
+| `spiritbox`   | Spirit Box         | $50   | 2         | Needs a dark room and the ghost within 5 m of the box (S12).                                    |
+| `thermometer` | Thermometer        | $30   | 2         | 0 C / 32 F or lower is Freezing Temperatures.                                                  |
+| `salt`        | Salt               | $15   | 3         | Two uses per container. Reveals footprints and slows the ghost that crosses the pile.          |
+| `uv`          | UV Light           | $35   | 2         | Reveals fingerprints, handprints and footprints.                                               |
+| `camera`      | Video Camera       | $50   | 4         | Live feed; shows the Ghost Orb and photographs the Voodoo Doll. It never puts D.O.T.S. evidence on the board. |
+| `dots`        | D.O.T.S. Projector | $65   | 2         | Green laser grid; the only tool that puts a silhouette on the board.                            |
+| `candle`      | Firelight          | $15   | 4         | Placeable flame that burns for 180 s; a lit flame within 4 m blocks the Onryo (S11, S18).       |
+| `crucifix`    | Crucifix           | $30   | 2         | Holds a ghost off inside its radius, and burns down near the ghost it holds off.                |
+| `smudge`      | Incense            | $15   | 4         | Burns for 60 s and blinds a hunting ghost for 6 s (S11).                                        |
+| `pills`       | Sanity Medication  | $20   | 4         | Restores 30 points of nerve (40 on an easy contract, less on a harder one). Challenge forbids it. |
+| `book`        | Ghost Writing Book | $40   | 2         | Place it down and the ghost may write in it.                                                   |
+
+The numbers the tools actually use, before any upgrade, live in
+`src/game/equipment/upgrades.ts`:
+
+| Tool            | Base number                                                                    |
+| --------------- | ------------------------------------------------------------------------------ |
+| `flashlight`  | The beam dims as the battery drains; the camera battery is 300 s.              |
+| `emf`         | The EMF field falls off over 14 m.                                              |
+| `spiritbox`   | The box hears 5 m; the ghost publishes its field over 6 m.                     |
+| `thermometer` | The cold is read over 9 m, which is as far as the ghost publishes it.          |
+| `uv`          | The light reaches 3.2 m.                                                        |
+| `camera`      | The camera frames a ghost at 11 m.                                              |
+| `dots`        | The projector resolves a ghost at 5 m.                                          |
+| `candle`      | 180 s of flame.                                                                 |
+| `crucifix`    | 4 m of protection, 45 s of life, burning at 3.5 s a second near the ghost.     |
+| `smudge`      | 60 s of smoke over 3 m.                                                         |
+| `salt`        | 0.5 kg a pile; a pile survives 3 passes of the ghost.                          |
+| `pills`       | 30 points of nerve restored.                                                    |
+| `book`        | The book picks the writing up at the ghost's own rate.                          |
 
 Money and rewards (S4):
 
@@ -167,6 +196,31 @@ Money and rewards (S4):
 Difficulty multipliers (S4, S5): Amateur 1x, Intermediate 2x, Professional 3x,
 Nightmare 4x, Insanity 6x. A dead player's multiplier drops to 0.5x.
 
+### Umbra's own payout
+
+The real game's numbers are above. Umbra pays its own way, and it pays it in
+one place: `src/game/rules/reward.ts`. The host builds the payout from it,
+the results screen prints its breakdown and the wallet is credited from the
+split of its total, so the three cannot disagree.
+
+    total = base + difficulty + objective + ghost + survival
+
+- **base** is 120 dollars (`BASE_REWARD`, mirrored by
+  `CONFIG.economy.baseReward`).
+- **difficulty** is the tier's own multiplier applied to the base: 0.7x on
+  `easy`, 1x on `medium`, 1.6x on `insane` and 2.1x on `challenge`. On
+  `easy` this part is negative, and the breakdown says so instead of hiding
+  it in the multiplier.
+- **objective** multiplies by 1 for `identify`, 1.45 for `bone` and `urn`
+  and 1.2 for every other kind.
+- **ghost** multiplies by 0.8 plus a tenth of the ghost's own rating, so a
+  one-star ghost is worth 0.9 and a five-star ghost 1.3.
+- **survival** is the base award times the tier's rate (0.1, 0.15, 0.25 and
+  0.5) times the share of the team still standing.
+
+A night that was not won pays nothing at all: every part of its breakdown is
+zero, and the report says so.
+
 ---
 
 ## 5. Difficulty tiers
@@ -181,9 +235,167 @@ uses three tiers plus Challenge:
 | `insane`    | Professional         | 3x rewards, no setup, 2x sanity consumption, uncommon activity, long hunting phase, pills restore 30%, no items returned, fuse box off, objective board does not say who the ghost answers, ghost room changes rarely, most hiding spots blocked                                                                                                           |
 | `challenge` | Nightmare / Insanity | Nightmare: 4x rewards, 2x sanity consumption, longest hunting phase, pills restore 25%, ghost only gives 2 of its 3 evidence types. Insanity: 6x rewards, sanity starts at 75%, ghost gives only 1 evidence type, fingerprints last 60 s, a successful kill extends the hunt. The real Challenge Mode rotates weekly loadouts and difficulty settings (S5) |
 
+### Umbra's four tiers
+
+The table the game reads is `DIFFICULTY_PROFILES` in
+`src/game/rules/difficulty.ts`. The lobby, the ghost, the equipment and the
+payout all read this one table, so they cannot drift apart.
+
+| Tier        | Aggression | Ghost speed | Hunt frequency | Event frequency | Nerve drain | Readings that lie | Gear wears | Payout | Medicine | Permadeath | Kit                              |
+| ----------- | ---------- | ----------- | -------------- | --------------- | ----------- | ----------------- | ---------- | ------ | -------- | ---------- | -------------------------------- |
+| `easy`      | 0.7        | 0.85        | 0.35           | 0.6             | 0.7         | 0                 | 0.75       | 0.7x   | yes      | no         | the team's own                   |
+| `medium`    | 1          | 1           | 0.6            | 1               | 1           | 0.05              | 1          | 1x     | yes      | no         | the team's own                   |
+| `insane`    | 1.35       | 1.15        | 0.85           | 1.4             | 1.35        | 0.2               | 1.4        | 1.6x   | yes      | no         | the team's own                   |
+| `challenge` | 1.7        | 1.3         | 1              | 1.8             | 1.7         | 0.3               | 1.8        | 2.1x   | no       | yes        | the whole roster minus the pills |
+
+What each number does in the game:
+
+- **Ghost speed** multiplies the ghost's own speed. **Hunt frequency** is how
+  often it is allowed to come. **Event frequency** is how often it works the
+  world over: the interval is the base interval divided by it. **Nerve drain**
+  scales what it takes off an investigator. **Readings that lie** is the chance
+  that a reading is a false positive. **Gear wears** is how fast the
+  consumables burn down.
+- A tier that lies can never rule the ghost that is in the building out of the
+  contract: the board treats an unreliable reading as no reading at all.
+
+### Challenge: the six things it changes
+
+`CHALLENGE_CHANGES` in `src/game/rules/challenge.ts` is the list, and the
+tier audit checks every entry against the table, so the list cannot rot into a
+claim:
+
+1. **The whole kit** - every tool in the shop except the sanity pills, in the
+   wallet as well as in the hand, so the shop and the loadout agree.
+2. **No medicine** - a pill restores no sanity at all.
+3. **Permadeath** - one death ends that investigator for the rest of the night.
+4. **A ghost that never rests** - it can start another hunt as soon as the last
+   one ends.
+5. **A harsher night** - 30% faster, angrier, hunting sooner, bleeding the
+   nerve faster, three readings in ten lying and the gear burning through
+   almost twice as fast.
+6. **The payout** - 2.1x the base award, and half the base award again for a
+   team that comes out whole.
+
 ---
 
-## 6. Maps (8)
+## 6. The kind of contract
+
+The lobby offers seven kinds of contract, and they are not seven names for the
+same night. The rule for each is `OBJECTIVE_RULES` in
+`src/game/objectives/rules.ts`; the pool the lobby draws from is
+`objectivePool` in `src/game/match.ts`, and the two are checked against each
+other, so a kind that is on offer but cannot be finished is a failure rather
+than a surprise (`objectiveRulesAudit()`).
+
+| Kind       | Route      | Finished by                     | Ghost can defend it | Tiers                |
+| ---------- | ---------- | ------------------------------- | ------------------- | -------------------- |
+| `identify` | `board`    | naming the ghost on the board   | yes                 | all four             |
+| `photo`    | `event`    | the `photograph` event          | yes                 | easy, medium, insane |
+| `smudge`   | `event`    | the `smudge` event              | yes                 | easy, medium, insane |
+| `bone`     | `delivery` | carrying the bone to the truck  | yes                 | all four             |
+| `urn`      | `delivery` | carrying the urn to the truck   | yes                 | all four             |
+| `relic`    | `delivery` | carrying the relic to the truck | no                  | all four             |
+| `escape`   | `delivery` | carrying the keys to the truck  | yes                 | easy, medium         |
+
+Four of the seven are physical: the bone, the urn, the relic and the house
+keys are objects in the world that an investigator finds, picks up and carries
+out to the van. The ghost can break the bone and the urn while they lie on the
+floor; it cannot break the relic or the keys, so on those two it can only
+stand in the way.
+
+---
+
+## 7. The career record
+
+The wallet says how much money there is; the career record says what the money
+was for. It is plain JSON in `localStorage` under `umbra.career`
+(`CAREER_STORAGE_KEY` in `src/game/economy/career.ts`), so it survives a
+reload exactly like the wallet does.
+
+One entry per contract: the contract id (the same id the payout guard uses),
+the ghost, the tier, the objective, how the night ended, what it paid, how
+long it took, how many of the team walked out, and where it was taken. The
+summary counts the contracts, the ones survived, the ones lost, the money
+earned and the ghosts named, and the journal reads as sentences rather than as
+a table. The same night twice is one night: the record and the wallet use the
+same contract id, so they agree about what has been paid for.
+
+---
+
+## 8. The room, its ledger and the handover
+
+`src/net/room.ts` is the room's ledger: who is in the room, in which order,
+and who owns it. Two rules keep it honest:
+
+1. The owner only changes when the owner leaves. A peer that arrives, or that
+   comes back after a handover, never takes the room off somebody else.
+2. Every machine computes the owner the same way from the same events, so the
+   room has one owner in every machine's eyes and not just in one.
+
+Both transports use that one class, so a relay room and a peer-to-peer room
+that saw the same arrivals and departures agree about the owner.
+
+When the owner leaves, the next peer in the order takes the contract over, and
+the new owner is told everything the old one knew: the players, the objective,
+the ghost, the journal, the phase of the night, and the seed and the map. A
+late joiner is told the same contract. A machine that loses the connection and
+comes back is told the contract again, and it comes back under the same player
+id unless the relay has counted it as gone, in which case it takes a new one
+so the room never counts a dead machine twice.
+
+---
+
+## 9. The relay and its keep-alive
+
+`server/index.mjs` is the fallback relay. It pings every socket that has been
+quiet for 20 s (`PING_MS`) and drops one that has not answered within 90 s
+(`PONG_TIMEOUT_MS`): a laptop that sleeps leaves a socket open until the
+network says otherwise, and the room would keep counting a dead machine as a
+player. Dropping it is what makes the contract change hands instead of waiting
+for the network.
+
+The transport has the same idea of time. 32 messages may wait for the relay to
+name a machine (`MAX_PENDING`), and the oldest go first: a chat line is newer
+than the snapshot burst behind it. When the send queue reaches 256 kB
+(`CONGESTION_BYTES`) the world stream is dropped rather than queued, because
+a queued position is a position that arrives too late to be true. A join that
+the relay does not answer within 15 s is a failed join, not a hang.
+
+---
+
+## 10. The audio director
+
+`src/game/audio-director/` owns the sound of the night. It runs seven
+continuous layers - `emf`, `spiritbox`, `uv`, `dots`, `heartbeat`,
+`breathing` and `drone` - and keeps them in step with the world: the EMF
+buzz climbs with the needle, the heartbeat quickens as the nerve goes, the
+drone fades in under 30 sanity and the breathing under 45. The ghost counts
+as near at 12 m.
+
+Every other sound is matched to the thing that caused it, through three tables
+in `src/game/audio-director/events.ts`: the world events, the sounds the
+player makes, and the sounds the tools make. A ghost's voice is spatialised,
+and its reach is the reach its own rule gives it.
+
+---
+
+## 11. The text layer
+
+`src/game/text/` is the one place the words of the game are written down:
+thirteen modules, one per area, 239 keys. The UI asks for a key and gets a
+string back; it never writes a sentence of its own. A key is a path
+(`hud.meter.sanity.label`) and the key is a compile-time union, so a typo is a
+build error rather than a blank. A key that is not in the table returns the key
+itself, so a screen can never show the word "undefined".
+
+The lore behind each ghost is in `src/game/data/lore.ts`, one line per
+ghost, written in the roster's own voice. The type is the roster's own union,
+so a ghost added without a line is a compile error.
+
+---
+
+## 12. Maps (8)
 
 | id              | Real map                         | Style    | Real size | Real floors       | Real rooms |
 | --------------- | -------------------------------- | -------- | --------- | ----------------- | ---------- |
@@ -206,33 +418,12 @@ aliases are unambiguous.
 
 ### Level module alignment
 
-`src/game/level/props.ts` already ships 25 room archetypes. The mapping onto
-this vocabulary is:
-
-- **Reuse as is (14):** `foyer`, `hallway`, `living_room`, `dining_room`,
-  `kitchen`, `bedroom`, `bathroom`, `study`, `library`, `garage`,
-  `basement`, `classroom`, `cell`, `gym`.
-- **Rename onto an existing archetype:**
-
-  | Umbra type                                                                                                              | Level archetype |
-  | ----------------------------------------------------------------------------------------------------------------------- | --------------- |
-  | `utility_room`, `laundry_room`                                                                                          | `utility`       |
-  | `work_room`                                                                                                             | `workshop`      |
-  | `pantry`, `locker_room`, `chicken_coop`                                                                                 | `storage`       |
-  | `attic`                                                                                                                 | `storage`       |
-  | `science_lab`                                                                                                           | `classroom`     |
-  | `principal_office`, `guard_office`, `warden_office`, `security_office`, `visitation_room`, `nurse_station`, `reception` | `office`        |
-  | `cafeteria`                                                                                                             | `restaurant`    |
-  | `cell_block`                                                                                                            | `hallway`       |
-  | `infirmary`, `ward`, `dormitory`, `operating_room`                                                                      | `nursery`       |
-  | `day_room`                                                                                                              | `lobby`         |
-  | `barn`, `hayloft`, `stable`, `greenhouse`, `morgue`                                                                     | `warehouse`     |
-  | `master_bedroom`                                                                                                        | `bedroom`       |
-  | `hobby_room`                                                                                                            | `study`         |
-  | `courtyard`, `yard`, `campsite`                                                                                         | `balcony`       |
-
-- **Still to add (5):** `stairwell`, `campfire`, `cabin`, `tent`,
-  `path`.
+`src/game/level/props.ts` ships 61 room archetypes. The 51 ids of the
+vocabulary below are each their own archetype - `getArchetype(type)` looks
+the id up in `FURNISHINGS` - and ten more exist for the parts of a building
+that are not rooms of their own: `office`, `warehouse`, `lobby`,
+`restaurant`, `nursery`, `shower_room`, `balcony`, `shrine`, `storage`
+and `workshop`.
 
 ### Room type vocabulary (51 archetypes)
 
@@ -296,7 +487,7 @@ by at least one map and every room in every map uses only these ids.
 
 ---
 
-## 7. Conventions other modules rely on
+## 13. Conventions other modules rely on
 
 - `GhostDef.evidence[0..2]` is the canonical identifying set; it is unique per
   ghost. The journal should match on the canonical set first and treat the
@@ -312,7 +503,7 @@ by at least one map and every room in every map uses only these ids.
 
 ---
 
-## 8. Unverified and deliberate deviations
+## 14. Unverified and deliberate deviations
 
 Real game behaviour that the sources above do **not** support, and what Umbra
 does instead:
@@ -330,16 +521,21 @@ does instead:
    `mimicsVoice` is set on the Myling per the brief and is flagged the same way.
 4. **Invisible to camera.** The brief attributes this to the Wraith. The real
    rule belongs to the **Phantom**, which disappears when photographed or filmed
-   (S1, S21). `invisibleToCamera` is therefore set on the Phantom, and the
-   Wraith gets the real `teleports` flag (it teleports to a random player and
-   never steps in salt).
+   (S1, S21). The Phantom therefore carries the rule `vanishesWhenFilmed: 5` -
+   five seconds out of the picture once it has been filmed - and the Wraith
+   gets the real `teleports` flag (it teleports to a random player and never
+   steps in salt). The roster carries no `invisibleToCamera` flag: the seven
+   flags it has are listed in `GhostAbilities`.
 5. **Demon flickering lights.** Light flicker is a generic ghost event in the
    real game (S1); the Demon is documented for incense, crucifix range and
    hunting at any sanity. `light` evidence is therefore on the Mare, the Jinn
    and the Raiju, the ghosts documented to manipulate lights or electronics.
 6. **Deogen and crucifixes.** The real game has no crucifix-immune ghost;
    crucifixes stop a hunt from starting and never stop a hunt in progress, even
-   for the Demon (S27). No ability flag models this.
+   for the Demon (S27). No ability flag models this. Umbra is not the real game
+   here: a raised crucifix holds a hunting ghost off inside its radius and
+   burns down near the ghost it holds off, so the rule is a radius and a burn
+   rate rather than an ability flag.
 7. **The Twins as two entities.** The wiki (S15) states they are modelled as a
    single ghost that mimics the other, so there is no decoy twin standing in
    salt or answering the Spirit Box. Umbra models one entity with the
