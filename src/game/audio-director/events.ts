@@ -214,10 +214,7 @@ export const EVENT_TABLE: Record<string, EventRule> = {
      no-op, so the player died without a sound at all. The synthesised one
      carries it, and the recorded one will take over when it lands. */
   playerDeath: {
-    sounds: [
-      proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 }),
-      rec('scream_human', { space: 'spatial', gain: 0.8, duration: 1.5 }),
-    ],
+    sounds: [proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 })],
   },
 
   /* The ghost died — its death cry. */
