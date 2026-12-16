@@ -611,8 +611,11 @@ function buildLightRig(
   rng: Rng,
   spec: MapSpec,
   props: PropInstance[],
-): LightInstance[] {
+): { lights: LightInstance[]; practicals: LightInstance[] } {
   const lights: LightInstance[] = [];
+  // The fitting in every room, kept apart from the rig the ghost's rules
+  // read. See LevelData.practicals.
+  const practicals: LightInstance[] = [];
   const centre = {
     x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
     z: (plan.bounds.min.z + plan.bounds.max.z) / 2,
@@ -687,27 +690,30 @@ function buildLightRig(
       light.userData.baseIntensity = fitting.intensity;
       light.userData.fitting = fitting.kind;
       group.add(light);
+      practicals.push({
+        pos: { x: light.position.x, y: light.position.y, z: light.position.z },
+        color: fitting.color,
+        intensity: fitting.intensity,
+        distance: fitting.distance,
+      });
     }
   }
 
-  // The fittings the ghost's rules know about.
+  // The lights the ghost's rules know about: a flame burning in a room, the
+  // television's glow, the shafts of moonlight through the windows.
   //
-  // This list stays short on purpose. The ghost reads a lit area as a light
-  // inside its own radius and a flame as a light within four metres, so a
-  // lamp in every room would make the house as bright to the ghost as it is
-  // to the player and the Onryo would never hunt. The picture gets the room
-  // lights; the rules keep the fittings that are really alight, with the
-  // numbers the prop itself declares.
-  let lampBudget = 8;
+  // The room fittings are not in this list. A ghost that cannot move in the
+  // light would never move if every room counted as lit, and the Onryo would
+  // never hunt.
   for (const prop of props) {
-    if (!prop.light || lampBudget <= 0) continue;
-    if (prop.kind !== 'ceiling_lamp') continue;
-    lampBudget--;
+    if (!prop.light) continue;
+    if (prop.kind === 'ceiling_lamp') continue;
     lights.push({
       pos: { x: prop.pos.x, y: prop.pos.y, z: prop.pos.z },
       color: prop.light.color,
       intensity: prop.light.intensity,
       distance: prop.light.distance,
+      flame: prop.kind === 'candle',
     });
   }
 
@@ -799,7 +805,7 @@ function buildLightRig(
   }
 
   void rng;
-  return lights;
+  return { lights, practicals };
 }
 
 /* ------------------------------------------------------------ generator */
@@ -912,7 +918,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   );
 
   // Light rig.
-  const lights = buildLightRig(plan, group, rng, spec, props);
+  const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
 
   // Navigation grid. Doorway approaches are protected from furniture so a
   // chest of drawers can never seal a room off.
@@ -973,6 +979,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     props,
     doors,
     lights,
+    practicals,
     rooms: plan.floors.flatMap((f) => f.rooms),
     bounds: plan.bounds,
     atmosphere,

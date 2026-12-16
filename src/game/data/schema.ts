@@ -194,4 +194,13 @@ export interface LightInstance {
   intensity: number;
   distance: number;
   flicker?: boolean;
+  /**
+   * True for a flame: a candle burning in a room.
+   *
+   * The ghost's rules know the difference between a flame and a lamp. A ghost
+   * that cannot move in the light would never move if every room counted as
+   * lit, and a ghost that is held off by fire must be held off by fire and
+   * not by a light fitting.
+   */
+  flame?: boolean;
 }

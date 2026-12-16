@@ -78,8 +78,17 @@ export interface LevelData {
   props: PropInstance[];
   /** Interactive doors. */
   doors: DoorDef[];
-  /** Point / spot light rig. */
+  /** Point / spot light rig: the lights the ghost's rules know about. */
   lights: LightInstance[];
+  /**
+   * The fitting in every room, which is the light the player sees.
+   *
+   * These are kept apart from the rig on purpose. The rules read a lit room
+   * and a flame; the player reads a lamp to stand under. They were the same
+   * list once and the rule of the nerve was hung on the old one, so a room
+   * that looked lit gave no nerve back.
+   */
+  practicals: LightInstance[];
   /** Placed rooms. */
   rooms: PlacedRoom[];
   /** World bounds of the building. */
