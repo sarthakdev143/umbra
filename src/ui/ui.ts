@@ -34,6 +34,8 @@ export interface UiHandlers {
   onStart?: () => void;
   onLeave?: () => void;
   onOpenJournal?: () => void;
+  /** The board was closed. */
+  onCloseJournal?: () => void;
   onIdentify?: (ghostId: string) => void;
   onCloseMap?: () => void;
   onOpenShop?: () => void;
@@ -128,7 +130,7 @@ export class UIController {
     on('btn-leave', () => this.h.onLeave?.());
     on('btn-copy-code', () => this.h.onCopyCode?.());
     on('btn-copy-link', () => this.h.onCopyLink?.());
-    on('btn-journal-close', () => this.hide('journal'));
+    on('btn-journal-close', () => this.hideJournal());
     const chatInput = document.getElementById('chat-input') as HTMLInputElement | null;
     chatInput?.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -147,7 +149,10 @@ export class UIController {
     on('btn-identify', () => {
       if (this.identifyGhost) this.h.onIdentify?.(this.identifyGhost);
     });
-    on('btn-map-close', () => this.h.onCloseMap?.());
+    on('btn-map-close', () => {
+      this.setMapOpen(false);
+      this.h.onCloseMap?.();
+    });
     on('btn-shop-close', () => this.hide('shop'));
     on('btn-resume', () => this.hide('pause'));
     on('btn-pause-settings', () => this.show('settingspanel'));
@@ -182,7 +187,7 @@ export class UIController {
         if (this.isVisible('journal')) this.hide('journal');
         else this.h.onOpenJournal?.();
       }
-      if (e.code === 'Escape' && this.isVisible('journal')) this.hide('journal');
+      if (e.code === 'Escape' && this.isVisible('journal')) this.hideJournal();
       if (e.code === 'Enter' && this.isVisible('journal')) this.hide('journal');
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
@@ -423,6 +428,7 @@ export class UIController {
   /** Close the evidence board. */
   hideJournal(): void {
     this.hide('journal');
+    this.h.onCloseJournal?.();
   }
 
   /**
