@@ -207,7 +207,13 @@ const cost = await page.evaluate(async () => {
 });
 console.log('render cost', JSON.stringify(cost));
 
-/** The camera looks down -Z, so facing a target is atan2(-dx, -dz). */
+/**
+ * The camera looks down -Z, so facing a target is atan2(-dx, -dz).
+ *
+ * The pitch is levelled as well: the shot before this one looked at the
+ * objective on the floor and left the camera pointing at the floorboards, so
+ * the picture of the building was of the boards.
+ */
 const face = async (tx, tz) => {
   await page.evaluate(
     ([x, z]) => {
@@ -215,6 +221,7 @@ const face = async (tx, tz) => {
       const p = g.player;
       if (!p) return;
       p.yaw = Math.atan2(-(x - p.position.x), -(z - p.position.z));
+      p.pitch = 0;
     },
     [tx, tz],
   );
