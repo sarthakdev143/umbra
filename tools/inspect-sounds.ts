@@ -11,7 +11,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { EVENT_TABLE, resolveEventSounds } from '../src/game/audio-director/events.js';
+import { EVENT_TABLE } from '../src/game/audio-director/events.js';
 import { LOOP_IDS } from '../src/game/audio-director/loops.js';
 import { getGenerator } from '../src/audio/synthesis.js';
 import { parseFootstepSurface } from '../src/audio/footsteps.js';
@@ -25,11 +25,6 @@ const manifest = JSON.parse(
   readFileSync(new URL('../public/assets/manifest.json', import.meta.url), 'utf8'),
 ) as Manifest;
 const recorded = new Set((manifest.audio ?? []).map((a) => a.id));
-
-/** The key the engine looks a sound up under. */
-function key(id: string): string {
-  return id.toLowerCase().replace(/[\s_-]/g, '');
-}
 
 const missing: string[] = [];
 const asked = new Set<string>();
