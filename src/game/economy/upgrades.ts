@@ -338,11 +338,6 @@ export function upgradesFor(toolId: string): readonly UpgradeDef[] {
   return BY_TOOL.get(toolId) ?? [];
 }
 
-/** One level of one tool's track. */
-export function upgradeAt(toolId: string, level: number): UpgradeDef | undefined {
-  return upgradesFor(toolId).find((d) => d.level === level);
-}
-
 /** The highest level of a tool's track. 0 when the tool has no track. */
 export function maxUpgradeLevel(toolId: string): number {
   const track = upgradesFor(toolId);
@@ -355,27 +350,10 @@ export function nextUpgrade(toolId: string, level: number): UpgradeDef | undefin
 }
 
 /**
- * The cumulative value of one effect kind for a tool at a given upgrade level.
+ * Every effect total for a tool at a given upgrade level. Missing kinds are 0.
  *
  * This is the number gameplay code should use: the battery time of a level 3
- * flashlight is the base capacity plus `effectValue('flashlight', 'batteryCapacity', 3)`.
- */
-export function effectValue(
-  toolId: string,
-  kind: UpgradeEffectKind,
-  level: number,
-): number {
-  if (level <= 0) return 0;
-  const track = upgradesFor(toolId);
-  let best: UpgradeDef | undefined;
-  for (const def of track) {
-    if (def.level <= level && (!best || def.level > best.level)) best = def;
-  }
-  return best ? best.totals[kind] : 0;
-}
-
-/**
- * Every effect total for a tool at a given upgrade level. Missing kinds are 0.
+ * flashlight is the base capacity plus the `batteryCapacity` total for that level.
  */
 export function effectTotals(
   toolId: string,

@@ -322,6 +322,27 @@ interface EconomyLike {
   upgradeCost(id: string): number;
   canAfford(id: string): boolean;
   award(amount: number): void;
+  /**
+   * Take this machine's share of a published payout.
+   *
+   * The contract id is part of the payload: the wallet refuses to pay the
+   * same night twice.
+   */
+  applyPayout(
+    payout: {
+      total: number;
+      shares: Record<string, number>;
+      contractId: string;
+    },
+    playerId: string,
+  ): number;
+  /**
+   * Grant a set of tools without payment.
+   *
+   * The challenge tier hands the team the whole kit at the start of the
+   * contract, so the tools have to be in the wallet as well as in the hand.
+   */
+  grantKit?: (ids: readonly string[]) => void;
   snapshot(): {
     money: number;
     owned: Record<string, number>;
@@ -337,6 +358,11 @@ interface EconomySnapshot {
 
 interface EconomyModuleApi {
   createEconomy(initial?: number | EconomySnapshot): EconomyLike;
+  /** Split a payout between the investigators and publish it. */
+  publishPayout(
+    total: number,
+    players: { id: string; alive: boolean }[],
+  ): { total: number; shares: Record<string, number> };
   UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
 }
 interface BotController {
@@ -353,7 +379,13 @@ interface BotController {
   update(dt: number, ctx: unknown): void;
 }
 interface DataApi {
-  GHOST_ROSTER: { id: string; name: string; evidence: string[] }[];
+  GHOST_ROSTER: {
+    id: string;
+    name: string;
+    evidence: string[];
+    /** 1..5, the ghost's own difficulty rating. It pays the contract. */
+    difficulty: number;
+  }[];
   TOOL_DEFS: {
     id: string;
     name: string;
@@ -394,6 +426,34 @@ interface Pose {
   dead: boolean;
   sanity: number;
   stamina: number;
+}
+
+/**
+ * The payout the host publishes: the whole award, the share each investigator
+ * takes, and the breakdown that says where the money came from.
+ *
+ * The wallet is personal - every machine keeps its own - so the host cannot
+ * credit everybody's balance out of its own game. It publishes the split, and
+ * every machine takes the share that belongs to it.
+ */
+interface PayoutPayload {
+  /** The whole award, before it was split. */
+  total: number;
+  /** Player id -> the dollars that player takes. */
+  shares: Record<string, number>;
+  /**
+   * The contract the payout belongs to, so a payout left over from an
+   * earlier contract is ignored instead of paid twice.
+   */
+  contractId: string;
+  /** Where the award came from, so the results screen can show the parts. */
+  breakdown?: {
+    base: number;
+    difficulty: number;
+    objective: number;
+    ghost: number;
+    survival: number;
+  };
 }
 
 const G = {
@@ -456,6 +516,19 @@ const G = {
   ambienceLayers: ['amb_wind'] as string[],
   saltLeft: 3,
   contractComplete: false,
+  /**
+   * The investigators the host has seen die.
+   *
+   * The award is split by who was still standing at the end, and the host is
+   * the only machine that hears every death, so the host keeps the list.
+   */
+  deadPlayers: new Set<string>(),
+  /** The payout the host published, and the share this machine took. */
+  payout: null as PayoutPayload | null,
+  /** The contract this machine has already been paid for. */
+  paidContractId: null as string | null,
+  /** The objective this machine has already reported to the host. */
+  objectiveReported: null as 'done' | 'lost' | null,
   objectivePhotographed: false,
   objectiveSmudged: false,
   menuLevel: null as LevelLike | null,
@@ -490,7 +563,13 @@ const G = {
   /** Crucifixes other investigators have raised, and where they stand. */
   remoteCrucifix: [] as { pos: Vec3; radius: number }[],
   evidenceDefs: [] as { id: string; name: string }[],
-  ghostRoster: [] as { id: string; name: string; evidence: string[] }[],
+  ghostRoster: [] as {
+    id: string;
+    name: string;
+    evidence: string[];
+    /** 1..5, the ghost's own difficulty rating. It pays the contract. */
+    difficulty: number;
+  }[],
   maps: [] as { id: string; name: string; subtitle: string }[],
   toolCatalogue: [] as {
     id: string;
@@ -800,10 +879,11 @@ async function loadOptionalModules(): Promise<void> {
       name: e.name,
     }));
     G.ghostRoster = data.GHOST_ROSTER.map(
-      (g: { id: string; name: string; evidence: string[] }) => ({
+      (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
         id: g.id,
         name: g.name,
         evidence: g.evidence,
+        difficulty: g.difficulty,
       }),
     );
     G.toolCatalogue = data.TOOL_DEFS.map(
@@ -992,9 +1072,26 @@ function startSession(transport: Transport): void {
         // A client rebuilds the host's level deterministically from the shared seed.
         void enterMatch(state.mapId, state.seed);
       }
+      // The host ends the contract and publishes the result, so every
+      // machine reads the same outcome off the same state. The machine that
+      // asks for the outcome does not get to decide it.
+      if (state.phase === 'post_game' && G.phase !== 'post_game') {
+        // The payout travels with the state as well as in its own message,
+        // so a machine that hears one and not the other is still paid once.
+        if (state.payout) applyPayout(state.payout);
+        void finishMatch(
+          state.outcome ?? 'loss',
+          state.resultReason ?? 'The contract is over',
+        );
+      }
     },
     onJournal: (entries) => {
       G.journalEntries = entries;
+    },
+    onPayout: (payout) => {
+      // The host published the split; this machine takes the share that
+      // belongs to it and nobody else's.
+      applyPayout(payout);
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
@@ -1009,6 +1106,9 @@ function startSession(transport: Transport): void {
       // happened.
       if (event.kind === 'playerDeath') {
         const who = typeof event.id === 'string' ? event.id : null;
+        // The host is the only machine that hears every death, and the award
+        // is split by who was still standing, so the list lives here.
+        if (who) G.deadPlayers.add(who);
         if (who === G.selfId) {
           killLocalPlayer();
           return;
@@ -1090,16 +1190,47 @@ function startSession(transport: Transport): void {
       if (!G.transport?.isHost) return;
       if (G.phase !== 'in_game') return;
       if (G.objectiveKind !== 'identify') return;
-      const found = new Set(G.journalEntries.map((e) => e.evidence));
-      const solved = identifyGhost(G.ghostRoster, found);
+      const solved = identifyGhost(G.ghostRoster, G.journalEntries);
       if (solved) {
         G.ui?.toast('The board names ' + solved.name + '. Open it to submit.');
       }
     },
     onAct: (from, kind, payload) => {
+      if (kind === 'objective') {
+        // The investigator who carried the bone out of the building knows the
+        // objective is done, but the host owns the outcome and the money, so
+        // the news travels there and the host ends the contract.
+        const act = payload as { state?: string } | undefined;
+        if (!G.transport?.isHost) return;
+        if (G.phase !== 'in_game') return;
+        // The identify has its own act: it is won by naming the ghost, and
+        // it must not be won by a machine that says so.
+        if (G.objectiveKind === 'identify') return;
+        if (act?.state === 'done') {
+          void finishMatch('win', objectiveWonText());
+        } else if (act?.state === 'lost') {
+          void finishMatch('loss', 'The ghost destroyed the objective');
+        }
+        return;
+      }
+      if (kind === 'permadeath') {
+        // Permadeath: the investigator who was caught is out for the night.
+        // The host ends the contract for everyone, so the news travels there
+        // rather than one machine declaring the night over on its own.
+        if (!G.transport?.isHost) return;
+        if (G.phase !== 'in_game') return;
+        void finishMatch('loss', 'The ghost caught the last investigator');
+        return;
+      }
       if (kind === 'identify') {
         // Somebody submitted the ghost. The ghost lives on the host, so the
-        // contract is finished here.
+        // host ends the contract and publishes the result.
+        //
+        // The machine that submitted the name hears the act echoed back to
+        // itself, and it used to end its own contract when it did: it showed
+        // a win that the host had not agreed to, and it paid itself the
+        // whole award. The host decides, and everybody reads the outcome off
+        // the state it publishes.
         const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
         console.info(
           '[umbra] identify act',
@@ -1109,6 +1240,7 @@ function startSession(transport: Transport): void {
           'in the house',
           G.session?.match.ghostId,
         );
+        if (!G.transport?.isHost) return;
         if (typeof ghostId !== 'string') return;
         if (G.phase !== 'in_game') return;
         // The ghost in the building is the one that counts: the board can
@@ -1407,10 +1539,11 @@ async function startMatch(): Promise<void> {
     };
     const roster = data.GHOST_ROSTER;
     G.ghostRoster = roster.map(
-      (g: { id: string; name: string; evidence: string[] }) => ({
+      (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
         id: g.id,
         name: g.name,
         evidence: g.evidence,
+        difficulty: g.difficulty,
       }),
     );
     if (!G.maps.length) {
@@ -1454,6 +1587,15 @@ async function startMatch(): Promise<void> {
 
   G.session.match.phase = 'in_game';
   G.session.match.startedAt = Date.now();
+  // A new contract is a new night: the money, the dead and the outcome of
+  // the last one are gone.
+  G.deadPlayers.clear();
+  G.payout = null;
+  G.paidContractId = null;
+  G.objectiveReported = null;
+  G.session.match.payout = undefined;
+  G.session.match.outcome = undefined;
+  G.session.match.resultReason = undefined;
   G.session.setObjective({
     id: G.objectiveKind,
     kind: G.objectiveKind,
@@ -1515,7 +1657,16 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   const owned = Object.entries(G.economy?.owned ?? {})
     .filter(([, n]) => n > 0)
     .map(([id]) => id);
-  const kit = Array.from(new Set([...DEFAULT_LOADOUT, ...(owned as string[])]));
+  // A challenge contract hands out the whole kit: the team starts with
+  // every tool it needs, and without the pills it could not undo a bad
+  // sanity run even if it wanted to.
+  const tierKit = G.profile?.startLoadout ?? [];
+  // The kit goes into the wallet as well as into the hand, so the shop and
+  // the loadout agree about what the team has.
+  if (tierKit.length) G.economy?.grantKit?.(tierKit);
+  const kit = Array.from(
+    new Set([...DEFAULT_LOADOUT, ...(owned as string[]), ...tierKit]),
+  );
   G.equipment?.setLoadout(kit);
   G.equipment?.equip('flashlight');
 
@@ -2561,6 +2712,7 @@ function frame(now: number): void {
           reading.tool,
           reading.value,
           G.selfId,
+          reading.unreliable,
         );
         G.ui?.toast(reading.label);
       }
@@ -2631,10 +2783,14 @@ function frame(now: number): void {
         },
       });
 
-      if (G.objectives.destroyed() && G.phase === 'in_game') {
-        void finishMatch('loss', 'The ghost destroyed the objective');
-      } else if (G.phase === 'in_game' && objectiveComplete()) {
-        void finishMatch('win', objectiveWonText());
+      // The host ends the contract and pays for it. The machine that
+      // finished the objective tells the host, and the host decides.
+      if (G.phase === 'in_game') {
+        if (G.objectives.destroyed()) {
+          reportObjective('lost');
+        } else if (objectiveComplete()) {
+          reportObjective('done');
+        }
       }
     }
 
@@ -2682,11 +2838,14 @@ function frame(now: number): void {
             if (!eq) return false;
             const reading = eq.use(toolId, equipmentContextAt(bot.state.pos));
             if (!reading || reading.negative) return false;
+            // Only a reading the journal knows about is evidence.
+            if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
             G.session?.recordEvidence(
               reading.evidence,
               reading.tool,
               reading.value,
               bot.id,
+              reading.unreliable,
             );
             return true;
           },
@@ -2893,6 +3052,151 @@ function currentTier(): TierProfileLike | undefined {
   return G.rulesModule?.tierFor?.(G.difficulty);
 }
 
+/**
+ * The id of the contract being played.
+ *
+ * A payout belongs to one night only, so the guard that stops a machine
+ * paying twice can tell this contract from the last one.
+ */
+function contractIdOf(): string {
+  const match = G.session?.match;
+  return [match?.mapId ?? G.mapId, match?.seed ?? 0, match?.startedAt ?? 0].join(':');
+}
+
+/**
+ * The people in the room, and whether they were still standing.
+ *
+ * The AI investigators are the game's stand-ins, not people: they count for
+ * the survival bonus, but they take no share of the money, because there is
+ * no wallet behind them and their cut would simply vanish.
+ *
+ * The host is the only machine that hears every death, so it is the only one
+ * that can say who survived, and the award is split by that.
+ */
+function investigators(): { id: string; alive: boolean }[] {
+  const roster = G.session?.match.players ?? {};
+  const out: { id: string; alive: boolean }[] = [];
+  for (const [id, info] of Object.entries(roster)) {
+    if (info?.isBot) continue;
+    const dead = G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true);
+    out.push({ id, alive: !dead });
+  }
+  // The machine playing is always part of the team, even before the lobby
+  // has said so.
+  if (!out.some((p) => p.id === G.selfId)) {
+    out.push({ id: G.selfId, alive: G.player?.dead !== true });
+  }
+  return out;
+}
+
+/**
+ * How many investigators were still standing, the AI ones included.
+ *
+ * The survival bonus is about the team that came out of the building, so the
+ * AI investigators count towards it even though they take no money.
+ */
+function survivorsCount(): number {
+  const roster = G.session?.match.players ?? {};
+  let alive = 0;
+  for (const id of Object.keys(roster)) {
+    const dead = G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true);
+    if (!dead) alive++;
+  }
+  return alive;
+}
+
+/**
+ * The award for a contract that was won, split between the investigators.
+ *
+ * The numbers are real: the ghost's own difficulty rating and the number of
+ * investigators still standing. The results screen used to pay a rating of
+ * three and four survivors whatever happened, so a hard ghost paid the same
+ * as a shy one and a dead team was paid as if it were whole.
+ */
+function buildPayout(
+  outcome: 'win' | 'loss' | 'abort',
+  contractId: string,
+): PayoutPayload | null {
+  if (outcome !== 'win') return null;
+  const ghostDef = G.ghostRoster.find((g) => g.id === G.session?.match.ghostId);
+  const players = investigators();
+  const playersAlive = survivorsCount();
+  const breakdown = G.rulesModule
+    ? G.rulesModule.contractReward(
+        G.difficulty,
+        G.objectiveKind,
+        ghostDef?.difficulty ?? 2,
+        true,
+        playersAlive,
+      )
+    : {
+        base: 120,
+        difficulty: 0,
+        objective: 0,
+        ghost: 0,
+        survival: 0,
+        total: 120,
+      };
+  const split = G.economyModule?.publishPayout
+    ? G.economyModule.publishPayout(
+        breakdown.total,
+        players.map((p) => ({ id: p.id, alive: p.alive })),
+      )
+    : { total: breakdown.total, shares: {} };
+  return {
+    total: split.total,
+    shares: split.shares,
+    contractId,
+    breakdown: {
+      base: breakdown.base,
+      difficulty: breakdown.difficulty,
+      objective: breakdown.objective,
+      ghost: breakdown.ghost,
+      survival: breakdown.survival,
+    },
+  };
+}
+
+/**
+ * Take this machine's share of the contract's money.
+ *
+ * The wallet is personal, so every machine credits itself and nobody else.
+ * The contract id is the guard: a payout that arrives twice, or one left
+ * over from an earlier contract, must not pay twice.
+ */
+function applyPayout(payout: PayoutPayload): void {
+  if (!G.economy) return;
+  if (G.paidContractId === payout.contractId) return;
+  G.paidContractId = payout.contractId;
+  const share = G.economy.applyPayout(payout, G.selfId);
+  if (share <= 0) return;
+  saveWallet();
+  G.ui?.toast('The contract paid $' + share);
+}
+
+/**
+ * Tell the host that this machine finished the objective.
+ *
+ * The host owns the outcome and the money: the investigator who carried the
+ * bone out of the building knows the objective is done, but the contract is
+ * ended and paid by the host, so the news travels there.
+ */
+function reportObjective(state: 'done' | 'lost'): void {
+  if (G.phase !== 'in_game') return;
+  // One report a contract: the host ends the contract, so a second one
+  // would only be noise.
+  if (G.objectiveReported !== null) return;
+  G.objectiveReported = state;
+  if (G.transport?.isHost) {
+    void finishMatch(
+      state === 'done' ? 'win' : 'loss',
+      state === 'done' ? objectiveWonText() : 'The ghost destroyed the objective',
+    );
+    return;
+  }
+  G.transport?.send('all', { t: 'act', kind: 'objective', payload: { state } });
+}
+
 async function finishMatch(
   outcome: 'win' | 'loss' | 'abort',
   reason: string,
@@ -2904,34 +3208,30 @@ async function finishMatch(
   G.ui?.setLockHint(false);
   G.input.releaseLock();
 
-  // A completed contract pays out into the wallet.
-  if (outcome === 'win' && G.economy) {
-    const ghost = G.session?.match.ghostId;
-    const ghostDef = G.ghostRoster.find((g) => g.id === ghost);
-    let reward = 120 + (ghostDef ? ghostDef.evidence.length * 40 : 0);
-    try {
-      const rules = (await import('./game/rules/index.js')) as unknown as {
-        contractReward(
-          d: string,
-          o: string,
-          g: number,
-          s: boolean,
-          p: number,
-        ): { total: number };
-      };
-      reward = rules.contractReward(
-        G.difficulty,
-        G.objectiveKind,
-        ghostDef ? 3 : 2,
-        outcome === 'win',
-        4,
-      ).total;
-    } catch (e: unknown) {
-      console.warn('[main] reward fallback', e);
+  // The host owns the outcome and the money.
+  //
+  // It works the award out from the ghost's own rating and from how many
+  // investigators were still standing, splits it between them and publishes
+  // the split. Every machine then takes the share that belongs to it, so the
+  // wallet stays personal and every screen shows the same numbers.
+  const contractId = contractIdOf();
+  if (G.transport?.isHost && G.session) {
+    const payout = buildPayout(outcome, contractId);
+    if (payout) {
+      G.payout = payout;
+      G.session.match.payout = payout;
+      // The message goes out on its own, and the state carries the same
+      // payout, so a machine that hears one and not the other is still paid
+      // exactly once.
+      G.transport.send('all', { t: 'payout', payout });
     }
-    G.economy.award(reward);
-    saveWallet();
+    G.session.match.phase = 'post_game';
+    G.session.match.outcome = outcome;
+    G.session.match.resultReason = reason;
+    G.session.match.endedAt = Date.now();
+    G.session.publishState();
   }
+  if (G.payout) applyPayout(G.payout);
   const money = G.economy?.money ?? 0;
   const title =
     outcome === 'win'
@@ -2950,11 +3250,51 @@ async function finishMatch(
     const who = G.session?.match.players[entry.playerId]?.name ?? 'the team';
     return '<li>' + name + '<span class="who"> &mdash; ' + who + '</span></li>';
   });
-  const standing = collectPlayerStates();
-  const survivors = standing.filter((p) => !p.dead).length;
+  // The host knows who survived; a machine that only sees the room around
+  // it counts what it can see. The count is the whole team, the AI
+  // investigators included: they were in the building.
+  const survivors = survivorsCount();
+  const teamSize = Object.keys(G.session?.match.players ?? {}).length;
   const minutes = Math.floor(G.contractElapsed / 60);
   const seconds = Math.floor(G.contractElapsed % 60);
   const tier = G.difficulty.charAt(0).toUpperCase() + G.difficulty.slice(1);
+
+  // Where the money came from. The report used to show a wallet total and
+  // nothing else, so the player had no idea what the night was worth or
+  // which part of it they earned.
+  const payout = G.payout;
+  const ghostRating = G.ghostRoster.find(
+    (g) => g.id === G.session?.match.ghostId,
+  )?.difficulty;
+  const payoutHtml = payout
+    ? '<div class="result-payout"><span class="title">What the contract paid</span>' +
+      '<ul>' +
+      '<li>Base award<span>$' +
+      (payout.breakdown?.base ?? payout.total) +
+      '</span></li>' +
+      '<li>Tier<span>$' +
+      (payout.breakdown?.difficulty ?? 0) +
+      '</span></li>' +
+      '<li>Objective<span>$' +
+      (payout.breakdown?.objective ?? 0) +
+      '</span></li>' +
+      '<li>Ghost rating' +
+      (ghostRating ? ' (' + ghostRating + '/5)' : '') +
+      '<span>$' +
+      (payout.breakdown?.ghost ?? 0) +
+      '</span></li>' +
+      '<li>Survivors<span>$' +
+      (payout.breakdown?.survival ?? 0) +
+      '</span></li>' +
+      '<li class="total">Total<span>$' +
+      payout.total +
+      '</span></li>' +
+      '</ul>' +
+      '<div class="share">Your share<b>$' +
+      (payout.shares[G.selfId] ?? 0) +
+      '</b></div>' +
+      '</div>'
+    : '';
   G.ui?.showResults(
     title,
     '<div>' +
@@ -2978,12 +3318,13 @@ async function finishMatch(
       '<div><span>Survivors</span><b>' +
       survivors +
       ' of ' +
-      standing.length +
+      teamSize +
       '</b></div>' +
       '<div><span>Wallet</span><b>$' +
       money +
       '</b></div>' +
       '</div>' +
+      payoutHtml +
       '<div class="result-readings"><span class="title">Evidence</span>' +
       (readings.length
         ? '<ul>' + readings.join('') + '</ul>'
@@ -3032,7 +3373,13 @@ function killLocalPlayer(): void {
       : performance.now() + RESPAWN_MS;
   G.ui?.toast('The ghost took you');
   if (G.profile?.permadeath) {
-    void finishMatch('loss', 'The ghost caught the last investigator');
+    // Permadeath: one death ends the contract. The host owns the outcome,
+    // so a machine that was caught tells the host and waits for the result.
+    if (G.transport?.isHost) {
+      void finishMatch('loss', 'The ghost caught the last investigator');
+    } else {
+      G.transport?.send('all', { t: 'act', kind: 'permadeath', payload: {} });
+    }
   }
 }
 
@@ -3134,22 +3481,35 @@ function handleActions(dt: number): void {
       // The sound of the tool in the investigator's own hands. The director
       // plays it: nothing else ever told the audio that a tool was used.
       G.localSound = { kind: 'tool:' + eq.carrying };
-      if (reading && !reading.negative) {
-        // The broadcast reaches every other player; the finder records it locally
-        // because a broadcast never echoes back to its sender.
-        G.transport?.send('all', {
-          t: 'evidence',
-          id: reading.evidence,
-          tool: reading.tool,
-          value: reading.value,
-        });
-        G.session?.recordEvidence(
-          reading.evidence,
-          reading.tool,
-          reading.value,
-          G.selfId,
-        );
-        G.ui?.toast(reading.label);
+      if (reading) {
+        // Only a reading the journal knows about is evidence. The medication
+        // says what it did and the camera says what it saw, but neither is
+        // a reading on the board: a reading the board does not know would
+        // rule every ghost in the roster out.
+        const known = G.evidenceDefs.some((e) => e.id === reading.evidence);
+        if (known && !reading.negative) {
+          // The broadcast reaches every other player; the finder records it locally
+          // because a broadcast never echoes back to its sender.
+          G.transport?.send('all', {
+            t: 'evidence',
+            id: reading.evidence,
+            tool: reading.tool,
+            value: reading.value,
+            unreliable: reading.unreliable,
+          });
+          G.session?.recordEvidence(
+            reading.evidence,
+            reading.tool,
+            reading.value,
+            G.selfId,
+            reading.unreliable,
+          );
+          G.ui?.toast(reading.label);
+        } else if (!known && reading.label) {
+          // Something the tool said that is not a reading. The investigator
+          // still hears it: a pill that does nothing has to say so.
+          G.ui?.toast(reading.label);
+        }
       }
     }
   }

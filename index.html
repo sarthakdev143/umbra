@@ -1015,6 +1015,14 @@
       .resultline .lose {
         color: var(--red);
       }
+      /* The report grows with the night: a team of four, a long list of
+         readings and the money. It must scroll rather than run off the
+         bottom of the screen. */
+      #results .resultline {
+        max-height: 66vh;
+        overflow-y: auto;
+        padding-right: 8px;
+      }
 
       #lockhint {
         position: fixed;
