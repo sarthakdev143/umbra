@@ -122,7 +122,12 @@ export class WsTransport implements Transport {
           // The relay carries whatever anybody sends it, so without this check
           // any peer in the room could take the contract away from the host
           // and hand the team a building of their own.
-          if (!this.isHost && from !== this.hostPeerId()) break;
+          // The room belongs to the peer that opened it, and only that
+          // peer writes the state everyone else reads. The guard used to
+          // skip the check on the host itself, which meant any peer could
+          // replace the contract the host was running.
+          const owner = this.isHost ? this.selfId : this.hostPeerId();
+          if (from !== owner) break;
           this.authValues.set(payload.key, payload.value);
           this.emit(
             '__auth__' as TransportEvent,
