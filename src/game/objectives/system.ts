@@ -78,7 +78,12 @@ export interface ObjectiveContext {
 /** The public objective API. */
 export interface ObjectiveSystem {
   /** Place the item for a contract. Returns null when the objective needs no item. */
-  spawn(kind: ObjectiveKind, level: LevelData, seed: number): ObjectiveItem | null;
+  spawn(
+    kind: ObjectiveKind,
+    level: LevelData,
+    seed: number,
+    place?: Vec3,
+  ): ObjectiveItem | null;
   update(dt: number, ctx: ObjectiveContext): void;
   /** Try to pick the item up. Returns true when it was picked up. */
   tryPickup(playerId: PlayerId, pos: Vec3): boolean;
@@ -184,13 +189,18 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   private fallVelocity = 0;
   private falling = false;
 
-  spawn(kind: ObjectiveKind, level: LevelData, seed: number): ObjectiveItem | null {
+  spawn(
+    kind: ObjectiveKind,
+    level: LevelData,
+    seed: number,
+    place?: Vec3,
+  ): ObjectiveItem | null {
     // Only the objectives with an object in the world have anything to
     // spawn: the board, the camera, the smoke and the capture are finished
     // by the team, not by a prop on the floor.
     if (!isPhysicalObjective(kind)) return null;
     const mixed = mixObjectiveSeed(seed, kind);
-    const item = createObjectiveItem(kind, level, mixed);
+    const item = createObjectiveItem(kind, level, mixed, place);
     if (!item) return null;
 
     this.current = item;

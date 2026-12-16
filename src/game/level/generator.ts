@@ -575,6 +575,50 @@ function buildProps(
     }
   }
 
+  // The ghost's ball.
+  //
+  // The ghost pushes a ball around the house and the orb follows it, and the
+  // camera has to be able to photograph that orb: so every house has one ball
+  // in it, whatever its rooms happen to be furnished with. Without it there
+  // was nothing for the camera to find in most of the buildings.
+  const ground = plan.floors[0];
+  if (ground && ground.rooms.length > 0) {
+    const ballModel = buildProp('ball');
+    const room = ground.rooms[Math.floor(rng.next() * ground.rooms.length)];
+    if (ballModel && room) {
+      const half = ballModel.half;
+      const ox = (rng.next() - 0.5) * Math.max(0.2, room.size.x - half.x * 2 - 0.6);
+      const oz = (rng.next() - 0.5) * Math.max(0.2, room.size.z - half.z * 2 - 0.6);
+      const px = room.pos.x + ox;
+      const py = room.baseY;
+      const pz = room.pos.z + oz;
+      const rotY = rng.next() * Math.PI * 2;
+      const id = `${spec.id}-ghost-ball`;
+      // A throwable keeps its own object, so the ghost can pick it up and
+      // throw it across the room.
+      geo.addLoose({
+        name: 'prop:' + id,
+        parts: ballModel.parts.map((part) => ({
+          slot: part.slot,
+          geo: part.geo.clone(),
+          color: part.color,
+        })),
+        position: new THREE.Vector3(px, py, pz),
+        rotY,
+        scale: 1,
+      });
+      props.push({
+        id,
+        kind: 'ball',
+        pos: { x: px, y: py, z: pz },
+        rotY,
+        scale: 1,
+        throwable: ballModel.throwable,
+        movable: ballModel.movable,
+      });
+    }
+  }
+
   return { props, blockers };
 }
 

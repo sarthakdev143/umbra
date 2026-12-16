@@ -13,9 +13,19 @@ import type {
   Phase,
   PlayerInfo,
 } from '../core/types';
+import { objectiveIsOffered, objectiveRule } from './objectives/rules.js';
+import type { ObjectiveKind } from './objectives/rules.js';
 
-export type ObjectiveKind =
-  'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic' | 'escape';
+/**
+ * The kinds of contract the lobby offers.
+ *
+ * The objective table (src/game/objectives/rules.ts) owns the list: it says
+ * what each kind is and which tiers offer it. This module used to carry its
+ * own copy of the list, its own copy of the pool and its own copy of the
+ * labels, so the lobby and the table could say different things about the
+ * same contract. Now they are read out of the one table.
+ */
+export type { ObjectiveKind };
 
 export interface Objective {
   id: string;
@@ -112,22 +122,49 @@ export class Journal {
   }
 }
 
-/** Which objective kinds are legal for a given difficulty. */
+/**
+ * The order the lobby lists the contracts in.
+ *
+ * The table says which kinds a tier offers; this says how they are read
+ * out. The relic is in every pool because the table offers it on every
+ * tier: it used to be on offer at every tier while it was in no pool at
+ * all, so it was on offer and legal nowhere.
+ */
+const OBJECTIVE_ORDER: readonly ObjectiveKind[] = [
+  'identify',
+  'bone',
+  'urn',
+  'relic',
+  'photo',
+  'smudge',
+  'escape',
+];
+
+/**
+ * Which objective kinds are legal for a given difficulty.
+ *
+ * The pool is read out of the objective table, so the lobby and the table
+ * cannot drift apart: a kind the table takes off a tier is off that tier's
+ * pool the same day.
+ */
 export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
-  // The relic is in every pool: the lobby was offering it at every tier
-  // while it was in no pool at all, so it was on offer and legal nowhere.
-  if (difficulty === 'challenge') return ['identify', 'bone', 'urn', 'relic'];
-  if (difficulty === 'insane')
-    return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
-  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge', 'escape'];
+  return OBJECTIVE_ORDER.filter((kind) => objectiveIsOffered(kind, difficulty));
 }
 
+/**
+ * The label the lobby shows for each kind.
+ *
+ * The words come from the objective table, so the lobby cannot promise a
+ * contract the table does not describe. The escape contract used to read
+ * 'Escape the building' here and 'Find the keys and get out of the
+ * building' in the table, and the lobby now says what the table says.
+ */
 export const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
-  identify: 'Identify the ghost using the evidence board',
-  photo: 'Take a photo of the ghost',
-  smudge: 'Burn a smudge to force the ghost out',
-  bone: 'Find the bone and bring it to the van',
-  urn: 'Find the urn and bring it to the van',
-  relic: 'Find the relic and bring it to the van',
-  escape: 'Escape the building',
+  identify: objectiveRule('identify').label,
+  photo: objectiveRule('photo').label,
+  smudge: objectiveRule('smudge').label,
+  bone: objectiveRule('bone').label,
+  urn: objectiveRule('urn').label,
+  relic: objectiveRule('relic').label,
+  escape: objectiveRule('escape').label,
 };

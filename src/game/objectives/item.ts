@@ -165,6 +165,7 @@ export function createObjectiveItem(
   kind: ObjectiveItemKind,
   level: LevelData,
   seed: number,
+  place?: Vec3,
 ): ObjectiveItem | null {
   if (kind !== 'bone' && kind !== 'urn' && kind !== 'relic' && kind !== 'escape')
     return null;
@@ -173,7 +174,11 @@ export function createObjectiveItem(
   const room = chooseRoom(kind, level, rng);
 
   let pos: Vec3;
-  if (room) {
+  if (place) {
+    // The contract says where the item goes: the generator put it in a room
+    // the investigators can walk to, so the objective can be finished.
+    pos = { x: place.x, y: place.y, z: place.z };
+  } else if (room) {
     pos = pointInsideRoom(room, rng);
   } else {
     // No rooms at all: fall back to the level bounds.

@@ -279,7 +279,12 @@ interface ObjectiveItemLike {
   destroyed: boolean;
 }
 interface ObjectiveSystemLike {
-  spawn(kind: string, level: unknown, seed: number): ObjectiveItemLike | null;
+  spawn(
+    kind: string,
+    level: unknown,
+    seed: number,
+    place?: Vec3,
+  ): ObjectiveItemLike | null;
   update(dt: number, ctx: unknown): void;
   tryPickup(playerId: string, pos: Vec3): boolean;
   drop(playerId: string, pos: Vec3): boolean;
@@ -325,6 +330,49 @@ interface TierProfileLike {
   /** True when medicine cannot restore the nerve. */
   noMedication: boolean;
 }
+/**
+ * A contract, as the generator builds it.
+ *
+ * The host does not read the whole promise: it reads the ghost, the award
+ * and the place the objective item goes, and it refuses the contracts the
+ * generator cannot prove.
+ */
+interface ContractLike {
+  id: string;
+  mapId: string;
+  difficulty: string;
+  objective: string;
+  ghostId: string;
+  ghostName: string;
+  /** What the night pays. */
+  award: { total: number };
+  /** The object in the world, when the contract has one. */
+  item: { kind: string; room: string; pos: Vec3; reachable: boolean } | null;
+  /** The four proofs, in the order they were checked. */
+  proofs: { id: string; ok: boolean; detail: string }[];
+}
+
+/** A contract, or the reason there is not one. */
+interface ContractResultLike {
+  ok: boolean;
+  contract?: ContractLike;
+  refusal?: { code: string; reason: string };
+}
+
+interface ContractModuleApi {
+  generateContract(
+    request: {
+      seed: number;
+      difficulty: string;
+      mapId?: string;
+      ghostId?: string;
+      objective?: string;
+      survivors?: number;
+    },
+    options?: { maxAttempts?: number },
+  ): ContractResultLike;
+}
+
 interface RulesModuleApi {
   getDifficultyProfile(d: string): DifficultyProfileLike;
   /**
@@ -572,6 +620,10 @@ const G = {
     createObjectiveSystem(): ObjectiveSystemLike;
   } | null,
   rulesModule: null as RulesModuleApi | null,
+  /** The contract generator, loaded at runtime like the other sub-systems. */
+  contractFactory: null as ContractModuleApi | null,
+  /** The contract of the night being played, if it was proved. */
+  contract: null as ContractLike | null,
   profile: null as DifficultyProfileLike | null,
   economyModule: null as EconomyModuleApi | null,
   economy: null as EconomyLike | null,
@@ -965,6 +1017,12 @@ async function loadOptionalModules(): Promise<void> {
     applyDifficultyProfile();
   } catch (e: unknown) {
     console.warn('[main] no rules module', e);
+  }
+  try {
+    G.contractFactory =
+      (await import('./game/contracts/index.js')) as unknown as ContractModuleApi;
+  } catch (e: unknown) {
+    console.warn('[main] no contract generator', e);
   }
   try {
     G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
@@ -1643,15 +1701,40 @@ function listMaps(): { id: string; name: string }[] {
 
 /* ----------------------------------------------------------- match start */
 
+/**
+ * The contract of the night being played.
+ *
+ * It is built from the seed, the map, the tier, the objective and the ghost,
+ * and every one of those is known to the whole room, so the host and every
+ * client build the same contract and put the objective item in the same
+ * place. The generator refuses a contract it cannot prove, and a refused
+ * contract is not played.
+ */
+function contractOf(mapId: string, seed: number): ContractLike | null {
+  if (!G.contractFactory) return null;
+  const result = G.contractFactory.generateContract({
+    seed,
+    difficulty: G.difficulty,
+    mapId,
+    ghostId: G.session?.match.ghostId ?? undefined,
+    objective: G.objectiveKind,
+    survivors: Math.max(1, survivorsCount()),
+  });
+  if (!result.ok) return null;
+  return result.contract ?? null;
+}
+
 async function startMatch(): Promise<void> {
   if (!G.transport?.isHost || !G.session) return;
   G.ui?.toast(t('toast.preparingLocation'));
 
   const seed = G.session.match.seed || Date.now();
   G.session.match.mapId = G.mapId;
-  await enterMatch(G.mapId, seed);
 
-  // Host creates the ghost.
+  // The roster, and the ghost this night is about, are settled before the
+  // building is made: the contract names the ghost, and a contract has to be
+  // proved before the night starts.
+  let def: ReturnType<typeof ghostDef> | null = null;
   try {
     const data = (await import('./game/data/index.js')) as unknown as {
       GHOST_ROSTER: {
@@ -1688,13 +1771,45 @@ async function startMatch(): Promise<void> {
     }
     const base = roster[Math.floor(Math.random() * roster.length)];
     // The difficulty profile scales how the ghost behaves.
-    const def = ghostDef(base);
-    if (G.ghostFactory) {
-      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
-      G.session.match.ghostId = def.id;
-    }
+    def = ghostDef(base);
+    G.session.match.ghostId = def.id;
   } catch (err) {
     console.warn('[main] ghost unavailable', err);
+  }
+
+  // The contract is one thing: the building, the ghost, the tier, the
+  // objective and the money, with four proofs that it can be finished, that
+  // it can be solved, that the ghost has a home there and that it is paid
+  // right. A contract that cannot be proved is not offered.
+  const contract = G.contractFactory
+    ? G.contractFactory.generateContract({
+        seed,
+        difficulty: G.difficulty,
+        mapId: G.mapId,
+        ghostId: def?.id ?? undefined,
+        objective: G.objectiveKind,
+        survivors: Math.max(1, survivorsCount()),
+      })
+    : null;
+  if (contract && !contract.ok) {
+    // The night is not played, and the player is told why in the lobby
+    // rather than being dropped into a contract that cannot be kept.
+    G.ui?.setLobbyError(contract.refusal?.reason ?? 'This contract cannot be played.');
+    G.ui?.toast(contract.refusal?.reason ?? 'This contract cannot be played.');
+    return;
+  }
+  G.contract = contract?.contract ?? null;
+
+  await enterMatch(G.mapId, seed);
+
+  // The ghost is made once the building is there: it needs the level to
+  // walk in.
+  if (def && G.ghostFactory) {
+    try {
+      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
+    } catch (err) {
+      console.warn('[main] ghost unavailable', err);
+    }
   }
 
   G.session.match.phase = 'in_game';
@@ -1741,7 +1856,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
       G.objectiveKind === 'relic' ||
       G.objectiveKind === 'escape')
   ) {
-    const item = G.objectives.spawn(G.objectiveKind, G.level, seed);
+    // The contract says where the item goes: the generator put it in a room
+    // the investigators can walk to, so the objective can be finished.
+    const place = contractOf(mapId, seed)?.item?.pos;
+    const item = G.objectives.spawn(G.objectiveKind, G.level, seed, place);
     const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
     if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
   }
@@ -4023,26 +4141,44 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
 /**
  * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
  * console open) can inspect the live session.
+ *
+ * It is published when the game is UP, not when the module loads. The
+ * sub-systems are loaded at runtime, so a handle that appeared early would let
+ * a tool (or a test) drive a game whose wallet, tier table and level generator
+ * have not arrived yet: the shop would open onto nothing, the challenge kit
+ * would never be handed out and the tier the contract is played on would be
+ * the default one.
  */
-(window as unknown as { __umbra: unknown }).__umbra = {
-  get transport() {
-    return G.transport;
-  },
-  get session() {
-    return G.session;
-  },
-  get phase() {
-    return G.phase;
-  },
-  get player() {
-    return G.player;
-  },
-  get ready() {
-    return ready;
-  },
-  G,
-};
+function publishDebugHandle(): void {
+  (window as unknown as { __umbra: unknown }).__umbra = {
+    get transport() {
+      return G.transport;
+    },
+    get session() {
+      return G.session;
+    },
+    get phase() {
+      return G.phase;
+    },
+    get player() {
+      return G.player;
+    },
+    get ready() {
+      return ready;
+    },
+    G,
+  };
+}
 
-void boot().then(() => {
-  ready = true;
-});
+void boot().then(
+  () => {
+    ready = true;
+    publishDebugHandle();
+  },
+  (err: unknown) => {
+    // The game could not start. The handle is published anyway, so the
+    // failure is visible instead of a silent hang.
+    console.error('[main] the game could not start', err);
+    publishDebugHandle();
+  },
+);
