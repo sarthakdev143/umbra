@@ -425,7 +425,13 @@ async function boot(): Promise<void> {
       leaveRoom({ keepResults: true });
       void finishMatch('abort', 'You left the contract');
     },
-    onCloseMap: () => G.ui?.setMapOpen(false),
+    onCloseJournal: () => {
+      if (G.phase === 'in_game') G.input.requestLock();
+    },
+    onCloseMap: () => {
+      G.ui?.setMapOpen(false);
+      if (G.phase === 'in_game') G.input.requestLock();
+    },
     onChatInput: (text) => {
       // The line goes to the room.
       G.session?.chat(text, G.selfId);
@@ -438,6 +444,10 @@ async function boot(): Promise<void> {
       G.session?.act('identify', { ghostId });
     },
     onOpenJournal: () => {
+      // The board has buttons on it, and a locked pointer cannot press
+      // them: the click goes to the canvas the lock is on. The mouse is
+      // handed back for as long as the board is open.
+      G.input.releaseLock();
       if (!G.session) return;
       const roster = G.ghostRoster;
       const found = new Set(G.journalEntries.map((e) => e.evidence));
@@ -2218,7 +2228,11 @@ function updateFloorPlan(): void {
   if (!map) return;
   if (G.input.consumePress('KeyM')) {
     if (G.phase === 'in_game') {
-      G.ui?.setMapOpen(!G.ui.isMapOpen());
+      const open = !(G.ui?.isMapOpen() ?? false);
+      G.ui?.setMapOpen(open);
+      // The plan is read with the mouse, so it takes the pointer back.
+      if (open) G.input.releaseLock();
+      else G.input.requestLock();
     } else {
       G.ui?.toast('The plan opens during a contract');
     }
