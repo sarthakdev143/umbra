@@ -69,16 +69,19 @@ test.describe('multiplayer', () => {
 
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
     expect(code.length).toBeGreaterThan(0);
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    // The join is a relay round trip on a runner that draws in software, and
+    // the page before it is still loading its level: twenty seconds was not
+    // enough for the client's lobby to come up.
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
 
     // Both lobbies list two investigators.
-    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
 
     // Exactly one of them is the authority.
     const hostA = await a.evaluate(
@@ -105,11 +108,12 @@ test.describe('multiplayer', () => {
 
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
 
     await a.click('#btn-start');
 
@@ -140,15 +144,16 @@ test.describe('multiplayer', () => {
 
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
 
     await b.close();
 
-    await expect(a.locator('#playerlist .prow')).toHaveCount(1, { timeout: 20_000 });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(1, { timeout: 90_000 });
     await ctxA.close();
   });
 
@@ -172,12 +177,13 @@ test.describe('multiplayer', () => {
 
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
-    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
 
     // The money each machine had before the night.
     const before = await Promise.all([wallet(a), wallet(b)]);
@@ -251,10 +257,11 @@ test.describe('multiplayer', () => {
     // wallet behind them, so their cut is not money that vanished.
     expect(after[0] - before[0] + (after[1] - before[1])).toBe(payout!.total);
 
-    // The report says where the money came from.
+    // The report says where the money came from. The panel sets its labels
+    // in capitals, so the text is matched the way a player reads it.
     const text = await a.locator('#results').innerText();
-    expect(text).toContain('Your share');
-    expect(text).toContain('Base award');
+    expect(text.toUpperCase()).toContain('YOUR SHARE');
+    expect(text.toUpperCase()).toContain('BASE AWARD');
 
     await ctxA.close();
     await ctxB.close();
