@@ -77,6 +77,14 @@ export interface EconomySnapshot {
   owned: Record<string, number>;
   /** Tool id -> upgrade level. */
   upgrades: Record<string, number>;
+  /**
+   * The contracts this wallet has already been paid for.
+   *
+   * The guard that stops a machine paying the same night twice has to
+   * survive a reload as well, or a player who refreshes the page could be
+   * paid for a night they have already been paid for.
+   */
+  paidContracts?: string[];
 }
 
 /* ----------------------------------------------------------------- the API */
@@ -127,6 +135,8 @@ export interface Economy {
   grantKit(ids: readonly string[]): void;
   /** A plain-JSON copy of the current state. */
   snapshot(): EconomySnapshot;
+  /** The contracts this wallet has already been paid for. */
+  paidContractList(): readonly string[];
   /** Grant one item without paying for it. Host authoritative; still obeys maxCarry. */
   applyPurchase(toolId: string): boolean;
 }
@@ -234,6 +244,31 @@ export function payoutShare(payout: PublishedPayout, playerId: string): number {
   if (typeof share !== 'number' || !Number.isFinite(share)) return 0;
   return Math.round(share);
 }
+/**
+ * The line the results screen shows about a contract's money.
+ *
+ * The screen and the wallet have to say the same thing, so the screen takes
+ * the number from the payout the wallet was credited from rather than
+ * working it out a second time.
+ */
+export function payoutStatement(
+  payout: PublishedPayout | null,
+  playerId: string,
+): string {
+  if (!payout || payout.total <= 0) return 'The contract paid nothing.';
+  const share = payoutShare(payout, playerId);
+  if (share <= 0) return 'The contract paid $' + payout.total + '.';
+  if (share === payout.total) {
+    return 'The contract paid $' + payout.total + '.';
+  }
+  return (
+    'The contract paid $' +
+    payout.total +
+    '. Your share was $' +
+    share +
+    ', and the rest went to the team.'
+  );
+}
 
 /* -------------------------------------------------------------- the economy */
 
@@ -319,11 +354,14 @@ class EconomyImpl implements Economy {
   }
 
   applyPayout(payout: PublishedPayout, playerId: string): number {
+    // A payout without a contract id cannot be guarded, so it is not
+    // guarded: the empty string is not a contract, and treating it as one
+    // stopped every later payment dead.
     const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
-    if (this.paidContracts.has(contractId)) return 0;
+    if (contractId && this.paidContracts.has(contractId)) return 0;
     const share = payoutShare(payout, playerId);
     if (share <= 0) return 0;
-    this.paidContracts.add(contractId);
+    if (contractId) this.paidContracts.add(contractId);
     this.award(share);
     return share;
   }
@@ -343,7 +381,15 @@ class EconomyImpl implements Economy {
       money: this.cash,
       owned: copyCounts(this.stock),
       upgrades: copyCounts(this.ranks),
+      paidContracts: [...this.paidContracts],
     };
+  }
+
+  /**
+   * The contracts this wallet has already been paid for.
+   */
+  paidContractList(): readonly string[] {
+    return [...this.paidContracts];
   }
 
   applyPurchase(toolId: string): boolean {
@@ -375,6 +421,12 @@ class EconomyImpl implements Economy {
       if (max <= 0) continue;
       const legal = Math.max(0, Math.min(max, Math.floor(level)));
       if (legal > 0) this.ranks[id] = legal;
+    }
+    // The contracts already paid for come back with the rest of the
+    // wallet, so a reload cannot pay the same night a second time.
+    for (const id of snapshot.paidContracts ?? []) {
+      if (typeof id !== 'string' || !id) continue;
+      this.paidContracts.add(id);
     }
   }
 
@@ -411,6 +463,7 @@ export function toSnapshot(economy: Economy): EconomySnapshot {
     money: economy.money,
     owned: copyCounts(economy.owned),
     upgrades: copyCounts(economy.upgrades),
+    paidContracts: [...economy.paidContractList()],
   };
 }
 

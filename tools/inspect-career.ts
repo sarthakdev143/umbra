@@ -1,0 +1,307 @@
+/**
+ * The career record, and the money that goes with it.
+ *
+ * The wallet says how much money there is. It does not say what the money was
+ * for, and it does not remember the nights. This measures the record the
+ * player reads instead: the contracts they have played, the ghosts they have
+ * named, and the payout of every kind of night - including the nights that
+ * paid nothing.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-career.ts
+ */
+
+import {
+  CAREER_STORAGE_KEY,
+  careerGhostsHtml,
+  careerHeadline,
+  careerJournal,
+  careerJournalHtml,
+  careerTotal,
+  createCareer,
+  loadCareer,
+  payoutStatement,
+  saveCareer,
+} from '../src/game/economy/index.js';
+import type { CareerEntry, CareerStorage } from '../src/game/economy/index.js';
+import { contractOutcomeReward, contractReward } from '../src/game/rules/index.js';
+import { createEconomy, publishPayout } from '../src/game/economy/economy.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' - ' + detail : ''));
+  if (!ok) failures.push(label);
+}
+
+/* -------------------------------------------------------------- the storage */
+
+/**
+ * A storage that keeps what it is given.
+ *
+ * localStorage has this shape, and so does this: the record is written and
+ * read back without a browser.
+ */
+class MemoryStorage implements CareerStorage {
+  private readonly items = new Map<string, string>();
+
+  getItem(key: string): string | null {
+    return this.items.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.items.set(key, value);
+  }
+}
+
+/* ----------------------------------------------------------------- a night */
+
+/** A night that went well. */
+function goodNight(overrides: Partial<CareerEntry> = {}): CareerEntry {
+  return {
+    contractId: 'night-1',
+    ghostId: 'demon',
+    ghostName: 'Demon',
+    difficulty: 'medium',
+    objective: 'identify',
+    outcome: 'win',
+    paid: 150,
+    seconds: 420,
+    identified: true,
+    teamSize: 4,
+    survivors: 4,
+    place: 'Browns Point',
+    ...overrides,
+  };
+}
+
+/* --------------------------------------------------------------- the record */
+
+console.log('\nTHE RECORD');
+const career = createCareer();
+check('a new record is empty', career.entries().length === 0 && career.earned() === 0);
+check(
+  'a night is written down',
+  career.record(goodNight()) === true && career.entries().length === 1,
+);
+check(
+  'the same night twice is one night',
+  career.record(goodNight()) === false && career.entries().length === 1,
+  career.entries().length + ' nights on the record',
+);
+check(
+  'the money the nights have paid is on the record',
+  career.earned() === 150,
+  '$' + career.earned(),
+);
+check(
+  'the ghost the team named is on the record',
+  career.identified().length === 1 && career.identified()[0] === 'demon',
+  career.identified().join(', '),
+);
+career.record(
+  goodNight({
+    contractId: 'night-2',
+    ghostId: 'jinn',
+    ghostName: 'Jinn',
+    outcome: 'loss',
+    paid: 0,
+    identified: false,
+    survivors: 0,
+    seconds: 180,
+  }),
+);
+const summary = career.summary();
+check(
+  'the record counts the nights, the survivors and the money',
+  summary.contracts === 2 &&
+    summary.survived === 1 &&
+    summary.lost === 1 &&
+    summary.earned === 150 &&
+    summary.met === 2,
+  summary.contracts + ' nights, ' + summary.survived + ' survived, $' + summary.earned,
+);
+check(
+  'a night the team did not name does not count as a ghost named',
+  summary.identified.length === 1,
+  summary.identified.join(', '),
+);
+
+console.log('\nTHE RELOAD');
+const storage = new MemoryStorage();
+saveCareer(career, storage);
+check(
+  'the record is written under its own key',
+  storage.getItem(CAREER_STORAGE_KEY) !== null,
+  CAREER_STORAGE_KEY,
+);
+const reloaded = loadCareer(storage);
+check(
+  'the record survives a reload',
+  reloaded.entries().length === 2 &&
+    reloaded.earned() === 150 &&
+    reloaded.identified().length === 1,
+  reloaded.entries().length + ' nights after the reload',
+);
+check(
+  'the nights come back in the order they were played',
+  reloaded.entries()[0].contractId === 'night-2',
+  reloaded.entries()[0].contractId + ' is the newest',
+);
+const broken = new MemoryStorage();
+broken.setItem(CAREER_STORAGE_KEY, '{not json at all');
+const recovered = loadCareer(broken);
+check(
+  'a record that cannot be read is an empty record, not a broken one',
+  recovered.entries().length === 0,
+);
+
+console.log('\nTHE VOICE');
+const headline = careerHeadline(career);
+check(
+  'the record opens with a sentence',
+  headline.length > 20 && headline.endsWith('.'),
+  headline,
+);
+check('the record is not a table', !headline.includes('|') && !headline.includes('\t'));
+const journal = careerJournal(career);
+check(
+  'every night reads as a sentence',
+  journal.length === 2 &&
+    journal.every(
+      (line) => line.length > 20 && line.endsWith('.') && line.includes(' '),
+    ),
+  journal[0],
+);
+check(
+  'a night that paid nothing says so',
+  journal.some((line) => line.includes('paid nothing')),
+  journal[1],
+);
+check(
+  'a night the team lost says so',
+  journal.some((line) => line.includes('did not make it out')),
+);
+const html = careerJournalHtml(career);
+check(
+  'the journal is a list of sentences in the markup',
+  html.startsWith('<ul>') && html.endsWith('</ul>') && html.includes('<li>'),
+);
+check(
+  'the ghosts the player has named are listed in their own words',
+  careerGhostsHtml(career).includes('Demon') &&
+    careerGhostsHtml(career).includes('Jinn') === false,
+  careerGhostsHtml(career).replace(/<[^>]+>/g, ''),
+);
+check(
+  'the record says what the nights are worth',
+  careerTotal(career) === 150,
+  '$' + careerTotal(career),
+);
+
+/* --------------------------------------------------------------- the payout */
+
+console.log('\nTHE PAYOUT');
+const abandoned = contractOutcomeReward('abort', 'medium', 'identify', 3, 0);
+const lost = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
+const won = contractOutcomeReward('win', 'medium', 'identify', 3, 4);
+check(
+  'a contract that was abandoned pays nothing',
+  abandoned.total === 0 && abandoned.paid === false,
+  abandoned.statement,
+);
+check(
+  'a contract that was lost pays nothing',
+  lost.total === 0 && lost.paid === false,
+  lost.statement,
+);
+check(
+  'a contract that was won is paid in full',
+  won.paid === true &&
+    won.total === contractReward('medium', 'identify', 3, true, 4).total,
+  '$' + won.total,
+);
+const parts =
+  won.breakdown.base +
+  won.breakdown.difficulty +
+  won.breakdown.objective +
+  won.breakdown.ghost +
+  won.breakdown.survival;
+check(
+  'the parts of the award add up to the total',
+  parts === won.total,
+  parts + ' against ' + won.total,
+);
+const deadTeam = contractOutcomeReward('win', 'medium', 'identify', 3, 0);
+check(
+  'a dead team is paid no survival bonus',
+  deadTeam.breakdown.survival === 0,
+  'survival $' + deadTeam.breakdown.survival,
+);
+const shy = contractOutcomeReward('win', 'medium', 'identify', 1, 4);
+const nightmare = contractOutcomeReward('win', 'medium', 'identify', 5, 4);
+check(
+  'a harder ghost is paid more',
+  nightmare.total > shy.total,
+  '$' + shy.total + ' against $' + nightmare.total,
+);
+const easyNight = contractOutcomeReward('win', 'easy', 'identify', 3, 4);
+const challengeNight = contractOutcomeReward('win', 'challenge', 'identify', 3, 4);
+check(
+  'a harder tier is paid more',
+  challengeNight.total > easyNight.total,
+  '$' + easyNight.total + ' against $' + challengeNight.total,
+);
+
+console.log('\nTHE REPORT AND THE WALLET');
+const team = [
+  { id: 'a', alive: true },
+  { id: 'b', alive: true },
+  { id: 'c', alive: false },
+  { id: 'd', alive: false },
+];
+const payout = publishPayout(600, team, 'night-report');
+const wallet = createEconomy(0);
+const took = wallet.applyPayout(payout, 'a');
+const statement = payoutStatement(payout, 'a');
+check(
+  'the report says the number the wallet took',
+  statement.includes('$' + took),
+  statement,
+);
+check(
+  'the report says nothing was paid when nothing was paid',
+  payoutStatement(null, 'a') === 'The contract paid nothing.',
+);
+const again = wallet.applyPayout(payout, 'a');
+check(
+  'the same night cannot be paid twice',
+  again === 0 && wallet.money === took,
+  wallet.money + ' after a second payout of the same night',
+);
+
+console.log('\nTHE NIGHT SURVIVES A RELOAD');
+const saved = wallet.snapshot();
+const restored = createEconomy(saved);
+const afterReload = restored.applyPayout(payout, 'a');
+check(
+  'a night that was paid for cannot be paid for again after a reload',
+  afterReload === 0 && restored.money === took,
+  restored.money + ' after the reload',
+);
+const noId = publishPayout(600, team);
+const guardless = createEconomy(0);
+guardless.applyPayout(noId, 'a');
+const guardlessAgain = guardless.applyPayout(noId, 'a');
+check(
+  'a payout with no contract id is not blocked by the guard forever',
+  guardlessAgain > 0,
+  guardlessAgain + ' on the second payment',
+);
+
+console.log('');
+if (failures.length > 0) {
+  console.error(failures.length + ' career check(s) failed:');
+  for (const f of failures) console.error('  - ' + f);
+  process.exit(1);
+}
+console.log('Every career check passed.');
