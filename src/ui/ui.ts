@@ -425,6 +425,21 @@ export class UIController {
     this.show('journal');
   }
 
+  /**
+   * The names of the people in the room.
+   *
+   * The lobby is the only screen that used to know them, and it is closed
+   * during a contract, so the board and the chat said "bot-0" for the three
+   * investigators the game plays for you.
+   */
+  setPlayerNames(players: Record<string, { name?: string }>): void {
+    const names: Record<string, string> = {};
+    for (const [id, p] of Object.entries(players)) {
+      names[id] = p.name || 'Investigator';
+    }
+    this.playerNames = names;
+  }
+
   /** Close the evidence board. */
   hideJournal(): void {
     this.hide('journal');
