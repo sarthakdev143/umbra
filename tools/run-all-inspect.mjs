@@ -1,0 +1,141 @@
+/**
+ * Run every inspector in tools/ and report on them.
+ *
+ * The studio used to run the inspectors by hand, one at a time, and the list
+ * in CI was a hand-written copy of the files on disk. This runs them all: it
+ * finds every tools/inspect-*.ts, runs each through the same bundling path
+ * tools/run-inspect.mjs uses, and says which ones passed and which ones did
+ * not.
+ *
+ * Usage: node tools/run-all-inspect.mjs
+ *
+ * Each inspector runs in its own process, because an inspector that fails
+ * calls process.exit(1) and one that crashes must not take the rest with it.
+ */
+
+import { spawn } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The tools directory, where the inspectors live. */
+const HERE = dirname(fileURLToPath(import.meta.url));
+/** The repository root, which is where the bundler has to run from. */
+const REPO = resolve(HERE, '..');
+/** The runner that bundles and runs a single inspector. */
+const RUNNER = join(HERE, 'run-inspect.mjs');
+
+/** How long one inspector is given before it is killed. */
+const TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * The colour codes an inspector's output may carry.
+ *
+ * The escape character is built from its code point rather than written out,
+ * because a control character in the source is not something to type.
+ */
+const ANSI_COLOUR = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g');
+
+/**
+ * Every inspector on disk, in a stable order.
+ *
+ * @returns {string[]} the inspector file names
+ */
+const findInspectors = () =>
+  readdirSync(HERE)
+    .filter((name) => /^inspect-.*\.ts$/.test(name))
+    .sort();
+
+/**
+ * Run one inspector and collect what it said.
+ *
+ * @param {string} name the inspector file name
+ * @returns {Promise<{code: number, out: string, err: string}>}
+ */
+const runOne = (name) =>
+  new Promise((done) => {
+    const child = spawn(process.execPath, [RUNNER, 'tools/' + name], {
+      cwd: REPO,
+      env: { ...process.env, NO_COLOR: '1' },
+      shell: false,
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      err += chunk;
+    });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+    }, TIMEOUT_MS);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      done({ code: 1, out, err: err + error.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      done({ code: code ?? 1, out, err });
+    });
+  });
+
+/**
+ * The last line an inspector printed, without the colour codes.
+ *
+ * @param {string} text the inspector's output
+ * @returns {string} the last line that says something
+ */
+const lastLine = (text) => {
+  const lines = text
+    .replace(ANSI_COLOUR, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines.length ? lines[lines.length - 1] : '(nothing printed)';
+};
+
+const names = findInspectors();
+if (names.length === 0) {
+  console.error('no inspectors found in tools/');
+  process.exit(1);
+}
+
+console.log('Running ' + names.length + ' inspector(s) from tools/\n');
+
+const failed = [];
+for (const name of names) {
+  const result = await runOne(name);
+  if (result.code === 0) {
+    console.log(
+      'ok    ' + name.padEnd(28) + 'exit 0  ' + lastLine(result.out || result.err),
+    );
+  } else {
+    failed.push({ name, code: result.code });
+    console.log('FAIL  ' + name.padEnd(28) + 'exit ' + result.code);
+    const said = (result.out + result.err).trim();
+    if (said) {
+      console.log(
+        said
+          .split(/\r?\n/)
+          .map((line) => '      ' + line)
+          .join('\n'),
+      );
+    }
+  }
+}
+
+console.log('');
+if (failed.length === 0) {
+  console.log('Every inspector passed: ' + names.length + ' of ' + names.length + '.');
+  process.exit(0);
+}
+
+console.log(
+  failed.length +
+    ' of ' +
+    names.length +
+    ' inspector(s) failed: ' +
+    failed.map((f) => f.name + ' (exit ' + f.code + ')').join(', '),
+);
+process.exit(1);

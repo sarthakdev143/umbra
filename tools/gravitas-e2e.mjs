@@ -113,6 +113,14 @@ start('preview', 'node', [
   '127.0.0.1',
 ]);
 
+// The relay has to be listening before the game opens its socket. A game
+// that cannot reach the relay fails for a reason that has nothing to do
+// with the game, and a retry would quietly hide it.
+if (!(await waitFor('http://127.0.0.1:' + RELAY_PORT + '/health'))) {
+  console.error('the relay never came up');
+  await shutdown(1);
+}
+
 if (!(await waitFor(PREVIEW))) {
   console.error('the preview server never came up');
   await shutdown(1);

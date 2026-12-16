@@ -41,6 +41,10 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
+      # The browser specs are a project of their own: the main tsconfig only
+      # covers src, so nothing else type checks the Playwright suite.
+      - name: Type check the browser specs
+        run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.e2e.json
       - run: npm run lint
       - run: npm run format:check
 
@@ -115,6 +119,15 @@ jobs:
           node tools/run-inspect.mjs tools/inspect-tier.ts
           node tools/run-inspect.mjs tools/inspect-ghosts.ts
           node tools/run-inspect.mjs tools/inspect-bots.ts
+          node tools/run-inspect.mjs tools/inspect-career.ts
+          node tools/run-inspect.mjs tools/inspect-objectives.ts
+          node tools/run-inspect.mjs tools/inspect-audio.ts
+          node tools/run-inspect.mjs tools/inspect-audio-director.ts
+          node tools/run-inspect.mjs tools/inspect-equipment.ts
+          node tools/run-inspect.mjs tools/inspect-level.ts
+          node tools/run-inspect.mjs tools/inspect-levels.ts
+          node tools/run-inspect.mjs tools/inspect-net.ts
+          node tools/run-inspect.mjs tools/inspect-text.ts
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
