@@ -14,7 +14,7 @@ import {
   publishPayout,
   payoutShare,
 } from '../src/game/economy/index.js';
-import { contractReward } from '../src/game/rules/index.js';
+import { contractOutcomeReward, contractReward } from '../src/game/rules/index.js';
 import { GHOST_ROSTER } from '../src/game/data/index.js';
 
 let failures = 0;
@@ -145,10 +145,44 @@ check(
   bySurvivors.every((v, i) => i === 0 || v < bySurvivors[i - 1]),
   bySurvivors.join(' > '),
 );
+const lostReward = contractReward('medium', 'identify', 3, false, 0);
 check(
   'a contract that was lost pays nothing',
-  contractReward('medium', 'identify', 3, false, 0).total ===
-    contractReward('medium', 'identify', 3, false, 0).base,
+  lostReward.total === 0,
+  lostReward.total + ' was paid',
+);
+check(
+  'a lost contract has no breakdown to show',
+  lostReward.base === 0 &&
+    lostReward.difficulty === 0 &&
+    lostReward.objective === 0 &&
+    lostReward.ghost === 0 &&
+    lostReward.survival === 0,
+);
+
+// The host builds its payout from the outcome model, so the two have to
+// agree about what a night was worth.
+const lostOutcome = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
+check(
+  'the host and the rules agree that a lost contract pays nothing',
+  lostOutcome.total === 0 && lostOutcome.paid === false,
+  lostOutcome.statement,
+);
+const wonOutcome = contractOutcomeReward('win', 'medium', 'identify', 3, 4);
+const wonBreakdown = contractReward('medium', 'identify', 3, true, 4);
+check(
+  'the host and the rules agree on what a won contract pays',
+  wonOutcome.total === wonBreakdown.total && wonOutcome.paid === true,
+  wonOutcome.total + ' against ' + wonBreakdown.total,
+);
+check(
+  'the parts of the award add up to the total the host publishes',
+  wonOutcome.breakdown.base +
+    wonOutcome.breakdown.difficulty +
+    wonOutcome.breakdown.objective +
+    wonOutcome.breakdown.ghost +
+    wonOutcome.breakdown.survival ===
+    wonOutcome.total,
 );
 
 console.log('\nTHE AWARD, TIER BY TIER');

@@ -94,7 +94,9 @@ export const CONFIG = {
   },
   economy: {
     baseReward: 120,
-    difficultyMultiplier: { easy: 0.7, medium: 1, insane: 1.6, challenge: 2.1 },
+    // The reward multipliers live in the tier table now
+    // (src/game/rules/difficulty.ts). One table owns the tiers: a second copy
+    // of the numbers is a second thing to forget to change.
     fullLoadoutCost: 350,
   },
 } as const;

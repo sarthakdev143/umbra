@@ -25,6 +25,14 @@
  *
  * So the torch is worth its price, the dark is worse, and a pool of lamplight
  * is the only place the night gives anything back.
+ *
+ * WHERE THE TIER FITS
+ * This is the investigator's own rule, and it is the same on every tier: the
+ * dark and the torch cost the same everywhere. The tier's drain rate belongs
+ * to the ghost, and it is applied where the ghost bleeds the team
+ * (src/game/ghosts/behaviours.ts). Keeping the two apart is what stops the
+ * tier's number from being counted twice, which would make a harder night
+ * twice as hard as it says it is.
  */
 
 import { CONFIG } from '../core/config';

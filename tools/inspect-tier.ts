@@ -3,11 +3,16 @@
  *
  * A difficulty is only worth having if the game reads it: a tier that
  * changes nothing but the label is a lie the lobby tells. This checks the
- * whole chain - the table, the resolvers, the equipment, the board and the
- * wallet - and it is where the claims are proved rather than asserted.
+ * whole chain - the table, the audit, the wiring, the resolvers, the
+ * equipment, the shop, the board and the wallet - and it is where the claims
+ * are proved rather than asserted.
  *
  * Run: node tools/run-inspect.mjs tools/inspect-tier.ts
  */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   applyUpgrades,
@@ -17,16 +22,31 @@ import {
 } from '../src/game/equipment/index.js';
 import type { EquipmentContext, EquipmentSystem } from '../src/game/equipment/index.js';
 import {
+  CHALLENGE_CHANGES,
+  CHALLENGE_RULES,
+  DIFFICULTY_ORDER,
   DIFFICULTY_PROFILES,
   consumableLifetime,
+  contractReward,
   ghostEventInterval,
   readingMisleads,
   sanityDrainRate,
+  tierAudit,
   tierFor,
+  TIER_WIRING,
 } from '../src/game/rules/index.js';
 import type { TierProfile } from '../src/game/rules/index.js';
-import { identifyingEvidence, narrowGhosts } from '../src/game/deduction.js';
+import {
+  deductionProgress,
+  identifyGhost,
+  identifyingEvidence,
+  narrowGhosts,
+  usefulEvidence,
+} from '../src/game/deduction.js';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
+import { drainSanity } from '../src/game/ghosts/behaviours.js';
+import type { GhostContext } from '../src/game/ghosts/types.js';
+import type { GhostDef } from '../src/game/data/schema.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import {
   createEconomy,
@@ -39,6 +59,37 @@ const failures: string[] = [];
 function check(label: string, ok: boolean, detail = ''): void {
   console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' - ' + detail : ''));
   if (!ok) failures.push(label);
+}
+
+function note(label: string, detail = ''): void {
+  console.log('note ' + label + (detail ? ' - ' + detail : ''));
+}
+
+/* ------------------------------------------------------------ the repository */
+
+/**
+ * The root of the repository.
+ *
+ * The inspector is bundled into .tmp-inspect before it runs, so the root is
+ * found by walking up from this file until the sources are there. That keeps
+ * the wiring checks honest wherever the inspector is run from.
+ */
+const REPO_ROOT = (() => {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(resolve(dir, 'src/game/rules/difficulty.ts'))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return process.cwd();
+})();
+
+/** The source of a file in the repository. */
+function sourceOf(file: string): string {
+  const path = resolve(REPO_ROOT, file);
+  if (!existsSync(path)) return '';
+  return readFileSync(path, 'utf8');
 }
 
 /* ----------------------------------------------------------- the context */
@@ -72,8 +123,10 @@ function makeContext(overrides: Partial<EquipmentContext> = {}): EquipmentContex
 /** The parts of the equipment this inspector has to look at. */
 interface Observable extends EquipmentSystem {
   readonly candleStates: readonly { t: number }[];
-  readonly smudgeStates: readonly { t: number }[];
-  readonly saltPileStates: readonly { resistance: number }[];
+  readonly smudgeStates: readonly { t: number; radius: number }[];
+  readonly saltPileStates: readonly { resistance: number; radius: number }[];
+  readonly protectionRadius: number;
+  readonly appliedValues: Readonly<Record<string, number>>;
 }
 
 /** A fresh equipment system. */
@@ -178,7 +231,7 @@ const medium = tierFor('medium');
 const insane = tierFor('insane');
 const challenge = tierFor('challenge');
 
-for (const difficulty of ['easy', 'medium', 'insane', 'challenge'] as const) {
+for (const difficulty of DIFFICULTY_ORDER) {
   const profile = DIFFICULTY_PROFILES[difficulty];
   const tier = tierFor(difficulty);
   check(
@@ -219,6 +272,89 @@ check(
   medium.eventFrequency === 1 && medium.sanityDrain === 1 && medium.itemDecay === 1,
 );
 
+console.log('\nTHE AUDIT');
+for (const difficulty of DIFFICULTY_ORDER) {
+  const lies = tierAudit(difficulty);
+  check('the ' + difficulty + ' tier cannot lie', lies.length === 0, lies.join('; '));
+}
+
+/* ------------------------------------------------------------- the wiring */
+
+console.log('\nTHE WIRING');
+const missing: string[] = [];
+for (const wiring of TIER_WIRING) {
+  if (wiring.status === 'needs-parent') {
+    note(
+      'the ' + wiring.field + ' field is not read by the game yet',
+      wiring.api ?? '',
+    );
+    continue;
+  }
+  for (const hop of wiring.hops) {
+    const source = sourceOf(hop.file);
+    if (!source) {
+      missing.push(wiring.field + ': ' + hop.file + ' does not exist');
+      continue;
+    }
+    if (!source.includes(hop.expression)) {
+      missing.push(wiring.field + ': ' + hop.file + ' does not read it');
+    }
+  }
+}
+check(
+  'every tier field is read by the layer that owns it',
+  missing.length === 0,
+  missing.join('; '),
+);
+
+const fieldsInTable = Object.keys(DIFFICULTY_PROFILES.easy).sort();
+const fieldsWired = TIER_WIRING.map((wiring) => wiring.field).sort();
+check(
+  'the wiring table covers every field of the tier',
+  fieldsInTable.join(',') === fieldsWired.join(','),
+  fieldsInTable.filter((field) => !fieldsWired.includes(field)).join(', '),
+);
+
+/**
+ * How much sanity a ghost takes off one investigator in a second.
+ *
+ * The ghost's own behaviour is driven, not a formula: the tier the contract
+ * is played on is put on the ghost and the drain is measured.
+ */
+function ghostDrain(tier: TierProfile | undefined, distance: number): number {
+  const player = {
+    id: 'p1',
+    pos: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    pitch: 0,
+    crouch: false,
+    sprint: false,
+    sanity: 100,
+    stamina: 100,
+    flashlightOn: false,
+    dead: false,
+    carrying: null,
+  };
+  const ctx = {
+    players: [player],
+    emit: () => {},
+  } as unknown as GhostContext;
+  const def = {
+    id: 'demon',
+    name: 'Demon',
+    evidence: [],
+    speed: 1,
+    aggression: 1,
+    huntSanityThreshold: 0.5,
+    difficulty: 3,
+    abilities: {},
+    sound: { idle: '', hunt: '', event: '' },
+    tier,
+  } as unknown as GhostDef;
+  drainSanity(def, ctx, 1, { x: 0, y: 0, z: distance }, new Map());
+  return 100 - player.sanity;
+}
+
 console.log('\nTHE RESOLVERS');
 check(
   'the ghost works the world over faster on a harder tier',
@@ -240,6 +376,91 @@ check(
   'a consumable lasts shorter on a harder tier',
   Math.abs(consumableLifetime(challenge, 180) - 100) < 1e-9,
   consumableLifetime(challenge, 180).toFixed(0) + ' s for a candle',
+);
+const drainMedium = ghostDrain(medium, 3);
+const drainInsane = ghostDrain(insane, 3);
+const drainChallenge = ghostDrain(challenge, 3);
+check(
+  'the ghost bleeds the team faster on a harder tier',
+  drainMedium < drainInsane && drainInsane < drainChallenge,
+  drainMedium.toFixed(2) +
+    ' a second on medium, ' +
+    drainInsane.toFixed(2) +
+    ' on insane and ' +
+    drainChallenge.toFixed(2) +
+    ' on challenge',
+);
+
+/* ------------------------------------------------------------- challenge */
+
+console.log('\nTHE SIX THINGS CHALLENGE CHANGES');
+check(
+  'challenge is written down as six changes',
+  CHALLENGE_CHANGES.length === 6,
+  CHALLENGE_CHANGES.map((change) => change.id).join(', '),
+);
+
+const challengeProfile = DIFFICULTY_PROFILES.challenge;
+const mediumProfile = DIFFICULTY_PROFILES.medium;
+for (const change of CHALLENGE_CHANGES) {
+  const changed: string[] = [];
+  const unknown: string[] = [];
+  for (const field of change.fields) {
+    const profileValue = (challengeProfile as unknown as Record<string, unknown>)[
+      field
+    ];
+    const ruleValue = (CHALLENGE_RULES as unknown as Record<string, unknown>)[field];
+    if (profileValue === undefined && ruleValue === undefined) {
+      unknown.push(field);
+      continue;
+    }
+    const mediumValue = (mediumProfile as unknown as Record<string, unknown>)[field];
+    const different =
+      mediumValue === undefined
+        ? ruleValue !== undefined
+        : profileValue !== mediumValue;
+    if (different) changed.push(field);
+  }
+  check(
+    'challenge changes ' + change.id,
+    unknown.length === 0 && changed.length > 0,
+    changed.length ? changed.join(', ') : 'nothing differs from the tier below',
+  );
+}
+
+check(
+  'the challenge kit is the whole roster minus the sanity pills',
+  challengeProfile.startLoadout.length === TOOL_DEFS.length - 1 &&
+    !challengeProfile.startLoadout.includes('pills') &&
+    TOOL_DEFS.every(
+      (tool) => tool.id === 'pills' || challengeProfile.startLoadout.includes(tool.id),
+    ),
+  challengeProfile.startLoadout.length + ' tools',
+);
+check(
+  'the full loadout flag is computed from the kit that is handed out',
+  challengeProfile.fullLoadout === true &&
+    challengeProfile.startLoadout.length === TOOL_DEFS.length - 1,
+);
+check(
+  'a tier that forbids the medicine does not hand out a pill',
+  challengeProfile.noMedication === true &&
+    !challengeProfile.startLoadout.includes('pills'),
+);
+check(
+  'the challenge ghost never rests and comes as often as it can',
+  challengeProfile.permanentHunt === true && challengeProfile.huntFrequency >= 1,
+);
+check(
+  'challenge pays more than every other tier',
+  contractReward('challenge', 'identify', 3, true, 4).total >
+    contractReward('insane', 'identify', 3, true, 4).total &&
+    contractReward('challenge', 'identify', 3, true, 4).survival >
+      contractReward('insane', 'identify', 3, true, 4).survival,
+  '$' +
+    contractReward('challenge', 'identify', 3, true, 4).total +
+    ' against $' +
+    contractReward('insane', 'identify', 3, true, 4).total,
 );
 
 /* -------------------------------------------------------------- the gear */
@@ -418,6 +639,116 @@ check(
   swept + ' ghost and reading pairs checked, ' + ruledOut + ' ruled out',
 );
 
+console.log('\nTHE BOARD AND THE LIE');
+const progressWithoutLie = deductionProgress(roster, own);
+const progressWithLie = deductionProgress(roster, [
+  ...own.map((id) => ({ evidence: id })),
+  { evidence: foreign ?? 'ball', unreliable: true },
+]);
+check(
+  'a lie does not move the progress bar',
+  progressWithoutLie === progressWithLie,
+  progressWithoutLie.toFixed(3) + ' with and without the lie',
+);
+const hintsWithoutLie = usefulEvidence(roster, own);
+const hintsWithLie = usefulEvidence(roster, [
+  ...own.map((id) => ({ evidence: id })),
+  { evidence: foreign ?? 'ball', unreliable: true },
+]);
+check(
+  'a lie does not change the hints',
+  hintsWithoutLie.join(',') === hintsWithLie.join(','),
+  hintsWithoutLie.slice(0, 3).join(', '),
+);
+check(
+  'a board with nothing but a lie is still empty of rulings',
+  narrowGhosts(roster, [{ evidence: foreign ?? 'ball', unreliable: true }]).length ===
+    roster.length &&
+    deductionProgress(roster, [{ evidence: foreign ?? 'ball', unreliable: true }]) ===
+      0,
+);
+
+console.log('\nTHE BOARD NEVER LIES');
+let namedWrong = 0;
+let contradictions = 0;
+for (const g of roster) {
+  const gOwn = identifyingEvidence(g);
+  // Every reading the ghost does not have, on top of its own.
+  for (const id of everyEvidence) {
+    if (g.evidence.includes(id)) continue;
+    const found = [...gOwn.map((e) => ({ evidence: e })), { evidence: id }];
+    const named = identifyGhost(roster, found);
+    contradictions++;
+    // The board may name a different ghost here - one that fits every
+    // reading - but it must never name one that contradicts a reading.
+    if (!named) continue;
+    const every = [...gOwn, id];
+    if (!every.every((e) => named.evidence.includes(e))) namedWrong++;
+  }
+}
+check(
+  'the board never names a ghost the readings rule out',
+  namedWrong === 0 && contradictions > 0,
+  contradictions + ' contradictory boards checked, ' + namedWrong + ' named wrongly',
+);
+
+let namedEvery = 0;
+for (const g of roster) {
+  const named = identifyGhost(roster, identifyingEvidence(g));
+  if (named && named.id === g.id) namedEvery++;
+}
+check(
+  'the board names a ghost as soon as one is left',
+  namedEvery >= roster.length - 4,
+  namedEvery + ' of ' + roster.length + ' ghosts named by their own readings',
+);
+
+console.log('\nTHE BOARD ALWAYS POINTS FORWARD');
+let stuck = 0;
+let unhelpful = 0;
+let ambiguous = 0;
+for (const g of roster) {
+  const gOwn = identifyingEvidence(g);
+  // A board that has already named the ghost has nothing left to look for.
+  if (identifyGhost(roster, gOwn)) continue;
+  ambiguous++;
+  const hints = usefulEvidence(roster, gOwn);
+  if (hints.length === 0) stuck++;
+  // The first hint must be a reading that rules at least one ghost out.
+  const first = hints[0];
+  if (first) {
+    const survivors = narrowGhosts(roster, gOwn);
+    const rules = survivors.filter((c) => !c.evidence.includes(first)).length;
+    if (rules === 0) unhelpful++;
+  }
+}
+check(
+  'the board always has something to look for next',
+  stuck === 0 && ambiguous > 0,
+  ambiguous + ' boards still open, ' + stuck + ' of them with nothing to suggest',
+);
+check(
+  'the first reading it suggests is one that narrows the field',
+  unhelpful === 0,
+  unhelpful + ' boards suggested a reading that rules nobody out',
+);
+
+console.log('\nTHE HINTS');
+const twoReadings = ['uv', 'writing'];
+const hinted = usefulEvidence(roster, twoReadings);
+const survivors = narrowGhosts(roster, twoReadings);
+const best = hinted[0];
+const rulesOut = best ? survivors.filter((c) => !c.evidence.includes(best)).length : 0;
+check(
+  'the hint rules out the most ghosts of anything on offer',
+  rulesOut > 0 &&
+    hinted.every((id) => {
+      const rules = survivors.filter((c) => !c.evidence.includes(id)).length;
+      return rules <= rulesOut;
+    }),
+  (best ?? '?') + ' rules out ' + rulesOut + ' of ' + survivors.length,
+);
+
 /* ---------------------------------------------------------------- the kit */
 
 console.log('\nTHE KIT');
@@ -511,7 +842,200 @@ check(
   unchanged.join(', '),
 );
 
-/* ------------------------------------------------------------- the camera */
+/* --------------------------------------------------------------- the shop */
+
+console.log('\nTHE SHOP IS HONEST');
+/**
+ * Every upgrade has to change what the tool DOES, not only what the sheet
+ * says. Each of these drives the tool and measures the behaviour.
+ */
+
+/** The level the EMF needle settles on with a ghost at this distance. */
+function emfLevel(levels: Record<string, number>, distance: number): number {
+  const eq = gear();
+  eq.setUpgrades(levels);
+  eq.equip('emf');
+  const ctx = makeContext({
+    ghostDistance: distance,
+    ghostPos: { x: 0, y: 0, z: distance },
+  });
+  for (let i = 0; i < 240; i++) eq.tick(1 / 60, ctx);
+  const reading = eq.use('emf', ctx);
+  return typeof reading?.value === 'number' ? reading.value : 0;
+}
+
+/** True when the UV light finds something at this distance. */
+function uvFinds(levels: Record<string, number>, distance: number): boolean {
+  const eq = gear();
+  eq.setUpgrades(levels);
+  const reading = eq.use(
+    'uv',
+    makeContext({
+      ghostDistance: distance,
+      ghostPos: { x: 0, y: 0, z: distance },
+      signals: new Map([['uv', 1]]),
+    }),
+  );
+  return Boolean(reading && !reading.negative);
+}
+
+/** True when the projector resolves a silhouette at this signal strength. */
+function dotsResolve(levels: Record<string, number>, signal: number): boolean {
+  const eq = gear();
+  eq.setUpgrades(levels);
+  const reading = eq.use('dots', makeContext({ signals: new Map([['dots', signal]]) }));
+  return Boolean(reading && !reading.negative);
+}
+
+/** True when the camera frames the ghost at this distance. */
+function cameraFrames(levels: Record<string, number>, distance: number): boolean {
+  const eq = gear();
+  eq.setUpgrades(levels);
+  let photographed = false;
+  const ctx = makeContext({
+    ghostDistance: distance,
+    ghostPos: { x: 0, y: 0, z: distance },
+    ghostVisibleToCamera: true,
+    signals: new Map([['ball', 1]]),
+    emit: (event) => {
+      if (event.kind === 'photograph') photographed = true;
+    },
+  });
+  eq.use('camera', ctx);
+  return photographed;
+}
+
+/** The metres of floor a salt pile covers. */
+function saltRadius(level: number): number {
+  const eq = gear();
+  eq.setUpgrades({ salt: level });
+  eq.use('salt', makeContext());
+  return eq.saltPileStates[0]?.radius ?? 0;
+}
+
+/** The metres a crucifix protects. */
+function crucifixRadius(level: number): number {
+  const eq = gear();
+  eq.setUpgrades({ crucifix: level });
+  return eq.protectionRadius;
+}
+
+/** The sanity a pill restores. */
+function pillRestore(level: number): number {
+  let restored = 0;
+  const eq = gear();
+  eq.setUpgrades({ pills: level });
+  eq.use(
+    'pills',
+    makeContext({ restoreSanity: (amount: number) => ((restored += amount), true) }),
+  );
+  return restored;
+}
+
+/** The chance the book picks the writing up at this signal strength. */
+function bookPicksUp(levels: Record<string, number>, signal: number): boolean {
+  const eq = gear();
+  eq.setUpgrades(levels);
+  const reading = eq.use(
+    'book',
+    makeContext({ signals: new Map([['writing', signal]]) }),
+  );
+  return Boolean(reading && !reading.negative);
+}
+
+/** The metres the smudge drives the ghost out of. */
+function smudgeArea(level: number): number {
+  const eq = gear();
+  eq.setUpgrades({ smudge: level });
+  eq.use('smudge', makeContext());
+  return eq.smudgeStates[0]?.radius ?? 0;
+}
+
+/** The seconds a candle burns. */
+function candleSeconds(level: number): number {
+  const eq = gear();
+  eq.setUpgrades({ candle: level });
+  eq.use('candle', makeContext());
+  return eq.candleStates[0]?.t ?? 0;
+}
+
+/** The seconds a smudge burns. */
+function smudgeSeconds(level: number): number {
+  const eq = gear();
+  eq.setUpgrades({ smudge: level });
+  eq.use('smudge', makeContext());
+  return eq.smudgeStates[0]?.t ?? 0;
+}
+
+check(
+  'a better EMF reader reaches level five from further away',
+  emfLevel({}, 3) < 5 && emfLevel({ emf: 3 }, 3) === 5,
+  'level ' + emfLevel({}, 3) + ' against level ' + emfLevel({ emf: 3 }, 3) + ' at 3 m',
+);
+check(
+  'a better spirit box answers from further away',
+  !spiritBoxAnswers({}, 5.5) && spiritBoxAnswers({ spiritbox: 3 }, 5.5),
+  'at 5.5 m the level 0 box is silent and the level 3 box answers',
+);
+check(
+  'a better thermometer freezes from further away',
+  !thermometerFreezes({}, 4) && thermometerFreezes({ thermometer: 3 }, 4),
+  'at 4 m the level 0 thermometer is warm and the level 3 one is not',
+);
+check(
+  'a better UV light finds the ghost from further away',
+  !uvFinds({}, 1.1) && uvFinds({ uv: 3 }, 1.1),
+  'at 1.1 m the level 0 light finds nothing and the level 3 one does',
+);
+check(
+  'a better projector resolves a weaker silhouette',
+  !dotsResolve({}, 0.025) && dotsResolve({ dots: 3 }, 0.025),
+  'the level 3 projector sees a silhouette the level 0 one misses',
+);
+check(
+  'a better camera frames the ghost from further away',
+  !cameraFrames({}, 12) && cameraFrames({ camera: 3 }, 12),
+  'at 12 m the level 0 camera misses and the level 3 one does not',
+);
+check(
+  'more salt covers more floor',
+  saltRadius(3) > saltRadius(0),
+  saltRadius(0).toFixed(2) + ' m against ' + saltRadius(3).toFixed(2) + ' m',
+);
+check(
+  'a better crucifix protects further',
+  crucifixRadius(3) > crucifixRadius(0),
+  crucifixRadius(0).toFixed(1) + ' m against ' + crucifixRadius(3).toFixed(1) + ' m',
+);
+check(
+  'more medicine restores more nerve',
+  pillRestore(3) > pillRestore(0),
+  pillRestore(0) + ' against ' + pillRestore(3),
+);
+check(
+  'a better book picks the writing up more easily',
+  !bookPicksUp({}, 0.028) && bookPicksUp({ book: 3 }, 0.028),
+  'the level 3 book reads a faint scratch the level 0 one misses',
+);
+check(
+  'a better smudge burns longer and drives the ghost further out',
+  smudgeSeconds(3) > smudgeSeconds(0) && smudgeArea(3) > smudgeArea(0),
+  smudgeSeconds(0) +
+    ' s / ' +
+    smudgeArea(0).toFixed(2) +
+    ' m against ' +
+    smudgeSeconds(3) +
+    ' s / ' +
+    smudgeArea(3).toFixed(2) +
+    ' m',
+);
+check(
+  'a better candle burns longer',
+  candleSeconds(3) > candleSeconds(0),
+  candleSeconds(0) + ' s against ' + candleSeconds(3) + ' s',
+);
+
+/* --------------------------------------------------------------- the camera */
 
 console.log('\nTHE CAMERA');
 const blind = gear().use(

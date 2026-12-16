@@ -1,12 +1,8 @@
 /**
  * Contract payout.
  *
- * The breakdown is the same contract the match layer already pays out, split
- * into readable parts. The total is identical to payout() in src/game/match.ts:
- * the base is scaled by the difficulty, then by the objective, then by the
- * ghost's own difficulty rating.
- *
- * The difficulty multiplier is read from the tier profile (./difficulty.ts),
+ * The breakdown is the award of one night, split into readable parts. The
+ * difficulty multiplier is read from the tier profile (./difficulty.ts),
  * which is also what the lobby shows, so the two cannot drift apart.
  *
  * The parts are increments, not factors, so the total is always exactly the
@@ -17,6 +13,17 @@
  * The survival part is the bonus for finishing a contract with the team intact.
  * It scales with how many players are still standing, so a half-wiped team
  * earns a part of the bonus.
+ *
+ * ONE MODEL, THREE READERS. The host builds its payout from this file, the
+ * results screen shows this file's breakdown, and the wallet is credited from
+ * the split of this file's total. There is no second place that works the
+ * money out, so the three of them cannot disagree about what a night was
+ * worth.
+ *
+ * A night that was not won is paid NOTHING. Not the base, not a reduced
+ * share: nothing. The contract is paid for finishing it, and the breakdown
+ * of a night that paid nothing is all zeros, so the report can say so and
+ * mean it.
  *
  * Pure arithmetic: no state, no randomness, no side effects.
  */
@@ -31,7 +38,7 @@ import { getDifficultyProfile } from './difficulty.js';
  * on src/core and src/game/data.
  */
 export type RewardObjective =
-  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
+  'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic' | 'escape';
 
 export interface RewardBreakdown {
   /** The base award of the contract. */
@@ -70,7 +77,7 @@ const SURVIVAL_RATE: Record<Difficulty, number> = {
   challenge: CHALLENGE_RULES.survivalBonus,
 };
 
-/** The objective multiplier, matching payout() in src/game/match.ts. */
+/** The objective multiplier: a physical objective pays more than a name. */
 function objectiveMultiplier(objective: RewardObjective): number {
   if (objective === 'identify') return 1;
   if (objective === 'bone' || objective === 'urn') return 1.45;
@@ -101,8 +108,9 @@ function clamp(value: number, min: number, max: number): number {
  * @param difficulty      The tier the contract was played on.
  * @param objective       The objective that was completed.
  * @param ghostDifficulty The ghost's own difficulty rating (1..5).
- * @param survived        True when the contract was won. A contract that
- *                        was lost earns the base and nothing else.
+ * @param survived        True when the contract was won. A contract that was
+ *                        not won is paid NOTHING, so every part of its
+ *                        breakdown is zero.
  * @param playersAlive    How many players were still standing at the end.
  * @param base            The base award; defaults to BASE_REWARD.
  */
@@ -116,17 +124,19 @@ export function contractReward(
 ): RewardBreakdown {
   const baseAward = Math.max(0, Math.round(base));
 
-  // A contract that was lost earns the base and nothing else: the tier,
-  // the objective and the ghost are what a won contract is paid for, and
-  // the survival bonus needs a team that came out of the building.
+  // A night that was not won is paid nothing at all. The tier, the objective
+  // and the ghost are what a won night is paid for, and the survival bonus
+  // needs a team that came out of the building. There is no partial award
+  // and no consolation prize: the breakdown is all zeros, so the report says
+  // "nothing" and the wallet is credited "nothing".
   if (!survived) {
     return {
-      base: baseAward,
+      base: 0,
       difficulty: 0,
       objective: 0,
       ghost: 0,
       survival: 0,
-      total: baseAward,
+      total: 0,
     };
   }
 
@@ -140,10 +150,9 @@ export function contractReward(
   const difficultyPart = Math.round(scaled) - baseAward;
   const objectivePart = Math.round(withObjective) - Math.round(scaled);
   const ghostPart = Math.round(withGhost) - Math.round(withObjective);
-
-  const survivalPart = survived
-    ? Math.round(baseAward * SURVIVAL_RATE[difficulty] * aliveFraction(playersAlive))
-    : 0;
+  const survivalPart = Math.round(
+    baseAward * SURVIVAL_RATE[difficulty] * aliveFraction(playersAlive),
+  );
 
   return {
     base: baseAward,
@@ -152,5 +161,84 @@ export function contractReward(
     ghost: ghostPart,
     survival: survivalPart,
     total: baseAward + difficultyPart + objectivePart + ghostPart + survivalPart,
+  };
+}
+
+/**
+ * How a contract ended.
+ */
+export type ContractOutcome = 'win' | 'loss' | 'abort';
+
+/**
+ * The award of a contract, decided by how the night ended.
+ */
+export interface OutcomeReward {
+  /** How the night ended. */
+  outcome: ContractOutcome;
+  /** The breakdown of the award. Everything is zero for a night that paid nothing. */
+  breakdown: RewardBreakdown;
+  /** What the wallet takes. */
+  total: number;
+  /** True when the night paid anything at all. */
+  paid: boolean;
+  /**
+   * One line, in the game's voice, for the results screen.
+   *
+   * The screen and the wallet have to say the same thing, so the screen says
+   * it from here rather than working it out a second time.
+   */
+  statement: string;
+}
+
+/**
+ * The award of a contract, decided by how the night ended.
+ *
+ * This is the model the host uses: the host builds its payout from here, so
+ * the report and the wallet cannot disagree about what the night was worth.
+ * A night that was won pays exactly what contractReward() pays for a won
+ * night, so the two cannot drift apart either.
+ */
+export function contractOutcomeReward(
+  outcome: ContractOutcome,
+  difficulty: Difficulty,
+  objective: RewardObjective,
+  ghostDifficulty: number,
+  playersAlive: number,
+  base: number = BASE_REWARD,
+): OutcomeReward {
+  if (outcome !== 'win') {
+    return {
+      outcome,
+      breakdown: {
+        base: 0,
+        difficulty: 0,
+        objective: 0,
+        ghost: 0,
+        survival: 0,
+        total: 0,
+      },
+      total: 0,
+      paid: false,
+      statement:
+        outcome === 'abort'
+          ? 'The contract was abandoned. It paid nothing.'
+          : 'The contract was lost. It paid nothing.',
+    };
+  }
+
+  const breakdown = contractReward(
+    difficulty,
+    objective,
+    ghostDifficulty,
+    true,
+    playersAlive,
+    base,
+  );
+  return {
+    outcome,
+    breakdown,
+    total: breakdown.total,
+    paid: true,
+    statement: 'The contract paid $' + breakdown.total + '.',
   };
 }
