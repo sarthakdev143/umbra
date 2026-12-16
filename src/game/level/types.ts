@@ -49,6 +49,13 @@ export interface PlacedRoom {
   baseY: number;
   /** Subtle per-room colour variation (multiplied into wall vertex colours). */
   tint: number;
+  /**
+   * What the room is for, in a sentence.
+   *
+   * The archetype says it, and it travels with the room so that the floor
+   * plan and the journal can say why the room holds what it holds.
+   */
+  purpose?: string;
 }
 
 /** Atmosphere parameters produced by the generator and applied by the render system. */
@@ -108,6 +115,14 @@ export interface OpeningSpec {
   sill: number;
   height: number;
   kind: 'door' | 'window' | 'arch';
+  /**
+   * Which way is out of the opening.
+   *
+   * The world beyond a window is placed on the far side of it, so the view
+   * out of the window of a prison is a yard and the view out of the window
+   * of a camp is a forest.
+   */
+  outward?: { x: number; z: number };
 }
 
 /**

@@ -1,0 +1,653 @@
+/**
+ * Checks that the eight maps are eight places and that every one of them is
+ * a building a player can walk through.
+ *
+ * The level generator is the only thing that decides what a map looks like,
+ * so the map roster and the generator are checked together: the maps must
+ * offer different rooms, every room must have a light of its own, every room
+ * must be reachable from the entrance, the doors must lead to the rooms the
+ * map says they lead to, and no two maps may be the same building with a
+ * different name.
+ *
+ * Usage: node tools/run-inspect.mjs tools/inspect-levels.ts
+ */
+
+import { generateLevel, findPath, getFloorNavGrid } from '../src/game/level/index.js';
+import { MAP_SPECS } from '../src/game/data/maps.js';
+import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
+import type { PlacedRoom } from '../src/game/level/index.js';
+import { buildProp } from '../src/game/level/props.js';
+import { FLOOR_HEIGHT } from '../src/game/level/rooms.js';
+
+const seed = 20251214;
+
+/**
+ * The kinds the Poltergeist picks up and throws.
+ *
+ * The list is the ghost's, not the level's: the ghost throws these and
+ * nothing else, so a building has to hold them. The names are spelled out
+ * here so that a regression cannot hide behind a kind the ghost ignores.
+ */
+const THROWABLE_KINDS = [
+  'ball',
+  'bottle',
+  'can',
+  'plate',
+  'book',
+  'shoe',
+  'cup',
+  'pan',
+];
+
+/** The least a building may hold for the ghost to have anything to throw. */
+const MIN_THROWABLES = 8;
+
+/** How close a waypoint has to pass to a door for the door to be used. */
+const DOOR_REACH = 1.1;
+
+const pad = (s: string | number, n: number): string => String(s).padEnd(n);
+
+/** The rooms of a map, by kind. */
+function kindsOf(spec: MapSpec): Set<string> {
+  return new Set(spec.rooms.map((r) => r.type));
+}
+
+/** The recipe of a map: the rooms it is built from, in order. */
+function recipeOf(spec: MapSpec): string {
+  return spec.rooms
+    .map((r) => `${r.type}:${r.size[0]}x${r.size[1]}x${r.count ?? 1}`)
+    .join('|');
+}
+
+/** The archetype of a room, as the generator laid it out. */
+function layoutOf(
+  level: {
+    props: Array<{ kind: string; pos: { x: number; z: number }; rotY: number }>;
+  },
+  room: PlacedRoom,
+): string {
+  return level.props
+    .filter(
+      (p) =>
+        p.pos.x >= room.rect.minX - 0.4 &&
+        p.pos.x <= room.rect.maxX + 0.4 &&
+        p.pos.z >= room.rect.minZ - 0.4 &&
+        p.pos.z <= room.rect.maxZ + 0.4,
+    )
+    .map(
+      (p) =>
+        `${p.kind}@${(p.pos.x - room.pos.x).toFixed(2)},${(p.pos.z - room.pos.z).toFixed(2)},${p.rotY.toFixed(2)}`,
+    )
+    .sort()
+    .join(' ');
+}
+
+/** The doors that belong to a room. */
+function doorsOf(doors: DoorDef[], room: PlacedRoom): DoorDef[] {
+  return doors.filter(
+    (d) =>
+      d.pos.x >= room.rect.minX - 0.45 &&
+      d.pos.x <= room.rect.maxX + 0.45 &&
+      d.pos.z >= room.rect.minZ - 0.45 &&
+      d.pos.z <= room.rect.maxZ + 0.45 &&
+      Math.abs(d.pos.y - room.baseY) < 1.5,
+  );
+}
+
+/**
+ * True when a way runs through a door.
+ *
+ * The path is a polyline of waypoints and the string-pulling in the nav
+ * grid may step over a waypoint, so the door is looked for against the line
+ * between two waypoints and not against the waypoints themselves.
+ */
+function firstTouch(path: Array<{ x: number; z: number }>, door: DoorDef): number {
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) continue;
+    const t = Math.max(
+      0,
+      Math.min(1, ((door.pos.x - a.x) * dx + (door.pos.z - a.z) * dz) / (len * len)),
+    );
+    const cx = a.x + dx * t;
+    const cz = a.z + dz * t;
+    if (Math.hypot(door.pos.x - cx, door.pos.z - cz) <= DOOR_REACH) return i;
+  }
+  return -1;
+}
+
+/** True when a way runs through a door. */
+function runsThrough(path: Array<{ x: number; z: number }>, door: DoorDef): boolean {
+  return firstTouch(path, door) >= 0;
+}
+
+/** A walkable point inside a room, or null when the room is full of furniture. */
+function standingIn(
+  level: {
+    nav: {
+      cell: number;
+      origin: { x: number; z: number };
+      width: number;
+      depth: number;
+      walkable: Uint8Array;
+    };
+  },
+  room: PlacedRoom,
+): { x: number; z: number } | null {
+  // The grid of the floor the room is on: the floors share their origin and
+  // their size, so the ground floor's grid says nothing about the room
+  // upstairs.
+  const nav = getFloorNavGrid(level.nav, room.floor);
+  const walk = (x: number, z: number): boolean => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return nav.walkable[cz * nav.width + cx] === 1;
+  };
+  if (walk(room.pos.x, room.pos.z)) return { x: room.pos.x, z: room.pos.z };
+  for (let r = 0.5; r < 6; r += 0.5) {
+    for (let a = 0; a < 12; a++) {
+      const angle = (a / 12) * Math.PI * 2;
+      const x = room.pos.x + Math.sin(angle) * r;
+      const z = room.pos.z + Math.cos(angle) * r;
+      if (walk(x, z)) return { x, z };
+    }
+  }
+  return null;
+}
+
+/** Runs one check and prints its line. */
+function check(name: string, run: () => string[]): string[] {
+  const problems = run();
+  for (const problem of problems) console.error('  x ' + problem);
+  console.log(`CHECK: ${name}: ${problems.length === 0 ? 'yes' : 'NO'}`);
+  return problems;
+}
+
+/* ------------------------------------------------- the maps are eight places */
+
+const sets = MAP_SPECS.map((spec) => ({ spec, kinds: kindsOf(spec) }));
+const allProblems: string[] = [];
+
+allProblems.push(
+  ...check('the eight maps offer different room sets', () => {
+    const problems: string[] = [];
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) {
+        const a = sets[i];
+        const b = sets[j];
+        const same =
+          a.kinds.size === b.kinds.size && [...a.kinds].every((k) => b.kinds.has(k));
+        if (same)
+          problems.push(`maps "${a.spec.id}" and "${b.spec.id}" offer the same rooms`);
+        const aInB = [...a.kinds].every((k) => b.kinds.has(k));
+        const bInA = [...b.kinds].every((k) => a.kinds.has(k));
+        if (aInB || bInA)
+          problems.push(
+            `map "${aInB ? a.spec.id : b.spec.id}" is a subset of "${aInB ? b.spec.id : a.spec.id}"`,
+          );
+      }
+    }
+    for (const { spec, kinds } of sets) {
+      const own = [...kinds].filter((k) =>
+        sets.every((other) => other.spec.id === spec.id || !other.kinds.has(k)),
+      );
+      if (own.length < 2)
+        problems.push(
+          `map "${spec.id}" has only ${own.length} room of its own (${own.join(', ') || 'none'})`,
+        );
+    }
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check('no two maps share a room recipe', () => {
+    const problems: string[] = [];
+    const recipes = new Map<string, string>();
+    for (const spec of MAP_SPECS) {
+      const recipe = recipeOf(spec);
+      if (recipes.has(recipe))
+        problems.push(
+          `maps "${spec.id}" and "${recipes.get(recipe)}" share a room recipe`,
+        );
+      recipes.set(recipe, spec.id);
+    }
+    return problems;
+  }),
+);
+
+/* ------------------------------------------------------------- every map */
+
+interface MapReport {
+  spec: MapSpec;
+  rooms: PlacedRoom[];
+  doors: DoorDef[];
+  unlit: number;
+  unreachable: string[];
+  wrongDoors: string[];
+  serviceDoors: number;
+  sharedLayouts: string[];
+  /** How many things in the building the ghost can throw. */
+  throwables: number;
+  /** How many props the building holds. */
+  props: number;
+  /** Which of the ghost's kinds the building holds. */
+  throwableKinds: string[];
+  /** How many of the rooms hold something worth throwing. */
+  roomsWithThrowables: number;
+}
+
+const reports: MapReport[] = [];
+
+for (const spec of MAP_SPECS) {
+  const level = generateLevel(spec, seed);
+  const rooms = level.rooms;
+  const doors = level.doors;
+
+  // Every room has a light of its own.
+  let unlit = 0;
+  for (const room of rooms) {
+    const practical = level.practicals.find(
+      (p) =>
+        p.pos.x >= room.rect.minX - 0.6 &&
+        p.pos.x <= room.rect.maxX + 0.6 &&
+        p.pos.z >= room.rect.minZ - 0.6 &&
+        p.pos.z <= room.rect.maxZ + 0.6 &&
+        p.pos.y >= room.baseY - 0.5 &&
+        p.pos.y <= room.baseY + 3.2,
+    );
+    if (!practical) unlit++;
+  }
+
+  // Every room is reachable from the entrance.
+  const entrance = rooms
+    .filter((r) => r.floor === 0)
+    .reduce<PlacedRoom | null>(
+      (best, r) => (!best || r.pos.z < best.pos.z ? r : best),
+      null,
+    );
+  const unreachable: string[] = [];
+  if (!entrance) {
+    unreachable.push('no entrance room');
+  } else {
+    const from = standingIn(level, entrance);
+    if (!from) {
+      unreachable.push(`${entrance.name} (no floor to stand on)`);
+    } else {
+      for (const room of rooms) {
+        if (room.id === entrance.id) continue;
+        const to = standingIn(level, room);
+        if (!to) {
+          unreachable.push(`${room.name} (no floor to stand on)`);
+          continue;
+        }
+        const path = findPath(
+          level.nav,
+          { x: from.x, y: entrance.baseY, z: from.z },
+          { x: to.x, y: room.baseY, z: to.z },
+        );
+        if (!path) unreachable.push(room.name);
+      }
+    }
+  }
+
+  // The doors lead to the rooms the map says they lead to.
+  const adjacency = new Map<string, Set<string>>();
+  const link = (a: string, b: string): void => {
+    if (!adjacency.has(a)) adjacency.set(a, new Set());
+    if (!adjacency.has(b)) adjacency.set(b, new Set());
+    adjacency.get(a)?.add(b);
+    adjacency.get(b)?.add(a);
+  };
+  for (const recipe of spec.rooms) {
+    for (const target of recipe.connects ?? []) link(recipe.type, target);
+  }
+
+  const wrongDoors: string[] = [];
+  let serviceDoors = 0;
+  /** Which rooms each door of each room leads to. */
+  const doorTargets = new Map<string, Map<string, Set<string>>>();
+
+  for (const room of rooms) {
+    const roomDoors = doorsOf(doors, room);
+    if (roomDoors.length === 0) {
+      wrongDoors.push(`${room.name} has no door at all`);
+      continue;
+    }
+    const wanted = adjacency.get(room.type);
+    if (!wanted) continue;
+    const here = standingIn(level, room);
+    if (!here) continue;
+
+    for (const kind of [...wanted].sort()) {
+      const there = rooms.find(
+        (r) => r.type === kind && r.floor === room.floor && r.id !== room.id,
+      );
+      if (!there) continue;
+      const thereSpot = standingIn(level, there);
+      if (!thereSpot) continue;
+      const path = findPath(
+        level.nav,
+        { x: here.x, y: room.baseY, z: here.z },
+        { x: thereSpot.x, y: there.baseY, z: thereSpot.z },
+      );
+      if (!path) continue;
+      const touched = roomDoors.filter((d) => runsThrough(path, d));
+      if (touched.length === 0) {
+        wrongDoors.push(`${room.name} cannot reach ${there.name} through its own door`);
+        continue;
+      }
+      // The door the way leaves by: the one the path meets first.
+      let first: DoorDef | null = null;
+      let bestIndex = Infinity;
+      for (const d of touched) {
+        const index = firstTouch(path, d);
+        if (index >= 0 && index < bestIndex) {
+          bestIndex = index;
+          first = d;
+        }
+      }
+      if (!first) continue;
+      let targets = doorTargets.get(room.id);
+      if (!targets) {
+        targets = new Map();
+        doorTargets.set(room.id, targets);
+      }
+      let set = targets.get(first.id);
+      if (!set) {
+        set = new Set();
+        targets.set(first.id, set);
+      }
+      set.add(there.id);
+    }
+
+    // Two doors of one room must not lead to the same room: the second one
+    // would be a door to nowhere.
+    const targets = doorTargets.get(room.id);
+    if (targets) {
+      const seen = new Map<string, string>();
+      for (const [doorId, kinds] of targets) {
+        const key = [...kinds].sort().join(',');
+        if (seen.has(key)) {
+          wrongDoors.push(`${room.name} has two doors that lead to the same room`);
+        } else {
+          seen.set(key, doorId);
+        }
+      }
+    }
+  }
+
+  // The doors the map did not ask for: the service corridors that reach the
+  // stairs and tie the floors together. They are counted, not failed.
+  const askedFor = new Set<string>();
+  for (const targets of doorTargets.values()) {
+    for (const doorId of targets.keys()) askedFor.add(doorId);
+  }
+
+  // The doors the map did not ask for: the service corridors that reach the
+  // stairs and tie the floors together. They are counted, not failed.
+  for (const door of doors) {
+    if (askedFor.has(door.id)) continue;
+    serviceDoors++;
+  }
+
+  // The things the ghost can throw.
+  const throwableKinds = new Set<string>();
+  let throwables = 0;
+  for (const prop of level.props) {
+    if (!THROWABLE_KINDS.includes(prop.kind)) continue;
+    throwables++;
+    throwableKinds.add(prop.kind);
+  }
+  const roomsWithThrowables = rooms.filter((room) =>
+    level.props.some(
+      (prop) =>
+        THROWABLE_KINDS.includes(prop.kind) &&
+        prop.pos.x >= room.rect.minX &&
+        prop.pos.x <= room.rect.maxX &&
+        prop.pos.z >= room.rect.minZ &&
+        prop.pos.z <= room.rect.maxZ,
+    ),
+  ).length;
+
+  reports.push({
+    spec,
+    rooms,
+    doors,
+    unlit,
+    unreachable,
+    wrongDoors,
+    serviceDoors,
+    sharedLayouts: [],
+    throwables,
+    props: level.props.length,
+    throwableKinds: [...throwableKinds].sort(),
+    roomsWithThrowables,
+  });
+}
+
+allProblems.push(
+  ...check('every room of every map has a light of its own', () => {
+    const problems: string[] = [];
+    for (const report of reports) {
+      if (report.unlit > 0)
+        problems.push(
+          `map "${report.spec.id}" has ${report.unlit} room(s) without a light`,
+        );
+    }
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check('every room of every map is reachable from the entrance', () => {
+    const problems: string[] = [];
+    for (const report of reports) {
+      for (const name of report.unreachable)
+        problems.push(`map "${report.spec.id}": room "${name}" cannot be reached`);
+    }
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check(
+    `every map holds at least ${MIN_THROWABLES} things the ghost can throw`,
+    () => {
+      const problems: string[] = [];
+      for (const report of reports) {
+        if (report.throwables < MIN_THROWABLES)
+          problems.push(
+            `map "${report.spec.id}" holds only ${report.throwables} throwable thing(s): ${report.throwableKinds.join(', ') || 'none'}`,
+          );
+        if (report.throwableKinds.length === 0)
+          problems.push(`map "${report.spec.id}" holds nothing the ghost can throw`);
+      }
+      return problems;
+    },
+  ),
+);
+
+allProblems.push(
+  ...check('the doors lead to the rooms the map says they lead to', () => {
+    const problems: string[] = [];
+    for (const report of reports) {
+      for (const message of report.wrongDoors)
+        problems.push(`map "${report.spec.id}": ${message}`);
+    }
+    return problems;
+  }),
+);
+
+/* -------------------------------------------------- the same seed, the same place */
+
+allProblems.push(
+  ...check('the furniture stands in the room it belongs to', () => {
+    const problems: string[] = [];
+    for (const report of reports) {
+      const level = generateLevel(report.spec, seed);
+      for (const prop of level.props) {
+        const model = buildProp(prop.kind);
+        if (!model) continue;
+        const half = model.half;
+        const cos = Math.abs(Math.cos(prop.rotY));
+        const sin = Math.abs(Math.sin(prop.rotY));
+        const hx = (cos * half.x + sin * half.z) * prop.scale;
+        const hz = (sin * half.x + cos * half.z) * prop.scale;
+        const minX = prop.pos.x - hx;
+        const maxX = prop.pos.x + hx;
+        const minZ = prop.pos.z - hz;
+        const maxZ = prop.pos.z + hz;
+        // The room the prop stands in: the one its centre is in, or the
+        // nearest when it is on the line between two. The storey matters:
+        // the rooms of two floors stand on the same plan.
+        // The storey the prop is on: the lamp hangs from the ceiling of
+        // its room, so the floor is read from a metre above the floor.
+        const floor = Math.round((prop.pos.y - 1.0) / FLOOR_HEIGHT);
+        const onFloor = report.rooms.filter((r) => r.floor === floor);
+        let room = onFloor.find(
+          (r) =>
+            prop.pos.x >= r.rect.minX &&
+            prop.pos.x <= r.rect.maxX &&
+            prop.pos.z >= r.rect.minZ &&
+            prop.pos.z <= r.rect.maxZ,
+        );
+        if (!room) {
+          let best = Infinity;
+          for (const r of onFloor) {
+            const dx = Math.max(r.rect.minX - prop.pos.x, 0, prop.pos.x - r.rect.maxX);
+            const dz = Math.max(r.rect.minZ - prop.pos.z, 0, prop.pos.z - r.rect.maxZ);
+            const gap = Math.hypot(dx, dz);
+            if (gap < best) {
+              best = gap;
+              room = r;
+            }
+          }
+        }
+        if (!room) {
+          problems.push(
+            `map "${report.spec.id}": a ${prop.kind} stands outside every room`,
+          );
+          continue;
+        }
+        const slack = 0.4;
+        if (
+          minX < room.rect.minX - slack ||
+          maxX > room.rect.maxX + slack ||
+          minZ < room.rect.minZ - slack ||
+          maxZ > room.rect.maxZ + slack
+        ) {
+          problems.push(
+            `map "${report.spec.id}": a ${prop.kind} in ${room.name} stands through the wall (` +
+              `at ${prop.pos.x.toFixed(1)},${prop.pos.z.toFixed(1)} in ` +
+              `${room.rect.minX}..${room.rect.maxX} x ${room.rect.minZ}..${room.rect.maxZ}, ` +
+              `it reaches ${minX.toFixed(1)}..${maxX.toFixed(1)} x ${minZ.toFixed(1)}..${maxZ.toFixed(1)})`,
+          );
+        }
+      }
+    }
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check('the same seed builds the same building', () => {
+    const problems: string[] = [];
+    for (const spec of MAP_SPECS) {
+      const a = generateLevel(spec, seed);
+      const b = generateLevel(spec, seed);
+      const same =
+        a.rooms.length === b.rooms.length &&
+        a.rooms.every(
+          (r, i) =>
+            r.id === b.rooms[i].id &&
+            r.pos.x === b.rooms[i].pos.x &&
+            r.pos.z === b.rooms[i].pos.z &&
+            r.type === b.rooms[i].type,
+        ) &&
+        a.props.length === b.props.length &&
+        a.doors.length === b.doors.length;
+      if (!same) problems.push(`map "${spec.id}" is not built the same way twice`);
+    }
+    return problems;
+  }),
+);
+
+/* --------------------------------------- the same archetype, a different room */
+
+allProblems.push(
+  ...check('the same archetype in two places is not the same room', () => {
+    const problems: string[] = [];
+    const seen = new Map<string, string>();
+    for (const spec of MAP_SPECS) {
+      const level = generateLevel(spec, seed);
+      for (const room of level.rooms) {
+        const signature = `${room.type}|${layoutOf(level, room)}`;
+        const other = seen.get(signature);
+        if (other !== undefined && other !== spec.id) {
+          problems.push(
+            `map "${spec.id}": ${room.name} is laid out exactly like "${other}"`,
+          );
+        } else {
+          seen.set(signature, spec.id);
+        }
+      }
+    }
+    return problems;
+  }),
+);
+
+/* ------------------------------------------------------------------ report */
+
+console.log('');
+console.log('umbra level report');
+console.log('------------------');
+console.log(
+  pad('map', 16) +
+    pad('rooms', 7) +
+    pad('props', 7) +
+    pad('doors', 7) +
+    pad('kinds', 7) +
+    pad('lit', 5) +
+    pad('reach', 7) +
+    pad('throw', 7) +
+    pad('in rooms', 9) +
+    pad('service', 9) +
+    'rooms of its own',
+);
+for (const report of reports) {
+  const own = [...kindsOf(report.spec)].filter((k) =>
+    MAP_SPECS.every((other) => other.id === report.spec.id || !kindsOf(other).has(k)),
+  );
+  console.log(
+    pad(report.spec.id, 16) +
+      pad(report.rooms.length, 7) +
+      pad(report.props, 7) +
+      pad(report.doors.length, 7) +
+      pad(kindsOf(report.spec).size, 7) +
+      pad(report.unlit === 0 ? 'yes' : 'NO', 5) +
+      pad(report.unreachable.length === 0 ? 'yes' : 'NO', 7) +
+      pad(report.throwables, 7) +
+      pad(report.roomsWithThrowables + '/' + report.rooms.length, 9) +
+      pad(report.serviceDoors, 9) +
+      own.join(', '),
+  );
+}
+console.log('');
+console.log('what the ghost can throw, by map:');
+for (const report of reports) {
+  console.log('  ' + pad(report.spec.id, 16) + report.throwableKinds.join(', '));
+}
+console.log('');
+
+if (allProblems.length > 0) {
+  console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
+  process.exitCode = 1;
+} else {
+  console.log('Every level check passed.');
+}

@@ -38,7 +38,8 @@ export type MatSlot =
   | 'paper'
   | 'leaf'
   | 'emissiveWarm'
-  | 'emissiveCool';
+  | 'emissiveCool'
+  | 'exterior';
 
 export interface SlotSpec {
   /**
@@ -248,6 +249,22 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.2,
     emissive: 0x7fa8d8,
     emissiveIntensity: 1.9,
+  },
+  /**
+   * The world beyond a window.
+   *
+   * The colour of the card is in its vertices, so the material itself is
+   * white: the sky of the card and the ground of the card are the colours
+   * that were put there, and nothing multiplies them.
+   */
+  exterior: {
+    match: [['sky'], ['backdrop'], ['exterior']],
+    color: 0xffffff,
+    roughness: 0.95,
+    metalness: 0,
+    tile: 8,
+    normalScale: 0.15,
+    side: THREE.DoubleSide,
   },
 };
 

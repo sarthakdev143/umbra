@@ -148,8 +148,138 @@ export function buildDoor(
   };
 }
 
+/**
+ * What is out of the window.
+ *
+ * A window is a hole in a wall with nothing behind it, and a hole with
+ * nothing behind it reads as a black rectangle. The view is the cheapest
+ * thing that says where the building is: a forest for a camp, a yard for a
+ * prison, the sea for the lighthouse.
+ */
+export type ViewStyle = 'forest' | 'field' | 'yard' | 'sea' | 'garden';
+
+/** The colours of the world beyond a window, per view. */
+const VIEW_COLOURS: Record<ViewStyle, { sky: number; ground: number; far: number }> = {
+  forest: { sky: 0x111a26, ground: 0x121d0e, far: 0x1b2e1c },
+  field: { sky: 0x141c28, ground: 0x1a1c12, far: 0x232a1a },
+  yard: { sky: 0x10161f, ground: 0x1b1f22, far: 0x2b3138 },
+  sea: { sky: 0x0d1420, ground: 0x0a141c, far: 0x16263a },
+  garden: { sky: 0x131a26, ground: 0x171a12, far: 0x1f2a1c },
+};
+
+/**
+ * A card with a vertical gradient, for what is out of the window.
+ *
+ * The colours are in the vertices, so the sky is at the top of the card and
+ * the ground at the bottom of it, and the card is the same wherever it is
+ * put.
+ */
+function viewCard(
+  width: number,
+  height: number,
+  top: number,
+  bottom: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height);
+  const positions = geo.getAttribute('position');
+  const colours = new Float32Array(positions.count * 3);
+  const sky = new THREE.Color(top);
+  const ground = new THREE.Color(bottom);
+  for (let i = 0; i < positions.count; i++) {
+    const t = (positions.getY(i) + height / 2) / height;
+    const colour = ground.clone().lerp(sky, t);
+    colours[i * 3] = colour.r;
+    colours[i * 3 + 1] = colour.g;
+    colours[i * 3 + 2] = colour.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+  return geo;
+}
+
+/**
+ * The world beyond a window: a card of sky and ground, and the shape that
+ * says where it is — trees, a fence, a line of sea.
+ */
+function buildView(
+  geo: GeoBuilder,
+  placement: OpeningPlacement,
+  outward: { x: number; z: number },
+  view: ViewStyle,
+): void {
+  const colours = VIEW_COLOURS[view];
+  const rotY = Math.atan2(outward.x, outward.z) + Math.PI;
+  const away = 1.9;
+
+  // The card: the sky above, the ground below, and it faces the window.
+  const card = viewCard(5.2, 3.4, colours.sky, colours.ground);
+  card.rotateY(rotY);
+  card.translate(
+    placement.centre.x + outward.x * away,
+    placement.baseY + placement.sill + placement.height / 2,
+    placement.centre.z + outward.z * away,
+  );
+  geo.add('exterior', card);
+
+  // The shape that says where it is.
+  const near = 1.25;
+  const at = (dx: number, dz: number): { x: number; z: number } => ({
+    x:
+      placement.centre.x +
+      outward.x * near +
+      (outward.z !== 0 ? dx : 0) +
+      (outward.x !== 0 ? dz : 0),
+    z:
+      placement.centre.z +
+      outward.z * near +
+      (outward.x !== 0 ? dx : 0) +
+      (outward.z !== 0 ? dz : 0),
+  });
+
+  if (view === 'forest' || view === 'garden') {
+    const trees = view === 'forest' ? 4 : 2;
+    for (let i = 0; i < trees; i++) {
+      const spot = at((i - (trees - 1) / 2) * 1.5, 0);
+      const height = 2.4 + (i % 2) * 0.8;
+      const cone = new THREE.ConeGeometry(0.85, height, 7);
+      cone.rotateY(rotY);
+      cone.translate(
+        spot.x,
+        placement.baseY + placement.sill + height / 2 - 0.6,
+        spot.z,
+      );
+      geo.add('leaf', cone);
+    }
+  } else if (view === 'yard' || view === 'field') {
+    // A fence: posts and a rail.
+    for (let i = -2; i <= 2; i++) {
+      const spot = at(i * 1.3, 0);
+      const post = boxGeometry(0.09, 2.2, 0.09);
+      post.rotateY(rotY);
+      post.translate(spot.x, placement.baseY + placement.sill + 0.6, spot.z);
+      geo.add('metalDark', post);
+    }
+    const rail = boxGeometry(4.2, 0.07, 0.07);
+    rail.rotateY(rotY);
+    const middle = at(0, 0);
+    rail.translate(middle.x, placement.baseY + placement.sill + 1.1, middle.z);
+    geo.add('metalDark', rail);
+  } else if (view === 'sea') {
+    // The horizon: a line of water under the sky.
+    const line = boxGeometry(5.0, 0.05, 0.05);
+    line.rotateY(rotY);
+    const middle = at(0, 0);
+    line.translate(middle.x, placement.baseY + placement.sill + 0.25, middle.z);
+    geo.add('metalDark', line);
+  }
+}
+
 /** Builds a window frame, glass and sill. The glass gets a collider. */
-export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void {
+export function buildWindow(
+  geo: GeoBuilder,
+  placement: OpeningPlacement,
+  view: ViewStyle = 'garden',
+  outward: { x: number; z: number } = { x: 0, z: 1 },
+): void {
   const { centre, rotY, width, height, sill, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.06;
   const bar = 0.055;
@@ -240,6 +370,9 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
     'trim',
     localBox('trim', width + 0.12, 0.05, 0.2, 0, sill - 0.025, 0, rotY, centre, baseY),
   );
+
+  // The world beyond the window.
+  buildView(geo, placement, outward, view);
 
   // The glass stops the player walking through the opening.
   geo.addCollider({

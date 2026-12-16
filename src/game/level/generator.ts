@@ -38,7 +38,13 @@ import {
   WALL_THICKNESS,
   planBuilding,
 } from './rooms';
-import { buildDoor, buildStaircase, buildWindow, toPlacement } from './doors';
+import {
+  buildDoor,
+  buildStaircase,
+  buildWindow,
+  toPlacement,
+  type ViewStyle,
+} from './doors';
 import { buildNavGrid, getFloorNavGrid, type NavBlocker } from './navgrid';
 
 const SURFACE_SLOT: Record<
@@ -62,6 +68,81 @@ const CONCRETE_STYLES = new Set([
   'camp',
   'farm',
 ]);
+
+/**
+ * The mood of a place.
+ *
+ * The palette of the map says what colour the plaster is; the mood says
+ * what colour the light is and what is out of the window. A hospital is
+ * colder and flatter than a farmhouse, and the player should be able to say
+ * which building they are in from the light alone.
+ */
+interface Mood {
+  /** The colour of the light in the rooms of the place. */
+  fitting: number;
+  /** The colour of the fog and of the night behind the windows. */
+  fog: number;
+  /** The colour behind everything. */
+  background: number;
+  /** What is out of the window. */
+  view: ViewStyle;
+}
+
+const MOODS: Record<MapSpec['buildingStyle'], Mood> = {
+  // A house is warm and low and the garden outside is dark and green.
+  house: { fitting: 0xffd9a8, fog: 0x0a0d14, background: 0x05070b, view: 'garden' },
+  // A mansion is warmer still, and older.
+  mansion: { fitting: 0xffcf94, fog: 0x0c0d12, background: 0x06060a, view: 'garden' },
+  // A farm is lit by the same light as the house, and looks out on a field.
+  farm: { fitting: 0xffd2a0, fog: 0x0b0d11, background: 0x05070a, view: 'field' },
+  // A school is lit by flat, cold tubes.
+  school: { fitting: 0xd8e6e8, fog: 0x0b0e14, background: 0x06080d, view: 'field' },
+  // A prison is hard and blue, and the yard outside is wire and floodlight.
+  prison: { fitting: 0xa9c4e0, fog: 0x090c12, background: 0x05070b, view: 'yard' },
+  // A camp is lit by firelight.
+  camp: { fitting: 0xffb066, fog: 0x0b0c0e, background: 0x060605, view: 'forest' },
+  // A hospital is colder and flatter than anything else.
+  hospital: { fitting: 0xe2eef4, fog: 0x0c1014, background: 0x070a0d, view: 'garden' },
+  // The lighthouse is the coldest and the loneliest of them all.
+  asylum: { fitting: 0xa6bcd2, fog: 0x090d14, background: 0x05080d, view: 'sea' },
+};
+
+/**
+ * The palette of a map, as tints.
+ *
+ * The colours are multiplied into the material of the surface they belong
+ * to, so the plaster of a hospital is the plaster of a farmhouse with the
+ * hospital's colour on it.
+ */
+interface PaletteTints {
+  wall: THREE.Color;
+  floor: THREE.Color;
+  ceiling: THREE.Color;
+  trim: THREE.Color;
+}
+
+/**
+ * A palette colour as a tint: the brightest channel full, the rest in
+ * proportion.
+ *
+ * The palette says how the place is coloured, not how bright it is, so the
+ * colour is scaled rather than used as it stands.
+ */
+function paletteTint(value: string | number): THREE.Color {
+  const color = new THREE.Color(typeof value === 'number' ? value : 0xffffff);
+  const max = Math.max(color.r, color.g, color.b, 0.0001);
+  return color.multiplyScalar(1 / max);
+}
+
+/** The palette of a map, ready to be multiplied into the surfaces. */
+function paletteOf(spec: MapSpec): PaletteTints {
+  return {
+    wall: paletteTint(spec.palette.wall),
+    floor: paletteTint(spec.palette.floor),
+    ceiling: paletteTint(spec.palette.ceiling),
+    trim: paletteTint(spec.palette.trim),
+  };
+}
 
 /** Footstep surface for a furniture prop. */
 function propSurface(kind: string): SurfaceKind {
@@ -154,7 +235,8 @@ function buildShell(
   plan: BuildingPlan,
   geo: GeoBuilder,
   corridorSurface: SurfaceKind,
-  tintOf: (floor: number, roomIndex: number) => THREE.Color,
+  palette: PaletteTints,
+  roomTintOf: (floor: number, roomIndex: number) => THREE.Color,
 ): void {
   const topFloor = plan.floors.length - 1;
 
@@ -171,7 +253,9 @@ function buildShell(
       geo.add(
         SURFACE_SLOT[patch.surface],
         slab,
-        patch.roomIndex >= 0 ? tintOf(floor.floor, patch.roomIndex) : undefined,
+        patch.roomIndex >= 0
+          ? roomTintOf(floor.floor, patch.roomIndex).clone().multiply(palette.floor)
+          : palette.floor.clone(),
       );
       geo.addCollider({
         pos: { x: cx, y: floor.baseY - FLOOR_THICKNESS / 2, z: cz },
@@ -183,7 +267,7 @@ function buildShell(
       // Ceiling slab.
       const ceil = boxGeometry(w, CEIL_THICKNESS, d);
       ceil.translate(cx, floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2, cz);
-      geo.add('ceiling', ceil);
+      geo.add('ceiling', ceil, palette.ceiling.clone());
       geo.addCollider({
         pos: { x: cx, y: floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2, z: cz },
         half: { x: w / 2, y: CEIL_THICKNESS / 2, z: d / 2 },
@@ -213,12 +297,27 @@ function buildShell(
   for (const run of plan.walls) {
     const floor = plan.floors[run.floor];
     const room = run.roomIndex >= 0 ? floor?.rooms[run.roomIndex] : undefined;
-    buildWallRun(geo, run, new THREE.Color(room ? room.tint : 0xffffff));
+    const wall =
+      room && run.roomIndex >= 0
+        ? roomTintOf(run.floor, run.roomIndex).clone().multiply(palette.wall)
+        : palette.wall.clone();
+    buildWallRun(geo, run, wall, palette.trim.clone());
   }
 }
 
-/** Builds one wall run, cutting the openings out of it. */
-function buildWallRun(geo: GeoBuilder, run: WallRun, tint: THREE.Color): void {
+/**
+ * Builds one wall run, cutting the openings out of it.
+ *
+ * The wall takes the colour of the place and the skirting takes the colour
+ * of its trim, because a skirting board is always a different wood from the
+ * plaster it stands against.
+ */
+function buildWallRun(
+  geo: GeoBuilder,
+  run: WallRun,
+  tint: THREE.Color,
+  trimTint: THREE.Color,
+): void {
   const sorted = [...run.openings].sort((a, b) => a.offset - b.offset);
   const spans: Array<[number, number]> = [];
   let cursor = run.start;
@@ -274,7 +373,7 @@ function buildWallRun(geo: GeoBuilder, run: WallRun, tint: THREE.Color): void {
         run.axis === 'x' ? st : len,
       );
       piece.translate(x, run.baseY + sk / 2, z);
-      geo.add('trim', piece, tint);
+      geo.add('trim', piece, trimTint);
     }
   }
 
@@ -299,35 +398,57 @@ function buildProps(
   plan: BuildingPlan,
   geo: GeoBuilder,
   rng: Rng,
-  density: number,
+  spec: MapSpec,
   doorways: Array<{ floor: number; roomIndex: number; pos: Vec3 }>,
 ): { props: PropInstance[]; blockers: NavBlocker[] } {
+  const density = spec.propDensity;
   const props: PropInstance[] = [];
   const blockers: NavBlocker[] = [];
 
   for (const floor of plan.floors) {
     for (let r = 0; r < floor.rooms.length; r++) {
       const room = floor.rooms[r];
-      const archetype = getArchetype(room.type);
-      const blueprints = archetype.layout({
-        w: room.size.x,
-        d: room.size.z,
-        rng,
-        density,
-      });
-
+      const archetype = getArchetype(room.type, spec.buildingStyle);
       const roomDoors = doorways.filter(
         (d) => d.floor === floor.floor && d.roomIndex === r,
       );
-      const taken: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> =
-        [];
+      // Every room gets its own stream of randomness, seeded from the map
+      // and the room. The same archetype in two places is therefore laid out
+      // differently, the two classrooms of a school are not the same room
+      // twice, and the same seed still builds the same building.
+      const roomRng = new Rng(hashSeed(`${spec.id}:${room.id}:${room.type}`));
+      const blueprints = archetype.layout({
+        w: room.size.x,
+        d: room.size.z,
+        rng: roomRng,
+        density,
+        style: spec.buildingStyle,
+        mapId: spec.id,
+        doors: roomDoors.map((d) => ({
+          x: d.pos.x - room.pos.x,
+          z: d.pos.z - room.pos.z,
+        })),
+      });
+
+      const taken: Array<{
+        minX: number;
+        maxX: number;
+        minZ: number;
+        maxZ: number;
+        minY: number;
+        maxY: number;
+      }> = [];
       const key = `${floor.floor}:${r}`;
 
       for (const blueprint of blueprints) {
-        // Density culling: sparse maps keep only the structural furniture.
-        if (rng.next() > 0.55 + 0.45 * density) continue;
         const model = buildProp(blueprint.kind);
         if (!model) continue;
+        // The furniture a room is for is always there: a kitchen keeps its
+        // sink and its table whatever the map's density is, because a kitchen
+        // without a sink is not a kitchen. Only the clutter around it is
+        // thinned out — and never the things a ghost can pick up and throw,
+        // or a room the Poltergeist hunts would hold nothing worth throwing.
+        if (blueprint.clutter && !model.throwable && rng.next() > density) continue;
 
         const scale = blueprint.scale ?? 1;
         const localHalf = model.half;
@@ -352,7 +473,11 @@ function buildProps(
         const py = room.baseY + (blueprint.y ?? 0);
 
         // Do not block a doorway.
-        if (model.collide) {
+        //
+        // Only the furniture that stands in the way is kept out of the
+        // opening: a shoe by the door is what a shoe by the door looks
+        // like, and it neither collides nor blocks the way through.
+        if (model.collide && !model.throwable) {
           let blocked = false;
           for (const door of roomDoors) {
             const dx = px - door.pos.x;
@@ -367,26 +492,31 @@ function buildProps(
         }
 
         // Do not overlap other furniture.
+        //
+        // The overlap is judged in three dimensions: a plate lying on a
+        // table shares the table's patch of floor but not its space, and
+        // only the floor of the two things is shared.
         const minX = px - hx;
         const maxXw = px + hx;
         const minZ = pz - hz;
         const maxZw = pz + hz;
-        if (model.collide) {
-          let overlap = false;
-          for (const other of taken) {
-            if (
-              minX < other.maxX + 0.04 &&
-              maxXw > other.minX - 0.04 &&
-              minZ < other.maxZ + 0.04 &&
-              maxZw > other.minZ - 0.04
-            ) {
-              overlap = true;
-              break;
-            }
-          }
-          if (overlap) continue;
-          taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw });
+        const minY = py;
+        const maxY = py + hy * 2;
+        let overlap = false;
+        for (const other of taken) {
+          if (
+            minX >= other.maxX + 0.04 ||
+            maxXw <= other.minX - 0.04 ||
+            minZ >= other.maxZ + 0.04 ||
+            maxZw <= other.minZ - 0.04
+          )
+            continue;
+          if (minY >= other.maxY - 0.01 || maxY <= other.minY + 0.01) continue;
+          overlap = true;
+          break;
         }
+        if (overlap) continue;
+        taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw, minY, maxY });
 
         const id = `${key}-p${props.length}`;
 
@@ -613,6 +743,9 @@ function buildLightRig(
   props: PropInstance[],
 ): { lights: LightInstance[]; practicals: LightInstance[] } {
   const lights: LightInstance[] = [];
+  // The light of the place: every fitting in the building is the colour of
+  // the building, so a hospital reads cold and a camp reads like a fire.
+  const mood = MOODS[spec.buildingStyle];
   // The fitting in every room, kept apart from the rig the ghost's rules
   // read. See LevelData.practicals.
   const practicals: LightInstance[] = [];
@@ -676,7 +809,7 @@ function buildLightRig(
       // get the fitting their archetype calls for.
       const fitting = lamp !== null ? PENDANT : (FITTINGS[room.type] ?? PENDANT);
       const light = new THREE.PointLight(
-        fitting.color,
+        mood.fitting,
         fitting.intensity,
         fitting.distance,
         fitting.decay,
@@ -692,7 +825,7 @@ function buildLightRig(
       group.add(light);
       practicals.push({
         pos: { x: light.position.x, y: light.position.y, z: light.position.z },
-        color: fitting.color,
+        color: mood.fitting,
         intensity: fitting.intensity,
         distance: fitting.distance,
       });
@@ -833,15 +966,19 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     }
   }
 
-  const tintOf = (floorIndex: number, roomIndex: number): THREE.Color => {
+  // The colour of the room itself, before the palette of the place is
+  // multiplied into it.
+  const roomTintOf = (floorIndex: number, roomIndex: number): THREE.Color => {
     const room = plan.floors[floorIndex]?.rooms[roomIndex];
     return new THREE.Color(room ? room.tint : 0xffffff);
   };
 
+  const palette = paletteOf(spec);
+  const mood = MOODS[spec.buildingStyle];
   const corridorSurface: SurfaceKind = CONCRETE_STYLES.has(spec.buildingStyle)
     ? 'concrete'
     : 'wood';
-  buildShell(plan, geo, corridorSurface, tintOf);
+  buildShell(plan, geo, corridorSurface, palette, roomTintOf);
 
   // Staircases.
   const stairData: Array<{
@@ -874,7 +1011,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
         `${spec.id}-door-${doorIndex}`,
       );
       if (opening.kind === 'window') {
-        buildWindow(geo, placement);
+        buildWindow(geo, placement, mood.view, opening.outward ?? { x: 0, z: 1 });
         continue;
       }
       doors.push(buildDoor(geo, placement, rng));
@@ -909,13 +1046,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
 
   // Furniture.
-  const { props, blockers } = buildProps(
-    plan,
-    geo,
-    rng,
-    spec.propDensity,
-    doorwayMarks,
-  );
+  const { props, blockers } = buildProps(plan, geo, rng, spec, doorwayMarks);
 
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
@@ -941,11 +1072,12 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   // Merge geometry into one mesh per material slot.
   geo.build(lib, group);
 
-  // The van sits outside the front door.
+  // The van sits outside the front door: the room whose wall reaches
+  // furthest towards the -Z edge, and the door that is cut in that wall.
   const ground = plan.floors[0];
   let entrance: PlacedRoom | undefined = ground?.rooms[0];
   for (const room of ground?.rooms ?? []) {
-    if (!entrance || room.pos.z < entrance.pos.z) entrance = room;
+    if (!entrance || room.rect.minZ < entrance.rect.minZ) entrance = room;
   }
   const vanSpawn: Vec3 = entrance
     ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
@@ -962,9 +1094,9 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   ];
 
   const atmosphere = {
-    fogColor: 0x0a0d14,
+    fogColor: mood.fog,
     fogDensity: 0.026,
-    background: 0x05070b,
+    background: mood.background,
     ambientIntensity: spec.lighting.ambientIntensity,
     ambientColor: spec.lighting.ambientColor,
   };
