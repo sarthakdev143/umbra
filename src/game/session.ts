@@ -30,6 +30,19 @@ export interface SessionCallbacks {
     events: WorldEvent[],
   ) => void;
   onJournal?: (entries: JournalEntry[]) => void;
+  /** The contract's payout, published by the host. */
+  onPayout?: (payout: {
+    total: number;
+    shares: Record<string, number>;
+    contractId: string;
+    breakdown?: {
+      base: number;
+      difficulty: number;
+      objective: number;
+      ghost: number;
+      survival: number;
+    };
+  }) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
   /** An event raised on this machine, so the host hears its own world too. */
@@ -119,6 +132,9 @@ export class GameSession {
       money: this.match.money,
       startedAt: this.match.startedAt,
       endedAt: this.match.endedAt,
+      outcome: this.match.outcome,
+      resultReason: this.match.resultReason,
+      payout: this.match.payout,
     });
   }
 
@@ -160,12 +176,19 @@ export class GameSession {
     this.cb.onAct?.(this.transport.selfId, kind, payload);
   }
 
-  /** Host: record evidence in the shared journal. */
+  /**
+   * Host: record evidence in the shared journal.
+   *
+   * A reading the tier made unreliable is marked as it is recorded, so the
+   * board shows it and the deduction leaves it out: a reading that lies can
+   * never rule the ghost that is in the building out of the contract.
+   */
   recordEvidence(
     id: EvidenceId,
     tool: ToolId,
     value: number | string,
     playerId: PlayerId,
+    unreliable?: boolean,
   ): void {
     const entry: JournalEntry = {
       evidence: id,
@@ -173,6 +196,7 @@ export class GameSession {
       value,
       tick: this.tick,
       playerId,
+      unreliable,
     };
     if (!this.journal.add(entry)) return;
     this.match.journal = this.journal.list();
@@ -205,6 +229,10 @@ export class GameSession {
         }
         break;
       }
+      case 'payout': {
+        this.cb.onPayout?.(msg.payout);
+        break;
+      }
       case 'chat': {
         this.cb.onChat?.(msg.id, msg.text);
         break;
@@ -212,7 +240,7 @@ export class GameSession {
       case 'evidence': {
         // Everyone records it: the sender records its own reading, and every peer
         // that receives the broadcast records it too.
-        this.recordEvidence(msg.id, msg.tool, msg.value, from);
+        this.recordEvidence(msg.id, msg.tool, msg.value, from, msg.unreliable);
         break;
       }
       case 'act': {

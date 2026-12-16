@@ -26,6 +26,38 @@ async function boot(page: Page, query: string): Promise<void> {
   );
 }
 
+/** The money in a machine's wallet. */
+const wallet = (page: Page) =>
+  page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __umbra: { G: { economy: { money: number } | null } };
+      }
+    ).__umbra;
+    return g.G.economy ? g.G.economy.money : -1;
+  });
+
+/** The id this machine plays under. */
+const selfId = (page: Page) =>
+  page.evaluate(() => {
+    const g = (window as unknown as { __umbra: { G: { selfId: string } } }).__umbra;
+    return g.G.selfId;
+  });
+
+/** The payout the host published, if there is one. */
+const payoutOf = (page: Page) =>
+  page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __umbra: {
+          G: { payout: { total: number; shares: Record<string, number> } | null };
+        };
+      }
+    ).__umbra;
+    const p = g.G.payout;
+    return p ? { total: p.total, shares: p.shares } : null;
+  });
+
 test.describe('multiplayer', () => {
   test('two clients join one room and both see each other', async ({ browser }) => {
     const ctxA = await browser.newContext();
@@ -118,5 +150,94 @@ test.describe('multiplayer', () => {
 
     await expect(a.locator('#playerlist .prow')).toHaveCount(1, { timeout: 20_000 });
     await ctxA.close();
+  });
+
+  /**
+   * The money.
+   *
+   * The wallet is personal: every machine keeps its own, so the host
+   * publishes the split and each machine takes the share that belongs to it.
+   * This plays a contract to its end with two investigators in the room and
+   * checks that the money lands once, on the right machine, and adds up.
+   */
+  test('the contract pays out once, and each machine takes only its own share', async ({
+    browser,
+  }) => {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+
+    const relay = '?relay=' + encodeURIComponent(RELAY);
+
+    await boot(a, relay);
+    await a.click('#btn-create');
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+
+    await boot(b, relay + '&room=' + encodeURIComponent(code));
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 20_000 });
+
+    // The money each machine had before the night.
+    const before = await Promise.all([wallet(a), wallet(b)]);
+
+    // A photo contract: the ghost is photographed and the night is won.
+    await a.selectOption('#lobby-objective', 'photo');
+    await a.click('#btn-start');
+    await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: 120_000 });
+    await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: 120_000 });
+
+    // Put the ghost in front of the investigator on the host, which is the
+    // machine that runs the ghost.
+    await a.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: { ghost: { position: { x: number; y: number; z: number } } };
+            player: { position: { x: number; y: number; z: number } };
+          };
+        }
+      ).__umbra;
+      const ghost = g.G.ghost.position;
+      const player = g.player.position;
+      ghost.x = player.x + 1.5;
+      ghost.y = player.y;
+      ghost.z = player.z;
+    });
+
+    // The camera is the seventh slot of the loadout.
+    await a.keyboard.press('Digit7');
+    await a.waitForTimeout(800);
+    await a.keyboard.press('KeyE');
+
+    // The host's report appears...
+    await expect(a.locator('#results')).toHaveClass(/active/, { timeout: 120_000 });
+    // ...and so does the client's: the host owns the outcome and publishes it.
+    await expect(b.locator('#results')).toHaveClass(/active/, { timeout: 120_000 });
+
+    const payout = await payoutOf(a);
+    expect(payout).not.toBeNull();
+    expect(payout!.total).toBeGreaterThan(0);
+
+    const ids = await Promise.all([selfId(a), selfId(b)]);
+    const after = await Promise.all([wallet(a), wallet(b)]);
+
+    // Each machine took exactly its own share, and nobody else's.
+    expect(after[0] - before[0]).toBe(payout!.shares[ids[0]]);
+    expect(after[1] - before[1]).toBe(payout!.shares[ids[1]]);
+
+    // The split adds up to the whole award. The AI investigators are the
+    // game's stand-ins: they count for the survival bonus, but there is no
+    // wallet behind them, so their cut is not money that vanished.
+    expect(after[0] - before[0] + (after[1] - before[1])).toBe(payout!.total);
+
+    // The report says where the money came from.
+    const text = await a.locator('#results').innerText();
+    expect(text).toContain('Your share');
+    expect(text).toContain('Base award');
+
+    await ctxA.close();
+    await ctxB.close();
   });
 });

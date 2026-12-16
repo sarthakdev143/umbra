@@ -2,7 +2,8 @@
  * The between-contract economy: money, the truck shop and the per-tool upgrades.
  *
  * Pure logic only - no rendering, no networking, no audio. A shop menu drives it
- * with `buy` / `sell` / `upgrade`; the match layer drives it with `award`.
+ * with `buy` / `sell` / `upgrade`; the match layer drives it with `award` and
+ * `applyPayout`.
  *
  * Money is tracked per player: every investigator owns their own `Economy`, exactly
  * like the real game where each player has their own wallet and gets their own cut
@@ -14,17 +15,8 @@
  * upgrade tracks are the clone's own rules (see docs/reference/mechanics.md).
  */
 
-import { CONFIG } from '../../core/config.ts';
-import type { Difficulty } from '../../core/types.ts';
 import { TOOL_DEFS } from '../data/equipment.ts';
-import {
-  UPGRADE_CATALOGUE,
-  effectValue,
-  maxUpgradeLevel,
-  nextUpgrade,
-  upgradesFor,
-} from './upgrades.ts';
-import type { UpgradeDef, UpgradeEffectKind } from './upgrades.ts';
+import { UPGRADE_CATALOGUE, maxUpgradeLevel, nextUpgrade } from './upgrades.ts';
 
 export type { UpgradeDef, UpgradeEffect, UpgradeEffectKind } from './upgrades.ts';
 
@@ -115,6 +107,24 @@ export interface Economy {
   canAfford(toolId: string): boolean;
   /** Add (or, with a negative amount, take) money. The balance never goes below 0. */
   award(amount: number): void;
+  /**
+   * Take this machine's share of a contract payout the host published.
+   *
+   * Returns the amount credited, 0 when this machine is not in the split.
+   * The contract id in the payout is the guard: the same night is never
+   * paid twice.
+   */
+  applyPayout(payout: PublishedPayout, playerId: string): number;
+  /**
+   * Grant a set of tools without payment.
+   *
+   * The challenge tier hands the team the whole kit at the start of the
+   * contract, so the tools have to be in the wallet as well as in the hand.
+   * The grant is free, it never breaks the carry limit, and it only fills a
+   * gap: a tool the player already owns is left as it is, so granting the
+   * kit again does not pile the stock up.
+   */
+  grantKit(ids: readonly string[]): void;
   /** A plain-JSON copy of the current state. */
   snapshot(): EconomySnapshot;
   /** Grant one item without paying for it. Host authoritative; still obeys maxCarry. */
@@ -122,36 +132,6 @@ export interface Economy {
 }
 
 /* ------------------------------------------------------------------ payouts */
-
-/**
- * The objective kinds a contract can have. Mirrors ObjectiveKind in src/game/match.ts
- * so the two payout helpers agree; it is redeclared here because the economy may only
- * depend on src/core and src/game/data.
- */
-export type EconomyObjective =
-  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
-
-/**
- * Contract payout, in the same shape as payout() in src/game/match.ts.
- *
- * The base is multiplied by the difficulty, by the objective and by the ghost's own
- * difficulty rating (1-5). The default base is CONFIG.economy.baseReward.
- */
-export function contractPayout(
-  base: number = CONFIG.economy.baseReward,
-  difficulty: Difficulty = 'medium',
-  objective: EconomyObjective = 'identify',
-  ghostDifficulty = 3,
-): number {
-  const mult = CONFIG.economy.difficultyMultiplier[difficulty];
-  const objBonus =
-    objective === 'identify'
-      ? 1
-      : objective === 'bone' || objective === 'urn'
-        ? 1.45
-        : 1.2;
-  return Math.round(base * mult * objBonus * (0.8 + ghostDifficulty * 0.1));
-}
 
 /** One player's share of a contract payout. */
 export interface PayoutShare {
@@ -161,18 +141,98 @@ export interface PayoutShare {
 }
 
 /**
- * Split a contract payout between the investigators. In the real game a dead player
- * gets half the money of a living one.
+ * A contract payout the host published to the room.
+ *
+ * The wallet is personal - every machine keeps its own - so the host cannot
+ * credit everybody's balance out of its own game. It publishes the split, and
+ * every machine takes the share that belongs to it.
+ */
+export interface PublishedPayout {
+  /** The whole payout, before it was split. */
+  readonly total: number;
+  /** Player id -> the dollars that player takes. */
+  readonly shares: Readonly<Record<string, number>>;
+  /**
+   * The contract this payout belongs to.
+   *
+   * The id is the guard that stops a machine paying the same night twice: a
+   * payout that arrives twice, or one left over from an earlier contract,
+   * must not pay again.
+   */
+  readonly contractId?: string;
+  /** How the award was made up, when the host published one. */
+  readonly breakdown?: Readonly<Record<string, number>>;
+}
+
+/**
+ * Split a contract payout between the investigators.
+ *
+ * In the real game a dead player gets half the money of a living one. The
+ * split has to add up to the whole award: a living investigator takes a
+ * full share and a dead one half of it, so one share is worth
+ * total / (2 * living + dead) half-dollars.
+ *
+ * The shares are whole dollars, so the split is made in half-shares - two
+ * for a living investigator, one for a dead one - and the rounding is left
+ * on the last living investigator's share. That is the one share that can
+ * differ from the others by a dollar or two; every other share is exactly
+ * the same, and the shares add up to the whole award.
  */
 export function sharePayout(
   total: number,
   players: readonly PayoutShare[],
 ): Record<string, number> {
+  const amount = Math.max(0, Math.round(total));
   const out: Record<string, number> = {};
-  for (const player of players) {
-    out[player.id] = Math.round(total * (player.alive ? 1 : 0.5));
+  if (players.length === 0) return out;
+  const alive = players.filter((player) => player.alive);
+  const dead = players.filter((player) => !player.alive);
+  if (alive.length === 0) {
+    // Nobody is standing: the award is split between the dead.
+    const each = Math.floor(amount / dead.length);
+    let rest = amount - each * dead.length;
+    for (const player of dead) {
+      out[player.id] = each + (rest > 0 ? 1 : 0);
+      if (rest > 0) rest--;
+    }
+    return out;
   }
+  const half = Math.round(amount / (alive.length * 2 + dead.length));
+  const living = half * 2;
+  for (const player of alive) out[player.id] = living;
+  for (const player of dead) out[player.id] = half;
+  // The rounding rests on the last living investigator's share, so the
+  // split adds up to the whole award.
+  const last = alive[alive.length - 1];
+  const sum = alive.length * living + dead.length * half;
+  out[last.id] = Math.max(0, living + (amount - sum));
   return out;
+}
+
+/**
+ * Build the payout the host publishes: the whole contract reward and the
+ * split every machine applies to its own wallet.
+ */
+export function publishPayout(
+  total: number,
+  players: readonly PayoutShare[],
+  contractId?: string,
+): PublishedPayout {
+  return {
+    total: Math.round(total),
+    shares: sharePayout(total, players),
+    contractId,
+  };
+}
+
+/**
+ * The share one player takes of a published payout. Zero when the player is
+ * not part of the split.
+ */
+export function payoutShare(payout: PublishedPayout, playerId: string): number {
+  const share = payout.shares[playerId];
+  if (typeof share !== 'number' || !Number.isFinite(share)) return 0;
+  return Math.round(share);
 }
 
 /* -------------------------------------------------------------- the economy */
@@ -181,6 +241,14 @@ class EconomyImpl implements Economy {
   private cash = 0;
   private readonly stock: Record<string, number> = {};
   private readonly ranks: Record<string, number> = {};
+  /**
+   * The contracts this wallet has already been paid for.
+   *
+   * The payout travels with the id of the night it belongs to, and the
+   * wallet refuses an id it has paid before: the same contract is never
+   * paid twice, however many times the message arrives.
+   */
+  private readonly paidContracts = new Set<string>();
 
   get money(): number {
     return this.cash;
@@ -248,6 +316,26 @@ class EconomyImpl implements Economy {
   award(amount: number): void {
     if (!Number.isFinite(amount)) return;
     this.cash = Math.max(0, this.cash + Math.round(amount));
+  }
+
+  applyPayout(payout: PublishedPayout, playerId: string): number {
+    const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
+    if (this.paidContracts.has(contractId)) return 0;
+    const share = payoutShare(payout, playerId);
+    if (share <= 0) return 0;
+    this.paidContracts.add(contractId);
+    this.award(share);
+    return share;
+  }
+
+  grantKit(ids: readonly string[]): void {
+    for (const id of ids) {
+      // The kit is the roster, so a tool the player already owns is left
+      // as it is; the grant fills the gaps and never breaks the carry
+      // limit.
+      if (this.countOf(id) > 0) continue;
+      this.applyPurchase(id);
+    }
   }
 
   snapshot(): EconomySnapshot {
@@ -342,27 +430,6 @@ function copyCounts(source: Record<string, number>): Record<string, number> {
     if (count > 0) out[id] = count;
   }
   return out;
-}
-
-/* ------------------------------------------------------ convenience queries */
-
-/**
- * The upgrade levels of one tool, for a shop menu. Same data as UPGRADE_CATALOGUE.
- */
-export function upgradeTrack(toolId: string): readonly UpgradeDef[] {
-  return upgradesFor(toolId);
-}
-
-/**
- * The cumulative effect value of one kind for one tool at one level. Thin wrapper
- * over the catalogue so the economy module is the only import a caller needs.
- */
-export function upgradeEffectValue(
-  toolId: string,
-  kind: UpgradeEffectKind,
-  level: number,
-): number {
-  return effectValue(toolId, kind, level);
 }
 
 export { UPGRADE_CATALOGUE };

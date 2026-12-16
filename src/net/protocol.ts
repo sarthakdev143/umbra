@@ -34,6 +34,8 @@ export type ActKind =
   | 'ready'
   | 'start'
   | 'objective'
+  /** The investigator was caught on a permadeath contract. */
+  | 'permadeath'
   | 'sanityPill'
   | 'smudge'
   | 'salt'
@@ -71,9 +73,46 @@ export type NetMessage =
       crouch: boolean;
     }
   | { t: 'act'; kind: ActKind; payload?: unknown }
-  | { t: 'evidence'; id: EvidenceId; tool: ToolId; value: number | string }
+  | {
+      t: 'evidence';
+      id: EvidenceId;
+      tool: ToolId;
+      value: number | string;
+      /** True when the tier made the reading lie. */
+      unreliable?: boolean;
+    }
   | { t: 'journal'; entries: JournalEntry[] }
   | { t: 'chat'; id: string; text: string }
+  /**
+   * The contract's payout.
+   *
+   * The wallet is personal, so the host cannot credit everybody's balance out
+   * of its own game. It publishes the whole award, the share each
+   * investigator takes, and the breakdown that says where the money came
+   * from; every machine then takes the share that belongs to it.
+   */
+  | {
+      t: 'payout';
+      payout: {
+        /** The whole award, before it was split. */
+        total: number;
+        /** Player id -> the dollars that player takes. */
+        shares: Record<string, number>;
+        /**
+         * The contract the payout belongs to, so a payout left over from an
+         * earlier contract is ignored instead of paid twice.
+         */
+        contractId: string;
+        /** The host's breakdown, so every machine shows the same numbers. */
+        breakdown?: {
+          base: number;
+          difficulty: number;
+          objective: number;
+          ghost: number;
+          survival: number;
+        };
+      };
+    }
   | { t: 'event'; kind: WorldEventKind; data?: unknown }
   | { t: 'ping'; ts: number }
   | { t: 'pong'; ts: number };

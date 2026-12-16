@@ -40,6 +40,33 @@ export interface MatchState {
   money: number;
   startedAt: number;
   endedAt: number;
+  /**
+   * How the contract ended, once it has ended.
+   *
+   * The host decides the outcome and publishes it, so every machine in the
+   * room reads the same result off the same state.
+   */
+  outcome?: 'win' | 'loss' | 'abort';
+  /** The line the results screen shows under the title. */
+  resultReason?: string;
+  /**
+   * The contract's payout, published by the host.
+   *
+   * The state carries it as well as the payout message, so a machine that
+   * hears one and not the other is still paid exactly once.
+   */
+  payout?: {
+    total: number;
+    shares: Record<string, number>;
+    contractId: string;
+    breakdown?: {
+      base: number;
+      difficulty: number;
+      objective: number;
+      ghost: number;
+      survival: number;
+    };
+  };
 }
 
 export function emptyMatch(): MatchState {
@@ -55,6 +82,8 @@ export function emptyMatch(): MatchState {
     money: 0,
     startedAt: 0,
     endedAt: 0,
+    outcome: undefined,
+    resultReason: undefined,
   };
 }
 
@@ -103,27 +132,3 @@ export const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   relic: 'Find the relic and bring it to the van',
   escape: 'Escape the building',
 };
-
-/** Contract payout. */
-export function payout(
-  base: number,
-  difficulty: Difficulty,
-  objective: ObjectiveKind,
-  ghostDifficulty: number,
-): number {
-  const mult =
-    difficulty === 'easy'
-      ? 0.7
-      : difficulty === 'medium'
-        ? 1
-        : difficulty === 'insane'
-          ? 1.6
-          : 2.1;
-  const objBonus =
-    objective === 'identify'
-      ? 1
-      : objective === 'bone' || objective === 'urn'
-        ? 1.45
-        : 1.2;
-  return Math.round(base * mult * objBonus * (0.8 + ghostDifficulty * 0.1));
-}
