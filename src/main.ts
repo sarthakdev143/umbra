@@ -168,6 +168,31 @@ interface EquipmentLike {
 interface EquipmentApi {
   createEquipmentSystem(): EquipmentLike;
 }
+/**
+ * A ghost as the roster writes it.
+ *
+ * The board needs the name and the evidence; the simulation needs the speed,
+ * the aggression and the threshold. The contract's ghost is rebuilt from this
+ * when a room changes hands, so the whole description has to be here.
+ */
+interface GhostDefLike {
+  id: string;
+  name: string;
+  evidence: string[];
+  /** Roaming speed in m/s. */
+  speed: number;
+  /** 0..1, how eagerly the ghost hunts. */
+  aggression: number;
+  /** The team sanity at or below which it hunts. */
+  huntSanityThreshold: number;
+  /** 1..5, the ghost's own difficulty rating. */
+  difficulty: number;
+  /** How often it comes on its own, 0..1. */
+  huntFrequency?: number;
+  /** The tier the contract is played on. */
+  tier?: TierProfileLike;
+}
+
 interface GhostLike {
   update(dt: number, ctx: unknown): void;
   /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
@@ -195,6 +220,8 @@ interface GhostLike {
   setTarget(id: string | null): void;
   forceHunt(): void;
   onPlayerDeath(id: string): void;
+  /** Where the ghost is standing right now. */
+  position: Vec3;
 }
 interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
@@ -379,13 +406,7 @@ interface BotController {
   update(dt: number, ctx: unknown): void;
 }
 interface DataApi {
-  GHOST_ROSTER: {
-    id: string;
-    name: string;
-    evidence: string[];
-    /** 1..5, the ghost's own difficulty rating. It pays the contract. */
-    difficulty: number;
-  }[];
+  GHOST_ROSTER: GhostDefLike[];
   TOOL_DEFS: {
     id: string;
     name: string;
@@ -570,6 +591,8 @@ const G = {
     /** 1..5, the ghost's own difficulty rating. It pays the contract. */
     difficulty: number;
   }[],
+  /** The whole roster, the way the simulation needs it. */
+  ghostDefs: [] as GhostDefLike[],
   maps: [] as { id: string; name: string; subtitle: string }[],
   toolCatalogue: [] as {
     id: string;
@@ -880,6 +903,7 @@ async function loadOptionalModules(): Promise<void> {
       id: e.id,
       name: e.name,
     }));
+    G.ghostDefs = data.GHOST_ROSTER.map((g) => ({ ...g }));
     G.ghostRoster = data.GHOST_ROSTER.map(
       (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
         id: g.id,
@@ -1337,11 +1361,15 @@ function startSession(transport: Transport): void {
     G.avatars.get(id)?.dispose();
     G.avatars.delete(id);
 
-    // The host owns the simulation. If the host leaves, the contract cannot continue.
+    // The host owns the simulation. When the host leaves, the room's next
+    // peer takes the room over and the contract carries on: the ghost, the
+    // journal and the objective all move to the new host. The contract used
+    // to end there, which is a fine thing for a game and a poor thing for a
+    // night four people were in the middle of.
     const wasHost = G.session?.match.players[id]?.isHost;
     if (wasHost && G.phase === 'in_game') {
-      G.ui?.toast('The host left — the contract is over');
-      void finishMatch('loss', 'The host left the building');
+      if (G.transport?.isHost) takeOverContract(id);
+      else G.ui?.toast('The host left — the room is being handed over');
     }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {
@@ -1562,23 +1590,7 @@ async function startMatch(): Promise<void> {
     }
     const base = roster[Math.floor(Math.random() * roster.length)];
     // The difficulty profile scales how the ghost behaves.
-    const profile = G.profile;
-    const def = {
-      ...base,
-      speed: base.speed * (profile?.ghostSpeed ?? 1),
-      aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
-      huntSanityThreshold: Math.min(
-        1,
-        Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
-      ),
-      // How often the ghost is allowed to come for somebody on its own, when
-      // the team has not yet broken.
-      huntFrequency: profile?.huntFrequency ?? 0.6,
-      // The tier the contract is played on, so the ghost plays by it: how
-      // often it works the world over, how fast it bleeds the nerve, and
-      // whether it ever stops hunting.
-      tier: currentTier(),
-    };
+    const def = ghostDef(base);
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
       G.session.match.ghostId = def.id;
@@ -3041,6 +3053,76 @@ function cameraCanSeeGhost(): boolean {
     return G.ghostFactory?.isVisibleToCamera?.(G.ghost) ?? true;
   }
   return G.ghostState?.cameraVisible ?? true;
+}
+
+/**
+ * The ghost's definition for this contract: the roster entry with the tier
+ * applied to it.
+ *
+ * The difficulty profile scales how the ghost behaves - how fast it roams, how
+ * eagerly it hunts, the sanity it hunts at, how often it comes on its own and
+ * the tier it plays by - and the same definition is built again when a room
+ * changes hands, so the ghost that takes over is the ghost that was there.
+ */
+function ghostDef(base: GhostDefLike): GhostDefLike {
+  const profile = G.profile;
+  return {
+    ...base,
+    speed: base.speed * (profile?.ghostSpeed ?? 1),
+    aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
+    huntSanityThreshold: Math.min(
+      1,
+      Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
+    ),
+    // How often the ghost is allowed to come for somebody on its own, when
+    // the team has not yet broken.
+    huntFrequency: profile?.huntFrequency ?? 0.6,
+    // The tier the contract is played on, so the ghost plays by it: how
+    // often it works the world over, how fast it bleeds the nerve, and
+    // whether it ever stops hunting.
+    tier: currentTier(),
+  };
+}
+
+/**
+ * Take the contract over from a host that has left.
+ *
+ * The room's next peer owns the room now, and the contract goes with it: the
+ * same ghost, the same tier, the same journal and the same objective, and the
+ * ghost carries on from where it was standing.
+ */
+function takeOverContract(whoLeft: string): void {
+  const session = G.session;
+  if (!session) return;
+  const me = session.match.players[G.selfId];
+  if (me) me.isHost = true;
+  delete session.match.players[whoLeft];
+  takeOverGhost();
+  session.publishState();
+  G.ui?.toast('The host left — you have the contract now');
+}
+
+/**
+ * Put the ghost in this machine's hands.
+ *
+ * The ghost is the one part of a contract that is a simulation rather than a
+ * value, so it cannot simply be written down. The new host rebuilds it from
+ * the contract's own record - the ghost the contract drew and the tier it is
+ * played on - and it starts again where it was standing.
+ */
+function takeOverGhost(): void {
+  const ghostId = G.session?.match.ghostId;
+  if (!ghostId || !G.ghostFactory) return;
+  const base = G.ghostDefs.find((g) => g.id === ghostId);
+  if (!base) return;
+  G.ghost = G.ghostFactory.createGhostController(ghostDef(base), ghostContext());
+  // It carries on from where it was standing.
+  const pos = G.ghostState?.pos;
+  if (pos) {
+    G.ghost.position.x = pos.x;
+    G.ghost.position.y = pos.y;
+    G.ghost.position.z = pos.z;
+  }
 }
 
 /**

@@ -35,6 +35,15 @@ export class WsTransport implements Transport {
   isHost = false;
   roomId: string;
   readonly peers = new Map<string, PeerInfo>();
+  /**
+   * The room's peers in the order they joined, this machine included.
+   *
+   * The relay is the only thing that knows the order, and it tells every
+   * machine: the joining machine gets the whole roster and the others are
+   * told about one arrival or one departure at a time. The room's owner is
+   * the first of the order, so every machine agrees on who owns it.
+   */
+  private roomOrder: string[] = [];
 
   private ws: WebSocket;
   private listeners = new Map<TransportEvent, Set<(p: unknown) => void>>();
@@ -91,6 +100,7 @@ export class WsTransport implements Transport {
       case 'joined': {
         const peers = (msg.peers as string[]) ?? [];
         this.selfId = String(msg.id);
+        this.roomOrder = peers.slice();
         // The first peer to join a room owns authority for it.
         this.isHost = peers.length === 0 || peers[0] === this.selfId;
         for (const p of peers) if (p !== this.selfId) this.peers.set(p, { id: p });
@@ -101,12 +111,19 @@ export class WsTransport implements Transport {
       case 'peer-join': {
         const id = String(msg.id);
         this.peers.set(id, { id });
+        if (!this.roomOrder.includes(id)) this.roomOrder.push(id);
+        this.electHost();
         this.emit('peer-join', { id });
         break;
       }
       case 'peer-leave': {
         const id = String(msg.id);
         this.peers.delete(id);
+        this.roomOrder = this.roomOrder.filter((p) => p !== id);
+        // The room belongs to the peer that opened it. When that peer leaves,
+        // the next one in the room's order takes the room over, so a contract
+        // carries on with a new host instead of ending with the old one.
+        this.electHost();
         this.emit('peer-leave', { id });
         break;
       }
@@ -126,7 +143,7 @@ export class WsTransport implements Transport {
           // peer writes the state everyone else reads. The guard used to
           // skip the check on the host itself, which meant any peer could
           // replace the contract the host was running.
-          const owner = this.isHost ? this.selfId : this.hostPeerId();
+          const owner = this.hostPeerId();
           if (from !== owner) break;
           this.authValues.set(payload.key, payload.value);
           this.emit(
@@ -193,8 +210,20 @@ export class WsTransport implements Transport {
    * order people joined it and the first one owns it.
    */
   private hostPeerId(): string | null {
-    for (const id of this.peers.keys()) return id;
-    return null;
+    // The room's owner is the first of the room's order, and the order
+    // includes this machine.
+    return this.roomOrder[0] ?? this.selfId;
+  }
+
+  /**
+   * The room's owner is the peer that opened it.
+   *
+   * When that peer leaves, the next one in the room's order takes the room
+   * over: every machine works it out the same way, so the room has one owner
+   * at a time.
+   */
+  private electHost(): void {
+    this.isHost = this.roomOrder.length === 0 || this.roomOrder[0] === this.selfId;
   }
 
   private setUserValueLocal(key: string, id: string, value: unknown): void {
