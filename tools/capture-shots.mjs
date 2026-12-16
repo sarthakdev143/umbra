@@ -308,12 +308,9 @@ const ghost = await page.evaluate(() => {
   // floor they are standing on.
   const eyeY = camera ? camera.position.y : 1.6;
   if (!ghost || !player || !level) return null;
-  const gx = ghost.state.pos.x;
-  const gy = ghost.state.pos.y;
-  const gz = ghost.state.pos.z;
   const px = player.position.x;
+  const py = player.position.y;
   const pz = player.position.z;
-  const d = Math.hypot(gx - px, gz - pz);
 
   const nav = level.nav;
   const walkable = (x, z) => {
@@ -323,40 +320,46 @@ const ghost = await page.evaluate(() => {
     return !!nav.walkable[cz * nav.width + cx];
   };
 
+  // The ghost is put in front of the investigator, on the investigator's own
+  // floor.
+  //
+  // It used to be photographed where it was roaming, and it roams: on a
+  // building with three floors it was often a storey above, so the camera
+  // aimed up at the ceiling and the picture was of a lamp. The ghost is
+  // held instead, and it is held where the investigator can see it.
+  const floorY = eyeY - 1.62;
   let spot = null;
-  if (d <= 2.4 && walkable(px, pz)) {
-    spot = { x: px, z: pz };
-  } else {
-    search: for (const r of [2, 2.8, 1.5, 3.6]) {
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        const x = gx - Math.sin(a) * r;
-        const z = gz - Math.cos(a) * r;
-        if (!walkable(x, z)) continue;
-        // The ghost has to be in sight from there, or the picture is of a wall.
-        if (physics) {
-          const reach = physics.firstHitDistance(
-            { x, y: eyeY, z },
-            { x: gx, y: gy, z: gz },
-          );
-          if (reach < r - 0.3) continue;
-        }
-        spot = { x, z };
-        break search;
+  for (const r of [2.2, 2.6, 1.8, 3.0, 3.4]) {
+    for (let i = 0; i < 24 && !spot; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const x = px - Math.sin(a) * r;
+      const z = pz - Math.cos(a) * r;
+      if (!walkable(x, z)) continue;
+      // The ghost has to be in sight from the investigator, or the picture is
+      // of a wall.
+      if (physics) {
+        const reach = physics.firstHitDistance(
+          { x: px, y: eyeY, z: pz },
+          { x, y: floorY + 1.15, z },
+        );
+        if (reach < r - 0.3) continue;
       }
+      spot = { x, z, r };
     }
+    if (spot) break;
   }
-  if (!spot) spot = { x: px, z: pz };
+  if (!spot) spot = { x: px, z: pz, r: 2 };
+  const gx = spot.x;
+  const gy = floorY;
+  const gz = spot.z;
 
-  player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
-  player.yaw = Math.atan2(-(gx - spot.x), -(gz - spot.z));
+  player.placeAt({ x: px, y: py, z: pz });
+  player.yaw = Math.atan2(-(gx - px), -(gz - pz));
   // Aim at the ghost's chest, not at the floor it stands on.
   //
   // The ghost's origin is its feet, so aiming at its position points the
-  // camera at the floorboards and the picture is of a wall. The pitch was
-  // whatever the last shot left behind, which is how the ghost ended up
-  // out of frame half the time.
-  player.pitch = Math.atan2(gy + 1.15 - eyeY, Math.hypot(gx - spot.x, gz - spot.z));
+  // camera at the floorboards and the picture is of a wall.
+  player.pitch = Math.atan2(gy + 1.15 - eyeY, spot.r);
 
   // The ghost is held where it is, so it cannot wander out of the picture, and
   // on the floor the investigator is standing on, so the picture is of a ghost
@@ -367,7 +370,7 @@ const ghost = await page.evaluate(() => {
     if (!gh) return;
     gh.position.x = gx;
     gh.position.z = gz;
-    gh.position.y = eyeY - 1.62;
+    gh.position.y = gy;
   };
   hold();
   window.setInterval(hold, 16);
@@ -376,8 +379,8 @@ const ghost = await page.evaluate(() => {
     id: ghost.ghostId,
     mode: ghost.state.mode,
     visible: ghost.state.visible,
-    distance: Math.round(d),
-    stood: Math.round(Math.hypot(gx - spot.x, gz - spot.z) * 10) / 10,
+    // How far the ghost was held in front of the investigator.
+    distance: Math.round(spot.r * 10) / 10,
     eyeY,
   };
 });
