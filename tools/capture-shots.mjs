@@ -32,10 +32,46 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 
 const problems = [];
-page.on('pageerror', (e) => problems.push('pageerror: ' + String(e).slice(0, 300)));
+// The problems are printed the moment they happen and are left where the
+// page can be asked about them: a capture that dies on a timeout has to say
+// what the page said before it died.
+const note = (text) => {
+  problems.push(text);
+  console.log('PAGE PROBLEM: ' + text);
+  try {
+    window.__problems = problems.slice();
+  } catch {
+    /* the page may not be ready yet */
+  }
+};
+page.on('pageerror', (e) => note('pageerror: ' + String(e).slice(0, 300)));
 page.on('console', (m) => {
-  if (m.type() === 'error') problems.push('console: ' + m.text().slice(0, 300));
+  if (m.type() === 'error') note('console: ' + m.text().slice(0, 300));
 });
+
+/**
+ * What the page looks like right now: which screens are open, and which of
+ * the game's systems are there at all.
+ */
+const diagnose = async (label) => {
+  const state = await page.evaluate(() => {
+    const g = window.__umbra;
+    const screens = [...document.querySelectorAll('.screen')].map(
+      (el) => el.id + (el.classList.contains('active') ? '*' : ''),
+    );
+    return {
+      screens,
+      ui: !!g?.G?.ui,
+      economy: !!g?.G?.economy,
+      money: g?.G?.economy?.money ?? null,
+      tools: g?.G?.toolCatalogue?.length ?? -1,
+      phase: g?.G?.phase ?? null,
+      problems: window.__problems ?? [],
+    };
+  });
+  console.log('diagnose ' + label + ' ' + JSON.stringify(state));
+  return state;
+};
 
 await mkdir(OUT, { recursive: true });
 
@@ -66,7 +102,10 @@ await active('#lobby');
 await wait(2500);
 await shot('lobby');
 
+await diagnose('before the shop');
 await page.click('#btn-shop');
+await wait(1500);
+await diagnose('after the shop');
 await active('#shop');
 await wait(1500);
 await shot('shop');

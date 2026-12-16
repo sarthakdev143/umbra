@@ -2250,7 +2250,13 @@ function addExteriorGround(): void {
  */
 function openShop(): void {
   const eco = G.economy;
-  if (!eco) return;
+  if (!eco) {
+    // The shop without a wallet. The player is told, instead of clicking a
+    // button that does nothing at all.
+    console.warn('[main] no economy, so the truck shop cannot be opened');
+    G.ui?.setLobbyError('The wallet could not be opened. Reload the page.');
+    return;
+  }
   const catalogue = G.toolCatalogue;
   const maxLevels = new Map<string, number>();
   for (const u of G.economyModule?.UPGRADE_CATALOGUE ?? []) {
