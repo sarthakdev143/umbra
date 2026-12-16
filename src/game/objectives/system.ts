@@ -48,6 +48,8 @@ import {
   mixObjectiveSeed,
 } from './item.js';
 import type { ObjectiveItem } from './item.js';
+import { isPhysicalObjective } from './rules.js';
+import type { ObjectiveKind } from './rules.js';
 
 export type { ObjectiveItem };
 
@@ -76,11 +78,7 @@ export interface ObjectiveContext {
 /** The public objective API. */
 export interface ObjectiveSystem {
   /** Place the item for a contract. Returns null when the objective needs no item. */
-  spawn(
-    kind: 'bone' | 'urn' | 'relic',
-    level: LevelData,
-    seed: number,
-  ): ObjectiveItem | null;
+  spawn(kind: ObjectiveKind, level: LevelData, seed: number): ObjectiveItem | null;
   update(dt: number, ctx: ObjectiveContext): void;
   /** Try to pick the item up. Returns true when it was picked up. */
   tryPickup(playerId: PlayerId, pos: Vec3): boolean;
@@ -99,12 +97,44 @@ export interface ObjectiveSystem {
 const PICKUP_RANGE = 1.6;
 
 /**
- * How close the investigator has to be to hear the objective.
+ * How close the investigator has to be to hear the objective, in metres.
  *
  * A contract where the bone cannot be found is a contract nobody finishes,
  * so the objective makes itself known when they are close.
  */
 const HINT_RANGE = 5.5;
+
+/**
+ * How much further the objective calls as the night goes on, in metres a
+ * minute.
+ *
+ * An objective nobody has found after ten minutes is an objective in a room
+ * nobody has walked into. The night says so rather than leaving the contract
+ * unwinnable.
+ */
+const HINT_GROWTH_PER_MINUTE = 2.5;
+
+/** The furthest the objective ever calls, in metres. */
+const HINT_RANGE_MAX = 30;
+
+/**
+ * The kinds of item the ghost can break while they lie on the floor.
+ *
+ * The bone and the urn can be taken away from the team. The relic and the
+ * keys cannot: the relic is the hard objective and the keys are the way out,
+ * and neither of them is lost to a ghost that happens to walk past.
+ */
+const DESTROYABLE_KINDS: readonly ObjectiveKind[] = ['bone', 'urn'];
+
+/**
+ * How far the objective calls for help on this night, in metres.
+ *
+ * Pure arithmetic on the match clock, so the host and every client agree.
+ */
+export function hintRange(time: number): number {
+  const minutes = Math.max(0, time) / 60;
+  return Math.min(HINT_RANGE_MAX, HINT_RANGE + minutes * HINT_GROWTH_PER_MINUTE);
+}
 
 /** How often the hint repeats, in seconds. */
 const HINT_INTERVAL = 7;
@@ -148,17 +178,17 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   /** How long until the objective speaks again. */
   private hintTimer = 0;
   /** Which objective this contract hides. */
-  private kind: 'bone' | 'urn' | 'relic' = 'bone';
+  private kind: ObjectiveKind = 'bone';
   /** Height of the item above the floor while it falls after a drop. */
   private fallHeight = 0;
   private fallVelocity = 0;
   private falling = false;
 
-  spawn(
-    kind: 'bone' | 'urn' | 'relic',
-    level: LevelData,
-    seed: number,
-  ): ObjectiveItem | null {
+  spawn(kind: ObjectiveKind, level: LevelData, seed: number): ObjectiveItem | null {
+    // Only the objectives with an object in the world have anything to
+    // spawn: the board, the camera, the smoke and the capture are finished
+    // by the team, not by a prop on the floor.
+    if (!isPhysicalObjective(kind)) return null;
     const mixed = mixObjectiveSeed(seed, kind);
     const item = createObjectiveItem(kind, level, mixed);
     if (!item) return null;
@@ -186,12 +216,14 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       this.pending.length = 0;
     }
 
-    // The objective makes itself known when the investigator is close.
+    // The objective makes itself known when the investigator is close, and
+    // it calls a little further as the night goes on.
     if (!item.carried && !item.destroyed) {
+      const range = hintRange(ctx.time);
       let close = false;
       for (const player of ctx.players) {
         if (player.dead) continue;
-        if (distance2D(item.pos, player.pos) <= HINT_RANGE) {
+        if (distance2D(item.pos, player.pos) <= range) {
           close = true;
           break;
         }
@@ -243,9 +275,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
 
     this.carrierPos = null;
 
-    // The ghost breaks the bone and the urn while they lie on the floor. The
-    // relic is the hard objective: it cannot be destroyed.
-    if (item.kind !== 'relic' && ctx.ghostNear(item.pos)) {
+    // The ghost breaks the bone and the urn while they lie on the floor.
+    if (DESTROYABLE_KINDS.includes(item.kind) && ctx.ghostNear(item.pos)) {
       this.destroyItem(item, ctx);
       return;
     }

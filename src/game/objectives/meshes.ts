@@ -1,5 +1,5 @@
 /**
- * Procedural models for the three objective items.
+ * Procedural models for the objective items.
  *
  * Every model is built from THREE geometry at runtime: no textures, no loaders, no
  * network payload. Each builder returns a THREE.Group whose origin sits on the
@@ -27,13 +27,14 @@
 
 import * as THREE from 'three';
 
-/** The three kinds of physical objective item. */
-export type ObjectiveItemKind = 'bone' | 'urn' | 'relic';
+/** The kinds of physical objective item. */
+export type ObjectiveItemKind = 'bone' | 'urn' | 'relic' | 'escape';
 
 /** Builds the model for one objective item kind. */
 export function createObjectiveMesh(kind: ObjectiveItemKind): THREE.Group {
   if (kind === 'urn') return createUrnMesh();
   if (kind === 'relic') return createRelicMesh();
+  if (kind === 'escape') return createEscapeMesh();
   return createBoneMesh();
 }
 
@@ -253,6 +254,61 @@ export function createRelicMesh(): THREE.Group {
   group.add(eyes);
 
   group.name = 'objective:relic';
+  return group;
+}
+
+/* ----------------------------------------------------------------- keys */
+
+/**
+ * The house keys: a brass ring with two keys on it.
+ *
+ * Escape is the objective that was unwinnable: the lobby offered it, the
+ * rules called for something to carry out, and the objective system had no
+ * item for it, so the contract could never be finished. The keys are that
+ * item - small, bright and unmistakably metal, so a torch sweep finds them.
+ *
+ * Roughly 12 cm across the ring.
+ */
+export function createEscapeMesh(): THREE.Group {
+  const group = new THREE.Group();
+
+  const brass = new THREE.MeshStandardMaterial({
+    color: 0xb08d3f,
+    roughness: 0.42,
+    metalness: 0.78,
+    emissive: 0x3a2a0d,
+    emissiveIntensity: 0.22,
+  });
+
+  const parts: THREE.BufferGeometry[] = [];
+
+  // The ring, lying flat on the floor.
+  parts.push(
+    new THREE.TorusGeometry(0.026, 0.0035, 8, 20)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0.0035, 0),
+  );
+
+  // Two keys hanging off it: a shaft, a bow and two teeth.
+  for (const side of [-1, 1]) {
+    parts.push(
+      new THREE.CylinderGeometry(0.0032, 0.0032, 0.058, 8)
+        .rotateZ(Math.PI / 2)
+        .translate(side * 0.055, 0.0032, 0),
+    );
+    parts.push(
+      new THREE.BoxGeometry(0.004, 0.006, 0.02).translate(side * 0.081, 0.0032, 0),
+    );
+    parts.push(
+      new THREE.BoxGeometry(0.004, 0.011, 0.008).translate(side * 0.073, 0.0032, 0.008),
+    );
+  }
+
+  const mesh = new THREE.Mesh(mergeParts(parts), brass);
+  mesh.name = 'objective:escape:keys';
+  group.add(mesh);
+
+  group.name = 'objective:escape';
   return group;
 }
 
