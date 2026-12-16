@@ -288,6 +288,32 @@ same night. The rule for each is `OBJECTIVE_RULES` in
 other, so a kind that is on offer but cannot be finished is a failure rather
 than a surprise (`objectiveRulesAudit()`).
 
+### The contract is proved before it is played
+
+The pieces of a night used to be picked in different places, with nothing
+checking that the promise could be kept. The generator in
+`src/game/contracts/` builds the whole thing at once - the building, the
+ghost, the tier, the objective and the money - and proves four things about
+it before the host plays it:
+
+| Proof | What it checks |
+| ----- | -------------- |
+| `finishable` | the objective can be completed in that building: the item goes into a room the investigators can walk to |
+| `solvable` | the readings the ghost leaves name that ghost and no other one |
+| `hauntable` | the ghost has one of its own rooms there, or the contract says plainly that it has not |
+| `paid` | the award is exactly what `contractReward()` pays for that night |
+
+A contract that cannot be proved is not offered: the generator refuses it with
+the reason in plain words, and the host says so in the lobby rather than
+starting a night that cannot be kept.
+
+The generator is a function of the seed, the map, the tier, the objective and
+the ghost, and every one of those is known to the whole room, so the host and
+every client build the same contract and put the objective item in the same
+place. `tools/inspect-contracts.ts` builds the combinations across all eight
+maps, all four tiers, all thirty ghosts and all seven kinds and checks every
+one of them.
+
 | Kind       | Route      | Finished by                     | Ghost can defend it | Tiers                |
 | ---------- | ---------- | ------------------------------- | ------------------- | -------------------- |
 | `identify` | `board`    | naming the ghost on the board   | yes                 | all four             |
@@ -503,7 +529,39 @@ by at least one map and every room in every map uses only these ids.
 
 ---
 
-## 14. Unverified and deliberate deviations
+## 14. The frame budget
+
+There is one budget in the repository and it lives in
+`src/render/perf/budget.ts`. The F3 overlay reads it, the adaptive governor
+acts on it, and the performance inspector checks the build against it, so the
+budget cannot drift away from the game without the inspector failing.
+
+| What | The budget |
+| ---- | ---------- |
+| The frame rate the game aims for | 60 fps (16.7 ms) |
+| The JavaScript a frame's own work may cost | 8 ms |
+| The draw calls a frame may submit | 200 |
+| The triangles a frame may submit | 300,000 |
+| The lights that may cast a shadow in a frame | 2 |
+| The post-processing passes a frame may run | 5 |
+| The smallest fraction of the canvas the scene is rendered at | 0.4 |
+
+The quality steps down when a frame costs more than 1.25 times the budget and
+is given back below 1.05, so a machine sitting on the edge does not
+oscillate. The resolution is scaled first, in steps of 0.15 of the canvas, and
+it stops at 0.4 rather than going on taking the picture away.
+
+`tools/inspect-perf.ts` builds all eight maps and measures each one: the
+objects, the meshes, the lights that are actually drawn (the rest are culled),
+the shadow casters, the passes and the draw calls and triangles they come to.
+
+The frame rate on a real GPU is the player's machine's number, not the
+runner's: the runner renders in software at about a frame a second. What the
+game can promise is the budget, the measurement and the overlay, which reports
+the frame rate, the frame time, the draw calls and the triangle count of the
+machine it is running on.
+
+## 15. Unverified and deliberate deviations
 
 Real game behaviour that the sources above do **not** support, and what Umbra
 does instead:
