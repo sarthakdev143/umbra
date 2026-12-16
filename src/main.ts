@@ -162,6 +162,17 @@ interface GhostLike {
   update(dt: number, ctx: unknown): void;
   /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
   readonly evidenceSignals: ReadonlyMap<string, number>;
+  /**
+   * Notes that the ghost was photographed or filmed.
+   *
+   * The Phantom disappears when it is filmed; every other ghost carries on as
+   * if nothing happened.
+   */
+  noteFilmed?: (seconds?: number) => void;
+  /** Seconds of post-filming invisibility left on the ghost. */
+  readonly vanishSeconds?: number;
+  /** The team sanity at or below which this ghost hunts right now. */
+  readonly huntThreshold?: number;
   readonly state: {
     id: string;
     mode: GhostMode;
@@ -179,6 +190,14 @@ interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
   /** Drive the ghost out of a room with a burning smudge. */
   applySmudge?: (controller: unknown, pos: Vec3, seconds?: number) => void;
+  /**
+   * True when a camera can see the ghost right now.
+   *
+   * Some ghosts cannot be filmed, and filming one makes it vanish for a
+   * while, so the camera has to ask the ghost rather than the other way
+   * round.
+   */
+  isVisibleToCamera?: (controller: unknown) => boolean;
 }
 interface VoicePeerLike {
   id: string;
@@ -238,15 +257,49 @@ interface DifficultyProfileLike {
   /** The kit a challenge contract hands out. */
   startLoadout?: string[];
 }
+/**
+ * The tier numbers the ghost and the equipment share.
+ *
+ * The rules module owns the table; this is the small contract that reaches
+ * the two systems that play by it.
+ */
+interface TierProfileLike {
+  /** How often the ghost works the world over. */
+  eventFrequency: number;
+  /** How fast the ghost bleeds the investigators' nerve. */
+  sanityDrain: number;
+  /** How likely a reading is to mislead the team. */
+  evidenceMislead: number;
+  /** How quickly consumables are used up. */
+  itemDecay: number;
+  /** True when the ghost never stops hunting. */
+  permanentHunt: boolean;
+  /** True when medicine cannot restore the nerve. */
+  noMedication: boolean;
+}
 interface RulesModuleApi {
   getDifficultyProfile(d: string): DifficultyProfileLike;
+  /**
+   * The tier numbers for a difficulty.
+   *
+   * Optional because the rules module is loaded at runtime: a build without
+   * it plays by the base rules rather than crashing.
+   */
+  tierFor?(d: string): TierProfileLike;
   contractReward(
     difficulty: string,
     objective: string,
     ghostDifficulty: number,
     survived: boolean,
     playersAlive: number,
-  ): { total: number };
+  ): {
+    base: number;
+    difficulty: number;
+    objective: number;
+    ghost: number;
+    survival: number;
+    total: number;
+  };
 }
 interface EconomyLike {
   readonly money: number;
@@ -377,6 +430,8 @@ const G = {
     pos: Vec3;
     mode: string;
     visible: boolean;
+    /** True when a camera can see the ghost right now. */
+    cameraVisible?: boolean;
   } | null,
   lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
@@ -932,6 +987,9 @@ function startSession(transport: Transport): void {
       // Some objectives are completed by an act rather than by evidence.
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
+        // The ghost was in front of the camera. A ghost that vanishes when
+        // it is filmed does so here, on the machine that runs the ghost.
+        G.ghost?.noteFilmed?.();
       } else if (event.kind === 'smudge') {
         const ghost = G.ghostState?.pos;
         if (
@@ -1975,6 +2033,16 @@ function spawnBots(): void {
   }
 }
 
+/**
+ * The investigators who are talking right now.
+ *
+ * The voice controller knows who is speaking; the ghost cannot hear it on its
+ * own, so the set is handed to it.
+ */
+function speakingIds(): Set<string> {
+  return new Set((G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id));
+}
+
 function ghostContext() {
   const players = collectPlayerStates();
   // What every investigator is holding, so a ghost can react to the tools in
@@ -2006,6 +2074,9 @@ function ghostContext() {
       ...G.remoteSalt.map((pile) => ({ ...pile, remote: true })),
     ],
     protectedSpots: G.remoteCrucifix,
+    // Who is talking right now. The ghost cannot hear who is speaking on its
+    // own, and the Yokai comes for a room that is being talked in.
+    speaking: speakingIds(),
     scatterSalt: (pos: Vec3) => {
       // The host is the one that knows which pile the ghost walked over, and it
       // takes the pile off its own list, or the ghost is slowed by it forever.
@@ -2427,7 +2498,12 @@ function frame(now: number): void {
       // directly. Without this the host cannot see its own ghost, photograph it, or
       // play its sounds in the right place.
       G.ghostState = G.ghost.state;
-      G.session?.publishSnapshot(ctx.players, G.ghost.state);
+      // The host is the only machine that knows whether a camera can see
+      // the ghost, so the answer travels with the snapshot.
+      G.session?.publishSnapshot(ctx.players, {
+        ...G.ghost.state,
+        cameraVisible: cameraCanSeeGhost(),
+      });
     }
 
     // Equipment keeps running so the EMF needle and the thermometer stay live.
@@ -2740,6 +2816,44 @@ function objectiveWonText(): string {
     default:
       return 'You identified the ghost';
   }
+}
+
+/**
+ * The evidence the ghost in the building leaves behind.
+ *
+ * The ghost publishes every field over a fixed range, so a field at zero
+ * means either that the ghost is too far away or that this ghost leaves no
+ * such evidence. Only the evidence list tells the two apart, and a tool
+ * that reaches further than the published field needs to know.
+ */
+function currentGhostEvidence(): readonly string[] | undefined {
+  const id = G.session?.match.ghostId;
+  if (!id) return undefined;
+  return G.ghostRoster.find((g) => g.id === id)?.evidence;
+}
+
+/**
+ * Whether a camera can see the ghost right now.
+ *
+ * The ghost lives on the host, so the host is the one that knows: a client
+ * reads the answer off the snapshot the host publishes.
+ */
+function cameraCanSeeGhost(): boolean {
+  if (G.transport?.isHost && G.ghost) {
+    return G.ghostFactory?.isVisibleToCamera?.(G.ghost) ?? true;
+  }
+  return G.ghostState?.cameraVisible ?? true;
+}
+
+/**
+ * The tier the contract is being played on.
+ *
+ * The rules module owns the table; this is the one place the rest of the
+ * game asks for it, so the ghost and the equipment cannot end up on
+ * different tiers.
+ */
+function currentTier(): TierProfileLike | undefined {
+  return G.rulesModule?.tierFor?.(G.difficulty);
 }
 
 async function finishMatch(

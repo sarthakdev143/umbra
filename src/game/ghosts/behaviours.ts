@@ -43,7 +43,7 @@ export interface GhostEnvironment {
 }
 
 /** Why the ghost cannot move right now. */
-export type FreezeReason = 'observed' | 'light' | 'dark' | null;
+export type FreezeReason = 'observed' | 'light' | null;
 
 /** Cosine of a 60 degree half angle: the player's field of view. */
 const VIEW_HALF_ANGLE_COS = 0.5;
@@ -136,7 +136,6 @@ export function movementBlock(def: GhostDef, env: GhostEnvironment): FreezeReaso
   const a = def.abilities;
   if (a.onlyMovesWhenUnobserved === true && env.watched) return 'observed';
   if (a.cannotMoveInLight === true && env.litOn) return 'light';
-  if (a.onlyMovesInDark === true && (env.litOn || env.areaLit)) return 'dark';
   return null;
 }
 
@@ -388,7 +387,9 @@ export function drainSanity(
   eventTimers: Map<PlayerId, number>,
 ): void {
   const drains = def.abilities.drainsSanity === true;
-  const rate = CONFIG.ghost.sanityDrainPerSec * (drains ? 2.4 : 1);
+  // The tier decides how fast the ghost bleeds the investigators' nerve.
+  const tier = def.tier?.sanityDrain ?? 1;
+  const rate = CONFIG.ghost.sanityDrainPerSec * (drains ? 2.4 : 1) * tier;
   for (const p of ctx.players) {
     if (p.dead) continue;
     const d = dist3D(pos, p.pos);
@@ -415,41 +416,6 @@ export function drainSanity(
       }
     }
   }
-}
-
-/**
- * Freezes a player in place for a few seconds.
- * Returns the id of the frozen player, or null.
- */
-export function freezePlayer(
-  def: GhostDef,
-  ctx: GhostContext,
-  pos: Vec3,
-  frozenUntil: Map<PlayerId, number>,
-  now: number,
-): PlayerId | null {
-  if (def.abilities.freezesPlayer !== true) return null;
-  let best: PlayerState | null = null;
-  let bestDist = 5;
-  for (const p of ctx.players) {
-    if (p.dead) continue;
-    const d = dist3D(pos, p.pos);
-    if (d < bestDist) {
-      bestDist = d;
-      best = p;
-    }
-  }
-  if (!best) return null;
-  const until = frozenUntil.get(best.id);
-  if (until !== undefined && until > now) return null;
-  frozenUntil.set(best.id, now + 3);
-  ctx.emit({
-    kind: 'freeze',
-    pos: best.pos,
-    id: best.id,
-    data: { duration: 3, ghost: def.id },
-  });
-  return best.id;
 }
 
 /**

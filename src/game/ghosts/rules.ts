@@ -51,8 +51,23 @@ export interface GhostRule {
   saltImmune?: boolean;
   /** The sanity it hunts at when the room is lit. */
   huntThresholdInLight?: number;
-  /** It hunts at any sanity once this many investigators have died. */
-  huntsAtAnySanityAfterDeaths?: number;
+  /**
+   * The sanity it hunts at while somebody is talking in its room.
+   *
+   * The Yokai hears a room that is being talked in and comes for it. The
+   * number is the threshold it hunts at while the talking lasts; when the
+   * room falls silent it goes back to the threshold on its card.
+   */
+  huntThresholdWhileTalking?: number;
+  /**
+   * It hunts at any sanity once it has put out this many flames.
+   *
+   * The Onryo keeps a count of the flames it has blown out, and every third
+   * one lets it come for the team whatever their nerve is doing (S18). It is
+   * the flames the ghost itself puts out that count, not the deaths: the
+   * deaths only make it blow the flames out more often.
+   */
+  huntsAtAnySanityAfterFlames?: number;
   /** It only ever kills the investigator it has chosen. */
   onlyTargetsOne?: boolean;
   /**
@@ -67,6 +82,37 @@ export interface GhostRule {
   };
   /** How long it stays in one state, in seconds. */
   stateSeconds?: number;
+  /**
+   * The ghost ages over the contract: it is fast and loud at the start and
+   * slow and quiet once it has aged.
+   *
+   * This is not the two-state swap the other ghosts use. The numbers fall a
+   * step at a time, and the ghost keeps the speed and the threshold of its
+   * age until the next step takes it further down.
+   */
+  ageing?: {
+    /** The speed it keeps when the contract starts. */
+    startSpeed: number;
+    /** How much speed it loses per age step. */
+    speedStep: number;
+    /** The speed it settles at once it has aged as far as it can. */
+    minSpeed: number;
+    /** The sanity it hunts at when the contract starts. */
+    startThreshold: number;
+    /** How much of that sanity it loses per age step. */
+    thresholdStep: number;
+    /** The sanity it settles at once it has aged as far as it can. */
+    minThreshold: number;
+    /** How long one age step lasts, in seconds. */
+    stepSeconds: number;
+  };
+  /**
+   * How long the ghost stays invisible after it has been filmed, in seconds.
+   *
+   * The Phantom disappears when it is photographed or filmed, and the real
+   * game gives that to no other ghost.
+   */
+  vanishesWhenFilmed?: number;
   /**
    * The hunt threshold drops by this much while the team is using its tools.
    *
@@ -146,8 +192,11 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
     },
     stateSeconds: 25,
   },
-  // A lit flame within 4 m blocks its hunt like a crucifix.
-  onryo: { blockedByFlame: 4 },
+  // A lit flame within 4 m blocks its hunt like a crucifix, and every third
+  // flame it puts out lets it hunt at any sanity.
+  onryo: { blockedByFlame: 4, huntsAtAnySanityAfterFlames: 3 },
+  // It disappears when it is photographed or filmed.
+  phantom: { vanishesWhenFilmed: 5 },
   // Throws several objects at once, and every throw drains sanity. It is
   // the only ghost that always throws during a hunt.
   poltergeist: { alwaysThrows: true, throwCount: 3, throwDrainsSanity: true },
@@ -160,13 +209,19 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   shade: { cannotHuntSameRoom: true },
   // Incense stops it hunting for longer than for any other ghost.
   spirit: { smudgeResist: 3 },
-  // Alternates between a calm and an aggressive state.
+  // Very active at the start of the contract and slow and quiet once it has
+  // aged: 2.75 m/s falling to 1 m/s, and a hunt threshold that falls from
+  // 75 percent to 15 percent.
   thaye: {
-    states: {
-      calm: { speed: 1.445, threshold: 0.1 },
-      aggressive: { speed: 1.955, threshold: 0.65 },
+    ageing: {
+      startSpeed: 2.75,
+      speedStep: 0.175,
+      minSpeed: 1,
+      startThreshold: 0.75,
+      thresholdStep: 0.06,
+      minThreshold: 0.15,
+      stepSeconds: 60,
     },
-    stateSeconds: 25,
   },
   // Two spirits that alternate their attacks: the slow one keeps the
   // ghost's own 1.7 m/s and the fast one keeps the shared 3.15 m/s hunt
@@ -180,9 +235,9 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   },
   // It never steps in salt.
   wraith: { saltImmune: true },
-  // A lit flame within 4 m blocks its hunt, and it hunts at any sanity after
-  // the third flame.
-  yokai: { blockedByFlame: 4, huntsAtAnySanityAfterDeaths: 3 },
+  // It comes for a team that talks in its room: the talking raises the
+  // sanity it hunts at to 80 percent.
+  yokai: { huntThresholdWhileTalking: 0.8 },
 };
 
 /** The rules for one ghost, or an empty set when it plays by the general rules. */
@@ -203,4 +258,62 @@ export function senseRangeFor(rule: GhostRule, player: PlayerState): number {
   if (player.sprint) return rule.senseRange.moving;
   if (player.crouch) return rule.senseRange.crouching;
   return rule.senseRange.walking;
+}
+
+/**
+ * The numbers are worked out to six places.
+ *
+ * 0.75 - 0.6 lands on 0.15000000000000002 in floating point, and the Thaye
+ * would then hunt at a threshold that nobody ever wrote down.
+ */
+function rounded(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+/**
+ * The speed a ghost that ages keeps at its current age.
+ *
+ * The Thaye is not one of the ghosts that flips between two paces: it gets
+ * slower a step at a time, and this is the arithmetic of that.
+ */
+export function agedSpeed(rule: GhostRule, ageSteps: number): number {
+  const ageing = rule.ageing;
+  if (!ageing) return 0;
+  return Math.max(
+    ageing.minSpeed,
+    rounded(ageing.startSpeed - ageing.speedStep * ageSteps),
+  );
+}
+
+/**
+ * The sanity a ghost that ages hunts at at its current age.
+ *
+ * It falls with the speed: the Thaye starts at 75 percent and is down to 15
+ * percent by the time it has aged all the way out.
+ */
+export function agedThreshold(rule: GhostRule, ageSteps: number): number {
+  const ageing = rule.ageing;
+  if (!ageing) return 0;
+  return Math.max(
+    ageing.minThreshold,
+    rounded(ageing.startThreshold - ageing.thresholdStep * ageSteps),
+  );
+}
+
+/**
+ * How many age steps it takes a ghost that ages to age all the way out.
+ */
+export function ageStepsToOldest(rule: GhostRule): number {
+  const ageing = rule.ageing;
+  if (!ageing) return 0;
+  // The division is done in floating point, and 1.75 / 0.175 lands a hair
+  // above 10, which would make the ghost age eleven times instead of the ten
+  // the real game gives it. The epsilon takes that hair off.
+  const bySpeed = Math.ceil(
+    (ageing.startSpeed - ageing.minSpeed) / ageing.speedStep - 1e-9,
+  );
+  const byThreshold = Math.ceil(
+    (ageing.startThreshold - ageing.minThreshold) / ageing.thresholdStep - 1e-9,
+  );
+  return Math.max(0, Math.min(bySpeed, byThreshold));
 }

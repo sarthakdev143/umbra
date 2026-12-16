@@ -11,6 +11,14 @@
 export { createGhostController } from './controller.js';
 export type { GhostController, GhostContext } from './types.js';
 
+/**
+ * The camera and the ghost.
+ *
+ * The equipment layer cannot see the ghost controller, so the host asks
+ * `isVisibleToCamera(ghost)` and hands the equipment the answer as
+ * `ghostVisibleToCamera` on the equipment context. A ghost that has
+ * just been filmed is told about it with `ghost.noteFilmed()`.
+ */
 export { applySmudge, isVisibleToCamera } from './controller.js';
 export {
   EVIDENCE_SIGNAL_IDS,

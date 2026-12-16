@@ -135,7 +135,7 @@ export function tickTells(
     const flame = findFlame(ctx.level, pos, rt);
     if (flame !== null) {
       putOutFlame(ctx, def, flame, rt);
-      rt.candle = cooldown(CANDLE_COOLDOWN, def);
+      rt.candle = candleCooldown(def, ctx);
       outcome.candle = true;
     }
   }
@@ -148,6 +148,22 @@ export function tickTells(
   }
 
   return outcome;
+}
+
+/**
+ * How long the ghost waits before it puts out the next flame.
+ *
+ * The Onryo blows out fires more often the more investigators have died, so
+ * the count of the dead shortens the wait. The flames it puts out are what
+ * buys its hunt, so a team that keeps dying feeds it.
+ */
+function candleCooldown(def: GhostDef, ctx: GhostContext): number {
+  let dead = 0;
+  for (const p of ctx.players) if (p.dead) dead += 1;
+  const base = cooldown(CANDLE_COOLDOWN, def);
+  // Each death takes a third off the wait, down to a fifth of it: a busy
+  // ghost, not a frantic one.
+  return Math.max(base / 5, base / (1 + dead * 0.5));
 }
 
 /**
@@ -193,6 +209,9 @@ function findFlame(level: LevelData, pos: Vec3, rt: TellRuntime): Flame | null {
   for (let i = 0; i < level.lights.length; i++) {
     const l = level.lights[i];
     if (l.intensity <= 0.05) continue;
+    // Only a flame can be put out. The moonlight and the glow of a television
+    // are not fires, and a ghost that snuffs them has not blown out a flame.
+    if (l.flame !== true) continue;
     const d = dist2DSq(pos.x, pos.z, l.pos.x, l.pos.z);
     if (d < bestDist) {
       bestDist = d;
@@ -215,6 +234,16 @@ function putOutFlame(
   const prop = flame.prop;
   if (prop !== null && prop.light !== undefined) {
     prop.light.intensity = 0;
+    // The level keeps its own copy of the flame's light, and the ghost's rules
+    // read that copy: a candle that is out has to stop holding off the hunt
+    // it was holding off.
+    for (const light of ctx.level.lights) {
+      if (light.intensity <= 0.05) continue;
+      if (Math.hypot(light.pos.x - prop.pos.x, light.pos.z - prop.pos.z) > 0.75) {
+        continue;
+      }
+      light.intensity = 0;
+    }
   }
   const lamp = flame.light;
   if (lamp !== null) {

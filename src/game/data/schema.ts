@@ -6,6 +6,7 @@
  */
 
 import type { Vec3, EvidenceId, GhostId, ToolId } from '../../core/types';
+import type { TierProfile } from '../rules/tier.js';
 
 /* ------------------------------------------------------------------ evidence */
 
@@ -56,14 +57,8 @@ export interface GhostAbilities {
   drainsSanity?: boolean;
   /** Cannot move while the flashlight is on it. */
   cannotMoveInLight?: boolean;
-  /** Killing the player also destroys their carried camera. */
-  killsFromCamera?: boolean;
-  /** Freezes a player in place. */
-  freezesPlayer?: boolean;
   /** Can teleport short distances when unseen. */
   teleports?: boolean;
-  /** Only hunts in darkness. */
-  onlyMovesInDark?: boolean;
 }
 
 export interface GhostDef {
@@ -90,6 +85,15 @@ export interface GhostDef {
   description: string;
   /** Sound ids the audio engine should play for this ghost. */
   sound: { idle: string; hunt: string; event: string };
+  /**
+   * The difficulty tier this ghost is hunting under.
+   *
+   * The tier is stamped onto the def when the contract starts, so a ghost
+   * that was built without one (a bare def in a test, a roster entry that
+   * was never stamped) plays by the base rules: nothing here has a default
+   * other than "the tier does not change this".
+   */
+  tier?: TierProfile;
 }
 
 /* --------------------------------------------------------------------- maps */
