@@ -1040,7 +1040,12 @@ function startSession(transport: Transport): void {
       }
     },
     onChat: (id, text) => G.ui?.chat(id, text),
-    onPlayersChanged: () => refreshLobby(),
+    onPlayersChanged: (players) => {
+      // The board and the chat say who spoke, and the lobby is closed during a
+      // contract, so the names have to come from here.
+      G.ui?.setPlayerNames(players);
+      refreshLobby();
+    },
     onSnapshot: (players, ghost, events) => {
       if (ghost) G.ghostState = ghost;
       // The host raised these events itself and has already handled them through
