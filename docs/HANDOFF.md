@@ -72,6 +72,19 @@ restrictive networks.
   when the team is holding on.
 - **Every room is lit**: a pendant, a sconce, a bulb or a lantern, chosen by the room, so the
   building reads without the torch and the torch is what lets you see the far corner.
+- **The night is paid for.** The host works the award out from the ghost's own rating and from
+  how many investigators were still standing, splits it between them and publishes the split.
+  Every machine takes the share that belongs to it and only that share, and the report at the
+  end of the night says where the money came from: the base award, the tier, the objective, the
+  ghost's rating and the survivors.
+- **The host owns the outcome.** The investigator who names the ghost, or carries the bone out
+  of the building, tells the host; the host ends the contract and publishes the result, so
+  every machine in the room reads the same outcome off the same state and the money is paid
+  once, by one machine, for one night.
+- **The tier reaches the game.** A harder contract burns the consumables down faster, lets the
+  ghost work the world over more often and bleed the nerve faster, and can make a reading lie
+  — and the board knows a misleading reading from a true one, so a lie can never rule the
+  ghost that is in the building out of the contract. Challenge hands the team the whole kit.
 
 ---
 
@@ -93,8 +106,12 @@ These are open, and each one is written down rather than glossed over:
 - The ghost's throws are heard and cost the investigator their nerve, and the object flies
   across the room and stays where it lands. The level keeps its throwables out of the
   merged furniture so they can be moved, which costs a handful of draw calls.
-- The ball, candle and doll tells are surfaced through the D.O.T.S. projector rather than
-  as separate world events.
+- The ghost's tells are the world's own events: the ball it pushes, the flame it puts
+  out, the doll it grabs and the light it flickers are seen by the investigators who are
+  watching, and the salt it walks over and the smoke it walks into are found on the floor
+  afterwards. The D.O.T.S. projector used to make a reading up for the ghost — it reported
+  whatever the ghost happened to be showing, so it put "EMF Level 5" on the board for the
+  ghosts that cannot leave one — and it now shows the ghost's silhouette and nothing else.
 - The ghost's visibility is a simplified fade rather than the live game's full rules.
 - A departing host ends the contract rather than migrating authority to another player.
 - The upgrade catalogue is written twice, once for the shop and once for the tools, and the two
