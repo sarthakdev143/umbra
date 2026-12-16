@@ -59,6 +59,18 @@ interface LevelLike {
   spawnPoints: Vec3[];
   props: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
+  /**
+   * The fitting in every room: the light the investigator stands under.
+   *
+   * The rules read a shorter list on purpose, so the nerve has to read both.
+   */
+  practicals?: {
+    pos: Vec3;
+    color: number;
+    intensity: number;
+    distance: number;
+    flame?: boolean;
+  }[];
   rooms: {
     pos: Vec3;
     type: string;
@@ -2344,7 +2356,13 @@ function frame(now: number): void {
     // sanity rule can tell a lamp-lit room from a dark corridor.
     const at = G.player?.position;
     if (G.player && at) {
-      G.player.lightLevel = lightLevelAt(G.level?.lights ?? [], at);
+      // Every light that reaches the investigator: the fitting in the room
+      // and the flames and the moonlight. The rules read a shorter list on
+      // purpose, so the nerve has to read both.
+      G.player.lightLevel = lightLevelAt(
+        [...(G.level?.practicals ?? []), ...(G.level?.lights ?? [])],
+        at,
+      );
     }
     G.player?.update(dt);
     G.physics?.stepWorld(dt);

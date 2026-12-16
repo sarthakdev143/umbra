@@ -515,7 +515,12 @@ export class BotBehaviourEngine implements BotBehaviour {
    */
   private updateSanity(dt: number, ghostDist: number): void {
     const near = Number.isFinite(ghostDist) ? Math.max(0, 1 - ghostDist / 12) : 0;
-    const lightLevel = lightLevelAt(this.level?.lights ?? [], this.pos);
+    // The same light the investigator stands under: the fitting in the room
+    // and the flames and the moonlight.
+    const lightLevel = lightLevelAt(
+      [...(this.level?.practicals ?? []), ...(this.level?.lights ?? [])],
+      this.pos,
+    );
     const rate =
       sanityRatePerSecond({ lightLevel, torchOn: true }) -
       CONFIG.sanity.decayNearGhost * near;
