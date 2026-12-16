@@ -22,6 +22,8 @@
 
 import type { Difficulty } from '../../core/types.js';
 import { CHALLENGE_RULES } from './challenge.js';
+import { tierProfileOf } from './tier.js';
+import type { TierProfile } from './tier.js';
 
 export interface DifficultyProfile {
   /** The tier this profile describes. */
@@ -180,6 +182,19 @@ export function getDifficultyProfile(difficulty: Difficulty): DifficultyProfile 
 }
 
 /**
+ * The tier numbers of a difficulty.
+ *
+ * This is the small contract the ghost layer and the equipment layer share:
+ * neither of them has to know about the lobby or about the whole profile,
+ * only about the handful of numbers a tier changes. The numbers come from
+ * the table above, so the tier the lobby shows and the tier the game plays
+ * by cannot drift apart.
+ */
+export function tierFor(difficulty: Difficulty): TierProfile {
+  return tierProfileOf(getDifficultyProfile(difficulty));
+}
+
+/**
  * The kit Challenge hands out: the whole roster, minus the sanity pills.
  *
  * Challenge forbids medication, so the team starts with every tool it needs
@@ -194,19 +209,16 @@ function challengeKit(): readonly string[] {
  * light - on this tier. The tier's event rate shortens the interval, so 1.8
  * means the ghost works the world over 1.8 times as often.
  */
-export function ghostEventInterval(
-  profile: DifficultyProfile,
-  baseSeconds: number,
-): number {
-  return baseSeconds / Math.max(0.05, profile.eventFrequency);
+export function ghostEventInterval(tier: TierProfile, baseSeconds: number): number {
+  return baseSeconds / Math.max(0.05, tier.eventFrequency);
 }
 
 /**
  * The points per second the ghost bleeds the investigators' nerve on this
  * tier. The tier's drain rate scales the ghost's own rate.
  */
-export function sanityDrainRate(profile: DifficultyProfile, baseRate: number): number {
-  return baseRate * profile.sanityDrain;
+export function sanityDrainRate(tier: TierProfile, baseRate: number): number {
+  return baseRate * tier.sanityDrain;
 }
 
 /**
@@ -215,17 +227,14 @@ export function sanityDrainRate(profile: DifficultyProfile, baseRate: number): n
  * The roll comes from the caller's own random source: the rules layer holds no
  * randomness, so a tier can be asserted in a unit test.
  */
-export function readingMisleads(profile: DifficultyProfile, roll: number): boolean {
-  return roll < profile.evidenceMislead;
+export function readingMisleads(tier: TierProfile, roll: number): boolean {
+  return roll < tier.evidenceMislead;
 }
 
 /**
  * How long a consumable lasts on this tier, in seconds. The tier's decay rate
  * shortens the burn, so 1.8 means a candle burns 1/1.8 as long.
  */
-export function consumableLifetime(
-  profile: DifficultyProfile,
-  seconds: number,
-): number {
-  return seconds / Math.max(0.05, profile.itemDecay);
+export function consumableLifetime(tier: TierProfile, seconds: number): number {
+  return seconds / Math.max(0.05, tier.itemDecay);
 }

@@ -363,14 +363,18 @@ export class UIController {
     grid.innerHTML = '';
     for (const e of evidence) {
       const card = document.createElement('div');
-      card.className = 'ecard' + (found.has(e.id) ? ' found' : '');
       const who = entries.find((x) => x.evidence === e.id);
+      card.className =
+        'ecard' +
+        (found.has(e.id) ? ' found' : '') +
+        (who?.unreliable ? ' unreliable' : '');
       card.innerHTML =
         '<div>' +
         (found.has(e.id) ? e.name : '— — —') +
         '</div><div class="who">' +
         (who
-          ? 'found by ' + (this.playerNames[who.playerId] ?? who.playerId.slice(0, 6))
+          ? (who.unreliable ? 'unreliable, found by ' : 'found by ') +
+            (this.playerNames[who.playerId] ?? who.playerId.slice(0, 6))
           : 'unconfirmed') +
         '</div>';
       grid.appendChild(card);

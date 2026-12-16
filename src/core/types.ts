@@ -45,6 +45,14 @@ export interface JournalEntry {
   value: number | string;
   tick: number;
   playerId: PlayerId;
+  /**
+   * True when the tier made this reading unreliable.
+   *
+   * A misleading reading never rules the ghost out of the board: the board
+   * shows it greyed and the deduction leaves it out of the ruling, so the
+   * contract is still winnable on the harder tiers.
+   */
+  unreliable?: boolean;
 }
 
 export type GhostMode = 'roam' | 'stalk' | 'hunt' | 'retreat' | 'event' | 'frozen';

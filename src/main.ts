@@ -111,6 +111,14 @@ interface EvidenceLike {
   value: number | string;
   label: string;
   negative?: boolean;
+  /**
+   * True when the tier made this reading lie.
+   *
+   * The reading is still shown and still recorded, but the board leaves it
+   * out of the ruling, so it can never rule out the ghost that is in the
+   * building.
+   */
+  unreliable?: boolean;
 }
 interface EquipmentLike {
   use(tool: string, ctx: unknown): EvidenceLike | null;
@@ -148,6 +156,8 @@ interface EquipmentLike {
     tool: string;
     value: number;
     label: string;
+    /** True when the tier made the reading lie. */
+    unreliable?: boolean;
   } | null;
   /** The ghost scattered a salt pile another investigator poured. */
   noteSaltDisturbed?: (ctx: unknown) => void;
@@ -533,7 +543,11 @@ async function boot(): Promise<void> {
       G.input.releaseLock();
       if (!G.session) return;
       const roster = G.ghostRoster;
-      const found = new Set(G.journalEntries.map((e) => e.evidence));
+      // The board is given the readings themselves, not just their names:
+      // a reading the tier made lie is shown on the board but does not
+      // narrow it, so it can never rule the ghost that is in the building
+      // out of the contract.
+      const found = G.journalEntries;
       const candidates = narrowGhosts(roster, found);
       const solved = identifyGhost(roster, found);
       const extra: { id: string; name: string }[] = candidates.map((g) => ({
@@ -952,13 +966,27 @@ function startSession(transport: Transport): void {
       if (state.objective?.kind) {
         G.objectiveKind = state.objective.kind as ObjectiveKind;
       }
+      // The host chose the tier, so every client must play by the same one:
+      // the ghost runs on the host's tier, and a client on another tier would
+      // burn its consumables at a different rate and read the rules by
+      // different numbers.
+      if (
+        state.difficulty &&
+        state.difficulty !== G.difficulty &&
+        (state.difficulty === 'easy' ||
+          state.difficulty === 'medium' ||
+          state.difficulty === 'insane' ||
+          state.difficulty === 'challenge')
+      ) {
+        G.difficulty = state.difficulty;
+        applyDifficultyProfile();
+      }
       G.journalEntries = state.journal ?? [];
       refreshLobby();
       if (state.phase === 'in_game' && G.phase !== 'in_game') {
         // A client rebuilds the host's level deterministically from the shared seed.
         void enterMatch(state.mapId, state.seed);
       }
-      if (state.phase === 'post_game') G.phase = 'post_game';
     },
     onJournal: (entries) => {
       G.journalEntries = entries;
@@ -1406,6 +1434,10 @@ async function startMatch(): Promise<void> {
       // How often the ghost is allowed to come for somebody on its own, when
       // the team has not yet broken.
       huntFrequency: profile?.huntFrequency ?? 0.6,
+      // The tier the contract is played on, so the ghost plays by it: how
+      // often it works the world over, how fast it bleeds the nerve, and
+      // whether it ever stops hunting.
+      tier: currentTier(),
     };
     if (G.ghostFactory) {
       G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
@@ -3142,9 +3174,17 @@ function equipmentContextAt(pos: Vec3) {
     ghostPos,
     ghostDistance: gdist,
     ghostVisible: gdist < 12,
+    // A ghost that cannot be filmed cannot be photographed either.
+    ghostVisibleToCamera: cameraCanSeeGhost(),
+    // What the ghost in the building leaves behind, so a tool that reaches
+    // past the published field can tell "too far" from "this ghost leaves no
+    // such evidence".
+    ghostEvidence: currentGhostEvidence(),
     flashlightOn: G.player?.flashlightOn ?? false,
     signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
     sanity: G.player?.sanity ?? 100,
+    // The tier the contract is played on.
+    tier: currentTier(),
     lineOfSight: (to: Vec3) => G.physics?.hasLineOfSight(pos, to) ?? true,
     distanceToProp: () => Infinity,
     nearestProp: () => null,
@@ -3178,9 +3218,15 @@ function equipmentContext() {
     ghostPos,
     ghostDistance: gdist,
     ghostVisible: gdist < 12,
+    // A ghost that cannot be filmed cannot be photographed either.
+    ghostVisibleToCamera: cameraCanSeeGhost(),
+    // What the ghost in the building leaves behind.
+    ghostEvidence: currentGhostEvidence(),
     flashlightOn: p.flashlightOn,
     signals,
     sanity: p.sanity,
+    // The tier the contract is played on.
+    tier: currentTier(),
     lineOfSight: (pos: Vec3) => G.physics?.hasLineOfSight(p.position, pos) ?? true,
     distanceToProp: () => Infinity,
     nearestProp: () => null,

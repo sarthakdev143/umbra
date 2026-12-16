@@ -641,6 +641,60 @@
       .result-readings .who {
         color: var(--muted);
       }
+      /* A reading the tier made lie. It is on the board, because the
+         investigators saw it, but the board knows not to trust it. */
+      .ecard.unreliable {
+        opacity: 0.7;
+        border-style: dashed;
+      }
+      /* Where the money came from. */
+      .result-payout {
+        margin: 4px 0 18px;
+        text-align: left;
+      }
+      .result-payout .title {
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0.22em;
+        color: var(--muted);
+      }
+      .result-payout ul {
+        margin: 8px 0 0;
+        padding: 0;
+        list-style: none;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text);
+      }
+      .result-payout li {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 3px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .result-payout li.total {
+        font-weight: 600;
+      }
+      .result-payout .share {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin-top: 10px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .result-payout .share b {
+        font-size: 16px;
+        letter-spacing: 0;
+        text-transform: none;
+        color: var(--text);
+      }
 
       #toast {
         position: absolute;
