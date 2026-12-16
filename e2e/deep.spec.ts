@@ -566,8 +566,15 @@ test.describe('a smudge drives the ghost away', () => {
     expect(Math.hypot(later.x - frozen.x, later.z - frozen.z)).toBeLessThan(0.05);
     expect(later.distance).toBeGreaterThanOrEqual(frozen.distance - 0.05);
 
-    // And the smudge itself is a reading in the journal.
-    expect(await readJournal(page)).toContain('smudge');
+    // And the smudge itself is a reading in the journal. It is recorded a
+    // frame or two after the stick is burned, so the journal is waited for:
+    // the runner draws at about a frame a second.
+    await expect
+      .poll(async () => (await readJournal(page)).includes('smudge'), {
+        timeout: 60_000,
+        intervals: [500],
+      })
+      .toBe(true);
   });
 });
 

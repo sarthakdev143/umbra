@@ -100,6 +100,29 @@ const read = (page: Page) =>
     } as unknown as State;
   });
 
+/**
+ * Draw a particular ghost. The contract picks one at random, so the draw is
+ * pinned; everything after it is the game's own behaviour.
+ */
+const pinGhost = async (page: Page, id: string) => {
+  await page.evaluate((wanted: string) => {
+    const g = (window as unknown as { __umbra: Record<string, never> })
+      .__umbra as never as {
+      G: { ghostRoster: { id: string }[] };
+    };
+    const original = Math.random;
+    (window as unknown as { __restoreRandom?: () => void }).__restoreRandom = () => {
+      Math.random = original;
+    };
+    Math.random = () => {
+      const roster = g.G.ghostRoster;
+      const index = roster.findIndex((ghost) => ghost.id === wanted);
+      if (index < 0) return 0.5;
+      return (index + 0.5) / roster.length;
+    };
+  }, id);
+};
+
 /** Start a solo contract and return once the HUD is live. */
 const startSolo = async (page: Page) => {
   page.on('console', (m) => {
@@ -427,7 +450,18 @@ test.describe('the contract loop', () => {
   });
 
   test('the ghost can kill the investigator, and they come back', async ({ page }) => {
-    await startSolo(page);
+    // The ghost in this house is drawn at random, and some of them cannot come
+    // for anybody: the Goryo is pinned while an investigator is watching it
+    // and the Shade cannot hunt in the room they are in. The draw is pinned to
+    // a ghost that hunts, so the test proves the kill and the coming back and
+    // not the luck of the draw.
+    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await pinGhost(page, 'spirit');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await page.waitForTimeout(2000);
 
     // Make the ghost hunt, and give it the investigator's position.
     await page.evaluate(() => {
