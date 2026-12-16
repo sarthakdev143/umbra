@@ -613,7 +613,11 @@ console.log('\nThe camera.');
   const player = makePlayer('p1', { x: 2, y: 0, z: 2 });
   const rig = makeRig(level, [player]);
   const phantom = createGhostController(def('phantom'), rig.ctx);
-  check('the Phantom cannot be filmed', isVisibleToCamera(phantom) === false);
+  check(
+    'the Phantom can be filmed',
+    isVisibleToCamera(phantom) === true,
+    'the real game photographs it, and that is its tell',
+  );
   phantom.noteFilmed();
   check(
     'the Phantom vanishes when it is filmed',

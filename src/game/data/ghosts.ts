@@ -344,7 +344,7 @@ const GHOST_LIST = [
     aggression: 0.5,
     huntSanityThreshold: 0.5,
     difficulty: 3,
-    abilities: { invisibleToCamera: true },
+    abilities: {},
     description:
       'Looking at it while it is manifesting drains sanity, it walks to a random player every now and then, and it stays invisible for longer periods during a hunt. Photographing or filming it makes it temporarily invisible.',
     sound: {

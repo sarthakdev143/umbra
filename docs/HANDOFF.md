@@ -112,7 +112,10 @@ These are open, and each one is written down rather than glossed over:
   afterwards. The D.O.T.S. projector used to make a reading up for the ghost — it reported
   whatever the ghost happened to be showing, so it put "EMF Level 5" on the board for the
   ghosts that cannot leave one — and it now shows the ghost's silhouette and nothing else.
-- The ghost's visibility is a simplified fade rather than the live game's full rules.
+- The ghost's visibility follows the rules its own description gives it - the Goryo's
+  silhouette is only found through a camera, a ghost that has just been photographed drops out
+  of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
+  is simpler than the live game's.
 - A departing host ends the contract rather than migrating authority to another player.
 - The upgrade catalogue is written twice, once for the shop and once for the tools, and the two
   have to be kept in step by hand. A tool whose upgrade is in one and not the other sells the
@@ -176,6 +179,9 @@ npm run build      # production build
 npm run server     # the relay on :8787
 npm run test:e2e   # the browser suite (needs the relay and preview running)
 node tools/run-inspect.mjs tools/inspect-level.ts   # the level, the spawn and the sightlines, measured in node
+node tools/run-inspect.mjs tools/inspect-payout.ts  # the split, the breakdown and the wallet
+node tools/run-inspect.mjs tools/inspect-tier.ts    # the tier reaching the gear, the readings and the kit
+node tools/run-inspect.mjs tools/inspect-ghosts.ts  # every ghost playing by its own description
 ```
 
 ### Heavy work belongs in CI

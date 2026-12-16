@@ -51,8 +51,6 @@ export interface GhostAbilities {
   stealsSalt?: boolean;
   /** Mimics player voices through the spirit box. */
   mimicsVoice?: boolean;
-  /** Invisible to the video camera. */
-  invisibleToCamera?: boolean;
   /** Actively drains sanity at range. */
   drainsSanity?: boolean;
   /** Cannot move while the flashlight is on it. */
