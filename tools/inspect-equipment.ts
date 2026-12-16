@@ -52,7 +52,9 @@ function makeContext(overrides: Partial<EquipmentContext> = {}): EquipmentContex
 }
 
 /** A kit with the tools this check needs. */
-function kit(...tools: EquipmentContext extends never ? never : string[]): ReturnType<typeof createEquipmentSystem> {
+function kit(
+  ...tools: EquipmentContext extends never ? never : string[]
+): ReturnType<typeof createEquipmentSystem> {
   const eq = createEquipmentSystem();
   eq.setLoadout(tools as never);
   return eq;
@@ -131,8 +133,7 @@ console.log('\nTHE CRUCIFIX');
   );
   check(
     'the crucifix says where it was raised',
-    eq.holderPosition !== null &&
-      Math.abs(eq.holderPosition.x - raised.x) < 0.001,
+    eq.holderPosition !== null && Math.abs(eq.holderPosition.x - raised.x) < 0.001,
   );
 
   // The tool's own description says it burns down near a ghost. Without

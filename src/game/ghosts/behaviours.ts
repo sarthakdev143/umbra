@@ -345,9 +345,8 @@ export function performEvent(
       // throws something at the person it is chasing, instead of finding
       // nothing near itself and silently throwing nothing at all.
       const prop =
-        (target
-          ? nearestProp(level, THROWABLE_KINDS, target.pos, 12, thrown)
-          : null) ?? nearestProp(level, THROWABLE_KINDS, pos, 12, thrown);
+        (target ? nearestProp(level, THROWABLE_KINDS, target.pos, 12, thrown) : null) ??
+        nearestProp(level, THROWABLE_KINDS, pos, 12, thrown);
       if (!prop) return null;
       thrown?.add(prop.id);
       ctx.emit({

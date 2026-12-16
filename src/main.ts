@@ -3720,10 +3720,7 @@ function handleActions(dt: number): void {
 }
 
 /** The equipment context for a position other than the player's own. */
-function equipmentContextAt(
-  pos: Vec3,
-  restoreSanity?: (amount: number) => boolean,
-) {
+function equipmentContextAt(pos: Vec3, restoreSanity?: (amount: number) => boolean) {
   const cam = G.render?.camera;
   const fwd = cam
     ? {
