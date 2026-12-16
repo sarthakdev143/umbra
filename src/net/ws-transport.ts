@@ -327,8 +327,13 @@ export class WsTransport implements Transport {
         } else if (payload.kind === 'auth-req') {
           // Somebody joined and asked what the room is. The owner answers that
           // one peer, and the relay delivers it to that peer alone.
+          //
+          // The owner answers with what it wrote itself. A value it was told
+          // by the owner before it may be older than what the room has since
+          // heard, and the room is better served by the truth than by the
+          // last thing this machine happened to be sent.
           if (!this.isHost) break;
-          for (const [key, value] of this.authValues) {
+          for (const [key, value] of this.ownValues()) {
             this.rawSend({
               t: 'to',
               payload: { kind: 'auth', key, value },
@@ -570,12 +575,27 @@ export class WsTransport implements Transport {
     const ws = this.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     if (this.isHost) {
-      for (const [key, value] of this.authValues) {
+      for (const [key, value] of this.ownValues()) {
         this.rawSend({ t: 'to', payload: { kind: 'auth', key, value } });
       }
     } else {
       this.rawSend({ t: 'to', payload: { kind: 'auth-req' } });
     }
+  }
+
+  /**
+   * The values this machine wrote itself.
+   *
+   * The room's owner answers a request for the contract with these, so the
+   * contract a machine is told is the one the owner is holding.
+   */
+  private ownValues(): [string, unknown][] {
+    const out: [string, unknown][] = [];
+    for (const [key, value] of this.authValues) {
+      if (this.authFrom.get(key) !== this.selfId) continue;
+      out.push([key, value]);
+    }
+    return out;
   }
 
   /* --------------------------------------------------------------- the rejoin */

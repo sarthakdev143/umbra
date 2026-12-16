@@ -5,9 +5,11 @@
  *   - TrysteroTransport : direct WebRTC (Nostr signalling), zero servers.
  *   - WsTransport       : relay through server/index.mjs for restricted networks.
  *
- * Authority model: the HOST peer owns the simulation. In a Trystero room the host's
- * writes are signed by the 'roles' plugin (fail-closed: only verified admins may write
- * shared state), so a late joiner can trust the host even if it never met it.
+ * Authority model: the OWNER peer owns the simulation. Both transports decide who owns
+ * the room the same way - the first peer of the room's join order, worked out from the
+ * same events on every machine (see RoomLedger) - and both refuse a write that did not
+ * come from that owner. A late joiner can trust the room's owner even if it never met
+ * it, and when the owner leaves the room's next peer takes the contract over with it.
  */
 
 import type {

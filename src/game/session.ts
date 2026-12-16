@@ -11,6 +11,9 @@
  *  - One owner. The room's owner is worked out by the transport from the room's join
  *    order, and the session believes a published state only when it came from that
  *    owner. A peer that answers a peer's write cannot take the contract away.
+ *  - A contract that carries on. When the owner leaves, the room's next peer owns it
+ *    and the contract moves with it: the ghost, the journal, the objective and the
+ *    phase all stay, on the relay and in a peer-to-peer room alike.
  *  - A whole state. The contract travels as one value: the players, the journal, the
  *    objective, the ghost, the phase and the payout. A machine that joins late is told
  *    what the room is instead of waiting for the room to change.
@@ -210,6 +213,14 @@ export class GameSession {
   private snapSeq = 0;
   /** The newest state version this machine has applied. */
   private appliedState = -1;
+  /**
+   * The machine that wrote the contract this machine last applied.
+   *
+   * A version number only means something inside one owner's term: when the
+   * room changes hands the new owner continues the contract, and its first
+   * publication is the truth whatever version it carries.
+   */
+  private appliedOwner: string | null = null;
   /** The newest frame version this machine has applied. */
   private appliedSnapshot = -1;
   /** The contracts this machine has already been paid for. */
@@ -309,7 +320,23 @@ export class GameSession {
     );
     this.unsubs.push(
       this.transport.on('host-change', ({ id }) => {
+        // The room changed hands. The roster has to say who owns it now, or
+        // every machine still shows the old host as the one in charge. The
+        // player that just left keeps its badge until the game drops it from
+        // the roster, because the game reads that badge to know whether the
+        // contract has to be taken over.
+        for (const player of Object.values(this.match.players)) {
+          if (player.id === id) {
+            player.isHost = true;
+            continue;
+          }
+          if (!this.transport.peers.has(player.id)) continue;
+          player.isHost = false;
+        }
         this.cb.onOwnerChange?.(id);
+        // The new owner publishes the contract straight away: the night
+        // carries on without waiting for the next heartbeat.
+        if (this.transport.isHost) this.publishState();
       }),
     );
     this.unsubs.push(
@@ -348,12 +375,22 @@ export class GameSession {
     if (!this.fromOwner(from)) return;
     if (!value || typeof value !== 'object') return;
     const published = value as MatchState & { seq?: number };
-    // An older contract is an older contract. The owner republishes while a
-    // machine is asking for the room, and the newer one is the truth.
+    // The machine that wrote this contract.
+    //
+    // An older contract is an older contract: the owner republishes while a
+    // machine is asking for the room, and the newer one is the truth. But a
+    // version number only means something inside one owner's term. When the
+    // room changes hands the new owner continues the contract, and its first
+    // publication is the truth whatever version it carries - otherwise the
+    // contract would be frozen at the version the old owner reached.
+    const writer = from ?? this.transport.ownerId ?? this.transport.selfId;
     if (typeof published.seq === 'number') {
-      if (published.seq <= this.appliedState) return;
+      if (writer === this.appliedOwner && published.seq <= this.appliedState) {
+        return;
+      }
       this.appliedState = published.seq;
     }
+    this.appliedOwner = writer;
     Object.assign(this.match, published);
     // The journal arrives whole with the contract. The local record is rebuilt
     // from it, so the next reading does not wipe the night's evidence.
@@ -404,9 +441,10 @@ export class GameSession {
   /**
    * True when the value came from the room's owner.
    *
-   * A transport that does not say who wrote a value is taken at its word: the
-   * peer-to-peer transport's shared state is signed by the room's admin and
-   * refuses everybody else, so it cannot be written by a stranger.
+   * A transport that does not say who wrote a value is taken at its word. Both
+   * transports do say: the relay carries the writer with the envelope, and
+   * the peer-to-peer transport reads the writer off the connection the write
+   * arrived on, so neither can be written by a stranger.
    */
   private fromOwner(from?: string): boolean {
     if (!from) return true;
@@ -461,7 +499,10 @@ export class GameSession {
   /** Host: push the authoritative match state to everyone. */
   publishState(): void {
     if (!this.transport.isHost) return;
-    this.stateSeq += 1;
+    // The contract's version keeps going up across a handover: the new owner
+    // continues the contract rather than starting a new one, so a machine
+    // that has seen a newer contract is never talked into an older one.
+    this.stateSeq = Math.max(this.stateSeq, this.appliedState) + 1;
     this.lastStateAt = now();
     this.transport.setAuthoritative(STATE_KEY, {
       // The version. A machine that hears two states keeps the newer one, so

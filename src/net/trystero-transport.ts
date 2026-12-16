@@ -1,22 +1,45 @@
 /**
  * Trystero (WebRTC over Nostr relays) transport. No game server required.
  *
- * The host creates the room with roles({selfAsAdmin:true}); Trystero then rewrites the
- * room id to 'base~<hostUserId>', which lets a guest verify from the room name alone
- * that the host is the admin. Shared state created in this room is fail-closed: only
- * the verified admin may write it.
+ * Who owns the room
+ * -----------------
+ * The room's owner is the first peer of the room's join order, worked out the
+ * same way on both transports (see RoomLedger). The library is not asked who
+ * the admin is.
  *
- * Two channels are used:
- *   - shared state  : authoritative, host-written, cryptographically signed.
- *   - user state    : one signed slot per peer, owner-written (each player's position).
+ * The roles plugin binds the room's admin to the machine that opened the room,
+ * and that binding never moves: the admin role is the room's root admin and
+ * is never handed on. So a contract written into the library's shared state
+ * belongs to the machine that opened the room for as long as the room lives,
+ * and dies with it. The peer-to-peer room could not hand the contract over.
  *
- * The room's owner is worked out the same way as on the relay (RoomLedger): the
- * first peer of the room's join order. Both transports therefore agree on who
- * owns a room that saw the same arrivals and departures.
+ * So the contract does not live in the shared state. It travels on an action
+ * channel of its own ('umbra:auth'), and the room's ledger decides who may
+ * write it: the owner, and nobody else. Every machine hears the same writes
+ * and refuses the ones that did not come from the owner it knows, so the room
+ * has one writer at a time - and a new one as soon as the old one leaves. The
+ * relay transport works the same way over its own envelopes, so the two
+ * transports carry the contract the same way.
+ *
+ * The peers' names
+ * ----------------
+ * A peer is named by its user id and not by its connection id: the user id is
+ * the same on every machine and the same after a reconnection, so the room's
+ * order, the roster and the payout split mean the same thing everywhere. The
+ * connection id is kept beside it, for the sends that name one peer.
+ *
+ * Three kinds of channel are used:
+ *   - the contract's channels : one per authoritative value, written by the
+ *                                owner (the whole match state, the world
+ *                                frames). Each value has a channel of its own,
+ *                                so the contract never waits behind the world.
+ *   - the request channel     : "what is the room?", answered by the owner.
+ *   - user state              : one signed slot per peer, owner-written (each
+ *                                player's position).
  */
 
 import { joinRoom as trysteroJoinRoom, roles as trysteroRoles } from 'trystero';
-import type { MessageAction, SharedState, UserState } from 'trystero';
+import type { MessageAction, UserState } from 'trystero';
 import { baseRoomId, hostUserId } from './protocol';
 import { RoomLedger } from './room';
 import type {
@@ -32,6 +55,30 @@ import type {
 const APP_ID = 'umbra.sarthakdev143.game';
 
 /**
+ * The channel a request for the contract travels on.
+ *
+ * The contract itself travels on a channel of its own for every value it
+ * holds, so the contract never queues behind the world stream and the world
+ * stream never queues behind the contract. A chat line is on a third channel
+ * again.
+ */
+export const AUTH_ACTION = 'umbra:auth';
+
+/** The channel one authoritative value travels on. */
+export function authChannel(key: string): string {
+  return AUTH_ACTION + ':' + key;
+}
+
+/**
+ * What travels on the contract's channel.
+ *
+ * The same shapes the relay uses, so the two transports behave the same way:
+ * the relay forwards these envelopes, this transport sends them on a channel.
+ */
+export type AuthPayload =
+  { kind: 'auth'; key: string; value: unknown } | { kind: 'auth-req' };
+
+/**
  * The part of a trystero room this transport uses.
  *
  * It is written down rather than inferred from trystero's own types so a room
@@ -40,12 +87,12 @@ const APP_ID = 'umbra.sarthakdev143.game';
  */
 export interface TrysteroRoomLike {
   getSelf(): Promise<{ userId: string; roomId: string }>;
-  getPeers(): Record<string, unknown>;
+  /** The peers in the room, keyed by their connection id. */
+  getPeers(): Record<string, { userId?: string }>;
   onPeerJoin(cb: (ctx: { peerId: string; userId?: string }) => void): void;
   onPeerLeave(cb: (ctx: { peerId: string; userId?: string }) => void): void;
   onError(cb: (err: { code?: string; message?: string }) => void): void;
   makeAction(key: string): MessageAction<unknown>;
-  makeState(key: string, initial: unknown): SharedState<unknown>;
   makeUserState(
     key: string,
     initial: unknown,
@@ -100,9 +147,14 @@ export class TrysteroTransport implements Transport {
   /** Who wrote each cached value, so a cached value is not credited to the wrong peer. */
   private authFrom = new Map<string, string>();
   private actions = new Map<string, MessageAction<unknown>>();
+  /** The channel each authoritative value travels on. */
+  private valueActions = new Map<string, MessageAction<AuthPayload>>();
+  /** The channel a request for the contract travels on. */
+  private requestAction: MessageAction<AuthPayload> | null = null;
   private voiceAction: MessageAction<VoiceSignal> | null = null;
-  private states = new Map<string, SharedState<unknown>>();
   private userStates = new Map<string, UserState<unknown>>();
+  /** The library's connection id for each peer, for a send that names one peer. */
+  private peerIds = new Map<string, string>();
   private userValueListeners = new Map<
     string,
     Set<(id: string, value: unknown) => void>
@@ -145,17 +197,8 @@ export class TrysteroTransport implements Transport {
     t.selfId = self.userId;
     t.roomId = self.roomId;
     t.ledger = new RoomLedger(t.selfId);
-
-    const peers = room.getPeers() as Record<string, unknown>;
-    for (const id of Object.keys(peers)) t.peers.set(id, { id });
-
-    // The room's order. The badge names the machine that opened the room, so
-    // it is first; the peers that were already there follow in the order they
-    // joined, and this machine is last because it just joined.
-    const badge = hostUserId(self.roomId);
-    const peerIds = Object.keys(peers);
-    const ordered = badge ? [badge, ...peerIds.filter((id) => id !== badge)] : peerIds;
-    t.ledger.reset([...ordered, t.selfId]);
+    t.readPeers(room);
+    t.ledger.reset(t.roomOrder([...t.peers.keys()]));
 
     t.bindRoom(room);
 
@@ -209,16 +252,97 @@ export class TrysteroTransport implements Transport {
     return a;
   }
 
-  private state(key: string): SharedState<unknown> {
-    let s = this.states.get(key);
-    if (!s) {
-      s = this.room.makeState(
-        key,
-        null as unknown as null,
-      ) as unknown as SharedState<unknown>;
-      this.states.set(key, s);
+  /**
+   * The channel one authoritative value travels on.
+   *
+   * A channel of its own for every value, so the contract and the world
+   * stream never wait for one another.
+   */
+  private valueWire(key: string): MessageAction<AuthPayload> {
+    let a = this.valueActions.get(key);
+    if (!a) {
+      a = this.room.makeAction(
+        authChannel(key),
+      ) as unknown as MessageAction<AuthPayload>;
+      this.valueActions.set(key, a);
+      a.onMessage((data, ctx) => {
+        this.onValueMessage(key, data, ctx);
+      });
     }
-    return s;
+    return a;
+  }
+
+  /** The channel a request for the contract travels on. */
+  private requestWire(): MessageAction<AuthPayload> {
+    let a = this.requestAction;
+    if (!a) {
+      a = this.room.makeAction(AUTH_ACTION) as unknown as MessageAction<AuthPayload>;
+      this.requestAction = a;
+      a.onMessage((data, ctx) => {
+        this.onRequestMessage(data, ctx);
+      });
+    }
+    return a;
+  }
+
+  /**
+   * A peer is named by its user id.
+   *
+   * The user id is the same on every machine, so the room's order, the roster
+   * and the payout split mean the same thing everywhere. The connection id is
+   * only used to address a send.
+   */
+  private idOf(ctx: { peerId: string; userId?: string }): string {
+    return ctx.userId ?? this.userIdOfPeer(ctx.peerId) ?? ctx.peerId;
+  }
+
+  /** The user id of the peer on that connection, when this machine knows it. */
+  private userIdOfPeer(peerId: string): string | undefined {
+    for (const [userId, id] of this.peerIds) {
+      if (id === peerId) return userId;
+    }
+    return undefined;
+  }
+
+  /** The connection id of a peer, for a send that names one peer. */
+  private peerIdOf(userId: string): string | undefined {
+    return this.peerIds.get(userId);
+  }
+
+  /** The peers the room knows about, named by their user id. */
+  private readPeers(room: TrysteroRoomLike): void {
+    const peers = room.getPeers() as Record<string, { userId?: string }>;
+    for (const [peerId, info] of Object.entries(peers)) {
+      const id = info?.userId ?? peerId;
+      this.peers.set(id, { id });
+      this.peerIds.set(id, peerId);
+    }
+  }
+
+  /**
+   * The room's order, as this machine works it out.
+   *
+   * The badge in the room's name says which machine opened the room, and that
+   * machine is first: it was there before anybody else. The peers that were
+   * already there follow, and this machine is last because it just joined.
+   *
+   * The badge is only used while the machine it names is still in the room. A
+   * room whose owner has left must not go on electing it: the room would have
+   * an owner that is not there, and nobody would be able to write the
+   * contract.
+   */
+  private roomOrder(peerIds: readonly string[]): string[] {
+    const badge = hostUserId(this.roomId);
+    const others = peerIds.filter((id) => id !== this.selfId);
+    const ordered: string[] = [];
+    if (badge && badge !== this.selfId && others.includes(badge)) {
+      ordered.push(badge);
+    }
+    for (const id of others) {
+      if (id !== badge) ordered.push(id);
+    }
+    if (badge === this.selfId) ordered.unshift(badge);
+    return [...ordered, this.selfId];
   }
 
   /**
@@ -275,46 +399,138 @@ export class TrysteroTransport implements Transport {
     const wire = this.action('umbra:msg');
     if (target === 'all') {
       void wire.send(msg);
-    } else {
-      void wire.send(msg, { target });
+      return;
     }
+    const peerId = this.peerIdOf(target);
+    // A peer that is not in the room cannot be reached. The message goes
+    // nowhere rather than to a stranger.
+    if (!peerId) return;
+    void wire.send(msg, { target: peerId });
   }
 
+  /**
+   * The owner publishes the contract.
+   *
+   * Only the owner may write it. The ledger decides who the owner is, so the
+   * machine that opened the room and the machine that took the room over are
+   * both able to write, and nobody else is.
+   */
   setAuthoritative(key: string, value: unknown): void {
+    if (this.closed) return;
     if (!this.isHost) return;
     this.authValues.set(key, value);
     this.authFrom.set(key, this.selfId);
-    // The relay transport hands the host its own value back, because a dumb
-    // pipe never echoes a broadcast. Trystero's shared state does echo it, but
-    // the echo is not guaranteed to arrive in the same tick, so the value is
-    // handed over here as well and the session's version check throws the
-    // second copy away.
-    this.emit('__auth__' as TransportEvent, { key, value, from: this.selfId } as never);
-    void this.state(key).set(value as never);
+    // The relay hands the host its own value back, because a dumb pipe never
+    // echoes a broadcast. This transport does the same, so the two behave
+    // identically.
+    this.emit(
+      '__auth__' as TransportEvent,
+      {
+        key,
+        value,
+        from: this.selfId,
+      } as never,
+    );
+    void this.valueWire(key).send({ kind: 'auth', key, value });
   }
 
   onAuthoritative(
     key: string,
     cb: (value: unknown, from?: string) => void,
   ): () => void {
-    const s = this.state(key);
-    const off = s.onChange((value: unknown, ctx: { peerId?: string }) => {
-      this.authValues.set(key, value);
-      if (ctx?.peerId) this.authFrom.set(key, ctx.peerId);
-      cb(value, ctx?.peerId);
-    });
-    const current = s.get();
-    if (current !== null && current !== undefined) {
-      cb(current, this.authFrom.get(key));
-    }
+    this.valueWire(key);
+    const off = this.on(
+      '__auth__' as TransportEvent,
+      ((p: unknown) => {
+        const rec = p as { key: string; value: unknown; from?: string };
+        if (rec.key !== key) return;
+        cb(rec.value, rec.from);
+      }) as (p: unknown) => void,
+    );
+    const current = this.authValues.get(key);
+    if (current !== undefined) cb(current, this.authFrom.get(key));
     return off;
   }
 
+  /**
+   * Ask for the whole contract.
+   *
+   * The owner answers with what it wrote itself, so a machine that joins
+   * late is told the room rather than waiting for the room to change.
+   */
   requestAuthoritative(): void {
+    if (this.closed) return;
     if (this.isHost) {
-      for (const [key, value] of this.authValues) {
+      for (const [key, value] of this.ownValues()) {
         this.setAuthoritative(key, value);
       }
+      return;
+    }
+    void this.requestWire().send({ kind: 'auth-req' });
+  }
+
+  /** The values this machine wrote itself. */
+  private ownValues(): [string, unknown][] {
+    const out: [string, unknown][] = [];
+    for (const [key, value] of this.authValues) {
+      if (this.authFrom.get(key) !== this.selfId) continue;
+      out.push([key, value]);
+    }
+    return out;
+  }
+
+  /**
+   * A write arrived on a value's channel.
+   *
+   * Only the room's owner writes the contract.
+   *
+   * The writer is taken from the connection the write arrived on, not from
+   * the write itself, so a peer cannot claim to be the owner. A peer that
+   * answers a peer's write must not be able to take the contract away from
+   * the owner, and the machine that used to own the room must not be able
+   * to take it back.
+   */
+  private onValueMessage(
+    key: string,
+    data: unknown,
+    ctx: { peerId: string; userId?: string },
+  ): void {
+    const payload = data as AuthPayload | undefined;
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.kind !== 'auth') return;
+    if (payload.key !== key) return;
+    const writer = this.idOf(ctx);
+    if (writer !== this.ownerId) return;
+    this.authValues.set(payload.key, payload.value);
+    this.authFrom.set(payload.key, writer);
+    this.emit(
+      '__auth__' as TransportEvent,
+      {
+        key: payload.key,
+        value: payload.value,
+        from: writer,
+      } as never,
+    );
+  }
+
+  /**
+   * Somebody asked what the room is.
+   *
+   * The owner answers that one peer, with the values it wrote itself.
+   */
+  private onRequestMessage(
+    data: unknown,
+    ctx: { peerId: string; userId?: string },
+  ): void {
+    const payload = data as AuthPayload | undefined;
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.kind !== 'auth-req') return;
+    if (!this.isHost) return;
+    for (const [key, value] of this.ownValues()) {
+      void this.valueWire(key).send(
+        { kind: 'auth', key, value },
+        { target: ctx.peerId },
+      );
     }
   }
 
@@ -324,7 +540,8 @@ export class TrysteroTransport implements Transport {
    * A guest leaves the dead room and joins the same one again: the room's
    * owner does not change, and the room answers with the whole contract. The
    * host of a peer-to-peer room cannot come back to the same room, because
-   * the room dies with the machine that opened it; it opens a new one instead.
+   * the room is named after the machine that opened it; it opens a new one
+   * instead.
    */
   async reconnect(): Promise<void> {
     if (this.closed) throw new Error('this transport has been closed');
@@ -349,35 +566,48 @@ export class TrysteroTransport implements Transport {
     this.roomId = self.roomId;
     this.ledger = new RoomLedger(this.selfId);
     this.peers.clear();
-    this.states.clear();
+    this.peerIds.clear();
     this.userStates.clear();
+    // The room is a new room, so every channel has to be opened again: a
+    // machine that is deaf in the room it just came back to hears nothing,
+    // and is told nothing.
+    const valueKeys = [...this.valueActions.keys()];
+    const userKeys = [...this.userStates.keys()];
     this.actions.clear();
+    this.valueActions.clear();
+    this.requestAction = null;
+    this.userStates.clear();
     this.voiceAction = null;
     // The room's order is worked out again from the room that was joined: the
     // badge names the machine that opened it and this machine is last,
     // because it just joined.
-    const peers = room.getPeers() as Record<string, unknown>;
-    for (const id of Object.keys(peers)) this.peers.set(id, { id });
-    const badge = hostUserId(self.roomId);
-    const peerIds = Object.keys(peers);
-    const ordered = badge ? [badge, ...peerIds.filter((id) => id !== badge)] : peerIds;
-    this.ledger.reset([...ordered, this.selfId]);
+    this.readPeers(room);
+    this.ledger.reset(this.roomOrder([...this.peers.keys()]));
     this.bindRoom(room);
+    for (const key of valueKeys) this.valueWire(key);
+    for (const key of userKeys) this.userState(key);
   }
 
   /** Wire the room's events to this transport. */
   private bindRoom(room: TrysteroRoomLike): void {
-    room.onPeerJoin((ctx: { peerId: string }) => {
-      this.peers.set(ctx.peerId, { id: ctx.peerId });
-      this.ledger.admit(ctx.peerId);
-      this.emit('peer-join', { id: ctx.peerId });
+    // Every machine listens for a request for the contract, not only the ones
+    // that ask for it: the owner is the one that has to answer.
+    this.requestWire();
+    room.onPeerJoin((ctx: { peerId: string; userId?: string }) => {
+      const id = this.idOf(ctx);
+      this.peers.set(id, { id });
+      this.peerIds.set(id, ctx.peerId);
+      this.ledger.admit(id);
+      this.emit('peer-join', { id });
     });
-    room.onPeerLeave((ctx: { peerId: string }) => {
-      const wasOwner = this.ledger.owns(ctx.peerId);
-      this.peers.delete(ctx.peerId);
-      this.ledger.depart(ctx.peerId);
-      if (wasOwner) this.emit('host-change', { id: this.ledger.owner ?? ctx.peerId });
-      this.emit('peer-leave', { id: ctx.peerId });
+    room.onPeerLeave((ctx: { peerId: string; userId?: string }) => {
+      const id = this.idOf(ctx);
+      const wasOwner = this.ledger.owns(id);
+      this.peers.delete(id);
+      this.peerIds.delete(id);
+      this.ledger.depart(id);
+      if (wasOwner) this.emit('host-change', { id: this.ledger.owner ?? id });
+      this.emit('peer-leave', { id });
     });
     room.onError((err: { code?: string; message?: string }) => {
       this.emit('status', {
@@ -421,7 +651,7 @@ export class TrysteroTransport implements Transport {
   ): () => void {
     return this.room.onPeerStream((stream, ctx) => {
       const meta = ctx.metadata as VoiceStreamMeta | undefined;
-      cb(ctx.peerId, stream, meta);
+      cb(this.idOf(ctx), stream, meta);
     });
   }
 
@@ -437,14 +667,17 @@ export class TrysteroTransport implements Transport {
 
   sendVoiceSignal(target: string | 'all', signal: VoiceSignal): void {
     if (this.closed) return;
-    void this.voiceWire().send(
-      signal,
-      target === 'all' ? { target: null } : { target },
-    );
+    if (target === 'all') {
+      void this.voiceWire().send(signal, { target: null });
+      return;
+    }
+    const peerId = this.peerIdOf(target);
+    if (!peerId) return;
+    void this.voiceWire().send(signal, { target: peerId });
   }
 
   onVoiceSignal(cb: (peerId: string, signal: VoiceSignal) => void): () => void {
-    return this.voiceWire().onMessage((data, ctx) => cb(ctx.peerId, data));
+    return this.voiceWire().onMessage((data, ctx) => cb(this.idOf(ctx), data));
   }
 
   close(): void {
@@ -455,6 +688,9 @@ export class TrysteroTransport implements Transport {
     } catch {
       /* room may already be gone */
     }
+    // The machine is out of the room, so it owns nothing: a closed
+    // transport must not go on claiming the room.
+    this.ledger.reset([]);
     this.emit('status', { state: 'closed' });
   }
 }

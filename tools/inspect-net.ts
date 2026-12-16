@@ -20,10 +20,12 @@
  */
 
 import { WsTransport } from '../src/net/ws-transport.js';
-import { TrysteroTransport } from '../src/net/trystero-transport.js';
+import { authChannel, TrysteroTransport } from '../src/net/trystero-transport.js';
+import type { TrysteroDeps } from '../src/net/trystero-transport.js';
 import { GameSession } from '../src/game/session.js';
 import type { NetMessage } from '../src/net/protocol.js';
 import type { JournalEntry } from '../src/core/types.js';
+import type { MessageAction, UserState } from 'trystero';
 
 /* -------------------------------------------------------------- the harness */
 
@@ -260,16 +262,12 @@ function installFakeWebSocket(): void {
  * the shared state, and a peer's own slot may only be written by that peer.
  */
 class FakeRoom {
-  joinHandlers = new Set<(ctx: { peerId: string }) => void>();
-  leaveHandlers = new Set<(ctx: { peerId: string }) => void>();
+  joinHandlers = new Set<(ctx: { peerId: string; userId: string }) => void>();
+  leaveHandlers = new Set<(ctx: { peerId: string; userId: string }) => void>();
   errorHandlers = new Set<(err: { code?: string; message?: string }) => void>();
   actionHandlers = new Map<
     string,
-    Set<(data: unknown, ctx: { peerId: string }) => void>
-  >();
-  stateHandlers = new Map<
-    string,
-    Set<(value: unknown, ctx: { peerId: string }) => void>
+    Set<(data: unknown, ctx: { peerId: string; userId: string }) => void>
   >();
   userStateHandlers = new Map<
     string,
@@ -278,28 +276,33 @@ class FakeRoom {
 
   constructor(
     readonly hub: FakeHub,
-    readonly id: string,
+    /** The connection id: this machine's way into the room. */
+    readonly peerId: string,
+    /** The user id: this machine's name in the room, the same everywhere. */
+    readonly userId: string,
     readonly roomId: string,
   ) {}
 
   async getSelf(): Promise<{ userId: string; roomId: string }> {
-    return { userId: this.id, roomId: this.roomId };
+    return { userId: this.userId, roomId: this.roomId };
   }
 
-  getPeers(): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const [id] of this.hub.rooms) {
-      if (id !== this.id) out[id] = { id };
+  /** The peers in the room, keyed by their connection id. */
+  getPeers(): Record<string, { userId?: string }> {
+    const out: Record<string, { userId?: string }> = {};
+    for (const [peerId, room] of this.hub.rooms) {
+      if (peerId === this.peerId) continue;
+      out[peerId] = { userId: room.userId };
     }
     return out;
   }
 
-  onPeerJoin(cb: (ctx: { peerId: string }) => void): () => void {
+  onPeerJoin(cb: (ctx: { peerId: string; userId?: string }) => void): () => void {
     this.joinHandlers.add(cb);
     return () => this.joinHandlers.delete(cb);
   }
 
-  onPeerLeave(cb: (ctx: { peerId: string }) => void): () => void {
+  onPeerLeave(cb: (ctx: { peerId: string; userId?: string }) => void): () => void {
     this.leaveHandlers.add(cb);
     return () => this.leaveHandlers.delete(cb);
   }
@@ -309,10 +312,7 @@ class FakeRoom {
     return () => this.errorHandlers.delete(cb);
   }
 
-  makeAction(key: string): {
-    send: (data: unknown, meta?: { target?: string }) => void;
-    onMessage: (cb: (data: unknown, ctx: { peerId: string }) => void) => () => void;
-  } {
+  makeAction(key: string): MessageAction<unknown> {
     return {
       send: (data: unknown, meta?: { target?: string }) => {
         this.hub.sendAction(this, key, data, meta?.target);
@@ -326,59 +326,17 @@ class FakeRoom {
         set.add(cb);
         return () => set!.delete(cb);
       },
-    };
+    } as unknown as MessageAction<unknown>;
   }
 
-  makeState(
-    key: string,
-    initial: unknown,
-  ): {
-    get: () => unknown;
-    set: (value: unknown) => void;
-    onChange: (cb: (value: unknown, ctx: { peerId: string }) => void) => () => void;
-  } {
+  makeUserState(key: string, initial: unknown): UserState<unknown> {
     const hub = this.hub;
     return {
-      get: () => hub.states.get(key) ?? initial ?? null,
-      set: (value: unknown) => {
-        // The roles plugin is fail-closed: only the room's admin may write the
-        // shared state, and the write is refused for everybody else.
-        if (this.id !== hub.adminId) return;
-        hub.states.set(key, value);
-        for (const room of hub.rooms.values()) {
-          for (const cb of room.stateHandlers.get(key) ?? []) {
-            cb(value, { peerId: this.id });
-          }
-        }
-      },
-      onChange: (cb) => {
-        let set = this.stateHandlers.get(key);
-        if (!set) {
-          set = new Set();
-          this.stateHandlers.set(key, set);
-        }
-        set.add(cb);
-        return () => set!.delete(cb);
-      },
-    };
-  }
-
-  makeUserState(
-    key: string,
-    initial: unknown,
-  ): {
-    get: () => unknown;
-    getAll: () => Record<string, unknown>;
-    set: (value: unknown) => void;
-    onChange: (cb: (value: unknown, ctx: { userId: string }) => void) => () => void;
-  } {
-    const hub = this.hub;
-    return {
-      get: () => hub.userStates.get(key)?.get(this.id) ?? initial ?? null,
+      get: () => hub.userStates.get(key)?.get(this.userId) ?? initial ?? null,
       getAll: () => {
         const out: Record<string, unknown> = {};
         for (const [id, values] of hub.userStates) {
-          const value = values.get(this.id);
+          const value = values.get(this.userId);
           if (value !== undefined) out[id] = value;
         }
         return out;
@@ -390,10 +348,10 @@ class FakeRoom {
           values = new Map();
           hub.userStates.set(key, values);
         }
-        values.set(this.id, value);
+        values.set(this.userId, value);
         for (const room of hub.rooms.values()) {
           for (const cb of room.userStateHandlers.get(key) ?? []) {
-            cb(value, { userId: this.id });
+            cb(value, { userId: this.userId });
           }
         }
       },
@@ -406,7 +364,7 @@ class FakeRoom {
         set.add(cb);
         return () => set!.delete(cb);
       },
-    };
+    } as unknown as UserState<unknown>;
   }
 
   async addStream(): Promise<void> {
@@ -428,54 +386,70 @@ class FakeRoom {
 
 /** The room the fake peers share. */
 class FakeHub {
+  /** The machine that opened the room: the library's admin. */
   adminId = '';
+  /** The peers in the room, keyed by their connection id. */
   readonly rooms = new Map<string, FakeRoom>();
-  readonly states = new Map<string, unknown>();
   readonly userStates = new Map<string, Map<string, unknown>>();
   private counter = 0;
 
-  join(roomId: string): FakeRoom {
+  /**
+   * A machine joins the room.
+   *
+   * The machine that opens the room names it: the room's id carries that
+   * machine's user id, the way the library's self-certifying room id does.
+   * The user id belongs to the machine - the browser keeps it, so a machine
+   * that comes back keeps the name it had.
+   */
+  join(roomId: string, userId: string): FakeRoom {
     this.counter += 1;
-    const id = 'p' + this.counter;
+    const peerId = 'peer-' + this.counter;
     const first = !this.adminId;
-    if (first) this.adminId = id;
-    const full = first ? roomId.split('~')[0] + '~' + id : roomId;
-    const room = new FakeRoom(this, id, full);
-    this.rooms.set(id, room);
+    if (first) this.adminId = userId;
+    const full = first ? roomId.split('~')[0] + '~' + userId : roomId;
+    const room = new FakeRoom(this, peerId, userId, full);
+    this.rooms.set(peerId, room);
     for (const [otherId, other] of this.rooms) {
-      if (otherId === id) continue;
-      for (const cb of other.joinHandlers) cb({ peerId: id });
+      if (otherId === peerId) continue;
+      for (const cb of other.joinHandlers) cb({ peerId, userId });
     }
     return room;
   }
 
+  /** The room a machine is in, by the name that machine has. */
+  byUser(userId: string): FakeRoom | undefined {
+    for (const room of this.rooms.values()) {
+      if (room.userId === userId) return room;
+    }
+    return undefined;
+  }
+
   remove(room: FakeRoom): void {
-    if (!this.rooms.has(room.id)) return;
-    this.rooms.delete(room.id);
+    if (!this.rooms.has(room.peerId)) return;
+    this.rooms.delete(room.peerId);
     for (const [otherId, other] of this.rooms) {
-      if (otherId === room.id) continue;
-      for (const cb of other.leaveHandlers) cb({ peerId: room.id });
+      if (otherId === room.peerId) continue;
+      for (const cb of other.leaveHandlers) {
+        cb({ peerId: room.peerId, userId: room.userId });
+      }
     }
   }
 
   sendAction(from: FakeRoom, key: string, data: unknown, target?: string): void {
-    for (const [id, room] of this.rooms) {
-      if (id === from.id) continue;
-      if (target && id !== target) continue;
+    for (const [peerId, room] of this.rooms) {
+      if (peerId === from.peerId) continue;
+      if (target && peerId !== target) continue;
       for (const cb of room.actionHandlers.get(key) ?? []) {
-        cb(data, { peerId: from.id });
+        cb(data, { peerId: from.peerId, userId: from.userId });
       }
     }
   }
 }
 
 /** The trystero transport, stood in for by the fake room. */
-function fakeDeps(hub: FakeHub): {
-  joinRoom: (config: Record<string, unknown>, roomId: string) => FakeRoom;
-  roles: (options?: { selfAsAdmin?: boolean }) => unknown;
-} {
+function fakeDeps(hub: FakeHub, userId: string): TrysteroDeps {
   return {
-    joinRoom: (_config, roomId) => hub.join(roomId),
+    joinRoom: (_config, roomId) => hub.join(roomId, userId),
     roles: () => ({}),
   };
 }
@@ -825,18 +799,17 @@ const relayThird = new WsTransport({ url: relayRoom.url, room: 'lobby' });
 await inRoom(relayThird);
 
 const p2pHub = new FakeHub();
-const deps = fakeDeps(p2pHub);
 const p2pFirst = await TrysteroTransport.create(
   { baseRoomId: 'room', host: true },
-  deps as never,
+  fakeDeps(p2pHub, 'user-1'),
 );
 const p2pSecond = await TrysteroTransport.create(
   { baseRoomId: 'room', host: false, joinRoomId: p2pFirst.roomId },
-  deps as never,
+  fakeDeps(p2pHub, 'user-2'),
 );
 const p2pThird = await TrysteroTransport.create(
   { baseRoomId: 'room', host: false, joinRoomId: p2pFirst.roomId },
-  deps as never,
+  fakeDeps(p2pHub, 'user-3'),
 );
 
 check(
@@ -852,6 +825,22 @@ check(
     ', the peer room says ' +
     String(p2pFirst.ownerId),
 );
+
+// The same rule on the peer-to-peer transport: only the room's owner may
+// write the contract, so a peer cannot take the contract away.
+let p2pState: unknown = null;
+p2pSecond.onAuthoritative('match', (value) => {
+  p2pState = value;
+});
+p2pSecond.setAuthoritative('match', { phase: 'in_game', ghostId: 'poltergeist' });
+await sleep(80);
+check(
+  'a peer-to-peer peer cannot write the contract',
+  p2pState === null,
+  String(p2pState),
+);
+
+/* ------------------------------------------------------------------ the handover */
 
 relayFirst.close();
 p2pFirst.close();
@@ -877,19 +866,346 @@ check(
     ', the peer room says ' +
     String(p2pSecond.ownerId),
 );
-
-// The same rule on the peer-to-peer transport: only the room's admin may
-// write the shared state, so a peer cannot take the contract away.
-let p2pState: unknown = null;
-p2pSecond.onAuthoritative('match', (value) => {
-  p2pState = value;
-});
+// The owner the room elected may write the contract. This is the handover
+// the peer-to-peer room could not do: the machine that opened the room is
+// the only one the library lets write, and it is gone.
 p2pSecond.setAuthoritative('match', { phase: 'in_game', ghostId: 'poltergeist' });
 await sleep(80);
 check(
-  'a peer-to-peer peer cannot write the contract',
-  p2pState === null,
-  String(p2pState),
+  'the owner the room elected may write the contract',
+  (p2pState as { ghostId?: string } | null)?.ghostId === 'poltergeist',
+  String((p2pState as { ghostId?: string } | null)?.ghostId),
+);
+
+console.log('\nTHE HANDOVER');
+
+// A room of its own, with a contract in it, so the handover is measured on
+// something worth handing over.
+const handHub = new FakeHub();
+const handOwner = await TrysteroTransport.create(
+  { baseRoomId: 'handover', host: true },
+  fakeDeps(handHub, 'hand-1'),
+);
+const handSecond = await TrysteroTransport.create(
+  { baseRoomId: 'handover', host: false, joinRoomId: handOwner.roomId },
+  fakeDeps(handHub, 'hand-2'),
+);
+const handThird = await TrysteroTransport.create(
+  { baseRoomId: 'handover', host: false, joinRoomId: handOwner.roomId },
+  fakeDeps(handHub, 'hand-3'),
+);
+
+const handOwnerSession = new GameSession(
+  handOwner,
+  {},
+  { name: 'Owner', color: '#ffb454' },
+);
+const handSecondSession = new GameSession(
+  handSecond,
+  {},
+  { name: 'Second', color: '#8fa3b8' },
+);
+const handThirdSession = new GameSession(
+  handThird,
+  {},
+  { name: 'Third', color: '#6ea8fe' },
+);
+
+// The owner runs a contract.
+handOwnerSession.match.phase = 'in_game';
+handOwnerSession.match.mapId = 'mansion';
+handOwnerSession.match.ghostId = 'revenant';
+handOwnerSession.match.difficulty = 'medium';
+handOwnerSession.match.players[handOwner.selfId] = {
+  id: handOwner.selfId,
+  name: 'Owner',
+  color: '#ffb454',
+  isHost: true,
+  isBot: false,
+  ready: true,
+};
+handOwnerSession.setObjective({
+  id: 'bone',
+  kind: 'bone',
+  label: 'Bring the bone out of the building',
+  state: 'active',
+});
+handOwnerSession.recordEvidence('emf5', 'emf', 5, handOwner.selfId);
+handOwnerSession.publishState();
+
+await waitFor(
+  () =>
+    handSecondSession.match.ghostId === 'revenant' &&
+    handThirdSession.match.ghostId === 'revenant',
+  'the peer room to be told the contract',
+);
+
+check(
+  'a late joiner is told the whole contract in a peer room',
+  handThirdSession.match.ghostId === 'revenant' &&
+    handThirdSession.match.objective?.kind === 'bone' &&
+    handThirdSession.match.journal.length === 1 &&
+    handThirdSession.match.phase === 'in_game',
+  'the ghost, the objective, ' +
+    handThirdSession.match.journal.length +
+    ' reading and the phase ' +
+    handThirdSession.match.phase,
+);
+
+// The machine that owns the room walks away: its connection dies and the
+// room does not hear about it, the way a laptop that sleeps looks.
+const handOwnerId = handOwner.selfId;
+const handOwnerRoom = handHub.byUser(handOwnerId);
+if (handOwnerRoom) handHub.remove(handOwnerRoom);
+
+await waitFor(() => handSecond.isHost, 'the peer room to change hands');
+
+check(
+  'the peer room has exactly one owner after the handover',
+  [handSecond, handThird].filter((t) => t.isHost).length === 1 &&
+    handSecond.ownerId === handSecond.selfId &&
+    handThird.ownerId === handSecond.ownerId,
+  'the owner is ' + String(handSecond.ownerId),
+);
+check(
+  'the room does not consider the machine that left its owner',
+  handSecond.ownerId !== handOwnerId && handThird.ownerId !== handOwnerId,
+  'the room says ' + String(handSecond.ownerId),
+);
+
+await waitFor(
+  () =>
+    handSecondSession.match.ghostId === 'revenant' &&
+    handThirdSession.match.ghostId === 'revenant',
+  'the contract to carry on',
+);
+
+check(
+  'the contract carries on with the new owner',
+  handSecondSession.match.ghostId === 'revenant' &&
+    handSecondSession.match.objective?.kind === 'bone' &&
+    handSecondSession.match.journal.length === 1 &&
+    handSecondSession.match.phase === 'in_game',
+  'the ghost, the objective, ' +
+    handSecondSession.match.journal.length +
+    ' reading and the phase ' +
+    handSecondSession.match.phase,
+);
+check(
+  'the room keeps the contract after the handover',
+  handThirdSession.match.ghostId === 'revenant' &&
+    handThirdSession.match.objective?.kind === 'bone' &&
+    handThirdSession.match.journal.length === 1 &&
+    handThirdSession.match.phase === 'in_game',
+  'the ghost, the objective, ' +
+    handThirdSession.match.journal.length +
+    ' reading and the phase ' +
+    handThirdSession.match.phase,
+);
+
+// The new owner writes: the contract moves with the room.
+handSecondSession.setObjective({
+  id: 'urn',
+  kind: 'urn',
+  label: 'Take the urn out of the building',
+  state: 'active',
+});
+await waitFor(
+  () => handThirdSession.match.objective?.kind === 'urn',
+  'the new owner to write the contract',
+);
+check(
+  'the new owner can write the contract',
+  handThirdSession.match.objective?.kind === 'urn',
+  String(handThirdSession.match.objective?.kind),
+);
+
+// The machine that left cannot write the contract.
+handOwner.setAuthoritative('match', {
+  phase: 'in_game',
+  ghostId: 'poltergeist',
+});
+await sleep(80);
+check(
+  'the machine that left cannot write the contract',
+  handThirdSession.match.ghostId === 'revenant',
+  'the contract still names ' + String(handThirdSession.match.ghostId),
+);
+
+// A peer that does not own the room cannot write it either.
+handThird.setAuthoritative('match', {
+  phase: 'in_game',
+  ghostId: 'poltergeist',
+});
+await sleep(80);
+check(
+  'a peer that does not own the room cannot write the contract',
+  handThirdSession.match.ghostId === 'revenant',
+  'the contract still names ' + String(handThirdSession.match.ghostId),
+);
+
+// A write forged on the wire is refused: the writer is read off the
+// connection the write arrived on, so a peer cannot claim to be the owner.
+handHub
+  .byUser(handThird.selfId)
+  ?.makeAction(authChannel('match'))
+  .send({
+    kind: 'auth',
+    key: 'match',
+    value: { phase: 'in_game', ghostId: 'poltergeist' },
+  });
+await sleep(80);
+check(
+  'a write forged on the wire is refused',
+  handThirdSession.match.ghostId === 'revenant',
+  'the contract still names ' + String(handThirdSession.match.ghostId),
+);
+
+/* ------------------------------------------------------- the relay's handover */
+
+console.log('\nTHE RELAY HANDOVER');
+
+const handRelay = newRelay('handover-room');
+const relayHandOwner = new WsTransport({
+  url: handRelay.url,
+  room: 'lobby',
+  name: 'Owner',
+});
+await inRoom(relayHandOwner);
+const relayHandSecond = new WsTransport({
+  url: handRelay.url,
+  room: 'lobby',
+  name: 'Second',
+});
+await inRoom(relayHandSecond);
+const relayHandThird = new WsTransport({
+  url: handRelay.url,
+  room: 'lobby',
+  name: 'Third',
+});
+await inRoom(relayHandThird);
+
+const relayHandOwnerSession = new GameSession(
+  relayHandOwner,
+  {},
+  { name: 'Owner', color: '#ffb454' },
+);
+const relayHandSecondSession = new GameSession(
+  relayHandSecond,
+  {},
+  { name: 'Second', color: '#8fa3b8' },
+);
+const relayHandThirdSession = new GameSession(
+  relayHandThird,
+  {},
+  { name: 'Third', color: '#6ea8fe' },
+);
+
+relayHandOwnerSession.match.phase = 'in_game';
+relayHandOwnerSession.match.mapId = 'mansion';
+relayHandOwnerSession.match.ghostId = 'revenant';
+relayHandOwnerSession.match.difficulty = 'medium';
+relayHandOwnerSession.match.players[relayHandOwner.selfId] = {
+  id: relayHandOwner.selfId,
+  name: 'Owner',
+  color: '#ffb454',
+  isHost: true,
+  isBot: false,
+  ready: true,
+};
+relayHandOwnerSession.setObjective({
+  id: 'bone',
+  kind: 'bone',
+  label: 'Bring the bone out of the building',
+  state: 'active',
+});
+relayHandOwnerSession.recordEvidence('emf5', 'emf', 5, relayHandOwner.selfId);
+relayHandOwnerSession.publishState();
+
+await waitFor(
+  () => relayHandThirdSession.match.ghostId === 'revenant',
+  'the relay room to be told the contract',
+);
+
+relayHandOwner.close();
+await waitFor(() => relayHandSecond.isHost, 'the relay room to change hands');
+await waitFor(
+  () =>
+    relayHandSecondSession.match.ghostId === 'revenant' &&
+    relayHandThirdSession.match.ghostId === 'revenant',
+  'the relay contract to carry on',
+);
+
+check(
+  'the relay room hands the contract to the next peer in the order',
+  relayHandSecond.isHost &&
+    !relayHandThird.isHost &&
+    relayHandSecondSession.match.ghostId === 'revenant' &&
+    relayHandSecondSession.match.objective?.kind === 'bone' &&
+    relayHandSecondSession.match.journal.length === 1 &&
+    relayHandSecondSession.match.phase === 'in_game',
+  'the ghost, the objective, ' +
+    relayHandSecondSession.match.journal.length +
+    ' reading and the phase ' +
+    relayHandSecondSession.match.phase,
+);
+
+// The new owner writes: the contract moves with the room.
+relayHandSecondSession.setObjective({
+  id: 'urn',
+  kind: 'urn',
+  label: 'Take the urn out of the building',
+  state: 'active',
+});
+await waitFor(
+  () => relayHandThirdSession.match.objective?.kind === 'urn',
+  'the relay new owner to write the contract',
+);
+check(
+  'the relay new owner can write the contract',
+  relayHandThirdSession.match.objective?.kind === 'urn',
+  String(relayHandThirdSession.match.objective?.kind),
+);
+
+/* ------------------------------------------------------ the rejoin in a peer room */
+
+console.log('\nTHE PEER ROOM REJOIN');
+
+// The machine that comes back has nothing of the contract: a machine that
+// was asleep missed the night. The room has to tell it again.
+handThirdSession.match.ghostId = '';
+handThirdSession.match.objective = null;
+handThirdSession.match.journal = [];
+const handThirdId = handThird.selfId;
+await handThirdSession.reconnect();
+await waitFor(
+  () => handThirdSession.match.ghostId === 'revenant',
+  'the peer room to answer the rejoin',
+);
+
+check(
+  'the machine that came back is the same player',
+  handThird.selfId === handThirdId,
+  handThird.selfId,
+);
+check(
+  'the machine that came back is told the contract again',
+  handThirdSession.match.ghostId === 'revenant' &&
+    handThirdSession.match.objective?.kind === 'urn' &&
+    handThirdSession.match.journal.length === 1 &&
+    handThirdSession.match.phase === 'in_game',
+  'the ghost, the objective, ' +
+    handThirdSession.match.journal.length +
+    ' reading and the phase ' +
+    handThirdSession.match.phase,
+);
+check(
+  'the room still has exactly one owner after the rejoin',
+  handSecond.isHost &&
+    !handThird.isHost &&
+    handThird.ownerId === handSecond.ownerId &&
+    handSecond.ownerId === handSecond.selfId,
+  String(handThird.ownerId),
 );
 
 /* ----------------------------------------------------------- the stale connection */
@@ -1013,6 +1329,18 @@ relaySecond.close();
 relayThird.close();
 p2pSecond.close();
 p2pThird.close();
+handOwnerSession.dispose();
+handSecondSession.dispose();
+handThirdSession.dispose();
+relayHandOwnerSession.dispose();
+relayHandSecondSession.dispose();
+relayHandThirdSession.dispose();
+handOwner.close();
+handSecond.close();
+handThird.close();
+relayHandOwner.close();
+relayHandSecond.close();
+relayHandThird.close();
 
 console.log('');
 if (failures > 0) {
