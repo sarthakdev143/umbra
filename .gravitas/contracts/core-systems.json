@@ -178,6 +178,14 @@
     {
       "id": "AC-044",
       "statement": "The words come from one place: every string the interface shows comes from the text layer, and the lore behind each ghost is true to what that ghost's code does."
+    },
+    {
+      "id": "AC-045",
+      "statement": "Every system the host loads at runtime is really there: the modules export what the host calls, and the host calls only what the systems have."
+    },
+    {
+      "id": "AC-046",
+      "statement": "The interface and the page are one conversation: every element the interface reads is in the page, and every button in the page is bound to something."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -569,6 +577,18 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-levels.ts"],
       "criterion_ids": ["AC-043"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-026",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-boot.ts"],
+      "criterion_ids": ["AC-045"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-027",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ui.ts"],
+      "criterion_ids": ["AC-046"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -596,7 +616,9 @@
     "VAL-022",
     "VAL-023",
     "VAL-024",
-    "VAL-025"
+    "VAL-025",
+    "VAL-026",
+    "VAL-027"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
