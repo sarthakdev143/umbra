@@ -26,3 +26,18 @@ export {
   identifyingEvidence,
 } from './evidence.js';
 export { dist2D, dist3D, hasLineOfSight, roomAt } from './util.js';
+
+/**
+ * How the ghost is seen.
+ *
+ * The rules that decide whether the ghost is there at all: it is invisible
+ * while it walks the building, it manifests when it hunts and when it
+ * performs an event, and only the D.O.T.S. silhouette in the torch beam
+ * finds it in between.
+ */
+export {
+  NEAR_SIGHT,
+  beamStrength,
+  resolveVisibility,
+  visibleFlag,
+} from './presence.js';

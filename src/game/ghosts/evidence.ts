@@ -15,11 +15,11 @@
  */
 
 import { clamp } from '../../core/math';
-import type { EvidenceId, Vec3 } from '../../core/types';
+import type { EvidenceId, PlayerState, Vec3 } from '../../core/types';
 import type { GhostDef } from '../data/schema';
 import type { LevelData } from '../level/types';
 import { ruleFor } from './rules.js';
-import { dist2D, dist3D, nearestLight, nearestProp } from './util.js';
+import { dist2D, dist3D, nearestLight, nearestProp, roomAt } from './util.js';
 
 /**
  * The number of leading evidence entries that uniquely identify a ghost.
@@ -85,6 +85,13 @@ export interface EvidenceRuntime {
   spiritboxActive: boolean;
   /** True when the ghost answers the spirit box with a player voice. */
   mimicsVoice: boolean;
+  /**
+   * How long the prints on the doors are gone for, in seconds.
+   *
+   * The Obake wipes the prints that are already there when it touches
+   * something, and this is the clock on that wipe.
+   */
+  fingerprintErase: number;
 }
 
 /** Creates the runtime with every signal present and zeroed. */
@@ -97,6 +104,7 @@ export function createEvidenceRuntime(): EvidenceRuntime {
     emfLevel: 0,
     spiritboxActive: false,
     mimicsVoice: false,
+    fingerprintErase: 0,
   };
 }
 
@@ -131,6 +139,7 @@ export function updateEvidence(
   playerPos: Vec3 | null,
   level: LevelData,
   dt: number,
+  players: readonly PlayerState[] = [],
 ): void {
   const signals = rt.signals;
   const dist = playerPos ? dist3D(ghostPos, playerPos) : Infinity;
@@ -168,8 +177,23 @@ export function updateEvidence(
   // Ultraviolet: the ghost reacts to UV light, but only from very close.
   signals.set('uv', hasEvidence(def, 'uv') ? prox(RANGES.uv) : 0);
 
-  // D.O.T.S.: the silhouette only registers when the ghost is close.
-  signals.set('dots', hasEvidence(def, 'dots') ? prox(RANGES.dots) : 0);
+  // D.O.T.S.: the silhouette only registers when the ghost is close. The
+  // Goryo only shows itself when nobody is in its room.
+  let dots = hasEvidence(def, 'dots') ? prox(RANGES.dots) : 0;
+  if (dots > 0 && ruleFor(def.id).dotsOnlyWhenRoomEmpty === true) {
+    const room = roomAt(level, ghostPos);
+    if (room !== null) {
+      for (const p of players) {
+        if (p.dead) continue;
+        const other = roomAt(level, p.pos);
+        if (other !== null && other.id === room.id) {
+          dots = 0;
+          break;
+        }
+      }
+    }
+  }
+  signals.set('dots', dots);
 
   // Ghost writing: the page fills when the ghost is next to the book.
   signals.set('writing', hasEvidence(def, 'writing') ? prox(RANGES.writing) : 0);
@@ -186,7 +210,21 @@ export function updateEvidence(
   // contradiction, and eleven ghosts ruled themselves out: the player could
   // never name them, and their contracts could never be won by naming them.
   const leavesPrints = hasEvidence(def, 'fingerprints');
-  signals.set('fingerprints', leavesPrints ? prox(RANGES.fingerprints) : 0);
+  const printRule = ruleFor(def.id).fingerprints;
+  if (!leavesPrints) {
+    signals.set('fingerprints', 0);
+  } else if (printRule !== undefined) {
+    // The Obake's prints do not last: they fade twice as fast as anybody
+    // else's, and the ones that are already on the doors are wiped whenever
+    // it touches something. When it does leave a print, it leaves one of its
+    // own: unmistakable, and nothing like the smudge the others leave.
+    rt.fingerprintErase = Math.max(0, rt.fingerprintErase - dt);
+    let strength = rt.fingerprintErase > 0 ? 0 : prox(printRule.range);
+    if (printRule.unique && strength > 0) strength = 1;
+    signals.set('fingerprints', strength);
+  } else {
+    signals.set('fingerprints', prox(RANGES.fingerprints));
+  }
 
   // Footprints: a tell that only shows up in the salt right under the ghost.
   signals.set(
@@ -196,15 +234,20 @@ export function updateEvidence(
 
   // Ghost orb: the orb hovers where the ghost drifts.
   if (hasEvidence(def, 'ball')) {
-    const ball = nearestProp(level, BALL_KINDS, ghostPos, RANGES.ball);
-    const near = ball
-      ? clamp(
-          1 - dist2D(ghostPos.x, ghostPos.z, ball.pos.x, ball.pos.z) / RANGES.ball,
-          0,
-          1,
-        )
-      : 0;
-    signals.set('ball', Math.max(near, rt.pulses.get('ball') ?? 0));
+    if (ruleFor(def.id).fakeGhostOrbs === true) {
+      // The Mimic always shows ghost orbs, whether there are any or not.
+      signals.set('ball', 1);
+    } else {
+      const ball = nearestProp(level, BALL_KINDS, ghostPos, RANGES.ball);
+      const near = ball
+        ? clamp(
+            1 - dist2D(ghostPos.x, ghostPos.z, ball.pos.x, ball.pos.z) / RANGES.ball,
+            0,
+            1,
+          )
+        : 0;
+      signals.set('ball', Math.max(near, rt.pulses.get('ball') ?? 0));
+    }
   } else {
     signals.set('ball', 0);
   }
@@ -265,4 +308,14 @@ export function updateEvidence(
 /** Raises a transient signal (a flicker, a doll grab, a smudge burn). */
 export function pulseEvidence(rt: EvidenceRuntime, id: string, seconds: number): void {
   rt.pulses.set(id, seconds);
+}
+
+/**
+ * Wipes the prints that are already on the doors, for a while.
+ *
+ * The Obake does this whenever it touches something: the prints that were
+ * there are gone, and for a moment it leaves none at all.
+ */
+export function eraseFingerprints(rt: EvidenceRuntime, seconds: number): void {
+  rt.fingerprintErase = Math.max(rt.fingerprintErase, seconds);
 }

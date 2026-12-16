@@ -28,6 +28,7 @@ import type { LevelData } from '../level/types';
 import type { GhostContext, GhostController } from './types.js';
 import {
   createEvidenceRuntime,
+  eraseFingerprints,
   pulseEvidence,
   updateEvidence,
   type EvidenceRuntime,
@@ -36,6 +37,8 @@ import {
   drainSanity,
   evaluateEnvironment,
   fillEventPool,
+  hasSilhouette,
+  inViewCone,
   movementBlock,
   performEvent,
   preferredRoomTypes,
@@ -47,21 +50,25 @@ import {
   advancePath,
   dist3D,
   hasLineOfSight,
-  nearestLight,
   normaliseRoomType,
   roomAt,
   roomCentre,
   steerTo,
+  temperatureAt,
 } from './util.js';
 import { createTellRuntime, tickTells, type TellRuntime } from './tells.js';
 import {
   agedSpeed,
   agedThreshold,
   ageStepsToOldest,
+  propPenaltySpeed,
   ruleFor,
   senseRangeFor,
+  temperatureSpeed,
   type GhostRule,
 } from './rules.js';
+import { beamStrength, resolveVisibility, visibleFlag } from './presence.js';
+import { GHOST_ROSTER } from '../data/ghosts.js';
 
 /** How close a player has to be before the ghost starts stalking them. */
 const STALK_RANGE = 12;
@@ -71,12 +78,16 @@ const STALK_LEAVE = 18;
 const STALK_HOLD = 8;
 /** The live game speeds a ghost up to 1.65x once it has line of sight. */
 const LOS_SPEED_BOOST = 1.65;
+/**
+ * How long the live game takes to get a ghost up to that speed.
+ *
+ * The speed climbs by 0.05 of the base every second of line of sight, so a
+ * ghost that is 1.7 m/s reaches 2.8 m/s in thirteen seconds. The Aswang
+ * climbs faster and tops out lower, and it has a ramp of its own.
+ */
+const LOS_SPEED_RAMP_SECONDS = 13;
 /** The ghost keeps still for a moment after the torch moves off it. */
 const FREEZE_HOLD = 0.4;
-/** Close enough to spot the ghost out of the corner of your eye, in metres. */
-const NEAR_SIGHT = 4;
-/** Close enough to a lamp for the light to give the ghost away, in metres. */
-const NEAR_LIGHT = 4;
 /**
  * The shortest gap between two hunts, in seconds, even when the team has
  * fallen apart.
@@ -91,6 +102,13 @@ const EMPTY_PATH: readonly Vec3[] = [];
  * nothing about how much, so a modest cost is used.
  */
 const THROW_SANITY_COST = 8;
+/**
+ * How often a ghost makes a paranormal sound, in seconds.
+ *
+ * The Myling makes one more often than the rest: between 64 and 127 seconds,
+ * where every other ghost waits between 80 and 127.
+ */
+const DEFAULT_PARANORMAL_INTERVAL = { min: 80, max: 127 };
 /** Scratch positions used when the ghost looks for somewhere to hide. */
 const HIDE_POINTS: Vec3[] = [
   { x: 0, y: 0, z: 0 },
@@ -117,8 +135,15 @@ export function createGhostController(
 class GhostBrain implements GhostController {
   readonly def: GhostDef;
   readonly ghostId: GhostId;
-  /** The rules that make this ghost behave unlike the others. */
-  private readonly rule: GhostRule;
+  /** The rules this ghost was built with. */
+  private readonly baseRule: GhostRule;
+  /**
+   * The rules it is playing by right now.
+   *
+   * Only the Mimic ever changes it: it copies another ghost's rules every
+   * so often, and until the next copy it plays the ones it copied.
+   */
+  private rule: GhostRule;
 
   private mode: GhostMode = 'roam';
   private resumeMode: GhostMode = 'roam';
@@ -197,6 +222,60 @@ class GhostBrain implements GhostController {
    * sanity, whatever their nerve is doing.
    */
   flamesBlown = 0;
+  /** How strongly the ghost is resolved right now, 0..1. */
+  private visibilityValue = 0;
+  /** True while the ghost is in its enraged state. */
+  private enragedState = false;
+  /** How many unique props the investigators have moved. */
+  private propsMovedCount = 0;
+  /** Where each movable prop was when the ghost first saw it. */
+  private readonly propHome = new Map<string, { x: number; z: number }>();
+  /** The props the investigators have shifted. */
+  private readonly movedPropIds = new Set<string>();
+  /** The props the ghost itself shifted, which do not count. */
+  private readonly ghostMovedProps = new Set<string>();
+  /** Who the ghost has cursed, and for how much longer. */
+  private readonly curseTimers = new Map<PlayerId, number>();
+  /** The same cursed investigators, as a set the drain can read. */
+  private readonly cursedSet = new Set<PlayerId>();
+  /** How long the ghost has been watched, for the ghosts that speed up. */
+  private seenSeconds = 0;
+  /** When the Mimic copies another ghost. */
+  private mimicTimer = 0;
+  /** The ghost the Mimic copied, and the rules it copied. */
+  private copiedFrom = '';
+  /** When the ghost makes its next paranormal sound. */
+  private paranormalTimer = 0;
+  /** When the ghost next answers the spirit box with heavy breathing. */
+  private spiritQuestionTimer = 0;
+  /** How long the ghost stays out of sight during a hunt. */
+  private huntVanishLeft = 0;
+  /** When it comes back. */
+  private huntVanishTimer = 0;
+  /** Where each investigator was last frame, so the ghost can tell a walk from a stand. */
+  private readonly playerLastPos = new Map<PlayerId, { x: number; z: number }>();
+  /** How fast each investigator is moving, in m/s. */
+  private readonly playerSpeeds = new Map<PlayerId, number>();
+  /** When the ghost next walks to a random investigator. */
+  private walkTimer = 0;
+  /** True while the ghost is on its way to a chosen investigator. */
+  private walkingToPlayer = false;
+  /** True while the team has its tools away and the ghost is calm. */
+  private toolsIdle = true;
+  /** True when the ghost has rolled the dice and may hunt at any sanity. */
+  private anySanityHunt = false;
+  /** When the ghost next rolls those dice. */
+  private anySanityTimer = 20;
+  /** How long this hunt is allowed to last, as a fraction of the usual one. */
+  private huntLength = 1;
+  /** When the ghost next breathes on a hunt. */
+  private breathTimer = 0;
+  /** When the Jinn next takes a bite out of somebody's nerve. */
+  private drainHitTimer = 0;
+  /** How long the ghost stays quiet after being smoked out. */
+  private quietUntil = 0;
+  /** When the Yurei next throws a door. */
+  private slamTimer = 0;
 
   /** Bookkeeping. */
   private forcedHunt = false;
@@ -207,11 +286,15 @@ class GhostBrain implements GhostController {
   private readonly eventPool: GhostEventKind[] = [
     'objectThrow',
     'objectMove',
+    'airball',
     'lightFlicker',
+    'lightOff',
     'door',
+    'doorSlam',
     'writing',
     'saltSteal',
     'spiritbox',
+    'sing',
     'scream',
   ];
   private time = 0;
@@ -219,7 +302,8 @@ class GhostBrain implements GhostController {
   constructor(def: GhostDef, ctx: GhostContext) {
     this.def = def;
     this.ghostId = def.id;
-    this.rule = ruleFor(def.id);
+    this.baseRule = ruleFor(def.id);
+    this.rule = this.baseRule;
     this.snapshot.id = def.id;
     this.ctx = ctx;
 
@@ -243,6 +327,13 @@ class GhostBrain implements GhostController {
     this.eventTimer = 2 + ctx.random() * 3;
     this.teleportTimer = 3 + ctx.random() * 4;
     this.roamTimer = 0;
+    // The Mimic copies another ghost from the start of the contract.
+    this.mimicTimer = this.baseRule.copiesGhosts?.minSeconds ?? 0;
+    // The Phantom does not walk to somebody the moment it arrives.
+    this.walkTimer = 20 + ctx.random() * 20;
+    // The first paranormal sound comes a good while into the night: a ghost
+    // that makes a noise the moment it arrives is a ghost that never stops.
+    this.paranormalTimer = 60 + ctx.random() * 40;
   }
 
   /* ------------------------------------------------------------- public API */
@@ -254,6 +345,12 @@ class GhostBrain implements GhostController {
 
     // The clock on the disappearance a ghost gets when it is filmed.
     if (this.vanishSecondsLeft > 0) this.vanishSecondsLeft -= dt;
+
+    // The promises that are not about moving and not about hunting: how long
+    // it has been watched, when it copies another ghost, when it makes a
+    // noise of its own, who it has cursed, and how much of the building the
+    // investigators have shifted.
+    this.tickPresence(dt, ctx);
 
     this.trackVisits(ctx);
     evaluateEnvironment(ctx, this.pos, this.env);
@@ -314,6 +411,18 @@ class GhostBrain implements GhostController {
     // building all night and never once chased anybody, whatever the team's
     // sanity did.
     if (this.huntCooldown > 0) this.huntCooldown -= dt;
+
+    // The Demon can rarely start a hunt at any sanity at all. The dice are
+    // rolled on the ghost's own cadence, never every frame: a ghost that
+    // rolled them sixty times a second would hunt all the time.
+    const chance = this.rule.huntsAtAnySanityChance;
+    if (chance !== undefined && !this.huntsAtAnySanity()) {
+      this.anySanityTimer -= dt;
+      if (this.anySanityTimer <= 0) {
+        this.anySanityTimer = this.huntInterval(ctx) / 3;
+        if (ctx.random() < chance) this.anySanityHunt = true;
+      }
+    }
     if (this.mode !== 'frozen' && this.mode !== 'hunt') {
       if (this.forcedHunt) {
         this.forcedHunt = false;
@@ -325,12 +434,14 @@ class GhostBrain implements GhostController {
       ) {
         if (this.canStartHunt(ctx)) {
           this.beginHunt(ctx, null);
-        } else if (this.huntsAtAnySanity()) {
+        } else if (this.huntsAtAnySanityAfterFlames()) {
           // The hunt the third flame paid for was stopped by a crucifix or by
           // a flame. The real game spends the count when the ghost tries, so
           // it has to put out three more flames before it comes again.
           this.flamesBlown = 0;
         }
+        // The dice are spent either way: the ghost has had its chance.
+        this.anySanityHunt = false;
       }
     }
 
@@ -386,14 +497,27 @@ class GhostBrain implements GhostController {
       nearest ? nearest.pos : null,
       ctx.level,
       dt,
+      ctx.players,
     );
+    // The Gallu only walks over salt without disturbing it while it is
+    // raged. Calmed down, it leaves the salt evidence behind.
+    if (
+      this.rule.ragesWithTools?.saltImmune === true &&
+      this.enragedState &&
+      this.rule.saltImmune !== true
+    ) {
+      this.evidence.signals.set('salt', 0);
+    }
 
     this.snapshot.mode = this.mode;
     this.snapshot.pos.x = this.pos.x;
     this.snapshot.pos.y = this.pos.y;
     this.snapshot.pos.z = this.pos.z;
     this.snapshot.yaw = this.yaw;
-    this.snapshot.visible = this.computeVisible();
+    this.visibilityValue = this.computeResolution(ctx);
+    // The flag is taken from the scale with a gap between the two
+    // thresholds, so a ghost on the rim of the beam does not strobe.
+    this.snapshot.visible = visibleFlag(this.visibilityValue, this.snapshot.visible);
     this.snapshot.activity = this.computeActivity();
     this.snapshot.targetId = this.targetId;
   }
@@ -420,11 +544,13 @@ class GhostBrain implements GhostController {
 
   onPlayerDeath(id: PlayerId): void {
     this.killed.add(id);
+    // The Gallu calms down again after a hunt.
+    this.enragedState = false;
     if (this.targetId === id) this.targetId = null;
     if (this.mode === 'hunt') {
       this.mode = 'retreat';
       this.modeTimer = 4;
-      this.huntCooldown = this.permanentHunt() ? 0 : 10;
+      this.huntCooldown = this.breather(10);
       this.huntTime = 0;
     }
   }
@@ -451,6 +577,49 @@ class GhostBrain implements GhostController {
     return this.huntThresholdFor(this.ctx);
   }
 
+  get visibility(): number {
+    return this.visibilityValue;
+  }
+
+  /**
+   * How long it waits before it works the world over again, in seconds.
+   *
+   * The Oni works the world over more often when the investigators are near
+   * it, the Banshee sings more often than the rest, and the Thaye works it
+   * over less and less as it ages. This is the number the ghost schedules
+   * itself by.
+   */
+  get eventIntervalSeconds(): number {
+    return this.eventInterval();
+  }
+
+  /** The pace it would hunt at right now, in m/s. */
+  get huntSpeedNow(): number {
+    return this.huntSpeed(this.ctx, this.targetPlayer(this.ctx));
+  }
+
+  /** The pace it walks at right now, in m/s. */
+  get roamSpeedNow(): number {
+    return this.roamSpeed() * this.slow;
+  }
+
+  /** How long it has to wait before it may hunt again, in seconds. */
+  get huntCooldownSeconds(): number {
+    return this.huntCooldown;
+  }
+
+  get enraged(): boolean {
+    return this.enragedState;
+  }
+
+  get propsMoved(): number {
+    return this.propsMovedCount;
+  }
+
+  get cursed(): ReadonlySet<PlayerId> {
+    return this.cursedSet;
+  }
+
   /** Incense blinds the ghost for a moment. */
   blind(pos: Vec3, seconds = 6): void {
     pulseEvidence(this.evidence, 'smudge', 4);
@@ -459,6 +628,9 @@ class GhostBrain implements GhostController {
     this.resumeMode = 'roam';
     this.path = EMPTY_PATH;
     this.pathIndex = 0;
+    // The Yurei is left in the room it was smoked out of, and it wanders
+    // less for a while afterwards.
+    this.quietUntil = this.time + 30;
     void pos;
   }
 
@@ -493,7 +665,12 @@ class GhostBrain implements GhostController {
       break;
     }
 
-    if (!this.rule.saltImmune) {
+    // The Gallu walks over salt without disturbing it only while it is
+    // raged. Calmed down, it scatters the salt like any other ghost.
+    const saltImmune =
+      this.rule.saltImmune === true ||
+      (this.rule.ragesWithTools?.saltImmune === true && this.enragedState);
+    if (!saltImmune) {
       for (const pile of ctx.saltPiles ?? []) {
         const d = Math.hypot(this.pos.x - pile.pos.x, this.pos.z - pile.pos.z);
         if (d > pile.radius) continue;
@@ -518,9 +695,17 @@ class GhostBrain implements GhostController {
     }
 
     this.roamTimer -= dt;
-    if (this.roamTimer <= 0 || this.pathExhausted) {
+    if (this.roamTimer <= 0 || (this.pathExhausted && !this.walkingToPlayer)) {
+      this.walkingToPlayer = false;
       this.chooseRoamDestination(ctx);
-      this.roamTimer = 3 + ctx.random() * 4;
+      // The Goryo stays where it likes: it takes a good while before it
+      // moves on, and it rarely roams.
+      this.roamTimer =
+        this.rule.staysNearFavouriteRoom === true
+          ? 10 + ctx.random() * 10
+          : this.time < this.quietUntil
+            ? 8 + ctx.random() * 6
+            : 3 + ctx.random() * 4;
       this.repath(ctx, this.roamTarget);
     }
 
@@ -588,6 +773,40 @@ class GhostBrain implements GhostController {
         data: { type: 'scream', ghost: this.def.id, sound: this.def.sound.hunt },
       });
       this.screamTimer = 6 + ctx.random() * 7;
+    }
+
+    // The Phantom is out of sight for long stretches even in a hunt, and the
+    // Obake blinks out of sight for a moment at a time.
+    const vanish = this.rule.huntVanishSeconds ?? this.rule.modelBlinkSeconds;
+    if (vanish !== undefined) {
+      this.huntVanishTimer -= dt;
+      if (this.huntVanishTimer <= 0) {
+        this.huntVanishTimer = this.rule.huntVanishPeriod ?? 8;
+        this.huntVanishLeft = vanish;
+      }
+      if (this.huntVanishLeft > 0) this.huntVanishLeft -= dt;
+    }
+
+    // The Yurei throws the doors on the investigators.
+    if (this.rule.slamsDoors === true) {
+      this.slamTimer -= dt;
+      if (this.slamTimer <= 0) {
+        this.slamTimer = 3;
+        performEvent('doorSlam', this.def, ctx, this.pos, this.evidence, target);
+      }
+    }
+
+    // The Hantu breathes freezing air on a hunt while the power is off.
+    if (this.rule.speedByTemperature !== undefined && !this.powerOn(ctx)) {
+      this.breathTimer -= dt;
+      if (this.breathTimer <= 0) {
+        this.breathTimer = 4;
+        ctx.emit({
+          kind: 'breath',
+          pos: this.pos,
+          data: { ghost: this.def.id, freezing: true },
+        });
+      }
     }
 
     // Objects go flying at the victim.
@@ -679,7 +898,15 @@ class GhostBrain implements GhostController {
 
   private tickAbilities(dt: number, ctx: GhostContext): void {
     const def = this.def;
-    drainSanity(def, ctx, dt, this.pos, this.sanityEventTimers);
+    drainSanity(
+      def,
+      ctx,
+      dt,
+      this.pos,
+      this.sanityEventTimers,
+      this.cursedSet,
+      this.mode === 'event',
+    );
 
     if (
       def.abilities.teleports === true &&
@@ -695,6 +922,297 @@ class GhostBrain implements GhostController {
         }
       }
     }
+  }
+
+  /* ------------------------------------------------------------- presence */
+
+  /**
+   * The promises that are not about moving and not about hunting.
+   *
+   * These run whatever the ghost is doing: how long it has been watched,
+   * when it copies another ghost, when it makes a noise of its own, who it
+   * has cursed, and how much of the building the investigators have shifted.
+   */
+  private tickPresence(dt: number, ctx: GhostContext): void {
+    // The Aswang's ramp counts the seconds it has been watched, and it
+    // forgets them the moment the sight is lost.
+    if (this.env.observed) this.seenSeconds += dt;
+    else this.seenSeconds = 0;
+
+    // How fast every investigator is moving. The player state has a sprint
+    // flag and a crouch flag but no speed, so it is worked out from where
+    // they were last frame: the Dayan needs to know a walk from a stand.
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      this.playerSpeeds.set(p.id, this.playerSpeed(p, dt));
+    }
+
+    // The Mimic copies another ghost every so often.
+    if (this.baseRule.copiesGhosts !== undefined) {
+      this.mimicTimer -= dt;
+      if (this.mimicTimer <= 0) {
+        const span = this.baseRule.copiesGhosts;
+        this.mimicTimer =
+          span.minSeconds + ctx.random() * (span.maxSeconds - span.minSeconds);
+        this.copyAnotherGhost(ctx);
+      }
+    }
+
+    // The paranormal sound. Every ghost makes one now and then, and the
+    // Myling makes it more often than the rest.
+    this.paranormalTimer -= dt;
+    if (this.paranormalTimer <= 0) {
+      const span = this.rule.paranormalInterval ?? DEFAULT_PARANORMAL_INTERVAL;
+      this.paranormalTimer = span.min + ctx.random() * (span.max - span.min);
+      ctx.emit({
+        kind: 'ghostEvent',
+        pos: this.pos,
+        data: { type: 'spiritbox', ghost: this.def.id, paranormal: true },
+      });
+    }
+
+    // The curse the Moroi lays on whoever asked it a question.
+    for (const [id, left] of this.curseTimers) {
+      const next = left - dt;
+      if (next <= 0) {
+        this.curseTimers.delete(id);
+        this.cursedSet.delete(id);
+      } else {
+        this.curseTimers.set(id, next);
+      }
+    }
+    if (this.rule.curseSeconds !== undefined) this.curseSpeakers(ctx);
+
+    // The Gallu rages while the team uses its tools, and calms down again
+    // after a hunt.
+    if (this.baseRule.ragesWithTools !== undefined) {
+      const carried = ctx.carrying;
+      let using = false;
+      for (const p of ctx.players) {
+        if (p.dead) continue;
+        const tool = carried?.get(p.id) ?? p.carrying;
+        if (tool !== 'crucifix' && tool !== 'smudge' && tool !== 'salt') continue;
+        using = true;
+        break;
+      }
+      // The rage is spent by a hunt. It comes back when the team puts its
+      // tools away and brings them out again, not while they stand there
+      // with the same crucifix in their hands.
+      if (!using) {
+        this.toolsIdle = true;
+      } else if (this.toolsIdle && !this.enragedState) {
+        this.enragedState = true;
+        this.toolsIdle = false;
+      }
+    }
+
+    // Looking at a ghost while it manifests costs the one who looks. The
+    // Phantom punishes anybody who looks at it.
+    const sight = this.rule.drainsOnSight;
+    if (sight !== undefined && (this.mode === 'hunt' || this.mode === 'event')) {
+      for (const p of ctx.players) {
+        if (p.dead) continue;
+        if (!this.watchedBy(p)) continue;
+        p.sanity = clamp(p.sanity - sight * dt, 0, CONFIG.sanity.max);
+      }
+    }
+
+    // The props the investigators have moved.
+    if (this.baseRule.slowsByPropsMoved !== undefined) this.countMovedProps(ctx);
+
+    // The Phantom walks to a random investigator every now and then.
+    if (this.baseRule.walksToRandomPlayer === true) {
+      this.walkTimer -= dt;
+      if (this.walkTimer <= 0) {
+        this.walkTimer = 20 + ctx.random() * 20;
+        this.walkToRandomPlayer(ctx);
+      }
+    }
+
+    // The Jinn takes a quarter of a player's nerve in one go.
+    const hit = this.rule.drainsSanityHit;
+    if (hit !== undefined) {
+      this.drainHitTimer -= dt;
+      if (this.drainHitTimer <= 0) {
+        this.drainHitTimer = 20;
+        this.takeSanityHit(ctx, hit);
+      }
+    }
+
+    // The Deogen answers the spirit box with heavy breathing now and then,
+    // but only when it is asked from within a metre.
+    const breath = this.rule.spiritBreath;
+    if (breath !== undefined) {
+      this.spiritQuestionTimer -= dt;
+      if (this.spiritQuestionTimer <= 0) {
+        this.spiritQuestionTimer = 1;
+        this.answerSpiritBox(ctx, breath.chance, breath.range);
+      }
+    }
+  }
+
+  /**
+   * How fast an investigator is moving, in m/s.
+   *
+   * The state carries no speed of its own, so it is worked out from where
+   * they were last frame.
+   */
+  private playerSpeed(p: PlayerState, dt: number): number {
+    const last = this.playerLastPos.get(p.id);
+    this.playerLastPos.set(p.id, { x: p.pos.x, z: p.pos.z });
+    if (last === undefined || dt <= 0) return 0;
+    return Math.hypot(p.pos.x - last.x, p.pos.z - last.z) / dt;
+  }
+
+  /**
+   * The curse the Moroi lays on the investigator who asked it a question.
+   *
+   * A cursed investigator loses their nerve faster than anybody else.
+   */
+  private curseSpeakers(ctx: GhostContext): void {
+    const speaking = ctx.speaking;
+    if (speaking === undefined || speaking.size === 0) return;
+    const room = roomAt(ctx.level, this.pos);
+    if (room === null) return;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      if (!speaking.has(p.id)) continue;
+      const other = roomAt(ctx.level, p.pos);
+      if (other === null || other.id !== room.id) continue;
+      // The curse is not refreshed every frame by the same question.
+      if ((this.curseTimers.get(p.id) ?? 0) > 0) continue;
+      this.curseTimers.set(p.id, this.rule.curseSeconds ?? 0);
+      this.cursedSet.add(p.id);
+      ctx.emit({
+        kind: 'sanityDrain',
+        pos: p.pos,
+        id: p.id,
+        data: { ghost: this.def.id, cursed: true, applied: true },
+      });
+    }
+  }
+
+  /**
+   * Counts the unique props the investigators have moved.
+   *
+   * The ghost watches the building: a prop that is not where it was the
+   * first time the ghost saw it has been shifted by a hand. The props the
+   * ghost itself shifts do not count: they are not the investigators' doing.
+   */
+  private countMovedProps(ctx: GhostContext): void {
+    const props = ctx.level.props;
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      if (p.movable !== true) continue;
+      if (this.movedPropIds.has(p.id) || this.ghostMovedProps.has(p.id)) continue;
+      const home = this.propHome.get(p.id);
+      if (home === undefined) {
+        this.propHome.set(p.id, { x: p.pos.x, z: p.pos.z });
+        continue;
+      }
+      // A hand's width of movement is a prop that was shifted, not one that
+      // was nudged.
+      if (Math.hypot(p.pos.x - home.x, p.pos.z - home.z) < 0.25) continue;
+      this.movedPropIds.add(p.id);
+      this.propsMovedCount += 1;
+    }
+  }
+
+  /**
+   * The Mimic takes on another ghost's rules.
+   *
+   * It copies the traits, not the evidence: it still leaves the same
+   * readings behind, but it hunts, moves and shows itself like whoever it
+   * is copying.
+   */
+  private copyAnotherGhost(ctx: GhostContext): void {
+    const others = GHOST_ROSTER.filter((g) => g.id !== this.def.id);
+    if (others.length === 0) return;
+    const pick =
+      others[Math.min(others.length - 1, Math.floor(ctx.random() * others.length))];
+    const copied = ruleFor(pick.id);
+    // A ghost with no rules of its own gives the Mimic nothing to copy.
+    if (Object.keys(copied).length === 0) return;
+    this.copiedFrom = pick.id;
+    this.rule = { ...this.baseRule, ...copied };
+    ctx.emit({
+      kind: 'ghostEvent',
+      pos: this.pos,
+      data: { type: 'mimic', ghost: this.def.id, copies: pick.id },
+    });
+  }
+
+  /**
+   * The Phantom walks to a random investigator.
+   */
+  private walkToRandomPlayer(ctx: GhostContext): void {
+    const living = ctx.players.filter((p) => !p.dead);
+    if (living.length === 0) return;
+    const pick =
+      living[Math.min(living.length - 1, Math.floor(ctx.random() * living.length))];
+    this.roamTarget.x = pick.pos.x;
+    this.roamTarget.y = pick.pos.y;
+    this.roamTarget.z = pick.pos.z;
+    this.roamTimer = 6;
+    // The walk is not undone by the next choice of a room: the ghost is on
+    // its way to somebody, and it stays on its way.
+    this.walkingToPlayer = true;
+    this.repath(ctx, this.roamTarget);
+  }
+
+  /**
+   * The Jinn takes a quarter of a player's nerve in one go.
+   *
+   * It takes it from somebody in its room or within three metres of it, and
+   * the reading shows up at the fuse box.
+   */
+  private takeSanityHit(ctx: GhostContext, amount: number): void {
+    let victim: PlayerState | null = null;
+    let best = Infinity;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const d = dist3D(this.pos, p.pos);
+      if (!this.sharesRoom(p) && d > 3) continue;
+      if (d < best) {
+        best = d;
+        victim = p;
+      }
+    }
+    if (victim === null) return;
+    victim.sanity = clamp(victim.sanity - amount, 0, CONFIG.sanity.max);
+    ctx.emit({
+      kind: 'sanityDrain',
+      pos: victim.pos,
+      id: victim.id,
+      data: { amount, ghost: this.def.id, applied: true, emf: 5 },
+    });
+  }
+
+  /** True when the investigator shares the ghost's room. */
+  private sharesRoom(p: PlayerState): boolean {
+    const room = roomAt(this.ctx.level, this.pos);
+    if (room === null) return false;
+    const other = roomAt(this.ctx.level, p.pos);
+    return other !== null && other.id === room.id;
+  }
+
+  /**
+   * The Deogen answers the spirit box with heavy breathing.
+   *
+   * It only answers when it is asked from within a metre, and then only a
+   * third of the time: the roll is made once a second, so it is a question
+   * asked every second rather than a coin tossed every frame.
+   */
+  private answerSpiritBox(ctx: GhostContext, chance: number, range: number): void {
+    const near = this.env.nearest;
+    if (near === null) return;
+    if (dist3D(this.pos, near.pos) > range) return;
+    if (ctx.random() >= chance) return;
+    ctx.emit({
+      kind: 'ghostEvent',
+      pos: this.pos,
+      data: { type: 'spiritbox', ghost: this.def.id, breath: true },
+    });
   }
 
   /* --------------------------------------------------------------- helpers */
@@ -724,6 +1242,21 @@ class GhostBrain implements GhostController {
 
   /** The player the hunt chases: the lowest sanity first, then the closest. */
   private pickHuntTarget(ctx: GhostContext): PlayerId | null {
+    // The Yokai can only hear voices and electronics within a short radius
+    // once the hunt has started, so it goes for somebody it can hear.
+    const reach = this.rule.huntSenseRange;
+    if (this.mode === 'hunt' && reach !== undefined) {
+      let heard: PlayerId | null = null;
+      let heardDist = Infinity;
+      for (const p of ctx.players) {
+        if (p.dead) continue;
+        const d = dist3D(this.pos, p.pos);
+        if (d > reach || d >= heardDist) continue;
+        heardDist = d;
+        heard = p.id;
+      }
+      return heard;
+    }
     // Some ghosts pick one investigator and leave the rest of the team alone.
     if (this.rule.onlyTargetsOne && this.targetId !== null) {
       for (const p of ctx.players) {
@@ -767,10 +1300,11 @@ class GhostBrain implements GhostController {
         ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
         : this.huntInterval(ctx);
     if (this.huntTimer < wait) return false;
-    // The dice used to be rolled every frame, so the ghost came within a
-    // frame of its patience running out whatever the difficulty said. The
-    // frequency is the cadence now: it sets how long the ghost waits, and a
-    // team that has broken brings it sooner.
+    // The Demon can rarely start a hunt at any sanity at all. The dice are
+    // rolled once the ghost's patience has run out, never every frame: a
+    // ghost that rolled them sixty times a second would hunt all the time.
+    // The frequency is the cadence now: it sets how long the ghost waits, and
+    // a team that has broken brings it sooner.
     return true;
   }
 
@@ -792,7 +1326,13 @@ class GhostBrain implements GhostController {
     this.mode = 'hunt';
     // The count of blown-out flames is spent: the hunt it paid for happened.
     // A hunt that the patience alone brought does not spend it.
-    if (this.huntsAtAnySanity()) this.flamesBlown = 0;
+    if (this.huntsAtAnySanityAfterFlames()) this.flamesBlown = 0;
+    this.anySanityHunt = false;
+    // The Obambo's hunts started while it is aggressive are short ones, so
+    // the length is fixed when the hunt starts and not when it ends.
+    const factor = this.rule.huntLengthFactor;
+    this.huntLength =
+      factor === undefined ? 1 : this.calm ? factor.calm : factor.aggressive;
     this.huntTime = 0;
     this.huntCooldown = 0;
     this.huntTimer = 0;
@@ -811,6 +1351,8 @@ class GhostBrain implements GhostController {
   }
 
   private loseTarget(ctx: GhostContext): void {
+    // The Gallu calms down again after a hunt.
+    this.enragedState = false;
     this.targetId = null;
     this.mode = 'retreat';
     this.modeTimer = 3 + this.def.aggression * 3;
@@ -841,6 +1383,8 @@ class GhostBrain implements GhostController {
   }
 
   private beginRetreat(ctx: GhostContext): void {
+    // The Gallu calms down again after a hunt.
+    this.enragedState = false;
     this.mode = 'retreat';
     this.modeTimer = 4 + this.def.aggression * 4;
     this.huntCooldown = this.breather(this.modeTimer + 6 + ctx.random() * 6);
@@ -851,9 +1395,22 @@ class GhostBrain implements GhostController {
     this.chooseRetreatDestination(ctx);
   }
 
-  /** Roaming speed: the ghost speeds up once it has line of sight. */
+  /**
+   * Roaming speed.
+   *
+   * The ghost speeds up once it has line of sight, and it takes its time
+   * about it: the speed climbs over thirteen seconds of being watched. The
+   * Aswang climbs faster and tops out lower - 2.53 m/s after 8.7 seconds -
+   * and it has a ramp of its own.
+   */
   private roamSpeed(): number {
-    return this.def.speed * (this.env.observed ? LOS_SPEED_BOOST : 1);
+    const ramp = this.rule.speedRamp ?? {
+      topSpeed: this.def.speed * LOS_SPEED_BOOST,
+      seconds: LOS_SPEED_RAMP_SECONDS,
+    };
+    if (!this.env.observed) return this.def.speed;
+    const share = Math.min(1, this.seenSeconds / ramp.seconds);
+    return this.def.speed + (ramp.topSpeed - this.def.speed) * share;
   }
 
   /**
@@ -866,6 +1423,23 @@ class GhostBrain implements GhostController {
   private huntSpeed(ctx: GhostContext, target: PlayerState | null): number {
     const rule = this.rule;
     const general = this.generalHuntSpeed();
+
+    // The Hantu reads the temperature of the room it is standing in: it is
+    // slow in a warm room and quick below freezing.
+    if (rule.speedByTemperature !== undefined) {
+      const temperature = ctx.roomTemperature
+        ? ctx.roomTemperature(this.pos)
+        : temperatureAt(ctx.level, this.pos);
+      const speed = temperatureSpeed(rule, temperature);
+      if (speed !== null) return speed;
+    }
+
+    // The Deildegast starts at its top speed and loses a tenth of a metre a
+    // second for every prop the investigators have moved.
+    if (rule.slowsByPropsMoved !== undefined) {
+      return propPenaltySpeed(rule, this.propsMovedCount, this.def.speed, 0.4);
+    }
+
     if (rule.ageing) {
       // The ghosts that age are not the ghosts that keep two paces: they
       // get slower a step at a time as the contract goes on.
@@ -879,12 +1453,15 @@ class GhostBrain implements GhostController {
     if (rule.speedWithLineOfSight) {
       return general * this.seenBoost();
     }
+    if (rule.huntSpeed === 'target') {
+      // It is slow until it has found somebody, and then it is the fastest
+      // thing in the building.
+      return this.targetId !== null
+        ? (rule.nearSpeed ?? general)
+        : (rule.farSpeed ?? general);
+    }
     if (rule.huntSpeed === 'fixed') {
-      // A ghost that keeps one pace slows down while its victim stands still.
-      if (rule.nearSpeed !== undefined && target && !target.sprint && !target.crouch) {
-        return rule.nearSpeed;
-      }
-      return rule.huntSpeedValue ?? general;
+      return this.fixedHuntSpeed(rule, ctx, target, general);
     }
     if (rule.huntSpeed === 'split') {
       const d = target ? dist3D(this.pos, target.pos) : Infinity;
@@ -897,6 +1474,94 @@ class GhostBrain implements GhostController {
       return general * (0.6 + 0.8 * (1 - s));
     }
     return general;
+  }
+
+  /**
+   * The speed of a ghost that keeps one pace.
+   *
+   * Three ghosts keep one pace and each of them keeps it only under its own
+   * condition:
+   *
+   *  - the Dayan keeps 2.25 m/s while the investigator it is chasing is
+   *    moving and drops to 1.2 while they stand still,
+   *  - the Jinn keeps 2.5 m/s only while it can see somebody from further
+   *    than three metres and the power is on,
+   *  - the Raiju keeps 2.5 m/s only while there is live equipment near it.
+   */
+  private fixedHuntSpeed(
+    rule: GhostRule,
+    ctx: GhostContext,
+    target: PlayerState | null,
+    general: number,
+  ): number {
+    const pace = rule.huntSpeedValue ?? general;
+    switch (rule.fixedSpeedCondition) {
+      case 'targetStill': {
+        const victim = target ?? this.env.nearest;
+        if (victim === null) return pace;
+        if (dist3D(this.pos, victim.pos) > (rule.closeRange ?? 10)) return pace;
+        // Standing still is a speed of its own: the player state carries no
+        // velocity, so the ghost works it out from frame to frame.
+        const speed = this.playerSpeeds.get(victim.id) ?? 0;
+        return speed <= 0.2 ? (rule.nearSpeed ?? pace) : pace;
+      }
+      case 'seesFar': {
+        if (!this.powerOn(ctx)) return general;
+        const seen = ctx.players.some(
+          (p) =>
+            !p.dead &&
+            dist3D(this.pos, p.pos) > (rule.closeRange ?? 3) &&
+            this.canSee(ctx.level, p),
+        );
+        return seen ? pace : general;
+      }
+      case 'nearElectronics': {
+        const live = ctx.players.some(
+          (p) =>
+            !p.dead &&
+            p.carrying !== null &&
+            dist3D(this.pos, p.pos) <= (rule.closeRange ?? 10),
+        );
+        return live ? pace : general;
+      }
+      default:
+        return pace;
+    }
+  }
+
+  /**
+   * True when the investigator is looking straight at the ghost.
+   *
+   * The Phantom bleeds the sanity of anybody who looks at it while it is
+   * manifesting, so the ghost has to know who is looking.
+   */
+  private watchedBy(p: PlayerState): boolean {
+    if (!hasLineOfSight(this.ctx.level, p.pos, this.pos)) return false;
+    return inViewCone(p, this.pos);
+  }
+
+  /** True when the investigator can see the ghost. */
+  private canSee(level: LevelData, p: PlayerState): boolean {
+    const eye: Vec3 = {
+      x: p.pos.x,
+      y: p.pos.y + CONFIG.world.playerHeight * 0.9,
+      z: p.pos.z,
+    };
+    return hasLineOfSight(level, eye, this.pos);
+  }
+
+  /**
+   * True when the building has its power on.
+   *
+   * The real game has a fuse box in the utility room; this one has the lights
+   * it feeds. A building with no light burning has no power, and the Hantu's
+   * freezing breath and the Jinn's speed both depend on it.
+   */
+  private powerOn(ctx: GhostContext): boolean {
+    for (const light of ctx.level.lights) {
+      if (light.intensity > 0.05) return true;
+    }
+    return false;
   }
 
   /** How much faster the ghost hunts while an investigator can see it. */
@@ -953,6 +1618,21 @@ class GhostBrain implements GhostController {
     ) {
       return this.rule.huntThresholdWhileTalking;
     }
+    // The Kormos hunts at 70 percent while somebody is sprinting near it: it
+    // hears the sprinting long before it sees anybody.
+    if (
+      this.rule.huntThresholdWhileSprinting !== undefined &&
+      this.someoneSprintingNear(ctx)
+    ) {
+      return this.rule.huntThresholdWhileSprinting;
+    }
+    // The Raiju hunts at 65 percent while the team has its equipment out.
+    if (
+      this.rule.huntThresholdWithEquipment !== undefined &&
+      this.equipmentNearby(ctx)
+    ) {
+      return this.rule.huntThresholdWithEquipment;
+    }
     // The Onryo hunts at any sanity once it has put out its third flame. The
     // count is the flames the ghost itself blew out, not the deaths: the
     // deaths only make it blow the flames out more often.
@@ -999,6 +1679,37 @@ class GhostBrain implements GhostController {
     return false;
   }
 
+  /**
+   * True when somebody is sprinting near the ghost.
+   *
+   * The Kormos hears a sprinting investigator a long way off, and it comes
+   * for them at a lower nerve than usual.
+   */
+  private someoneSprintingNear(ctx: GhostContext): boolean {
+    for (const p of ctx.players) {
+      if (p.dead || !p.sprint) continue;
+      if (dist3D(this.pos, p.pos) <= 20) return true;
+    }
+    return false;
+  }
+
+  /**
+   * True when the team has its equipment out near the ghost.
+   *
+   * The Raiju hunts at 65 percent while the investigators are working, and
+   * it moves at 2.5 m/s while there is live equipment near it.
+   */
+  private equipmentNearby(ctx: GhostContext): boolean {
+    const carrying = ctx.carrying;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const tool = carrying?.get(p.id) ?? p.carrying;
+      if (tool === null || tool === undefined) continue;
+      if (dist3D(this.pos, p.pos) <= 10) return true;
+    }
+    return false;
+  }
+
   /** True when an investigator shares the ghost's room. */
   private playerInSameRoom(ctx: GhostContext): boolean {
     const room = roomAt(ctx.level, this.pos);
@@ -1019,7 +1730,12 @@ class GhostBrain implements GhostController {
    * for.
    */
   private noticedPlayer(ctx: GhostContext): PlayerState | null {
-    const reach = this.rule.stalkRange ?? STALK_RANGE;
+    let reach = this.rule.stalkRange ?? STALK_RANGE;
+    // The Yokai can only hear voices and electronics within a short radius
+    // once the hunt has started.
+    if (this.mode === 'hunt' && this.rule.huntSenseRange !== undefined) {
+      reach = Math.min(reach, this.rule.huntSenseRange);
+    }
     if (!this.rule.sense || this.rule.sense === 'sight') {
       const near = this.env.nearest;
       if (!near) return null;
@@ -1047,6 +1763,15 @@ class GhostBrain implements GhostController {
    * come for the team whatever their nerve is doing.
    */
   private huntsAtAnySanity(): boolean {
+    if (this.anySanityHunt) return true;
+    return this.huntsAtAnySanityAfterFlames();
+  }
+
+  /**
+   * True when the ghost has put out enough flames to buy a hunt at any
+   * sanity. The count is the flames the ghost itself blew out.
+   */
+  private huntsAtAnySanityAfterFlames(): boolean {
     const after = this.rule.huntsAtAnySanityAfterFlames;
     return after !== undefined && this.flamesBlown >= after;
   }
@@ -1066,17 +1791,23 @@ class GhostBrain implements GhostController {
     }
     if (!ctx.protectedAt) return false;
     const factor = this.rule.crucifixRadiusFactor ?? 1;
-    const player = ctx.playerPos;
+    // The local investigator's own crucifix is measured from where it was
+    // raised, exactly like every other ghost measures it. The investigator
+    // standing somewhere else now does not move the protection: the Demon's
+    // longer reach used to be measured from the player's current position,
+    // so walking away kept the Demon's protection and lost everyone else's.
+    const holder = ctx.protectedHolder;
     const radius = ctx.protectedRadius;
-    if (factor !== 1 && player && radius !== undefined && radius > 0) {
-      const d = Math.hypot(player.x - this.pos.x, player.z - this.pos.z);
+    if (factor !== 1 && holder && radius !== undefined && radius > 0) {
+      const d = Math.hypot(holder.x - this.pos.x, holder.z - this.pos.z);
       return d <= radius * factor;
     }
     return ctx.protectedAt(this.pos);
   }
 
   private maxHuntTime(): number {
-    return 22 + this.def.aggression * 10 + this.def.difficulty * 2;
+    const base = 22 + this.def.aggression * 10 + this.def.difficulty * 2;
+    return base * this.huntLength;
   }
 
   /** How often the ghost works the world over. */
@@ -1088,7 +1819,23 @@ class GhostBrain implements GhostController {
     // The tier divides the interval: a harder contract has the ghost
     // throwing and flickering the lights more often.
     const frequency = this.def.tier?.eventFrequency ?? 1;
-    return base / Math.max(0.1, frequency);
+    let interval = base / Math.max(0.1, frequency);
+    // The Banshee sings more often than the other ghosts, and the Mare
+    // breaks the bulbs more often than the other ghosts.
+    const own = this.rule.eventFrequencyFactor ?? 1;
+    if (own !== 1) interval /= own;
+    // The Oni is more active the closer the investigators are.
+    if (this.rule.moreActiveNearPlayers === true) {
+      const near = this.env.nearestDist;
+      if (near <= 12) interval *= 0.5;
+      else if (near <= 20) interval *= 0.75;
+    }
+    // The Thaye works the world over less and less as it ages: it is slow
+    // and quiet once it has aged.
+    if (this.rule.ageing !== undefined) interval *= 1 + this.ageSteps * 0.15;
+    // A ghost that has just been smoked out stays where it is for a while.
+    if (this.time < this.quietUntil) interval *= 2;
+    return interval;
   }
 
   /**
@@ -1105,7 +1852,11 @@ class GhostBrain implements GhostController {
    * next hunt may start as soon as the patience floor allows it.
    */
   private breather(seconds: number): number {
-    return this.permanentHunt() ? 0 : seconds;
+    if (this.permanentHunt()) return 0;
+    // The Aswang hunts with no grace period at all, and the Demon takes a
+    // short one.
+    const factor = this.rule.huntCooldownFactor;
+    return factor === undefined ? seconds : seconds * factor;
   }
 
   /* ----------------------------------------------------------- navigation */
@@ -1166,6 +1917,8 @@ class GhostBrain implements GhostController {
    * land with the movement and slow down when the ghost does.
    */
   private footstep(ctx: GhostContext, moved: number): void {
+    // The Wraith cannot be tracked by its footsteps: it makes none at all.
+    if (this.rule.silentFootsteps === true) return;
     this.stepDistance += moved;
     if (this.stepDistance < 0.85) return;
     this.stepDistance = 0;
@@ -1173,7 +1926,13 @@ class GhostBrain implements GhostController {
     ctx.emit({
       kind: 'footstep',
       pos: { x: this.pos.x, y: this.pos.y, z: this.pos.z },
-      data: { ghost: this.def.id, surface: room?.surface ?? 'wood' },
+      // The ghost's own step, not the investigator's: the engine has a
+      // heavier sound for it, and the player is meant to tell them apart.
+      data: {
+        ghost: this.def.id,
+        surface: room?.surface ?? 'wood',
+        sound: 'ghost_footstep',
+      },
     });
   }
 
@@ -1188,8 +1947,10 @@ class GhostBrain implements GhostController {
       return;
     }
 
-    // Players pull the ghost towards the rooms they have just been in.
-    if (ctx.random() < 0.55 && this.roomVisits.size > 0) {
+    // Players pull the ghost towards the rooms they have just been in,
+    // unless it is the ghost that keeps to the room it likes.
+    const followsPlayers = this.rule.staysNearFavouriteRoom !== true;
+    if (followsPlayers && ctx.random() < 0.55 && this.roomVisits.size > 0) {
       let bestId = '';
       let bestTime = -Infinity;
       for (const [id, t] of this.roomVisits) {
@@ -1322,10 +2083,16 @@ class GhostBrain implements GhostController {
     if (this.eventTimer > 0) return;
     this.eventTimer = this.eventInterval();
 
+    // The Shade will not work the world over, and will not touch the fuse
+    // box, while an investigator is in its room.
+    if (this.rule.cannotHuntSameRoom === true && this.playerInSameRoom(ctx)) {
+      return;
+    }
+
     const n = fillEventPool(this.def, ctx, this.pos, this.eventPool);
     if (n === 0) return;
     const kind = this.eventPool[Math.min(n - 1, Math.floor(ctx.random() * n))];
-    const did = performEvent(
+    const acted = performEvent(
       kind,
       this.def,
       ctx,
@@ -1334,66 +2101,95 @@ class GhostBrain implements GhostController {
       this.env.nearest,
     );
 
-    if (did && this.mode !== 'hunt') {
+    // The props the ghost itself shifts are not the investigators' doing, so
+    // they do not count against the Deildegast.
+    if (acted !== null && (kind === 'objectMove' || kind === 'airball')) {
+      this.ghostMovedProps.add(acted);
+    }
+
+    // The Obake wipes the prints that are already on the doors whenever it
+    // touches something, and for a while after it there are none at all.
+    const prints = this.rule.fingerprints;
+    if (acted !== null && prints !== undefined) {
+      eraseFingerprints(this.evidence, prints.eraseSeconds);
+    }
+
+    if (acted !== null && this.mode !== 'hunt') {
       this.resumeMode = this.mode;
       this.mode = 'event';
-      this.modeTimer = 0.5;
+      // It stays out for a moment so the investigators can see it manifest:
+      // the ghost event is one of the two times it has a body.
+      this.modeTimer = 1.5;
     }
   }
 
   /* -------------------------------------------------------------- snapshot */
 
   /**
-   * Can the player see the ghost?
+   * How strongly the ghost is resolved right now, 0..1.
    *
-   * The rules that make a ghost frightening:
-   *   - the torch beam catches it,
-   *   - it is close enough to spot out of the corner of your eye,
-   *   - it is hunting, so it is coming for you,
-   *   - it is standing right next to a light.
+   * The rules live in ./presence.ts, because the same rule decides what the
+   * player sees and what the inspector checks:
    *
-   * In the dark, at range, it simply is not there. The game supplies the
-   * player's torch and the lights around the ghost; when it does not, the
-   * ghost falls back on what it can work out about the world itself.
+   *   - a ghost that has just been filmed is gone,
+   *   - a hunting ghost and a ghost performing an event manifest,
+   *   - the Goryo is found by a camera and by nothing else,
+   *   - a ghost that walks the building has no body: only the D.O.T.S.
+   *     silhouette in the torch beam finds it.
    */
-  private computeVisible(): boolean {
-    // A hunting ghost is never hidden.
-    //
-    // The Goryo is the case that proves the rule: its silhouette never shows
-    // to the naked eye while it walks the house, but the real game says it
-    // "will still manifest normally during ghost events and hunts", and a
-    // ghost that kills you without ever being seen is not a ghost, it is a
-    // bug.
-    if (this.mode === 'hunt') return true;
+  private computeResolution(ctx: GhostContext): number {
+    return resolveVisibility({
+      mode: this.mode,
+      beam: this.beamOnGhost(ctx),
+      distance: this.distanceToPlayer(),
+      areaLit: this.env.areaLit,
+      camera: this.cameraOnGhost(ctx),
+      vanished: this.vanishSecondsLeft > 0 || this.huntVanishLeft > 0,
+      hasSilhouette: hasSilhouette(this.def),
+      rule: this.rule,
+    });
+  }
 
-    // Some ghosts can only be seen through a camera. The Goryo's silhouette
-    // never appears to the naked eye while it walks the house: the camera is
-    // the only pair of eyes that finds it.
-    if (this.rule.cameraOnly) {
-      const carried = this.ctx.carrying ?? new Map<PlayerId, string>();
-      for (const tool of carried.values()) {
-        if (tool === 'camera') return true;
-      }
-      return false;
+  /**
+   * How well the torch is on the ghost, 0..1.
+   *
+   * The beam is a cone, so the ghost is more or less lit rather than lit or
+   * unlit. That difference is the fade, and it is what stops the ghost
+   * strobing on the rim of the beam.
+   */
+  private beamOnGhost(ctx: GhostContext): number {
+    let best = 0;
+    for (const p of ctx.players) {
+      if (p.dead || !p.flashlightOn) continue;
+      const strength = beamStrength(p, this.pos);
+      if (strength > best) best = strength;
     }
+    // The host knows whether the torch in the player's hand is on the ghost.
+    // It answers yes or no, so it is only used when the investigators cannot
+    // say for themselves.
+    if (best === 0 && ctx.torchOnGhost === true) best = 0.75;
+    return best;
+  }
 
-    // A ghost that has just been filmed has vanished: for a moment it is
-    // not there at all.
-    if (this.vanishSecondsLeft > 0) return false;
-
-    const ctx = this.ctx;
-
-    // The torch beam catches it. A torch that is switched off catches nothing.
-    const torchLive = ctx.playerFlashlightOn !== false;
-    const beam = ctx.torchOnGhost ?? this.env.litOn;
-    if (torchLive && beam) return true;
-
-    // Close enough to see out of the corner of your eye.
-    if (this.distanceToPlayer() <= NEAR_SIGHT) return true;
-
-    // Standing right next to a lamp or a candle.
-    if (this.nearLight()) return true;
-
+  /**
+   * True when an investigator holding a camera can see the ghost.
+   *
+   * The camera is a pair of eyes of its own, so it needs no torch and nobody
+   * standing next to it - but it does need to be able to see the ghost.
+   */
+  private cameraOnGhost(ctx: GhostContext): boolean {
+    const carrying = ctx.carrying;
+    for (const p of ctx.players) {
+      if (p.dead) continue;
+      const tool = carrying?.get(p.id) ?? p.carrying;
+      if (tool !== 'camera') continue;
+      const eye: Vec3 = {
+        x: p.pos.x,
+        y: p.pos.y + CONFIG.world.playerHeight * 0.9,
+        z: p.pos.z,
+      };
+      if (hasLineOfSight(ctx.level, eye, this.pos)) return true;
+    }
     return false;
   }
 
@@ -1402,13 +2198,6 @@ class GhostBrain implements GhostController {
     const player = this.ctx.playerPos;
     if (player !== undefined) return dist3D(this.pos, player);
     return this.env.nearestDist;
-  }
-
-  /** True when a lit lamp or candle is within reach of the ghost. */
-  private nearLight(): boolean {
-    const flag = this.ctx.nearLight;
-    if (flag !== undefined) return flag;
-    return nearestLight(this.ctx.level, this.pos, NEAR_LIGHT) !== null;
   }
 
   private computeActivity(): number {

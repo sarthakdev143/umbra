@@ -84,6 +84,13 @@ export interface GhostDef {
   /** Sound ids the audio engine should play for this ghost. */
   sound: { idle: string; hunt: string; event: string };
   /**
+   * The voice of this ghost, when the real game gives it one.
+   *
+   * The Banshee and the Dayan are female only. Every other ghost has both a
+   * male and a female version, so they carry no voice of their own here.
+   */
+  voice?: 'male' | 'female';
+  /**
    * The difficulty tier this ghost is hunting under.
    *
    * The tier is stamped onto the def when the contract starts, so a ghost

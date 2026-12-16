@@ -324,6 +324,54 @@ export function steerTo(pos: Vec3, target: Vec3, speed: number, dt: number): num
   return move;
 }
 
+/**
+ * The temperature of each kind of room, in degrees Celsius.
+ *
+ * The game has no thermostat the ghost can read, so the room's own kind is
+ * what decides: a cellar is below freezing, a boiler room is warm enough to
+ * sweat in, and everything else is an ordinary house. The Hantu is the only
+ * ghost that reads it.
+ */
+const ROOM_TEMPERATURE: Readonly<Record<string, number>> = {
+  basement: -6,
+  morgue: -4,
+  cell: 1,
+  cell_block: 3,
+  yard: 3,
+  path: 4,
+  greenhouse: 24,
+  hayloft: 5,
+  campsite: 5,
+  barn: 6,
+  garage: 6,
+  attic: 7,
+  stable: 8,
+  campfire: 15,
+  bathroom: 19,
+  dining_room: 19,
+  kitchen: 22,
+  laundry_room: 20,
+  living_room: 20,
+  utility_room: 27,
+  boiler_room: 28,
+};
+
+/** The temperature of a room nobody has an opinion about. */
+const DEFAULT_TEMPERATURE = 18;
+
+/**
+ * The temperature of the room a point is in, in degrees Celsius.
+ *
+ * A point in a corridor has no room, so it gets the ordinary house
+ * temperature: a hallway is not a cellar and not a kitchen.
+ */
+export function temperatureAt(level: LevelData, pos: Vec3): number {
+  const room = roomAt(level, pos);
+  if (!room) return DEFAULT_TEMPERATURE;
+  const found = ROOM_TEMPERATURE[normaliseRoomType(room.type)];
+  return found === undefined ? DEFAULT_TEMPERATURE : found;
+}
+
 /** Room archetype names are compared without separators. */
 export function normaliseRoomType(type: string): string {
   let out = '';

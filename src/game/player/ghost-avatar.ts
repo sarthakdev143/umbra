@@ -84,6 +84,38 @@ const COWL_RIM = 3;
 /** How wide the gap cut into the front of the cowl is, in radians. */
 const FACE_GAP = Math.PI / 3;
 
+/**
+ * How fast the ghost resolves when it is found, and how fast it goes away.
+ *
+ * The two are not the same on purpose. A ghost that appears and disappears
+ * at one speed strobes: the torch beam has an edge, a ghost on that edge is
+ * caught and lost several times a second, and the picture flickers. Resolving
+ * quickly and dissolving slowly means the shape holds for a moment after the
+ * beam has moved off it, and the beam catches it as a fade rather than as a
+ * switch.
+ */
+const RESOLVE_RATE = 7;
+const DISSOLVE_RATE = 1.6;
+/**
+ * The dissolve is slower during a hunt.
+ *
+ * A ghost that vanishes in the middle of a hunt is the Phantom's tell, and
+ * the player has to see it happen.
+ */
+const HUNT_DISSOLVE_RATE = 0.9;
+
+/** How opaque a ghost is that is only walking the building. */
+const ROAM_OPACITY = 0.85;
+/** How opaque a ghost is that is hunting. */
+const HUNT_OPACITY = 0.98;
+
+/** Within this many metres a ghost is as solid as it ever is. */
+const NEAR_DISTANCE = 3;
+/** Beyond this many metres a ghost is a shape rather than a body. */
+const FAR_DISTANCE = 16;
+/** How much of itself a ghost keeps at the far end of that distance. */
+const FAR_OPACITY = 0.3;
+
 /** Height at which the robe has faded away completely. */
 const HEM_LOW = 0;
 
@@ -101,9 +133,23 @@ function lathePoints(
   return points;
 }
 
+/** A smooth 0..1 with no kink at either end. */
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 export class GhostAvatar {
   readonly group = new THREE.Group();
   private body = new THREE.Group();
+  /**
+   * How resolved the ghost is right now, 0..1.
+   *
+   * This is the fade. The game says whether the ghost is there, and the
+   * picture moves between there and not there on its own, so the ghost never
+   * pops.
+   */
+  private resolution = 0;
   private material: THREE.MeshStandardMaterial;
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
@@ -273,13 +319,29 @@ export class GhostAvatar {
   ): void {
     this.group.position.set(pos.x, pos.y, pos.z);
     const hunting = mode === 'hunt';
-    const target = visible ? (hunting ? 0.98 : 0.85) : 0;
-    const current = this.material.opacity;
-    const next = current + (target - current) * Math.min(1, dt * 3);
+
+    // The fade is continuous: the ghost resolves as the beam catches it and
+    // it dissolves again when the beam lets go, and it never jumps between
+    // the two.
+    const target = visible ? 1 : 0;
+    const rate = visible ? RESOLVE_RATE : hunting ? HUNT_DISSOLVE_RATE : DISSOLVE_RATE;
+    this.resolution += (target - this.resolution) * Math.min(1, dt * rate);
+
+    // A ghost that is far away is a shape rather than a body, so the picture
+    // holds it back as the distance grows.
+    let falloff = 1;
+    if (viewer !== undefined) {
+      const d = Math.hypot(viewer.x - pos.x, viewer.z - pos.z);
+      falloff =
+        FAR_OPACITY +
+        (1 - FAR_OPACITY) * (1 - smoothstep(NEAR_DISTANCE, FAR_DISTANCE, d));
+    }
+
+    const next = this.resolution * falloff * (hunting ? HUNT_OPACITY : ROAM_OPACITY);
     this.material.opacity = next;
     this.voidMaterial.opacity = next;
     this.eyeMaterial.opacity = next * (hunting ? 0.95 : 0.12);
-    this.group.visible = next > 0.03;
+    this.group.visible = next > 0.02;
 
     // It turns to face whoever is looking at it.
     if (viewer) {
@@ -287,7 +349,13 @@ export class GhostAvatar {
       const dz = viewer.z - this.group.position.z;
       if (Math.hypot(dx, dz) > 0.05) {
         // The face looks down -Z, the same way the camera does.
-        this.body.rotation.y = Math.atan2(-dx, -dz);
+        const wanted = Math.atan2(-dx, -dz);
+        // It turns rather than snaps: a shape that spins round to face you
+        // reads as a prop on a turntable.
+        let delta = wanted - this.body.rotation.y;
+        while (delta > Math.PI) delta -= Math.PI * 2;
+        while (delta < -Math.PI) delta += Math.PI * 2;
+        this.body.rotation.y += delta * Math.min(1, dt * 6);
       }
     }
 

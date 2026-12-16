@@ -34,9 +34,20 @@ import {
   createGhostController,
   isVisibleToCamera,
 } from '../src/game/ghosts/controller.js';
-import { drainSanity } from '../src/game/ghosts/behaviours.js';
+import { visibleFlag } from '../src/game/ghosts/presence.js';
+import { roomAt } from '../src/game/ghosts/util.js';
+import {
+  drainSanity,
+  fillEventPool,
+  type GhostEventKind,
+} from '../src/game/ghosts/behaviours.js';
 import type { GhostContext, GhostController } from '../src/game/ghosts/types.js';
-import type { GhostDef, LightInstance, PropInstance } from '../src/game/data/schema.js';
+import type {
+  DoorDef,
+  GhostDef,
+  LightInstance,
+  PropInstance,
+} from '../src/game/data/schema.js';
 import type { TierProfile } from '../src/game/rules/tier.js';
 import type { LevelData, PlacedRoom } from '../src/game/level/types.js';
 import type { PlayerId, PlayerState, Vec3, WorldEvent } from '../src/core/types.js';
@@ -274,6 +285,7 @@ function makeRig(
   level: LevelData,
   players: PlayerState[],
   speaking?: ReadonlySet<PlayerId>,
+  random: () => number = () => 0.5,
 ): Rig {
   const events: WorldEvent[] = [];
   const ctx: GhostContext = {
@@ -288,10 +300,74 @@ function makeRig(
       events.push(event);
     },
     // A fixed roll, so every measurement comes out the same twice.
-    random: () => 0.5,
+    random,
     speaking,
   };
   return { ctx, events };
+}
+
+/**
+ * A random source that is fixed for a given seed.
+ *
+ * Some promises are about a chance: the Deogen answers the spirit box a
+ * third of the time, the Demon rarely starts a hunt at any sanity. A roll
+ * that never changes cannot show a chance at all, and Math.random would make
+ * the measurement different every run, so the numbers come from a small
+ * generator that always gives the same ones.
+ */
+function makeRandom(seed = 1): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/** A level with one room of a given kind. */
+function roomLevel(type: string, half = 6): LevelData {
+  return makeLevel([makeRoom('room', type, 0, 0, half)]);
+}
+
+/** A level with one room and a lit lamp in it. */
+function lampLevel(type = 'hallway', half = 6): LevelData {
+  const lights: LightInstance[] = [
+    {
+      pos: { x: 0, y: 2, z: 0 },
+      color: 0xffd9a0,
+      intensity: 1.2,
+      distance: 8,
+    },
+  ];
+  return makeLevel([makeRoom('room', type, 0, 0, half)], lights);
+}
+
+/** A level with one room and a door in it. */
+function doorLevel(): LevelData {
+  const doors: DoorDef[] = [
+    {
+      id: 'door-1',
+      pos: { x: 2, y: 0, z: 0 },
+      rotY: 0,
+      width: 1.1,
+      height: 2.1,
+      open: false,
+      locked: false,
+    },
+  ];
+  return { ...makeLevel([makeRoom('room', 'hallway', 0, 0, 6)]), doors };
+}
+
+/**
+ * An investigator with their torch on, pointed at a place.
+ *
+ * The beam is a cone, so the yaw has to be aimed for the beam to find the
+ * ghost at all.
+ */
+function makeSeeker(id: string, pos: Vec3, lookAt: Vec3): PlayerState {
+  const p = makePlayer(id, pos);
+  p.flashlightOn = true;
+  p.yaw = Math.atan2(-(lookAt.x - pos.x), -(lookAt.z - pos.z));
+  return p;
 }
 
 /** Runs the ghost for a number of seconds. */
@@ -742,10 +818,31 @@ const tiered: GhostDef = {
 
 const plainGap = eventGap(plain);
 const tierGap = eventGap(tiered);
+/**
+ * The interval a ghost works the world over by.
+ *
+ * The gap between two events is not the interval: the ghost stands still and
+ * manifests for a moment in between, and that time is in the gap too. The
+ * interval itself is the number the ghost schedules itself by.
+ */
+function intervalOf(ghost: GhostDef): number {
+  const level = makeLevel([makeRoom('hall', 'hallway', 0, 0, 4)]);
+  const rig = makeRig(level, []);
+  const ghostController = createGhostController(ghost, rig.ctx);
+  drive(ghostController, rig, 1);
+  return ghostController.eventIntervalSeconds;
+}
+const plainInterval = intervalOf(plain);
+const tierInterval = intervalOf(tiered);
 check(
   'a higher event frequency shortens the event interval',
-  Math.abs(plainGap / tierGap - 1.8) < 0.05,
-  `${plainGap.toFixed(1)}s against ${tierGap.toFixed(1)}s`,
+  Math.abs(plainInterval / tierInterval - 1.8) < 0.01,
+  `${plainInterval.toFixed(1)}s against ${tierInterval.toFixed(1)}s`,
+);
+check(
+  'the ghost with the higher tier works the world over sooner',
+  tierGap < plainGap,
+  `${tierGap.toFixed(1)}s against ${plainGap.toFixed(1)}s`,
 );
 
 const plainDrain = drained(plain);
@@ -791,6 +888,1060 @@ check(
   'an ordinary lamp fitting does not hold the Onryo off',
   onryoHunts(false) === true,
 );
+
+/* ------------------------------------------------------- the visibility rules */
+
+console.log('\nThe visibility rules.');
+
+{
+  // A ghost that walks the building has no body. The real game only shows a
+  // ghost when it manifests.
+  const level = roomLevel('hallway');
+  const player = makeSeeker('p1', { x: 4, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('spirit'), rig.ctx);
+  drive(ghost, rig, 2);
+  check(
+    'a ghost that is walking the building is invisible',
+    ghost.state.visible === false,
+    'it has no body until it manifests',
+  );
+}
+
+{
+  // The D.O.T.S. silhouette: a ghost that has the evidence shows in the beam.
+  const level = roomLevel('hallway');
+  const player = makeSeeker('p1', { x: 4, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('oni'), rig.ctx);
+  drive(ghost, rig, 1);
+  check(
+    'a ghost with the D.O.T.S. evidence shows a silhouette in the beam',
+    ghost.state.visible === true,
+    `resolved ${ghost.visibility.toFixed(2)}`,
+  );
+  player.flashlightOn = false;
+  drive(ghost, rig, 1);
+  check(
+    'the silhouette is only there while the beam is on it',
+    ghost.state.visible === false,
+  );
+}
+
+{
+  // A hunting ghost manifests: it is coming for you and you can see it.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('spirit'), rig.ctx);
+  drive(ghost, rig, 1);
+  ghost.forceHunt();
+  drive(ghost, rig, 0.1);
+  check(
+    'a ghost that manifests during a hunt is seen',
+    ghost.state.visible === true,
+    'mode ' + ghost.state.mode,
+  );
+}
+
+{
+  // A ghost that works the world over manifests for a moment.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('spirit'), rig.ctx);
+  let manifested = false;
+  drive(ghost, rig, 45, () => {
+    if (ghost.state.mode === 'event' && ghost.state.visible) manifested = true;
+  });
+  check('a ghost that manifests during a ghost event is seen', manifested);
+}
+
+{
+  // The fade is continuous: the beam sweeps across the ghost and the picture
+  // has something to move between, so the shape resolves rather than pops.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 6, y: 0, z: 0 });
+  player.flashlightOn = true;
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('oni'), rig.ctx);
+  const seen: number[] = [];
+  drive(ghost, rig, 3, () => {
+    // The torch sweeps across the ghost, from one side of it to the other.
+    player.yaw = 0.6 + (rig.ctx.time / 3) * 1.9;
+    seen.push(ghost.visibility);
+  });
+  const partial = seen.filter((v) => v > 0.05 && v < 0.95);
+  check(
+    'the fade is continuous: the ghost resolves as the beam catches it',
+    partial.length > 3,
+    `${partial.length} frames between nothing and solid`,
+  );
+}
+
+check(
+  'the ghost does not strobe on the rim of the beam',
+  visibleFlag(0.3, true) === true && visibleFlag(0.3, false) === false,
+  'the flag has a gap between its two thresholds',
+);
+
+{
+  // The Goryo only shows its silhouette when nobody is in its room.
+  const rooms = [
+    makeRoom('shrine', 'shrine', 0, 0, 3),
+    makeRoom('kitchen', 'kitchen', 6, 0, 3),
+  ];
+  const level = makeLevel(rooms);
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('goryo'), rig.ctx);
+  drive(ghost, rig, 0.5);
+  const nextRoom = ghost.evidenceSignals.get('dots') ?? 0;
+  // The investigator steps into the room the Goryo is standing in.
+  player.pos = { x: 2, y: 0, z: 0 };
+  drive(ghost, rig, 0.5);
+  const sameRoom = ghost.evidenceSignals.get('dots') ?? 0;
+  check(
+    'the Goryo only shows its silhouette when nobody is in its room',
+    sameRoom === 0 && nextRoom > 0,
+    `${sameRoom} with a player in the room, ${nextRoom.toFixed(2)} on its own`,
+  );
+}
+
+{
+  // A ghost that has just been filmed is gone, and the picture says so.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  // The crucifix holds the ghost off, so the hunt cannot end early with the
+  // ghost standing on top of its victim.
+  rig.ctx.protectedSpots = [{ pos: player.pos, radius: 3 }];
+  const ghost = createGhostController(def('phantom'), rig.ctx);
+  ghost.forceHunt();
+  // The Phantom is out of sight for long stretches even in a hunt, so the
+  // picture is given a moment to find it first.
+  let seen = false;
+  drive(ghost, rig, 14, () => {
+    if (ghost.visibility > 0) seen = true;
+  });
+  ghost.noteFilmed();
+  drive(ghost, rig, 0.2);
+  check(
+    'a ghost that has just been photographed vanishes from the picture',
+    seen && ghost.state.visible === false,
+    `${ghost.vanishSeconds.toFixed(1)}s of nothing there`,
+  );
+}
+
+/* -------------------------------------------------- the lights and the salt */
+
+console.log('\nThe lights, the salt and the doors.');
+
+{
+  // The Mare puts the lights out.
+  const level = lampLevel();
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  const ghost = createGhostController(def('mare'), rig.ctx);
+  drive(ghost, rig, 20);
+  check(
+    'the Mare puts the lights out',
+    level.lights[0].intensity === 0,
+    `intensity ${level.lights[0].intensity}`,
+  );
+}
+
+{
+  // A ghost that never lights a fire never lights a lamp either.
+  const level = lampLevel();
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, makeRandom(7));
+  const ghost = createGhostController(def('mare'), rig.ctx);
+  let brightest = 0;
+  drive(ghost, rig, 60, () => {
+    brightest = Math.max(brightest, level.lights[0].intensity);
+  });
+  check(
+    'the Mare never turns a light on',
+    brightest <= 1.2,
+    `the brightest it managed was ${brightest}`,
+  );
+}
+
+{
+  // The Raiju can never turn the power off.
+  const level = lampLevel();
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, makeRandom(7));
+  const ghost = createGhostController(def('raiju'), rig.ctx);
+  drive(ghost, rig, 60);
+  check(
+    'the Raiju never turns the lights off',
+    level.lights[0].intensity > 0,
+    `intensity ${level.lights[0].intensity}`,
+  );
+}
+
+{
+  // The Onryo cannot light a fire source itself.
+  const level = lampLevel();
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, makeRandom(11));
+  const ghost = createGhostController(def('onryo'), rig.ctx);
+  let brightest = 0;
+  drive(ghost, rig, 60, () => {
+    brightest = Math.max(brightest, level.lights[0].intensity);
+  });
+  check(
+    'the Onryo never lights a fire source itself',
+    brightest <= 1.2,
+    `the brightest it managed was ${brightest}`,
+  );
+}
+
+{
+  // The Hantu takes the salt the investigators poured out.
+  const level = roomLevel('cellar');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  rig.ctx.saltPiles = [{ pos: { x: 1, y: 0, z: 0 }, radius: 1 }];
+  const ghost = createGhostController(def('hantu'), rig.ctx);
+  drive(ghost, rig, 30);
+  const stolen = rig.events.some(
+    (e) => e.kind === 'saltBreak' && e.data?.stolen === true,
+  );
+  check('the Hantu takes the salt the investigators poured out', stolen);
+}
+
+{
+  // The Hantu breathes freezing air on a hunt while the power is off.
+  const level = roomLevel('cellar');
+  const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('hantu'), rig.ctx);
+  ghost.forceHunt();
+  drive(ghost, rig, 3);
+  const breath = rig.events.some(
+    (e) => e.kind === 'breath' && e.data?.freezing === true,
+  );
+  check('the Hantu breathes freezing air on a hunt while the power is off', breath);
+}
+
+{
+  // The Yurei throws the doors on the investigators.
+  const level = doorLevel();
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('yurei'), rig.ctx);
+  ghost.forceHunt();
+  drive(ghost, rig, 2);
+  const slam = rig.events.some((e) => e.kind === 'door' && e.data?.slam === true);
+  check('the Yurei slams the doors on the investigators', slam);
+}
+
+{
+  // The Wraith cannot be tracked by its footsteps. The two rooms matter: the
+  // ghost has to walk somewhere for the footsteps to happen at all.
+  const rooms = [
+    makeRoom('hall', 'hallway', 0, 0, 6),
+    makeRoom('bed', 'bedroom', 20, 0, 6),
+  ];
+  const level = makeLevel(rooms);
+  const player = makePlayer('p1', { x: 20, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  const wraith = createGhostController(def('wraith'), rig.ctx);
+  drive(wraith, rig, 20);
+  const wraithSteps = rig.events.filter((e) => e.kind === 'footstep').length;
+  const rig2 = makeRig(level, [player], undefined, () => 0.25);
+  const spirit = createGhostController(def('spirit'), rig2.ctx);
+  drive(spirit, rig2, 20);
+  const spiritSteps = rig2.events.filter((e) => e.kind === 'footstep').length;
+  check(
+    'the Wraith cannot be tracked by its footsteps',
+    wraithSteps === 0 && spiritSteps > 0,
+    `${wraithSteps} steps against ${spiritSteps}`,
+  );
+}
+
+{
+  // The Wraith leaves no footprints; the Obake does.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const wraith = createGhostController(def('wraith'), rig.ctx);
+  drive(wraith, rig, 2);
+  const wraithPrints = wraith.evidenceSignals.get('footprints') ?? 0;
+  const rig2 = makeRig(level, [player]);
+  const obake = createGhostController(def('obake'), rig2.ctx);
+  drive(obake, rig2, 2);
+  const obakePrints = obake.evidenceSignals.get('footprints') ?? 0;
+  check(
+    'the Wraith leaves no footprints and the Obake does',
+    wraithPrints === 0 && obakePrints > 0,
+    `${wraithPrints} against ${obakePrints.toFixed(2)}`,
+  );
+}
+
+{
+  // The Oni never performs the airball ghost event.
+  const props: PropInstance[] = [
+    {
+      id: 'book-1',
+      kind: 'book',
+      pos: { x: 2, y: 0, z: 0 },
+      rotY: 0,
+      scale: 1,
+      throwable: true,
+      movable: true,
+    },
+  ];
+  const level = makeLevel([makeRoom('room', 'hallway', 0, 0, 8)], [], props);
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, makeRandom(3));
+  const oni = createGhostController(def('oni'), rig.ctx);
+  drive(oni, rig, 90);
+  const oniAirball = rig.events.some(
+    (e) => e.kind === 'ghostEvent' && e.data?.type === 'airball',
+  );
+  // The rule itself: the airball is not in the Oni's pool of events, and
+  // it is in everybody else's.
+  const oniPool: GhostEventKind[] = [];
+  const oniEvents = fillEventPool(def('oni'), rig.ctx, { x: 0, y: 0, z: 0 }, oniPool);
+  const spiritPool: GhostEventKind[] = [];
+  const spiritEvents = fillEventPool(
+    def('spirit'),
+    rig.ctx,
+    { x: 0, y: 0, z: 0 },
+    spiritPool,
+  );
+  const oniCan = oniPool.slice(0, oniEvents).indexOf('airball') >= 0;
+  const spiritCan = spiritPool.slice(0, spiritEvents).indexOf('airball') >= 0;
+  check(
+    'the Oni never performs the airball ghost event',
+    oniAirball === false && !oniCan && spiritCan,
+    `the Oni never has it in its pool, another ghost does`,
+  );
+}
+
+/* -------------------------------------------------------------- the paces */
+
+console.log('\nThe paces.');
+
+{
+  // The Aswang accelerates faster with line of sight than any other ghost: it
+  // takes it 8.7 seconds of being watched to reach its top speed.
+  const rooms = [
+    makeRoom('hall', 'hallway', 0, 0, 6),
+    makeRoom('bed', 'bedroom', 24, 0, 6),
+  ];
+  const level = makeLevel(rooms);
+  const player = makePlayer('p1', { x: 24, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  rig.ctx.playerPos = player.pos;
+  const ghost = createGhostController(def('aswang'), rig.ctx);
+  const start = ghost.roamSpeedNow;
+  drive(ghost, rig, 9);
+  const top = ghost.roamSpeedNow;
+  const rig2 = makeRig(level, [player], undefined, () => 0.25);
+  const spirit = createGhostController(def('spirit'), rig2.ctx);
+  drive(spirit, rig2, 13);
+  const other = spirit.roamSpeedNow;
+  check(
+    'the Aswang accelerates with line of sight and tops out after 8.7 seconds',
+    Math.abs(start - 1.7) < 0.01 && Math.abs(top - 2.53) < 0.01,
+    `${start.toFixed(2)} m/s at first, ${top.toFixed(2)} m/s after nine seconds`,
+  );
+  check(
+    'the general ghost takes thirteen seconds of being watched to reach 2.8 m/s',
+    Math.abs(other - 2.8) < 0.05,
+    `${other.toFixed(2)} m/s`,
+  );
+}
+
+{
+  // The Aswang hunts with no grace period at all.
+  const level = makeLevel([makeRoom('hall', 'hallway', 0, 0, 4)]);
+  const player = makePlayer('p1', { x: 2, y: 0, z: 2 });
+  const rig = makeRig(level, [player]);
+  const aswang = createGhostController(def('aswang'), rig.ctx);
+  aswang.forceHunt();
+  drive(aswang, rig, 1);
+  aswang.onPlayerDeath(player.id);
+  const rig2 = makeRig(level, [player]);
+  const spirit = createGhostController(def('spirit'), rig2.ctx);
+  spirit.forceHunt();
+  drive(spirit, rig2, 1);
+  spirit.onPlayerDeath(player.id);
+  check(
+    'the Aswang hunts with no grace period at all',
+    aswang.huntCooldownSeconds === 0 && spirit.huntCooldownSeconds > 0,
+    `${aswang.huntCooldownSeconds.toFixed(1)}s against ${spirit.huntCooldownSeconds.toFixed(1)}s`,
+  );
+}
+
+{
+  // The Dayan keeps 2.25 m/s while its victim is moving and 1.2 while they
+  // stand still.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('dayan'), rig.ctx);
+  drive(ghost, rig, 2);
+  const still = ghost.huntSpeedNow;
+  for (let i = 0; i < 90; i++) {
+    player.pos = { x: 4 - i * 0.02, y: 0, z: 0 };
+    drive(ghost, rig, 1 / 30);
+  }
+  const walking = ghost.huntSpeedNow;
+  check(
+    'the Dayan slows down while its victim stands still',
+    Math.abs(still - 1.2) < 0.05 && Math.abs(walking - 2.25) < 0.05,
+    `${still.toFixed(2)} m/s standing, ${walking.toFixed(2)} m/s walking`,
+  );
+}
+
+{
+  // The Jinn keeps 2.5 m/s while it can see somebody from further than three
+  // metres and the power is on.
+  const level = lampLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 6, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('jinn'), rig.ctx);
+  drive(ghost, rig, 2);
+  const withPower = ghost.huntSpeedNow;
+  level.lights[0].intensity = 0;
+  drive(ghost, rig, 1);
+  const withoutPower = ghost.huntSpeedNow;
+  check(
+    'the Jinn keeps 2.5 m/s while it can see a player and the power is on',
+    Math.abs(withPower - 2.5) < 0.05 && withoutPower > 3,
+    `${withPower.toFixed(2)} m/s with the power on`,
+  );
+}
+
+{
+  // The Raiju keeps 2.5 m/s while there is live equipment near it.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  player.carrying = 'emf';
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('raiju'), rig.ctx);
+  drive(ghost, rig, 2);
+  const withGear = ghost.huntSpeedNow;
+  player.carrying = null;
+  drive(ghost, rig, 1);
+  const withoutGear = ghost.huntSpeedNow;
+  check(
+    'the Raiju keeps 2.5 m/s while there is live equipment near it',
+    Math.abs(withGear - 2.5) < 0.05 && withoutGear > 3,
+    `${withGear.toFixed(2)} m/s with the gear out`,
+  );
+}
+
+{
+  // The Revenant is slow until it has found somebody.
+  const level = roomLevel('hallway', 20);
+  const player = makePlayer('p1', { x: 18, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('revenant'), rig.ctx);
+  drive(ghost, rig, 2);
+  const blind = ghost.huntSpeedNow;
+  ghost.setTarget(player.id);
+  drive(ghost, rig, 0.5);
+  const found = ghost.huntSpeedNow;
+  check(
+    'the Revenant is slow until it has found somebody',
+    Math.abs(blind - 1) < 0.05 && Math.abs(found - 3) < 0.05,
+    `${blind.toFixed(2)} m/s blind, ${found.toFixed(2)} m/s with a target`,
+  );
+}
+
+{
+  // The Deildegast slows by a tenth of a metre a second for every prop the
+  // investigators have moved.
+  const props: PropInstance[] = [
+    {
+      id: 'chair-1',
+      kind: 'chair',
+      pos: { x: 3, y: 0, z: 0 },
+      rotY: 0,
+      scale: 1,
+      throwable: false,
+      movable: true,
+    },
+  ];
+  const level = makeLevel([makeRoom('room', 'hallway', 0, 0, 12)], [], props);
+  const player = makePlayer('p1', { x: 15, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('deildegast'), rig.ctx);
+  drive(ghost, rig, 1);
+  const before = ghost.huntSpeedNow;
+  const beforeCount = ghost.propsMoved;
+  // The investigators shift a chair.
+  props[0].pos.x = 4;
+  drive(ghost, rig, 1);
+  const after = ghost.huntSpeedNow;
+  check(
+    'the Deildegast slows by a tenth for every prop the investigators move',
+    beforeCount === 0 &&
+      ghost.propsMoved === 1 &&
+      Math.abs(before - after - 0.1) < 0.001,
+    `${before.toFixed(2)} m/s against ${after.toFixed(2)} m/s`,
+  );
+}
+
+{
+  // The Hantu is slow in a warm room and quick below freezing.
+  const level = roomLevel('kitchen', 12);
+  const player = makePlayer('p1', { x: 15, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('hantu'), rig.ctx);
+  rig.ctx.roomTemperature = () => 24;
+  drive(ghost, rig, 1);
+  const warm = ghost.huntSpeedNow;
+  rig.ctx.roomTemperature = () => -5;
+  drive(ghost, rig, 1);
+  const cold = ghost.huntSpeedNow;
+  check(
+    'the Hantu is slow in a warm room and quick below freezing',
+    Math.abs(warm - 1.4) < 0.01 && Math.abs(cold - 2.7) < 0.01,
+    `${warm.toFixed(2)} m/s in a warm room, ${cold.toFixed(2)} m/s below freezing`,
+  );
+}
+
+{
+  // And it reads the room it is standing in when nobody tells it otherwise.
+  const level = roomLevel('basement', 12);
+  const player = makePlayer('p1', { x: 15, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('hantu'), rig.ctx);
+  drive(ghost, rig, 1);
+  check(
+    'the Hantu is slowed by a warm room it can read for itself',
+    ghost.huntSpeedNow > 2.5,
+    `${ghost.huntSpeedNow.toFixed(2)} m/s in a cellar`,
+  );
+}
+
+/**
+ * How long a hunt lasts, in seconds.
+ *
+ * The crucifix holds the ghost off, so the hunt cannot end early with the
+ * ghost standing on top of its victim: the length is the length.
+ */
+function huntLengthOf(id: string, warmup: number): number {
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 2, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.protectedSpots = [{ pos: player.pos, radius: 3 }];
+  const ghost = createGhostController(def(id), rig.ctx);
+  drive(ghost, rig, warmup);
+  ghost.forceHunt();
+  let started = -1;
+  let ended = -1;
+  let finished = false;
+  drive(ghost, rig, 70, () => {
+    if (finished) return;
+    if (ghost.state.mode === 'hunt') {
+      if (started < 0) started = rig.ctx.time;
+      ended = rig.ctx.time;
+    } else if (started >= 0) {
+      // The hunt is over. The ghost may come again later, and that second
+      // hunt is not the one being measured.
+      finished = true;
+    }
+  });
+  return ended - started;
+}
+
+{
+  // The Obambo's hunts started while it is aggressive are short ones.
+  const calm = huntLengthOf('obambo', 1);
+  const aggressive = huntLengthOf('obambo', 26);
+  check(
+    'the Obambo hunts shorter while it is aggressive',
+    aggressive < calm * 0.8,
+    `${calm.toFixed(1)}s calm against ${aggressive.toFixed(1)}s aggressive`,
+  );
+}
+
+/* ---------------------------------------------------------- the thresholds */
+
+console.log('\nThe thresholds.');
+
+{
+  // The Kormos hunts at 70 percent while somebody is sprinting near it.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 5, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('kormos'), rig.ctx);
+  drive(ghost, rig, 1);
+  const calm = ghost.huntThreshold;
+  player.sprint = true;
+  drive(ghost, rig, 0.5);
+  const sprinting = ghost.huntThreshold;
+  check(
+    'the Kormos hunts at 70 percent while somebody is sprinting near it',
+    calm === 0.5 && sprinting === 0.7,
+    `${sprinting}`,
+  );
+}
+
+{
+  // The Raiju hunts at 65 percent while the team has its equipment out.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('raiju'), rig.ctx);
+  drive(ghost, rig, 1);
+  const bare = ghost.huntThreshold;
+  player.carrying = 'emf';
+  drive(ghost, rig, 0.5);
+  const withGear = ghost.huntThreshold;
+  check(
+    'the Raiju hunts at 65 percent while the team has its equipment out',
+    bare === 0.5 && withGear === 0.65,
+    `${withGear}`,
+  );
+}
+
+{
+  // The Demon can rarely start a hunt at any sanity at all.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, () => 0.1);
+  const ghost = createGhostController(def('demon'), rig.ctx);
+  let anySanity = false;
+  drive(ghost, rig, 90, () => {
+    if (ghost.huntThreshold === 1) anySanity = true;
+  });
+  check('the Demon can start a hunt at any sanity', anySanity);
+
+  // And the dice are what lets it: a run that never rolls low enough never
+  // hunts at any sanity.
+  const rig2 = makeRig(level, [player], undefined, () => 0.9);
+  const ghost2 = createGhostController(def('demon'), rig2.ctx);
+  let anySanity2 = false;
+  drive(ghost2, rig2, 90, () => {
+    if (ghost2.huntThreshold === 1) anySanity2 = true;
+  });
+  check('the Demon only ever does it when the dice say so', !anySanity2);
+}
+
+/* ------------------------------------------------------------- the states */
+
+console.log('\nThe states.');
+
+{
+  // The Oni is more active the closer the investigators are.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const oni = createGhostController(def('oni'), rig.ctx);
+  drive(oni, rig, 1);
+  const near = oni.eventIntervalSeconds;
+  player.pos = { x: 40, y: 0, z: 40 };
+  drive(oni, rig, 1);
+  const far = oni.eventIntervalSeconds;
+  check(
+    'the Oni is more active the closer the investigators are',
+    near < far,
+    `${near.toFixed(1)}s near, ${far.toFixed(1)}s far`,
+  );
+}
+
+{
+  // The Gallu rages while the team uses its tools and calms down after a
+  // hunt, and while it is raged it walks over salt without disturbing it.
+  const level = roomLevel('livingroom');
+  const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
+  player.carrying = 'crucifix';
+  const rig = makeRig(level, [player]);
+  const gallu = createGhostController(def('gallu'), rig.ctx);
+  drive(gallu, rig, 1);
+  const raged = gallu.enraged;
+  const saltWhileRaged = gallu.evidenceSignals.get('salt') ?? 0;
+  gallu.forceHunt();
+  drive(gallu, rig, 1);
+  gallu.onPlayerDeath(player.id);
+  drive(gallu, rig, 0.2);
+  const calmed = gallu.enraged;
+  const saltWhenCalmed = gallu.evidenceSignals.get('salt') ?? 0;
+  check(
+    'the Gallu rages while the team uses its tools and calms down after a hunt',
+    raged === true && calmed === false,
+    `raged ${raged}, calmed ${calmed}`,
+  );
+  check(
+    'an enraged Gallu walks over salt without disturbing it',
+    saltWhileRaged === 0 && saltWhenCalmed > 0,
+    `${saltWhileRaged} while raged, ${saltWhenCalmed} calmed`,
+  );
+}
+
+{
+  // The Goryo stays near the room it likes and rarely roams.
+  const rooms = [
+    makeRoom('shrine', 'shrine', 0, 0, 6),
+    makeRoom('kitchen', 'kitchen', 30, 0, 6),
+  ];
+  const level = makeLevel(rooms);
+  const player = makePlayer('p1', { x: 30, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, () => 0.25);
+  const goryo = createGhostController(def('goryo'), rig.ctx);
+  drive(goryo, rig, 60);
+  const room = roomAt(level, goryo.position);
+  check(
+    'the Goryo stays near the room it likes and rarely roams',
+    room !== null && room.type === 'shrine',
+    room ? room.type : 'nowhere',
+  );
+}
+
+{
+  // The Banshee sings, and it sings more often than the other ghosts.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, makeRandom(5));
+  const banshee = createGhostController(def('banshee'), rig.ctx);
+  drive(banshee, rig, 60);
+  const songs = rig.events.filter(
+    (e) => e.kind === 'ghostEvent' && e.data?.type === 'sing',
+  ).length;
+  const rig2 = makeRig(level, [player], undefined, makeRandom(5));
+  const spirit = createGhostController(def('spirit'), rig2.ctx);
+  drive(spirit, rig2, 60);
+  const otherSongs = rig2.events.filter(
+    (e) => e.kind === 'ghostEvent' && e.data?.type === 'sing',
+  ).length;
+  check(
+    'the Banshee sings and the other ghosts do not',
+    songs > 0 && otherSongs === 0,
+    `${songs} songs`,
+  );
+  check(
+    'the Banshee sings more often than the other ghosts',
+    banshee.eventIntervalSeconds < spirit.eventIntervalSeconds,
+    `${banshee.eventIntervalSeconds.toFixed(1)}s against ${spirit.eventIntervalSeconds.toFixed(1)}s`,
+  );
+}
+
+{
+  // The Moroi curses the investigator who asked it a question.
+  const level = roomLevel('attic');
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const speaking = new Set<PlayerId>(['p1']);
+  const rig = makeRig(level, [player], speaking);
+  const moroi = createGhostController(def('moroi'), rig.ctx);
+  drive(moroi, rig, 1);
+  check(
+    'the Moroi curses the investigator who asked it a question',
+    moroi.cursed.has('p1'),
+  );
+}
+
+{
+  // The Myling makes its paranormal sound more often than the rest.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, () => 0);
+  const myling = createGhostController(def('myling'), rig.ctx);
+  const times: number[] = [];
+  drive(myling, rig, 200, () => {
+    const count = rig.events.filter(
+      (e) => e.kind === 'ghostEvent' && e.data?.paranormal === true,
+    ).length;
+    if (count > times.length) times.push(rig.ctx.time);
+  });
+  const rig2 = makeRig(level, [player], undefined, () => 0);
+  const spirit = createGhostController(def('spirit'), rig2.ctx);
+  const times2: number[] = [];
+  drive(spirit, rig2, 200, () => {
+    const count = rig2.events.filter(
+      (e) => e.kind === 'ghostEvent' && e.data?.paranormal === true,
+    ).length;
+    if (count > times2.length) times2.push(rig2.ctx.time);
+  });
+  const mylingGap = times.length >= 2 ? times[1] - times[0] : NaN;
+  const spiritGap = times2.length >= 2 ? times2[1] - times2[0] : NaN;
+  check(
+    'the Myling makes its paranormal sound every 64 to 127 seconds',
+    mylingGap >= 60 && mylingGap <= 70 && spiritGap >= 76 && spiritGap <= 90,
+    `${mylingGap.toFixed(1)}s against ${spiritGap.toFixed(1)}s`,
+  );
+}
+
+{
+  // The Obake wipes the prints that are already there, and it leaves a
+  // pattern of its own.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, makeRandom(9));
+  const obake = createGhostController(def('obake'), rig.ctx);
+  drive(obake, rig, 1);
+  const before = obake.evidenceSignals.get('fingerprints') ?? 0;
+  let wiped = before;
+  drive(obake, rig, 45, () => {
+    const now = obake.evidenceSignals.get('fingerprints') ?? 0;
+    if (now < wiped) wiped = now;
+  });
+  check(
+    'the Obake wipes the prints that are already there',
+    before === 1 && wiped === 0,
+    `${before} before, ${wiped} after it touched something`,
+  );
+}
+
+{
+  // The Deogen answers the spirit box with heavy breathing about a third of
+  // the time, and only from within a metre.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 0.5, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, makeRandom(21));
+  const deogen = createGhostController(def('deogen'), rig.ctx);
+  drive(deogen, rig, 120);
+  const answers = rig.events.filter(
+    (e) => e.kind === 'ghostEvent' && e.data?.breath === true,
+  ).length;
+  check(
+    'the Deogen answers the spirit box with heavy breathing about a third of the time',
+    answers > 25 && answers < 55,
+    `${answers} answers in 120 questions`,
+  );
+}
+
+{
+  // The Deogen can barely be seen at close range.
+  const level = roomLevel('hallway');
+  const player = makeSeeker('p1', { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.playerPos = player.pos;
+  const deogen = createGhostController(def('deogen'), rig.ctx);
+  drive(deogen, rig, 1);
+  const close = deogen.visibility;
+  player.pos = { x: 8, y: 0, z: 0 };
+  rig.ctx.playerPos = player.pos;
+  drive(deogen, rig, 1);
+  const far = deogen.visibility;
+  check(
+    'the Deogen can barely be seen at close range',
+    close < 0.5 && far > 0.9,
+    `${close.toFixed(2)} close, ${far.toFixed(2)} far`,
+  );
+}
+
+{
+  // The Phantom is less visible while it hunts.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 2, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.protectedSpots = [{ pos: player.pos, radius: 4 }];
+  const phantom = createGhostController(def('phantom'), rig.ctx);
+  phantom.forceHunt();
+  // The Phantom is out of sight for long stretches even in a hunt, so the
+  // measurement is taken after the first stretch of it.
+  drive(phantom, rig, 4);
+  check(
+    'the Phantom is less visible while it hunts',
+    phantom.visibility > 0 && phantom.visibility < 1,
+    `resolved ${phantom.visibility.toFixed(2)}`,
+  );
+}
+
+{
+  // The Phantom walks to a random investigator every now and then.
+  const level = roomLevel('hallway', 30);
+  const player = makePlayer('p1', { x: 25, y: 0, z: 25 });
+  const rig = makeRig(level, [player]);
+  const phantom = createGhostController(def('phantom'), rig.ctx);
+  const start = Math.hypot(
+    phantom.position.x - player.pos.x,
+    phantom.position.z - player.pos.z,
+  );
+  let closest = Infinity;
+  drive(phantom, rig, 45, () => {
+    const d = Math.hypot(
+      phantom.position.x - player.pos.x,
+      phantom.position.z - player.pos.z,
+    );
+    if (d < closest) closest = d;
+  });
+  check(
+    'the Phantom walks to a random investigator every now and then',
+    closest < start - 5,
+    `${start.toFixed(1)}m to begin with, ${closest.toFixed(1)}m at its closest`,
+  );
+}
+
+{
+  // Looking at the Phantom while it manifests costs the one who looks.
+  const level = roomLevel('hallway');
+  const player = makeSeeker('p1', { x: 3, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  rig.ctx.protectedSpots = [{ pos: player.pos, radius: 4 }];
+  const phantom = createGhostController(def('phantom'), rig.ctx);
+  phantom.forceHunt();
+  const before = player.sanity;
+  drive(phantom, rig, 2);
+  const drop = before - player.sanity;
+  check(
+    'looking at the Phantom while it manifests bleeds the sanity of the one who looks',
+    drop > 3,
+    `${drop.toFixed(1)} points in two seconds`,
+  );
+}
+
+{
+  // The Shade will not work the world over while an investigator is in its
+  // room.
+  const level = roomLevel('bedroom');
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, makeRandom(13));
+  const shade = createGhostController(def('shade'), rig.ctx);
+  drive(shade, rig, 60);
+  const inside = rig.events.filter(
+    (e) => e.kind === 'ghostEvent' && e.data?.paranormal !== true,
+  ).length;
+  // The investigator leaves the room.
+  player.pos = { x: 40, y: 0, z: 40 };
+  drive(shade, rig, 60);
+  const outside = rig.events.filter(
+    (e) => e.kind === 'ghostEvent' && e.data?.paranormal !== true,
+  ).length;
+  check(
+    'the Shade will not work the world over while an investigator is in its room',
+    inside === 0 && outside > 0,
+    `${inside} inside, ${outside} outside`,
+  );
+}
+
+{
+  // The Thaye works the world over less and less as it ages.
+  const level = roomLevel('livingroom');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player]);
+  const thaye = createGhostController(def('thaye'), rig.ctx);
+  drive(thaye, rig, 1);
+  const young = thaye.eventIntervalSeconds;
+  drive(thaye, rig, 610);
+  const old = thaye.eventIntervalSeconds;
+  check(
+    'the Thaye works the world over less and less as it ages',
+    old > young * 1.5,
+    `${young.toFixed(1)}s young, ${old.toFixed(1)}s old`,
+  );
+}
+
+{
+  // The Mimic copies another ghost, and it always shows ghost orbs.
+  const level = roomLevel('hallway');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player], undefined, () => 0);
+  const mimic = createGhostController(def('the_mimic'), rig.ctx);
+  drive(mimic, rig, 40);
+  const copied = rig.events.some(
+    (e) => e.kind === 'ghostEvent' && e.data?.type === 'mimic',
+  );
+  const orbs = mimic.evidenceSignals.get('ball') ?? 0;
+  check('the Mimic copies the rules of another ghost', copied);
+  check('the Mimic always shows fake ghost orbs', orbs === 1, `${orbs}`);
+}
+
+{
+  // During a hunt the Yokai can only hear voices and electronics within a
+  // short radius.
+  const level = roomLevel('attic', 20);
+  const far = makePlayer('p1', { x: 15, y: 0, z: 0 });
+  const rig = makeRig(level, [far]);
+  const yokai = createGhostController(def('yokai'), rig.ctx);
+  yokai.forceHunt();
+  drive(yokai, rig, 2);
+  const lost = yokai.state.mode !== 'hunt';
+  const near = makePlayer('p1', { x: 7, y: 0, z: 0 });
+  const rig2 = makeRig(level, [near]);
+  // The crucifix holds the ghost off, so the hunt cannot end with the ghost
+  // standing on top of its victim.
+  rig2.ctx.protectedSpots = [{ pos: near.pos, radius: 2 }];
+  const yokai2 = createGhostController(def('yokai'), rig2.ctx);
+  yokai2.forceHunt();
+  drive(yokai2, rig2, 2);
+  const kept = yokai2.state.mode === 'hunt';
+  check(
+    'during a hunt the Yokai only hears what is close to it',
+    lost && kept,
+    `lost a victim at fifteen metres, kept one at four`,
+  );
+}
+
+{
+  // The Jinn takes a quarter of a player's nerve in one go.
+  const level = roomLevel('attic');
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const jinn = createGhostController(def('jinn'), rig.ctx);
+  drive(jinn, rig, 25);
+  const hit = rig.events.find((e) => e.kind === 'sanityDrain' && e.data?.emf === 5);
+  check(
+    'the Jinn takes a quarter of a player nerve in one go',
+    hit !== undefined && hit.data?.amount === 25,
+    hit ? `${hit.data?.amount} points` : 'no bite',
+  );
+}
+
+{
+  // The Wraith teleports to a random investigator and becomes active near
+  // them.
+  // The investigator stands far enough away that the ghost cannot see
+  // them: a Wraith only teleports while nobody is watching it.
+  const level = roomLevel('hallway', 30);
+  const player = makePlayer('p1', { x: 28, y: 0, z: 0 });
+  const rig = makeRig(level, [player], undefined, () => 0.9);
+  const wraith = createGhostController(def('wraith'), rig.ctx);
+  let teleports = 0;
+  let landed = Infinity;
+  drive(wraith, rig, 15, () => {
+    const count = rig.events.filter(
+      (e) => e.kind === 'ghostEvent' && e.data?.type === 'teleport',
+    ).length;
+    if (count <= teleports) return;
+    teleports = count;
+    const d = Math.hypot(
+      wraith.position.x - player.pos.x,
+      wraith.position.z - player.pos.z,
+    );
+    if (d < landed) landed = d;
+  });
+  check(
+    'the Wraith teleports to a random investigator and becomes active near them',
+    teleports > 0 && landed < 8,
+    `${teleports} jumps, ${landed.toFixed(1)}m at its closest`,
+  );
+}
+
+{
+  // Smudging the Yurei leaves it in its room and it wanders less afterwards.
+  const level = roomLevel('foyer');
+  const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
+  const rig = makeRig(level, [player]);
+  const yurei = createGhostController(def('yurei'), rig.ctx);
+  drive(yurei, rig, 1);
+  const before = yurei.eventIntervalSeconds;
+  yurei.blind({ x: 0, y: 0, z: 0 }, 6);
+  drive(yurei, rig, 0.5);
+  const after = yurei.eventIntervalSeconds;
+  check(
+    'smudging the Yurei leaves it in its room and it wanders less afterwards',
+    after > before,
+    `${before.toFixed(1)}s against ${after.toFixed(1)}s`,
+  );
+}
 
 /* ------------------------------------------------------------------- the end */
 

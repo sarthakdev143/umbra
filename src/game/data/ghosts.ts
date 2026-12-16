@@ -50,7 +50,8 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Focuses on one chosen player and will not kill anyone else while that target is alive. It performs singing ghost events more often than other ghosts and has its own wail on the Parabolic Microphone. It is female only.',
+      'Focuses on one chosen player and will not kill anyone else while that target is alive. It performs singing ghost events more often than other ghosts. It is female only.',
+    voice: 'female',
     sound: {
       idle: 'ghost_banshee_idle',
       hunt: 'ghost_banshee_hunt',
@@ -68,6 +69,7 @@ const GHOST_LIST = [
     abilities: {},
     description:
       'Moves at a fixed 2.25 m/s while a player is moving within 10 metres and 1.2 m/s while that player stands still. It is female only.',
+    voice: 'female',
     sound: {
       idle: 'ghost_dayan_idle',
       hunt: 'ghost_dayan_hunt',
@@ -120,7 +122,7 @@ const GHOST_LIST = [
     difficulty: 5,
     abilities: {},
     description:
-      'Always knows where the player is during a hunt, no matter what is in the way, and crosses the map at 3 m/s until it is within 2.42 m of its victim, where it drops to 0.4 m/s. It answers the Spirit Box with heavy breathing 33 percent of the time when asked from within one metre.',
+      'Always knows where the player is during a hunt, no matter what is in the way, and crosses the map at 3 m/s until it is within 2.42 m of its victim, where it drops to 0.4 m/s. It answers the Spirit Box with heavy breathing 33 percent of the time when asked from within one metre. It can barely be seen at close range: the shape is there, but it does not resolve until the torch finds it.',
     sound: {
       idle: 'ghost_deogen_idle',
       hunt: 'ghost_deogen_hunt',
@@ -177,7 +179,7 @@ const GHOST_LIST = [
       stealsSalt: true,
     },
     description:
-      'Moves faster the colder the room is, from 1.4 m/s in a warm room up to 2.7 m/s below 0 C. It breathes freezing air during a hunt when the fuse box is off and never turns the fuse box on.',
+      'Moves faster the colder the room is, from 1.4 m/s in a warm room up to 2.7 m/s below 0 C. It breathes freezing air during a hunt when the fuse box is off and never turns the fuse box on. It takes the salt the investigators pour out and puts it down somewhere else.',
     sound: {
       idle: 'ghost_hantu_idle',
       hunt: 'ghost_hantu_hunt',
@@ -282,7 +284,7 @@ const GHOST_LIST = [
     difficulty: 2,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Interacts with objects in a way that makes fingerprints disappear faster, sometimes leaves no fingerprints at all and sometimes leaves a unique fingerprint pattern. It can briefly blink into another ghost model while hunting.',
+      'Interacts with objects in a way that makes fingerprints disappear faster, sometimes leaves no fingerprints at all and sometimes leaves a unique fingerprint pattern. It can briefly blink out of sight while hunting: for a moment the shape you were following is not there.',
     sound: {
       idle: 'ghost_obake_idle',
       hunt: 'ghost_obake_hunt',
@@ -376,7 +378,9 @@ const GHOST_LIST = [
     evidence: ['dots', 'emf5', 'ball', 'light'] as EvidenceId[],
     speed: 2.5,
     aggression: 0.65,
-    huntSanityThreshold: 0.65,
+    // The real game hunts it at 65 percent while there is live equipment
+    // about and at the usual 50 percent otherwise.
+    huntSanityThreshold: 0.5,
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
