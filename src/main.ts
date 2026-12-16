@@ -1823,6 +1823,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.objectivePhotographed = false;
   G.objectiveSmudged = false;
   G.ui?.hide('lobby');
+  // The shop is in the truck, and the night is not: it closes with the
+  // lobby it stands in front of.
+  G.ui?.hide('shop');
   G.ui?.showHud(true);
   G.ui?.setLockHint(true);
   G.input.requestLock();

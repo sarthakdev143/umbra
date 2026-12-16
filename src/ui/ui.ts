@@ -765,7 +765,11 @@ export class UIController {
     this.hide('loading');
     this.hide('menu');
     this.hide('results');
-    this.show('lobby');
+    // The shop stands in front of the lobby, and the room's state arrives
+    // every few seconds: a refresh of the lobby must not close the shop in
+    // the player's face. The lobby stays behind the shop, and it is there
+    // again when the shop closes.
+    this.show('lobby', this.isVisible('shop') ? ['shop'] : []);
     q('room-code').textContent = code;
     q('lobby-title').textContent = isHost
       ? t('lobby.title.host')
