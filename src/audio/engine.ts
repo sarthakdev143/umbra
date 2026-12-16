@@ -21,7 +21,7 @@
  */
 
 import type { Vec3 } from '../core/types';
-import type { AudioBus, AudioEngine, AudioHandle } from './index';
+import type { AudioBus, AudioEngine, AudioHandle, AudioSubBus } from './index';
 import { AmbienceMix } from './ambience';
 import { FootstepMachine, parseFootstepSurface } from './footsteps';
 import { getGenerator, type ProceduralVoice } from './synthesis';
@@ -360,10 +360,10 @@ export class AudioEngineImpl implements AudioEngine {
 
   playOneShot(
     id: string,
-    opts: { gain?: number; rate?: number; detune?: number } = {},
+    opts: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus } = {},
   ): void {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus) return;
 
     const voice = this.buildProcedural(id, opts.rate ?? 1);
@@ -414,10 +414,11 @@ export class AudioEngineImpl implements AudioEngine {
       rate?: number;
       loop?: boolean;
       maxDistance?: number;
+      bus?: AudioSubBus;
     } = {},
   ): AudioHandle {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus || !this.pool) return DEAD_HANDLE;
 
     const reach = opts.maxDistance ?? 0;

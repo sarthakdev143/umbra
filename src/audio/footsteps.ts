@@ -11,6 +11,7 @@
  * Depends only on src/audio/synthesis.ts.
  */
 
+import { contextRandom } from './rng';
 import {
   footstep,
   retargetVoice,
@@ -63,7 +64,10 @@ export class FootstepMachine {
     surface: FootstepSurface,
     opts: FootstepOptions = {},
   ): ProceduralVoice {
-    const vary = (amount: number): number => 1 + (Math.random() * 2 - 1) * amount;
+    // The little variation of a step — its pitch, its weight — is drawn
+    // from the seeded stream, so the same walk sounds the same twice.
+    const rand = contextRandom(ctx);
+    const vary = (amount: number): number => 1 + (rand() * 2 - 1) * amount;
 
     const rate = (opts.rate ?? 1) * vary(FOOTSTEP_VARIATION);
     const gain = (opts.gain ?? 1) * vary(FOOTSTEP_VARIATION);

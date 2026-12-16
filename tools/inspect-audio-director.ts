@@ -1,0 +1,770 @@
+/**
+ * The audio director's own proof.
+ *
+ * Everything the night is made of, checked:
+ *
+ *  - every sound the game asks for exists;
+ *  - every event the world can raise is heard;
+ *  - the thirty ghosts have thirty different voices, and each ghost's three
+ *    voices are three different moments;
+ *  - the sound falls off over the reach it promises;
+ *  - the layers mix in the order that was designed.
+ *
+ * The proof is the synthesis parameters, not the sound: nobody can listen to
+ * a file on the build machine, so the numbers that make the sound are what
+ * is checked.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-audio-director.ts
+ */
+
+import { readFileSync } from 'node:fs';
+import {
+  EVENT_TABLE,
+  LOCAL_TABLE,
+  TOOL_TABLE,
+  resolveEventSounds,
+} from '../src/game/audio-director/events.js';
+import {
+  LAYER_CEILINGS,
+  MIX_LAYERS,
+  HUNT_DUCK,
+  PRESENCE_DUCK,
+} from '../src/game/audio-director/mix.js';
+import { LOOP_IDS } from '../src/game/audio-director/loops.js';
+import { getGenerator } from '../src/audio/synthesis.js';
+import { FootstepMachine, parseFootstepSurface } from '../src/audio/footsteps.js';
+import {
+  GHOST_MOMENTS,
+  GHOST_VOICE_PROFILES,
+  ghostVoiceParams,
+  parseGhostVoiceId,
+} from '../src/audio/ghost-voices.js';
+import {
+  OCCLUSION_ATTENUATION_DB,
+  OCCLUSION_CUTOFF_HZ,
+  USUAL_REACH,
+  reachGain,
+  spatialGain,
+} from '../src/audio/spatial.js';
+import { AMBIENCE_LAYERS, AmbienceMix } from '../src/audio/ambience.js';
+import { randomFor } from '../src/audio/rng.js';
+import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
+import { MAP_SPECS } from '../src/game/data/maps.js';
+
+interface Manifest {
+  audio?: { id: string }[];
+}
+
+const manifest = JSON.parse(
+  readFileSync(new URL('../public/assets/manifest.json', import.meta.url), 'utf8'),
+) as Manifest;
+const recorded = new Set((manifest.audio ?? []).map((a) => a.id));
+
+/**
+ * The smallest Web Audio that the synthesis needs.
+ *
+ * Nobody can listen on the build machine, so the proof that a sound can be
+ * made is that it can be *built*: every node the synthesiser asks for is
+ * created, every parameter it writes is written, and nothing throws. This
+ * stub is that Web Audio — the parts of it the synthesiser touches, and no
+ * more.
+ */
+class FakeParam {
+  value = 0;
+  setValueAtTime(): this {
+    return this;
+  }
+  exponentialRampToValueAtTime(): this {
+    return this;
+  }
+  linearRampToValueAtTime(): this {
+    return this;
+  }
+  cancelScheduledValues(): this {
+    return this;
+  }
+  setTargetAtTime(): this {
+    return this;
+  }
+}
+
+class FakeNode {
+  connect(target: unknown): unknown {
+    return target;
+  }
+  disconnect(): void {
+    /* ignore */
+  }
+}
+
+class FakeSource extends FakeNode {
+  buffer: unknown = null;
+  loop = false;
+  playbackRate = new FakeParam();
+  detune = new FakeParam();
+  onended: (() => void) | null = null;
+  start(_when?: number): void {
+    /* ignore */
+  }
+  stop(_when?: number): void {
+    /* ignore */
+  }
+}
+
+class FakeBuffer {
+  constructor(
+    readonly numberOfChannels: number,
+    readonly length: number,
+    readonly sampleRate: number,
+  ) {}
+  getChannelData(_channel: number): Float32Array {
+    return new Float32Array(this.length);
+  }
+  copyToChannel(_data: Float32Array, _channel: number): void {
+    /* ignore */
+  }
+}
+
+class FakeAudioContext {
+  currentTime = 0;
+  sampleRate = 48000;
+  destination = new FakeNode();
+  listener = {
+    positionX: new FakeParam(),
+    positionY: new FakeParam(),
+    positionZ: new FakeParam(),
+    forwardX: new FakeParam(),
+    forwardY: new FakeParam(),
+    forwardZ: new FakeParam(),
+    upX: new FakeParam(),
+    upY: new FakeParam(),
+    upZ: new FakeParam(),
+  };
+
+  createGain(): FakeNode & { gain: FakeParam } {
+    const node = new FakeNode() as FakeNode & { gain: FakeParam };
+    node.gain = new FakeParam();
+    return node;
+  }
+
+  createOscillator(): FakeSource & { type: string; frequency: FakeParam } {
+    const node = new FakeSource() as FakeSource & {
+      type: string;
+      frequency: FakeParam;
+    };
+    node.type = 'sine';
+    node.frequency = new FakeParam();
+    return node;
+  }
+
+  createBiquadFilter(): FakeNode & {
+    type: string;
+    frequency: FakeParam;
+    Q: FakeParam;
+    gain: FakeParam;
+  } {
+    const node = new FakeNode() as FakeNode & {
+      type: string;
+      frequency: FakeParam;
+      Q: FakeParam;
+      gain: FakeParam;
+    };
+    node.type = 'lowpass';
+    node.frequency = new FakeParam();
+    node.Q = new FakeParam();
+    node.gain = new FakeParam();
+    return node;
+  }
+
+  createStereoPanner(): FakeNode & { pan: FakeParam } {
+    const node = new FakeNode() as FakeNode & { pan: FakeParam };
+    node.pan = new FakeParam();
+    return node;
+  }
+
+  createBufferSource(): FakeSource {
+    return new FakeSource();
+  }
+
+  createWaveShaper(): FakeNode & { curve: unknown; oversample: string } {
+    const node = new FakeNode() as FakeNode & { curve: unknown; oversample: string };
+    node.curve = null;
+    node.oversample = 'none';
+    return node;
+  }
+
+  createPanner(): FakeNode & Record<string, unknown> {
+    const node = new FakeNode() as FakeNode & Record<string, unknown>;
+    node.positionX = new FakeParam();
+    node.positionY = new FakeParam();
+    node.positionZ = new FakeParam();
+    node.forwardX = new FakeParam();
+    node.forwardY = new FakeParam();
+    node.forwardZ = new FakeParam();
+    node.upX = new FakeParam();
+    node.upY = new FakeParam();
+    node.upZ = new FakeParam();
+    node.panningModel = 'HRTF';
+    node.distanceModel = 'inverse';
+    node.refDistance = 1.5;
+    node.maxDistance = 20;
+    node.rolloffFactor = 1.4;
+    node.coneInnerAngle = 360;
+    return node;
+  }
+
+  createDelay(): FakeNode & { delayTime: FakeParam } {
+    const node = new FakeNode() as FakeNode & { delayTime: FakeParam };
+    node.delayTime = new FakeParam();
+    return node;
+  }
+
+  createDynamicsCompressor(): FakeNode & Record<string, FakeParam> {
+    const node = new FakeNode() as FakeNode & Record<string, FakeParam>;
+    node.threshold = new FakeParam();
+    node.knee = new FakeParam();
+    node.ratio = new FakeParam();
+    node.attack = new FakeParam();
+    node.release = new FakeParam();
+    return node;
+  }
+
+  createBuffer(
+    numberOfChannels: number,
+    length: number,
+    sampleRate: number,
+  ): FakeBuffer {
+    return new FakeBuffer(numberOfChannels, length, sampleRate);
+  }
+}
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failures.push(label);
+}
+
+function note(text: string): void {
+  console.log('     ' + text);
+}
+
+/** True when the engine can make this sound. */
+function soundExists(id: string): boolean {
+  if (parseFootstepSurface(id)) return true;
+  return !!getGenerator(id) || recorded.has(id);
+}
+
+/**
+ * The world events the game can raise.
+ *
+ * The list is read out of the source of the type itself, so the check cannot
+ * drift away from the union it is checking.
+ */
+function worldEventKinds(): string[] {
+  const source = readFileSync(new URL('../src/core/types.ts', import.meta.url), 'utf8');
+  const match = /export type WorldEventKind\s*=\s*([\s\S]*?);/.exec(source);
+  if (!match) return [];
+  const kinds: string[] = [];
+  const re = /'([^']+)'/g;
+  let found = re.exec(match[1]);
+  while (found) {
+    kinds.push(found[1]);
+    found = re.exec(match[1]);
+  }
+  return kinds;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. every sound the game asks for exists                             */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE SOUNDS THE GAME ASKS FOR');
+
+const asked = new Set<string>();
+const missing: string[] = [];
+
+function collect(
+  table: Record<string, readonly { id: string }[]>,
+  where: string,
+): void {
+  for (const [key, sounds] of Object.entries(table)) {
+    for (const sound of sounds) {
+      asked.add(sound.id);
+      if (!soundExists(sound.id)) missing.push(where + '.' + key + ' -> ' + sound.id);
+    }
+  }
+}
+
+for (const [kind, rule] of Object.entries(EVENT_TABLE)) {
+  const variants = [rule.sounds ?? [], ...Object.values(rule.variants ?? {})];
+  for (const sounds of variants) {
+    for (const sound of sounds) {
+      asked.add(sound.id);
+      if (!soundExists(sound.id)) missing.push(kind + ' -> ' + sound.id);
+    }
+  }
+}
+collect(LOCAL_TABLE as never, 'local');
+collect(TOOL_TABLE as never, 'tool');
+
+for (const id of LOOP_IDS) {
+  asked.add(id);
+  if (!soundExists(id)) missing.push('loop -> ' + id);
+}
+
+check(
+  'every sound the event tables ask for exists',
+  missing.length === 0,
+  missing.length ? missing.join(', ') : asked.size + ' distinct ids',
+);
+
+/*
+ * Every sound can be made.
+ *
+ * An id in a table is a promise. Building the sound is the proof: every
+ * node the synthesiser asks for is created and nothing throws.
+ */
+
+const buildCtx = new FakeAudioContext() as unknown as AudioContext;
+const toBuild = new Set(asked);
+for (const ghost of GHOST_ROSTER) {
+  for (const moment of GHOST_MOMENTS) toBuild.add(ghost.sound[moment]);
+}
+
+const unbuildable: string[] = [];
+let builtCount = 0;
+for (const id of toBuild) {
+  try {
+    let voice: { output: unknown; dispose: () => void } | null = null;
+    if (parseFootstepSurface(id)) {
+      voice = new FootstepMachine().create(buildCtx, 'wood', {});
+    } else {
+      const generator = getGenerator(id);
+      if (!generator) continue; // it is a recording, not something to build
+      voice = generator.create(buildCtx, { rate: 1 });
+    }
+    if (!voice || !voice.output) {
+      unbuildable.push(id + ' made nothing');
+      continue;
+    }
+    voice.dispose();
+    builtCount++;
+  } catch (err) {
+    unbuildable.push(id + ' threw ' + String(err));
+  }
+}
+check(
+  'every sound the game asks for can be made',
+  unbuildable.length === 0,
+  unbuildable.length
+    ? unbuildable.slice(0, 4).join(', ')
+    : builtCount + ' sounds built',
+);
+
+console.log("\nTHE WORLD'S EVENTS");
+
+const kinds = worldEventKinds();
+check('the world event kinds were found', kinds.length > 0, kinds.length + ' kinds');
+
+const silentEvents: string[] = [];
+for (const kind of kinds) {
+  const sounds = resolveEventSounds(kind);
+  if (sounds.length === 0) silentEvents.push(kind);
+}
+check(
+  'every world event is heard',
+  silentEvents.length === 0,
+  silentEvents.length ? 'silent: ' + silentEvents.join(', ') : kinds.length + ' events',
+);
+
+const unresolvable: string[] = [];
+for (const kind of kinds) {
+  for (const sound of resolveEventSounds(kind)) {
+    if (!soundExists(sound.id)) unresolvable.push(kind + ' -> ' + sound.id);
+  }
+}
+check(
+  "every world event's sound exists",
+  unresolvable.length === 0,
+  unresolvable.length ? unresolvable.join(', ') : 'all resolve',
+);
+
+/* ------------------------------------------------------------------ */
+/* 2. one event, one sound                                              */
+/* ------------------------------------------------------------------ */
+
+const doubled: string[] = [];
+for (const [kind, rule] of Object.entries(EVENT_TABLE)) {
+  const groups = [rule.sounds ?? [], ...Object.values(rule.variants ?? {})];
+  for (const sounds of groups) {
+    const ids = sounds.map((s) => s.id);
+    if (new Set(ids).size !== ids.length) doubled.push(kind);
+  }
+}
+for (const [key, sounds] of Object.entries(LOCAL_TABLE)) {
+  const ids = sounds.map((s) => s.id);
+  if (new Set(ids).size !== ids.length) doubled.push('local.' + key);
+}
+for (const [key, sounds] of Object.entries(TOOL_TABLE)) {
+  const ids = sounds.map((s) => s.id);
+  if (new Set(ids).size !== ids.length) doubled.push('tool.' + key);
+}
+check(
+  'no event plays the same sound twice',
+  doubled.length === 0,
+  doubled.length ? doubled.join(', ') : 'every event has one voice',
+);
+
+/* ------------------------------------------------------------------ */
+/* 3. the thirty ghosts have thirty voices                              */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE VOICES OF THE GHOSTS');
+
+const roster = GHOST_ROSTER;
+check(
+  'the roster holds thirty ghosts',
+  roster.length === 30,
+  roster.length + ' ghosts',
+);
+
+const unresolvedVoices: string[] = [];
+for (const ghost of roster) {
+  for (const moment of GHOST_MOMENTS) {
+    const id = ghost.sound[moment];
+    if (!ghostVoiceParams(id)) unresolvedVoices.push(id);
+    else if (!getGenerator(id)) unresolvedVoices.push(id);
+  }
+}
+check(
+  'every one of the ninety voices resolves',
+  unresolvedVoices.length === 0,
+  unresolvedVoices.length
+    ? unresolvedVoices.slice(0, 5).join(', ')
+    : roster.length * GHOST_MOMENTS.length + ' voices',
+);
+
+const withoutProfile = roster
+  .filter((ghost) => !GHOST_VOICE_PROFILES[ghost.id])
+  .map((ghost) => ghost.id);
+check(
+  'every ghost has a voice profile of its own',
+  withoutProfile.length === 0,
+  withoutProfile.length ? withoutProfile.join(', ') : 'no derived voices',
+);
+
+/**
+ * The signature of a voice: the numbers that make the sound.
+ *
+ * Two ghosts with the same signature are the same sound with a different
+ * name, which is the bug this check exists for.
+ */
+function signature(id: string): string {
+  const p = ghostVoiceParams(id);
+  if (!p) return '';
+  return [
+    p.moment,
+    p.register.toFixed(3),
+    p.noise,
+    p.decay.toFixed(3),
+    p.timbre,
+    p.attack.toFixed(3),
+    p.peak.toFixed(3),
+    p.sweep.toFixed(3),
+    p.f1.toFixed(2),
+    p.f2.toFixed(2),
+    p.growl.toFixed(3),
+    p.hits,
+    p.length.toFixed(3),
+  ].join('|');
+}
+
+const idleSignatures = new Map<string, string>();
+const collisions: string[] = [];
+for (const ghost of roster) {
+  const sig = signature(ghost.sound.idle);
+  const other = idleSignatures.get(sig);
+  if (other) collisions.push(ghost.id + ' sounds like ' + other);
+  else idleSignatures.set(sig, ghost.id);
+}
+check(
+  'the thirty ghosts are distinguishable by ear',
+  collisions.length === 0,
+  collisions.length
+    ? collisions.join(', ')
+    : idleSignatures.size + ' distinct idle voices',
+);
+
+const sameMoment: string[] = [];
+for (const ghost of roster) {
+  const sigs = GHOST_MOMENTS.map((m) => signature(ghost.sound[m]));
+  if (new Set(sigs).size !== sigs.length) sameMoment.push(ghost.id);
+}
+check(
+  "each ghost's three moments are three different sounds",
+  sameMoment.length === 0,
+  sameMoment.length ? sameMoment.join(', ') : roster.length + ' ghosts',
+);
+
+const wrongShape = roster.filter((ghost) => {
+  const parsed = parseGhostVoiceId(ghost.sound.hunt);
+  return !parsed || parsed.ghostId !== ghost.id || parsed.moment !== 'hunt';
+});
+check(
+  'the voice ids name the ghost and the moment',
+  wrongShape.length === 0,
+  wrongShape.length ? wrongShape.map((g) => g.id).join(', ') : 'ghost_<id>_<moment>',
+);
+
+/* ------------------------------------------------------------------ */
+/* 4. the sound falls off over the reach it promises                    */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE SPACE');
+
+check('a sound is silent at its reach', reachGain(USUAL_REACH, USUAL_REACH) === 0);
+check(
+  'a sound is silent beyond its reach',
+  reachGain(USUAL_REACH + 5, USUAL_REACH) === 0,
+);
+check('a sound is full strength at the listener', spatialGain(0, USUAL_REACH) === 1);
+
+let falls = true;
+let previous = spatialGain(0, USUAL_REACH);
+for (let d = 0.5; d <= USUAL_REACH; d += 0.5) {
+  const g = spatialGain(d, USUAL_REACH);
+  if (g > previous + 1e-9) falls = false;
+  previous = g;
+}
+check('the falloff never rises as the sound goes away', falls);
+check(
+  'a sound is silent at its reach in the whole model',
+  spatialGain(USUAL_REACH, USUAL_REACH) === 0,
+  spatialGain(USUAL_REACH, USUAL_REACH).toFixed(4),
+);
+check(
+  'a sound is silent beyond its reach in the whole model',
+  spatialGain(USUAL_REACH + 5, USUAL_REACH) === 0,
+);
+
+let shorterIsQuieter = true;
+for (const d of [1, 3, 6, 9, 11]) {
+  if (!(spatialGain(d, 12) < spatialGain(d, USUAL_REACH))) shorterIsQuieter = false;
+}
+check(
+  'a shorter reach is quieter at every distance inside it',
+  shorterIsQuieter,
+  '12 m against ' + USUAL_REACH + ' m',
+);
+check(
+  'the reach of twelve metres silences the sound at twelve',
+  spatialGain(12, 12) === 0,
+);
+
+check(
+  'a wall muffles and quietens',
+  OCCLUSION_CUTOFF_HZ < 20000 && OCCLUSION_ATTENUATION_DB < 0,
+  OCCLUSION_CUTOFF_HZ + ' Hz at ' + OCCLUSION_ATTENUATION_DB + ' dB',
+);
+
+/* ------------------------------------------------------------------ */
+/* 5. the mix                                                            */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE MIX');
+
+const order = MIX_LAYERS.map((l) => l.id);
+const expectedOrder = ['ambience', 'drone', 'player', 'world', 'ghost'];
+check(
+  'the layers mix in the documented order',
+  order.join(',') === expectedOrder.join(','),
+  order.join(' < '),
+);
+
+let rising = true;
+for (let i = 1; i < MIX_LAYERS.length; i++) {
+  if (MIX_LAYERS[i].priority <= MIX_LAYERS[i - 1].priority) rising = false;
+}
+check('every layer is heard over the one below it', rising);
+
+const ghostLayer = MIX_LAYERS.find((l) => l.id === 'ghost');
+check(
+  "the ghost's own voice is on the voice bus",
+  !!ghostLayer && ghostLayer.bus === 'voice',
+  ghostLayer?.bus,
+);
+const droneLayer = MIX_LAYERS.find((l) => l.id === 'drone');
+check(
+  'the sanity drone is a bed, on the ambience bus',
+  !!droneLayer && droneLayer.bus === 'ambience',
+  droneLayer?.bus,
+);
+
+const momentEvents: Array<[string, string]> = [
+  ['scream', 'hunt'],
+  ['writing', 'idle'],
+  ['sing', 'event'],
+];
+const wrongBus: string[] = [];
+const wrongVoice: string[] = [];
+for (const ghost of roster) {
+  for (const [type, moment] of momentEvents) {
+    const sounds = resolveEventSounds('ghostEvent', { ghost: ghost.id, type });
+    if (sounds.length !== 1) {
+      wrongVoice.push(ghost.id + '/' + type + ' made ' + sounds.length + ' sounds');
+      continue;
+    }
+    const sound = sounds[0];
+    if (sound.bus !== 'voice') {
+      wrongBus.push(ghost.id + '/' + type + ' on ' + sound.bus);
+    }
+    if (sound.id !== ghost.sound[moment]) {
+      wrongVoice.push(ghost.id + '/' + type + ' -> ' + sound.id);
+    }
+  }
+}
+check(
+  "a ghost event is heard in the ghost's own voice",
+  wrongVoice.length === 0,
+  wrongVoice.length
+    ? wrongVoice.slice(0, 4).join(', ')
+    : roster.length * momentEvents.length + ' events',
+);
+check(
+  "the ghost's voices go on the voice bus",
+  wrongBus.length === 0,
+  wrongBus.length ? wrongBus.slice(0, 4).join(', ') : 'every voice on the voice bus',
+);
+
+check(
+  "the drone sits under the investigator's own steps",
+  LAYER_CEILINGS.drone < LAYER_CEILINGS.player,
+  'drone ' + LAYER_CEILINGS.drone + ', player ' + LAYER_CEILINGS.player,
+);
+check(
+  'a hunt pushes the room further down than a close ghost',
+  HUNT_DUCK > PRESENCE_DUCK,
+  HUNT_DUCK + ' against ' + PRESENCE_DUCK,
+);
+
+/* ------------------------------------------------------------------ */
+/* 6. the room                                                           */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE ROOM');
+
+const known = new Set<string>(AMBIENCE_LAYERS);
+const unknownBeds: string[] = [];
+const mapBeds = new Map<string, string[]>();
+for (const map of MAP_SPECS) {
+  const layers = map.ambience ?? [];
+  mapBeds.set(map.id, [...layers]);
+  for (const layer of layers) {
+    if (!known.has(layer)) unknownBeds.add(map.id + ' -> ' + layer);
+  }
+}
+check(
+  "every map's bed is one the engine knows",
+  unknownBeds.length === 0,
+  unknownBeds.length ? unknownBeds.join(', ') : MAP_SPECS.length + ' maps',
+);
+
+let sameBed = '';
+const seen = new Map<string, string>();
+for (const [map, layers] of mapBeds) {
+  const key = [...layers].sort().join(',');
+  const other = seen.get(key);
+  if (other) sameBed = map + ' sounds like ' + other;
+  else seen.set(key, map);
+}
+check(
+  'the eight maps do not name the same bed',
+  sameBed === '',
+  sameBed || '8 distinct beds',
+);
+
+// The tracks the asset pipeline publishes, and the names the game sends.
+const TRACKS = [
+  'wind_ambience',
+  'floorboard_creak_haunted',
+  'horror_ambience',
+  'terror_night',
+  'scary_woods_night',
+  'rain_ambience',
+  'clock_tick',
+  'rain_heavy',
+];
+const unknownTracks = TRACKS.filter((t) => !known.has(t));
+check(
+  'every recorded ambience track is a bed the engine knows',
+  unknownTracks.length === 0,
+  unknownTracks.length ? unknownTracks.join(', ') : TRACKS.length + ' tracks',
+);
+
+const stateBeds = ['presence', 'tension', 'hunt'].filter((b) => !known.has(b));
+check(
+  'the room can react to the state of the night',
+  stateBeds.length === 0,
+  stateBeds.length ? stateBeds.join(', ') : 'presence, tension, hunt',
+);
+
+note('each location and the bed it names:');
+for (const [map, layers] of mapBeds) {
+  note('  ' + map.padEnd(16) + layers.join(', '));
+}
+
+/* Every bed the room can play can be built. */
+const bedCtx = new FakeAudioContext();
+const bedOut = bedCtx.createGain();
+const mix = new AmbienceMix(
+  bedCtx as unknown as AudioContext,
+  bedOut as unknown as GainNode,
+);
+const unbuiltBeds: string[] = [];
+for (const id of AMBIENCE_LAYERS) {
+  try {
+    mix.set(id, true);
+    mix.set(id, false);
+  } catch (err) {
+    unbuiltBeds.push(id + ' threw ' + String(err));
+  }
+}
+mix.stopAll();
+mix.dispose();
+check(
+  'every bed the room can play can be built',
+  unbuiltBeds.length === 0,
+  unbuiltBeds.length
+    ? unbuiltBeds.slice(0, 4).join(', ')
+    : AMBIENCE_LAYERS.length + ' beds built',
+);
+
+/* ------------------------------------------------------------------ */
+/* 7. the same sound twice is the same sound                            */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE DETERMINISM');
+
+const twice = roster.every((ghost) => {
+  const a = JSON.stringify(ghostVoiceParams(ghost.sound.hunt));
+  const b = JSON.stringify(ghostVoiceParams(ghost.sound.hunt));
+  return a === b && a !== 'null';
+});
+check('a voice is the same voice every time it is asked for', twice);
+
+const seeded = randomFor('white:4.00');
+const seededAgain = randomFor('white:4.00');
+const other = randomFor('pink:4.00');
+check(
+  'the noise is seeded by what it is',
+  seeded() === seededAgain() && seeded() !== other(),
+);
+
+console.log('');
+if (failures.length) {
+  console.error(failures.length + ' check(s) failed:');
+  for (const failure of failures) console.error('  - ' + failure);
+  process.exit(1);
+}
+console.log('Every audio check passed.\n');

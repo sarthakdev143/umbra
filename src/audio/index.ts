@@ -12,6 +12,10 @@
  *   sfx     ─┤
  *   ambience─┼─> master ─> volume ─> compressor ─> destination
  *   voice   ─┘
+ *
+ * The buses are the mix, lowest first: the room and its beds on ambience,
+ * the investigator's own body and the world on sfx, and the ghost's own
+ * voice on voice, which is heard over everything else.
  */
 
 import type { Vec3 } from '../core/types';
@@ -22,6 +26,13 @@ export { FOOTSTEP_SURFACES };
 
 /** Every bus that can be mixed independently. */
 export type AudioBus = 'master' | 'music' | 'sfx' | 'ambience' | 'voice';
+
+/**
+ * The buses a sound can be played on.
+ *
+ * The master bus is the sum of them, so nothing is played on it directly.
+ */
+export type AudioSubBus = Exclude<AudioBus, 'master'>;
 
 /**
  * Installed by the game: raycast from the listener to an emitter.
@@ -35,10 +46,16 @@ export interface AudioEngine {
   /** Resume the context — call this from a user gesture handler. */
   resume(): Promise<void>;
 
-  /** Fire a sound on the sfx bus. Missing assets are a silent no-op. */
+  /**
+   * Fire a sound on the sfx bus. Missing assets are a silent no-op.
+   *
+   * `bus` says where it goes: the ghost's own voice goes on the voice bus,
+   * which sits above the effects, so that a hunt cry is never buried under
+   * the room.
+   */
   playOneShot(
     id: string,
-    opts?: { gain?: number; rate?: number; detune?: number },
+    opts?: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus },
   ): void;
   /**
    * Fire a sound at a world position (HRTF panner + occlusion filter).
@@ -54,6 +71,8 @@ export interface AudioEngine {
       rate?: number;
       loop?: boolean;
       maxDistance?: number;
+      /** The bus the sound plays on. Defaults to sfx. */
+      bus?: AudioSubBus;
     },
   ): AudioHandle;
 
