@@ -367,6 +367,23 @@ export function resolveEventSounds(
     return [proc(`footstep:${surface}`, { space: 'spatial', gain: 0.5, duration: 1 })];
   }
 
+  // An event that names its own sound makes that sound: the ghost carries the
+  // voice the roster gives it, and it travels in the event. The table is the
+  // fallback for the events that do not name one.
+  const own = typeof data?.sound === 'string' ? data.sound : null;
+  if (own) {
+    return [
+      {
+        id: own,
+        space: 'spatial',
+        gain: 0.9,
+        rate: 1,
+        source: 'procedural',
+        duration: 1.6,
+      },
+    ];
+  }
+
   const canonical = EVENT_ALIASES[(kind ?? '').toLowerCase()] ?? kind;
   const rule = EVENT_TABLE[canonical];
   if (!rule) return NO_SOUNDS;
