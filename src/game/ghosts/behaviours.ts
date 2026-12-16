@@ -141,37 +141,44 @@ export function movementBlock(def: GhostDef, env: GhostEnvironment): FreezeReaso
   return null;
 }
 
-/** Rooms a ghost prefers, keyed by a keyword of its id or name. */
+/**
+ * Rooms a ghost prefers, keyed by a keyword of its id or name.
+ *
+ * Every room named here is one the maps actually build: a ghost that
+ * prefers a room no building has is a ghost with no preferred room at all,
+ * and it roams where the roster says it haunts. The list is ordered, and
+ * the ghost takes the first of them the building it is in actually has.
+ */
 const ROOM_PREFERENCES: ReadonlyArray<readonly [string, readonly string[]]> = [
-  ['aswang', ['shrine', 'attic', 'hallway']],
+  ['aswang', ['infirmary', 'attic', 'hallway']],
   ['banshee', ['hallway', 'attic', 'foyer']],
   ['dayan', ['kitchen', 'foyer', 'hallway']],
-  ['deildegast', ['basement', 'cellar', 'attic']],
+  ['deildegast', ['basement', 'utility_room', 'attic']],
   ['demon', ['kitchen', 'hallway', 'foyer']],
   ['deogen', ['hallway', 'attic', 'foyer']],
   ['gallu', ['livingroom', 'bedroom', 'kitchen']],
-  ['goryo', ['shrine', 'bedroom', 'attic']],
-  ['hantu', ['basement', 'cellar', 'kitchen']],
-  ['jinn', ['attic', 'cellar', 'basement']],
+  ['goryo', ['infirmary', 'bedroom', 'attic']],
+  ['hantu', ['basement', 'utility_room', 'kitchen']],
+  ['jinn', ['attic', 'utility_room', 'basement']],
   ['kormos', ['hallway', 'attic', 'basement']],
-  ['mare', ['bedroom', 'nursery', 'hallway']],
-  ['moroi', ['attic', 'shrine', 'cellar']],
+  ['mare', ['bedroom', 'day_room', 'hallway']],
+  ['moroi', ['attic', 'infirmary', 'utility_room']],
   ['muling', ['hallway', 'attic', 'foyer']],
-  ['obake', ['shrine', 'foyer', 'bedroom']],
+  ['obake', ['infirmary', 'foyer', 'bedroom']],
   ['obambo', ['livingroom', 'bedroom', 'hallway']],
-  ['oni', ['hallway', 'temple', 'foyer']],
+  ['oni', ['hallway', 'greenhouse', 'foyer']],
   ['onryo', ['bedroom', 'foyer', 'hallway']],
-  ['phantom', ['hallway', 'office', 'foyer']],
+  ['phantom', ['hallway', 'study', 'foyer']],
   ['poltergeist', ['kitchen', 'livingroom', 'bedroom']],
-  ['raiju', ['office', 'livingroom', 'hallway']],
-  ['revenant', ['hallway', 'office', 'foyer']],
-  ['shade', ['bedroom', 'nursery', 'livingroom']],
+  ['raiju', ['study', 'livingroom', 'hallway']],
+  ['revenant', ['hallway', 'study', 'foyer']],
+  ['shade', ['bedroom', 'day_room', 'livingroom']],
   ['spirit', ['hallway', 'foyer', 'bedroom']],
   ['thaye', ['livingroom', 'bedroom', 'hallway']],
   ['mimic', ['foyer', 'hallway', 'kitchen']],
-  ['twins', ['bedroom', 'nursery', 'hallway']],
+  ['twins', ['bedroom', 'day_room', 'hallway']],
   ['wraith', ['hallway', 'attic', 'basement']],
-  ['yokai', ['attic', 'cellar', 'basement']],
+  ['yokai', ['attic', 'utility_room', 'basement']],
   ['yurei', ['hallway', 'foyer', 'bedroom']],
 ];
 
