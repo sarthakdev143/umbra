@@ -53,6 +53,22 @@ function round1(value: number): number {
 /** The signal a reading needs before it counts as a result. */
 const SIGNAL_THRESHOLD = 0.03;
 
+/** The evidence the ghost leaves on the floor for the investigators to find. */
+type GhostTell = 'salt' | 'candle' | 'smudge';
+
+/**
+ * The evidence the ghost leaves behind, and the tool it is credited to.
+ *
+ * These are not read off an instrument: the investigators find them on the
+ * floor after the ghost has done the thing, so the host turns the world's
+ * event into a reading instead of a tool returning one.
+ */
+const GHOST_TELLS: Readonly<Record<GhostTell, { tool: ToolId; label: string }>> = {
+  salt: { tool: 'salt', label: 'The salt was disturbed' },
+  candle: { tool: 'candle', label: 'The ghost put out a flame' },
+  smudge: { tool: 'smudge', label: 'The ghost was blinded by the incense' },
+};
+
 /** How much of the distance the spirit box pays for a reply, at base range. */
 const SPIRITBOX_DISTANCE_COST = 0.6;
 
@@ -64,28 +80,6 @@ const SALT_COVERAGE_BASE = 1.2;
 
 /** Extra kilograms a pile needs before it survives another pass of the ghost. */
 const SALT_RESISTANCE_STEP = 0.45;
-
-/**
- * Every evidence type the game knows about. The D.O.T.S. projector walks through the
- * ones the current ghost actually shows, which is what makes every ghost — not just
- * the three with an easy triple — identifiable.
- */
-const EVIDENCE_IDS = [
-  'emf5',
-  'spiritbox',
-  'freezing',
-  'uv',
-  'dots',
-  'writing',
-  'fingerprints',
-  'footprints',
-  'ball',
-  'candle',
-  'doll',
-  'light',
-  'salt',
-  'smudge',
-] as const;
 
 /** One salt pile on the floor. */
 interface SaltPile {
@@ -137,8 +131,10 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private candles: Candle[] = [];
   private crucifix = false;
   private lastEmfSignal = 0;
-  /** Evidence already reported, so the projector moves on to the next. */
-  private readonly reported = new Set<string>();
+  /** Readings the ghost itself produced, waiting to be put on the board. */
+  private readonly pending: EvidenceReading[] = [];
+  /** The tells of the ghost that have already been made. */
+  private readonly told = new Set<GhostTell>();
 
   /** The player's upgrade levels, keyed by tool id. */
   private levels: UpgradeLevels = {};
@@ -318,6 +314,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
         if (pile.hits >= pile.resistance) {
           pile.broken = true;
           ctx.emit({ kind: 'saltBreak', pos: pile.pos });
+          // The pile is scattered, so the investigators find the disturbed salt.
+          this.noteSaltDisturbed(ctx);
         }
       }
     }
@@ -331,15 +329,21 @@ class EquipmentSystemImpl implements EquipmentSystem {
     }
     this.smudges = this.smudges.filter((s) => s.t > 0);
 
-    // Candles burn out as well.
+    // Candles burn out as well. A candle going out is the investigator's own
+    // light and not the ghost's tell, so it says nothing: announced as a
+    // flicker it put "Light Flicker" on the board for every ghost in the house.
     for (const c of this.candles) {
       if (!c.lit) continue;
       c.t -= dt;
-      if (c.t <= 0) {
-        c.lit = false;
-        ctx.emit({ kind: 'lightFlicker', pos: c.pos });
-      }
+      if (c.t <= 0) c.lit = false;
     }
+
+    // The ghost's tells are found on the floor rather than read off an
+    // instrument: it puts a flame out and it walks into a burning smudge. The
+    // signal for each of them rises while it happens, so the edge of the
+    // signal is the moment the evidence is made.
+    this.watchTell(ctx, 'candle');
+    this.watchTell(ctx, 'smudge');
 
     // The crucifix is held by the player, so its protection follows them.
     if (this.crucifix) {
@@ -475,38 +479,26 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useDots(ctx: EquipmentContext): EvidenceReading | null {
+    // The projector shows the ghost's silhouette, and the silhouette is the
+    // evidence: "D.O.T.S. Projector".
+    //
+    // It used to read the ghost's EMF field instead and then reported
+    // whichever evidence the ghost happened to be showing, so it put "EMF
+    // Level 5" on the board for every ghost in the house — including the
+    // seventeen that cannot leave EMF evidence at all. The board read that
+    // reading as a contradiction and ruled the ghost out over a reading the
+    // projector had made up.
     const signal = ctx.signals.get('dots') ?? 0;
-    const any = ctx.signals.get('emf') ?? 0;
-    // A better projector covers more ground, so the ghost's field only has to
-    // be that much stronger before the projector picks it up.
+    // A better projector covers more ground, so the silhouette only has to be
+    // that much stronger before the projector picks it up.
     const reach = this.stat('dots', 'projectionRange');
     const threshold = SIGNAL_THRESHOLD * (BASE_RANGE.dots / reach);
-    if (signal > threshold || any > threshold) {
-      // The projector shows the ghost's outline and then the tells around it.
-      // Each use moves on to the next piece of evidence the ghost is showing, so
-      // repeated use identifies any ghost in the roster.
-      const available = EVIDENCE_IDS.filter(
-        (id) => (ctx.signals.get(id) ?? 0) > SIGNAL_THRESHOLD,
-      );
-      const next = available.find((id) => !this.reported.has(id));
-      if (next) {
-        this.reported.add(next);
-        return {
-          evidence: next,
-          tool: 'dots',
-          value: 1,
-          label: 'The projector caught the ghost: ' + next,
-        };
-      }
-      // Nothing on the projector. The old code claimed a D.O.T.S. reading here
-      // anyway, and because most ghosts cannot produce one it ruled the ghost
-      // in the building out of the evidence board.
+    if (signal > threshold) {
       return {
         evidence: 'dots',
         tool: 'dots',
-        value: 0,
-        label: 'Nothing on the D.O.T.S. projector',
-        negative: true,
+        value: 1,
+        label: 'A silhouette crossed the projector beams',
       };
     }
     return {
@@ -565,12 +557,10 @@ class EquipmentSystemImpl implements EquipmentSystem {
         t: this.stat('smudge', 'burnDuration'),
         radius: this.stat('smudge', 'burnArea'),
       });
-      return {
-        evidence: 'smudge',
-        tool: 'smudge',
-        value: 1,
-        label: 'The smudge is burning',
-      };
+      // Lighting the stick is not evidence. The reading belongs to the ghost
+      // that the smoke actually blinded, and it is made when the ghost runs
+      // into the smoke.
+      return null;
     }
     return {
       evidence: 'smudge',
@@ -611,12 +601,9 @@ class EquipmentSystemImpl implements EquipmentSystem {
         hits: 0,
         broken: false,
       });
-      return {
-        evidence: 'salt',
-        tool: 'salt',
-        value: 1,
-        label: 'You poured out a line of salt',
-      };
+      // Pouring the salt is not evidence either: the pile is disturbed by
+      // the ghost, and that is what the investigators find on the floor.
+      return null;
     }
     return {
       evidence: 'salt',
@@ -631,7 +618,6 @@ class EquipmentSystemImpl implements EquipmentSystem {
     // A better book picks the writing up more easily.
     const threshold = SIGNAL_THRESHOLD * (1 - this.stat('book', 'writeRate'));
     if ((ctx.signals.get('writing') ?? 0) > threshold) {
-      this.reported.add('writing');
       return {
         evidence: 'writing',
         tool: 'book',
@@ -654,8 +640,39 @@ class EquipmentSystemImpl implements EquipmentSystem {
       lit: true,
       t: this.stat('candle', 'burnDuration'),
     });
-    ctx.emit({ kind: 'lightFlicker', pos: ctx.position });
+    // The candle is the investigator's own light. It used to announce itself
+    // with a light flicker, and that flicker is the ghost's tell, so every
+    // candle the team lit put "Light Flicker" on the shared journal.
     return null;
+  }
+
+  /**
+   * A reading the ghost itself produced, if it has just produced one.
+   *
+   * The salt it walked over, the flame it put out and the smoke it blundered
+   * into are things the investigators find on the floor afterwards; no
+   * instrument reads them off, so no tool returns them. The ghost publishes a
+   * signal while it does the thing, and the equipment system turns that
+   * signal into a reading here.
+   *
+   * The host is the only machine that runs the ghost, so the host is the one
+   * that asks for these readings and puts them on the board.
+   */
+  takeGhostReading(): EvidenceReading | null {
+    return this.pending.shift() ?? null;
+  }
+
+  /**
+   * The ghost walked over a salt pile: the investigators find the salt disturbed.
+   *
+   * The salt piles belong to the investigators, so the equipment system is the
+   * one that sees them broken. The reading is only made for a ghost that
+   * leaves salt behind, so a ghost that walks over salt without disturbing it
+   * never puts "Salt Disturbed" on the board.
+   */
+  noteSaltDisturbed(ctx: EquipmentContext): void {
+    if ((ctx.signals.get('salt') ?? 0) <= SIGNAL_THRESHOLD) return;
+    this.pending.push(this.tellReading('salt'));
   }
 
   readout(): { label: string; value: string; level?: number } | null {
@@ -809,6 +826,33 @@ class EquipmentSystemImpl implements EquipmentSystem {
   /** The resolved value of one stat of one tool. */
   private stat(tool: string, name: ToolStatName): number {
     return this.stats[tool + '.' + name] ?? 0;
+  }
+
+  /**
+   * Notices a tell the ghost has just performed.
+   *
+   * The ghost raises the signal for a moment while it does the thing - it
+   * puts a flame out, it walks into a burning smudge - and the signal stays at
+   * zero for a ghost that never leaves that evidence behind. The edge of the
+   * signal is the moment it happened, and that is when the reading is made.
+   */
+  private watchTell(ctx: EquipmentContext, tell: GhostTell): void {
+    const signal = ctx.signals.get(tell) ?? 0;
+    const now = signal > SIGNAL_THRESHOLD;
+    const was = this.told.has(tell);
+    if (now === was) return;
+    if (now) {
+      this.told.add(tell);
+      this.pending.push(this.tellReading(tell));
+    } else {
+      this.told.delete(tell);
+    }
+  }
+
+  /** Builds the reading for one of the ghost's tells. */
+  private tellReading(tell: GhostTell): EvidenceReading {
+    const def = GHOST_TELLS[tell];
+    return { evidence: tell, tool: def.tool, value: 1, label: def.label };
   }
 
   /**

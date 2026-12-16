@@ -18,6 +18,7 @@ import { clamp } from '../../core/math';
 import type { EvidenceId, Vec3 } from '../../core/types';
 import type { GhostDef } from '../data/schema';
 import type { LevelData } from '../level/types';
+import { ruleFor } from './rules.js';
 import { dist2D, dist3D, nearestLight, nearestProp } from './util.js';
 
 /**
@@ -70,8 +71,6 @@ const RANGES = {
 
 /** Prop kinds the ghost looks for when a signal is tied to an object. */
 const BALL_KINDS = ['ball', 'ghost_orb', 'orb'];
-const CANDLE_KINDS = ['candle', 'candles', 'campfire', 'fire'];
-const SALT_KINDS = ['salt', 'salt_pile', 'saltpile'];
 const DOLL_KINDS = ['doll', 'voodoo', 'voodoo_doll'];
 
 /** Live state of the evidence model. */
@@ -151,7 +150,11 @@ export function updateEvidence(
   const emfCap = hasEvidence(def, 'emf5') ? 1 : 0.6;
   const emf = Math.min(prox(RANGES.emf), emfCap);
   signals.set('emf', emf);
-  signals.set('emf5', emf);
+  // The journal evidence for a level 5 reading belongs to the ghosts that can
+  // leave one. The field is published for every ghost, the reading is not: a
+  // ghost that cannot leave EMF 5 must never show one, or a tool that reports
+  // it rules that ghost out of the board.
+  signals.set('emf5', hasEvidence(def, 'emf5') ? emf : 0);
   rt.emfLevel = emfLevelOf(emf);
 
   // Spirit box: only close by, and only when the ghost allows it.
@@ -206,38 +209,21 @@ export function updateEvidence(
     signals.set('ball', 0);
   }
 
-  // Flame: the ghost snuffs out the candle it stands next to.
-  if (hasEvidence(def, 'candle')) {
-    const candle = nearestProp(level, CANDLE_KINDS, ghostPos, RANGES.candle);
-    const near = candle
-      ? clamp(
-          1 -
-            dist2D(ghostPos.x, ghostPos.z, candle.pos.x, candle.pos.z) / RANGES.candle,
-          0,
-          1,
-        )
-      : 0;
-    signals.set('candle', Math.max(near, rt.pulses.get('candle') ?? 0));
-  } else {
-    signals.set('candle', 0);
-  }
+  // Flame: the ghost puts a candle out. The signal is the moment it
+  // happens: the tell raises it for a couple of seconds and it fades again,
+  // so a ghost that merely stands next to a candle never claims to have put
+  // it out.
+  signals.set(
+    'candle',
+    hasEvidence(def, 'candle') ? (rt.pulses.get('candle') ?? 0) : 0,
+  );
 
-  // Salt: the pile is disturbed when the ghost walks over it.
-  if (hasEvidence(def, 'salt')) {
-    const salt = nearestProp(level, SALT_KINDS, ghostPos, RANGES.salt);
-    signals.set(
-      'salt',
-      salt
-        ? clamp(
-            1 - dist2D(ghostPos.x, ghostPos.z, salt.pos.x, salt.pos.z) / RANGES.salt,
-            0,
-            1,
-          )
-        : 0,
-    );
-  } else {
-    signals.set('salt', 0);
-  }
+  // Salt: the pile is disturbed when the ghost walks over it. The piles
+  // belong to the investigators, so the signal says whether this ghost is one
+  // that disturbs them rather than how close it is to one. A ghost that walks
+  // over salt without disturbing it can never leave the evidence behind.
+  const disturbsSalt = hasEvidence(def, 'salt') && ruleFor(def.id).saltImmune !== true;
+  signals.set('salt', disturbsSalt ? 1 : 0);
 
   // Voodoo doll: the doll reacts when the ghost grabs it.
   if (hasEvidence(def, 'doll')) {
