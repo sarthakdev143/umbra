@@ -183,22 +183,36 @@ export class RenderSystem {
       new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: new THREE.Color(0xffe6bc) },
-          uOpacity: { value: 0.085 },
+          uOpacity: { value: 0.1 },
         },
         vertexShader: [
           'varying vec2 vUv;',
+          'varying vec3 vNormal;',
+          'varying vec3 vView;',
           'void main() {',
           '  vUv = uv;',
-          '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+          '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+          '  vNormal = normalize(normalMatrix * normal);',
+          '  vView = -mv.xyz;',
+          '  gl_Position = projectionMatrix * mv;',
           '}',
         ].join('\n'),
         fragmentShader: [
           'uniform vec3 uColor;',
           'uniform float uOpacity;',
           'varying vec2 vUv;',
+          'varying vec3 vNormal;',
+          'varying vec3 vView;',
           'void main() {',
+          // The cone is brightest at the lens and gone by the end of its reach.
           '  float along = clamp(vUv.y, 0.0, 1.0);',
-          '  gl_FragColor = vec4(uColor, uOpacity * along * along);',
+          // A cone of dust seen edge-on has more dust in front of the eye
+          // than a cone seen face-on, so the beam is brightest along its
+          // silhouette and has no hard edge to give the shape away.
+          '  float facing = abs(dot(normalize(vNormal), normalize(vView)));',
+          '  float depth = pow(1.0 - facing, 1.7);',
+          '  float body = 0.30 + 0.70 * depth;',
+          '  gl_FragColor = vec4(uColor, uOpacity * along * along * body);',
           '}',
         ].join('\n'),
         transparent: true,
@@ -443,6 +457,12 @@ export class RenderSystem {
       hallucination: override ? override.hallucination : warp * 0.7,
       flash: this.flash,
     });
+    // The night closes in colder as the investigator loses their nerve: the
+    // shadows go further towards blue and the only warm thing left in the
+    // frame is the torch in their hand.
+    const u = pass.material.uniforms;
+    if (u.uCold) u.uCold.value = 0.34 + 0.3 * dread + 0.2 * blackout;
+    if (u.uWarm) u.uWarm.value = 0.42 + 0.18 * (1 - dread);
   }
 
   resize(): void {

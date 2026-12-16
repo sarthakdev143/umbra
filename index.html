@@ -9,17 +9,27 @@
     <meta name="theme-color" content="#07070a" />
     <title>UMBRA — a paranormal investigation</title>
     <style>
+      /* ============================================================
+         UMBRA — the house style.
+
+         One look for every screen: a near-black ground, a hairline
+         rule, one warm amber, and type set in a single mono family.
+         Nothing is a slab of colour; everything is a line and a gap.
+         ============================================================ */
+
       :root {
         --bg: #07070a;
         --bg-2: #0d0d12;
-        --panel: rgba(14, 14, 19, 0.86);
+        --panel: rgba(14, 14, 19, 0.9);
+        --panel-solid: #0e0e13;
         --line: rgba(255, 255, 255, 0.09);
-        --line-strong: rgba(255, 255, 255, 0.18);
+        --line-strong: rgba(255, 255, 255, 0.2);
         --text: #e8e6e1;
         --muted: #8d8a84;
         --dim: #5d5a56;
         --amber: #ffb454;
         --amber-dim: #7a5722;
+        --amber-wash: rgba(255, 180, 84, 0.07);
         --red: #e5484d;
         --red-dim: #6d2225;
         --green: #6fcf7f;
@@ -30,6 +40,24 @@
         --sans:
           'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui,
           sans-serif;
+
+        /* One spacing scale. Every gap on every screen is on it. */
+        --s1: 4px;
+        --s2: 8px;
+        --s3: 12px;
+        --s4: 16px;
+        --s5: 22px;
+        --s6: 30px;
+        --s7: 44px;
+
+        /* One type scale. */
+        --t-eyebrow: 9px;
+        --t-micro: 10px;
+        --t-small: 11px;
+        --t-body: 12px;
+        --t-lead: 13px;
+        --t-title: 15px;
+        --t-display: 17px;
       }
 
       * {
@@ -64,10 +92,6 @@
         pointer-events: none;
       }
 
-      /* The vignette, the grain and the warp live in the colour grade, where
-         they can answer the investigator's sanity. A second, static layer of
-         each on top of that is what put the dirt on the lens. */
-
       #damage {
         background: radial-gradient(
           ellipse at center,
@@ -79,24 +103,133 @@
       }
 
       /* ---------- screens ---------- */
+      /* A screen is a frame. It scrolls when the frame is short and
+         centres itself when it is tall, and it never clips: a control
+         that is off the bottom of a screen is a control that cannot be
+         pressed. */
       .screen {
         position: fixed;
         inset: 0;
         display: none;
         align-items: center;
         justify-content: center;
+        justify-content: safe center;
         flex-direction: column;
-        padding: 32px;
+        padding: clamp(14px, 3vh, 40px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         z-index: 40;
       }
       .screen.active {
         display: flex;
       }
       .screen.dimmed {
-        background: rgba(4, 4, 7, 0.82);
+        background: rgba(4, 4, 7, 0.84);
         backdrop-filter: blur(7px);
       }
 
+      /* ---------- the shared panel ---------- */
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        padding: var(--s5) var(--s6);
+        /* A fixed width, so a panel is the same shape on every screen
+           and never grows to the width of its longest line. */
+        width: min(560px, 92vw);
+        max-width: 94vw;
+        max-height: calc(100vh - 2 * clamp(14px, 3vh, 40px));
+        display: flex;
+        flex-direction: column;
+        box-shadow:
+          0 24px 80px rgba(0, 0, 0, 0.6),
+          0 0 0 1px rgba(0, 0, 0, 0.4);
+      }
+      .panel-wide {
+        width: min(880px, 94vw);
+      }
+      .panel-mid {
+        width: min(680px, 93vw);
+      }
+      .panel-narrow {
+        width: min(460px, 92vw);
+      }
+
+      /* The head of a panel: an eyebrow, a title, and a rule. */
+      .panel-head {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: var(--s4);
+        margin-bottom: var(--s4);
+        flex: none;
+      }
+      .panel-head h2 {
+        font-family: var(--mono);
+        font-size: var(--t-display);
+        letter-spacing: 0.26em;
+        text-transform: uppercase;
+        color: var(--amber);
+        margin: 6px 0 0;
+        font-weight: 400;
+      }
+      .panel-head .lead {
+        font-family: var(--mono);
+        font-size: var(--t-small);
+        color: var(--muted);
+        line-height: 1.7;
+        margin: 10px 0 0;
+        letter-spacing: 0.04em;
+      }
+
+      /* The foot of a panel: the controls, and the keys. */
+      .panel-foot {
+        margin-top: var(--s4);
+        padding-top: var(--s3);
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: var(--s2);
+        align-items: center;
+        flex-wrap: wrap;
+        flex: none;
+      }
+      .panel-foot .spacer {
+        flex: 1 1 auto;
+      }
+      .panel-foot .hint {
+        margin: 0;
+      }
+
+      /* The scroll body of a panel that can grow. */
+      .panel-scroll {
+        overflow-y: auto;
+        min-height: 0;
+        flex: 1 1 auto;
+        padding-right: 6px;
+      }
+      .panel-scroll::-webkit-scrollbar {
+        width: 6px;
+      }
+      .panel-scroll::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .panel-scroll::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      /* The small label that sits over a block of the panel. */
+      .eyebrow {
+        font-family: var(--mono);
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        color: var(--dim);
+        font-weight: 400;
+      }
+      .rule {
+        height: 1px;
+        background: var(--line);
+        margin: var(--s4) 0;
+      }
+
+      /* ---------- brand ---------- */
       .brand {
         font-family: var(--mono);
         font-size: clamp(52px, 11vw, 132px);
@@ -117,7 +250,7 @@
         text-indent: 0.46em;
         color: #d6d2c8;
         text-transform: uppercase;
-        margin-bottom: 46px;
+        margin-bottom: var(--s6);
         text-shadow:
           0 2px 18px rgba(0, 0, 0, 0.95),
           0 0 40px rgba(0, 0, 0, 0.8);
@@ -130,9 +263,9 @@
         inset: 0;
         background: radial-gradient(
           ellipse at center,
-          rgba(4, 4, 8, 0.86) 0%,
-          rgba(4, 4, 8, 0.72) 38%,
-          rgba(4, 4, 8, 0.9) 100%
+          rgba(4, 4, 8, 0.88) 0%,
+          rgba(4, 4, 8, 0.74) 38%,
+          rgba(4, 4, 8, 0.92) 100%
         );
         pointer-events: none;
       }
@@ -141,25 +274,26 @@
         z-index: 1;
       }
 
+      /* ---------- buttons ---------- */
       .btn {
         appearance: none;
         cursor: pointer;
         background: transparent;
         color: var(--text);
         border: 1px solid var(--line-strong);
-        padding: 13px 30px;
-        margin: 5px 0;
+        padding: 12px 24px;
+        margin: 0;
         font-family: var(--mono);
-        font-size: 12px;
-        letter-spacing: 0.24em;
-        text-indent: 0.24em;
+        font-size: var(--t-body);
+        letter-spacing: 0.22em;
+        text-indent: 0.22em;
         text-transform: uppercase;
         transition:
           background 0.18s ease,
           border-color 0.18s ease,
           color 0.18s ease,
           transform 0.12s ease;
-        min-width: 290px;
+        white-space: nowrap;
       }
       .btn:hover {
         background: rgba(255, 255, 255, 0.05);
@@ -189,22 +323,41 @@
         opacity: 0.35;
         pointer-events: none;
       }
+      .btn-lg {
+        min-width: 240px;
+      }
+      .btn-block {
+        width: 100%;
+      }
+      .btn-sub {
+        padding: 9px 18px;
+        font-size: var(--t-micro);
+        letter-spacing: 0.2em;
+        color: var(--muted);
+      }
 
       .row {
         display: flex;
-        gap: 10px;
+        gap: var(--s2);
         flex-wrap: wrap;
         justify-content: center;
       }
+      .row-start {
+        justify-content: flex-start;
+      }
+      .row-between {
+        justify-content: space-between;
+      }
+
       .field {
         display: flex;
         flex-direction: column;
         gap: 7px;
-        margin: 14px 0;
+        margin: var(--s3) 0;
       }
       .field label {
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.26em;
         color: var(--muted);
         text-transform: uppercase;
@@ -216,9 +369,11 @@
         border: 1px solid var(--line-strong);
         padding: 11px 13px;
         font-family: var(--mono);
-        font-size: 13px;
-        letter-spacing: 0.1em;
-        min-width: 290px;
+        font-size: var(--t-lead);
+        letter-spacing: 0.08em;
+        width: 100%;
+        min-width: 0;
+        border-radius: 0;
       }
       .field input:focus,
       .field select:focus {
@@ -228,7 +383,7 @@
 
       .hint {
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         color: #a39e94;
         line-height: 1.9;
         letter-spacing: 0.06em;
@@ -238,28 +393,23 @@
         color: var(--amber);
         font-weight: 500;
       }
+      .hint kbd,
+      kbd {
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: 0.12em;
+        color: var(--amber);
+        border: 1px solid var(--amber-dim);
+        background: rgba(255, 180, 84, 0.06);
+        padding: 2px 7px;
+        margin: 0 2px;
+        white-space: nowrap;
+      }
       .err {
         color: var(--red);
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         min-height: 18px;
-      }
-
-      .panel {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        padding: 26px 30px;
-        min-width: min(560px, 92vw);
-        max-width: 92vw;
-      }
-      .panel h2 {
-        font-family: var(--mono);
-        font-size: 13px;
-        letter-spacing: 0.3em;
-        text-transform: uppercase;
-        color: var(--amber);
-        margin: 0 0 18px;
-        font-weight: 400;
       }
 
       /* ---------- loading ---------- */
@@ -271,7 +421,7 @@
         width: min(430px, 76vw);
         height: 2px;
         background: rgba(255, 255, 255, 0.1);
-        margin-top: 26px;
+        margin-top: var(--s5);
         overflow: hidden;
       }
       .loadbar > i {
@@ -284,14 +434,20 @@
       }
       #loadmsg {
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.3em;
         color: var(--dim);
-        margin-top: 14px;
+        margin-top: var(--s3);
         text-transform: uppercase;
       }
 
-      /* ---------- HUD ---------- */
+      /* ============================================================
+         HUD — the instrument panel.
+
+         The reading is at the top left, the evidence at the top right,
+         the objective across the top, the belt along the bottom. Each
+         corner says one thing and nothing else.
+         ============================================================ */
       #hud {
         position: fixed;
         inset: 0;
@@ -315,13 +471,15 @@
         box-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
       }
 
+      /* The objective: one line, and the line under it. */
       #objective {
         position: absolute;
-        top: 22px;
+        top: 20px;
         left: 50%;
         transform: translateX(-50%);
+        max-width: 46vw;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-body);
         letter-spacing: 0.22em;
         color: var(--amber);
         text-transform: uppercase;
@@ -331,154 +489,307 @@
       #objective .sub {
         display: block;
         color: var(--muted);
-        font-size: 10px;
+        font-size: var(--t-micro);
         margin-top: 6px;
         letter-spacing: 0.16em;
       }
 
+      /* ---------- the vitals ---------- */
+      /* Three meters, stacked, each with a name, a bar, a number and a
+         word for the state it is in. A bar on its own says nothing; the
+         word says what is about to happen to the investigator. */
       #stats {
         position: absolute;
         left: 26px;
-        bottom: 26px;
+        top: 26px;
+        width: 246px;
         display: flex;
-        align-items: flex-end;
-        gap: 14px;
+        flex-direction: column;
+        gap: 9px;
       }
-      .meter {
-        width: 9px;
-        height: 190px;
-        background: rgba(255, 255, 255, 0.07);
-        border: 1px solid var(--line);
-        position: relative;
-      }
-      .meter > i {
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 0%;
-        transition: height 0.12s linear;
-      }
-      #sanityFill {
-        background: linear-gradient(to top, var(--red-dim), var(--red));
-      }
-      #staminaFill {
-        background: linear-gradient(to top, #2c3d52, var(--blue));
-      }
-      .meterlabel {
+      .meter-row {
+        display: grid;
+        grid-template-columns: 52px 1fr 34px;
+        grid-template-areas:
+          'name bar val'
+          'state bar state';
+        align-items: center;
+        column-gap: 8px;
+        row-gap: 2px;
         font-family: var(--mono);
-        font-size: 9px;
+      }
+      .meter-row .mr-name {
+        grid-area: name;
+        font-size: var(--t-micro);
+        letter-spacing: 0.16em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .meter-row .mr-state {
+        grid-area: state;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.2em;
         color: var(--dim);
-        writing-mode: vertical-rl;
-        text-orientation: mixed;
         text-transform: uppercase;
-        height: 190px;
-        display: flex;
-        align-items: flex-end;
       }
-      .battery {
-        width: 9px;
-        height: 90px;
-        background: rgba(255, 255, 255, 0.07);
-        border: 1px solid var(--line);
+      .meter-row .mr-val {
+        grid-area: val;
+        font-size: var(--t-micro);
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        text-align: right;
+      }
+      .meter-row .mr-bar {
+        grid-area: bar;
         position: relative;
+        display: block;
+        height: 5px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--line);
+        overflow: hidden;
       }
-      .battery > i {
+      .meter-row .mr-bar > i {
         position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 0%;
-        background: linear-gradient(to top, #5a4415, var(--amber));
+        inset: 0 auto 0 0;
+        width: 0%;
+        transition: width 0.12s linear;
+      }
+      #sanityFill {
+        background: linear-gradient(90deg, var(--red-dim), var(--red));
+      }
+      #staminaFill {
+        background: linear-gradient(90deg, #2c3d52, var(--blue));
+      }
+      #batteryFill {
+        background: linear-gradient(90deg, #5a4415, var(--amber));
+      }
+      .meter-row.warn .mr-state {
+        color: var(--amber);
+      }
+      .meter-row.crit .mr-state {
+        color: var(--red);
+      }
+      .meter-row.crit .mr-name {
+        color: var(--red);
       }
 
+      /* The one line that says what is about to go wrong. */
+      #hud-alert {
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--red);
+        text-shadow: 0 2px 10px #000;
+        min-height: 14px;
+        opacity: 0;
+        transition: opacity 0.25s ease;
+      }
+      #hud-alert.on {
+        opacity: 1;
+      }
+
+      /* ---------- the evidence readout ---------- */
+      /* The team reads this instead of the board: what is in, what is
+         out, and what to go and look for. */
+      #evidence-panel {
+        position: absolute;
+        right: 26px;
+        top: 26px;
+        width: 272px;
+        font-family: var(--mono);
+      }
+      .ep-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 6px;
+        margin-bottom: 9px;
+      }
+      .ep-title {
+        font-size: var(--t-micro);
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .ep-count {
+        font-size: var(--t-micro);
+        letter-spacing: 0.14em;
+        color: var(--amber);
+      }
+      .ep-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px 12px;
+      }
+      .ep-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.08em;
+        line-height: 1.7;
+        color: var(--dim);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ep-item .mark {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border: 1px solid var(--line-strong);
+        background: transparent;
+      }
+      .ep-item.found {
+        color: var(--amber);
+      }
+      .ep-item.found .mark {
+        border-color: var(--amber);
+        background: var(--amber);
+        box-shadow: 0 0 6px rgba(255, 180, 84, 0.5);
+      }
+      .ep-next {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+        line-height: 1.7;
+      }
+      .ep-next b {
+        color: var(--amber);
+        font-weight: 500;
+      }
+
+      /* ---------- the belt ---------- */
+      /* The belt is a row of slots. Every slot names its tool and says
+         its key: two letters and a number are a code, not a label. */
+      #hotbar {
+        position: absolute;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 5px;
+        justify-content: center;
+        max-width: 92vw;
+        flex-wrap: wrap;
+      }
+      .slot {
+        position: relative;
+        width: 54px;
+        padding: 6px 2px 5px;
+        border: 1px solid var(--line);
+        background: rgba(10, 10, 14, 0.72);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        font-family: var(--mono);
+      }
+      .slot .slot-key {
+        position: absolute;
+        top: 2px;
+        left: 4px;
+        font-size: 8px;
+        letter-spacing: 0.06em;
+        color: var(--dim);
+      }
+      .slot .slot-glyph {
+        font-size: 15px;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        line-height: 1.1;
+      }
+      .slot .slot-name {
+        font-size: 8px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--dim);
+        line-height: 1.2;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .slot.active {
+        border-color: var(--amber);
+        background: rgba(255, 180, 84, 0.08);
+        box-shadow: 0 0 16px rgba(255, 180, 84, 0.18) inset;
+      }
+      .slot.active .slot-glyph {
+        color: var(--amber);
+      }
+      .slot.active .slot-name {
+        color: var(--amber);
+      }
+      .slot.active .slot-key {
+        color: var(--amber-dim);
+      }
+
+      /* ---------- the tool in hand ---------- */
       #readout {
         position: absolute;
-        right: 30px;
-        bottom: 34px;
+        right: 26px;
+        bottom: 26px;
+        min-width: 190px;
         text-align: right;
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         letter-spacing: 0.14em;
         color: var(--amber);
         text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
       }
       #readout .lbl {
         color: var(--muted);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.3em;
+        text-transform: uppercase;
+        display: block;
       }
-
-      #hotbar {
-        position: absolute;
-        bottom: 26px;
-        left: 50%;
-        transform: translateX(-50%);
-        display: flex;
-        gap: 6px;
+      #readout-value {
+        margin-top: 4px;
       }
-      .slot {
-        min-width: 46px;
-        height: 46px;
-        border: 1px solid var(--line);
-        background: rgba(10, 10, 14, 0.6);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-family: var(--mono);
-        font-size: 17px;
+      #readout .rd-sub {
+        display: block;
+        margin-top: 3px;
+        font-size: var(--t-micro);
+        letter-spacing: 0.1em;
         color: var(--muted);
-      }
-      .slot.active {
-        border-color: var(--amber);
-        color: var(--amber);
-        box-shadow: 0 0 16px rgba(255, 180, 84, 0.18) inset;
+        text-transform: none;
       }
 
+      /* ---------- the line under the crosshair ---------- */
       #prompt {
         position: absolute;
         left: 50%;
-        top: calc(50% + 46px);
+        top: calc(50% + 44px);
         transform: translateX(-50%);
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         letter-spacing: 0.2em;
         color: var(--text);
         text-shadow: 0 2px 10px #000;
         text-align: center;
         display: none;
+        background: rgba(6, 6, 10, 0.55);
+        padding: 5px 12px;
+        border: 1px solid var(--line);
       }
       #prompt kbd {
-        border: 1px solid var(--line-strong);
-        padding: 2px 7px;
-        margin: 0 3px;
-        color: var(--amber);
-        background: rgba(0, 0, 0, 0.5);
+        margin: 0 4px 0 0;
       }
 
-      #evidence-hints {
-        position: absolute;
-        right: 30px;
-        top: 84px;
-        width: 236px;
-        text-align: right;
-        font-family: var(--mono);
-        font-size: 10px;
-        line-height: 2.1;
-        color: var(--muted);
-        letter-spacing: 0.12em;
-        text-shadow: 0 2px 10px #000;
-      }
-      #evidence-hints .found {
-        color: var(--amber);
-      }
       #perf {
         position: absolute;
         left: 30px;
-        top: 84px;
+        top: 210px;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         line-height: 1.8;
         color: var(--muted);
         letter-spacing: 0.1em;
@@ -487,35 +798,32 @@
         display: none;
         pointer-events: none;
       }
-      #evidence-hints .title {
-        color: var(--dim);
-        font-size: 9px;
-        letter-spacing: 0.3em;
-        margin-bottom: 8px;
-      }
 
+      /* ---------- the chat ---------- */
+      /* The chat and the toast live over the whole screen now, and they
+         are not controls: they must not swallow a click meant for the
+         panel underneath them. */
       #chat {
         position: absolute;
-        /* The chat and the toast live over the whole screen now, and they
-           are not controls: they must not swallow a click meant for the
-           panel underneath them. */
         pointer-events: none;
         /* The chat lives outside the HUD so a team can talk in the lobby, so
            it needs its own place in the stack: above the screens, below the
            loading curtain. */
         z-index: 45;
         left: 26px;
-        bottom: 240px;
-        width: 340px;
+        bottom: 120px;
+        width: 244px;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         line-height: 1.85;
         color: var(--muted);
         text-shadow: 0 2px 8px #000;
       }
-      /* The chat steps aside when the report after the night is up. */
-      #chat.quiet {
-        display: none;
+      /* A screen that needs the whole frame takes the chat away: two
+         panels of text on top of each other is a screen nobody can read. */
+      #chat.quiet,
+      #chat-input.quiet {
+        display: none !important;
       }
       #chat b {
         color: var(--amber);
@@ -525,14 +833,14 @@
         position: absolute;
         z-index: 45;
         left: 26px;
-        bottom: 206px;
-        width: 340px;
+        bottom: 86px;
+        width: 244px;
         padding: 9px 11px;
         background: rgba(6, 8, 12, 0.9);
         border: 1px solid var(--line-strong);
         color: var(--text);
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         letter-spacing: 0.08em;
         display: none;
         pointer-events: auto;
@@ -545,15 +853,13 @@
         border-color: var(--amber);
       }
 
-      /* The belt along the bottom is two letters per tool and nothing says
-         what they mean, so the pause screen names every one of them. */
+      /* The legend on the pause screen. It must agree with the belt. */
       #tool-legend {
-        margin-top: 18px;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 5px 20px;
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.08em;
         color: var(--muted);
       }
@@ -570,76 +876,187 @@
         color: var(--text);
         min-width: 2.6em;
       }
+      #tool-legend .legend-name {
+        color: var(--muted);
+      }
 
       /* The rule the player is living under, on the screen they open when
          they want to think. */
       .rules {
-        margin-top: 20px;
-        padding-top: 14px;
+        margin-top: var(--s4);
+        padding-top: var(--s3);
         border-top: 1px solid var(--line);
         text-align: left;
       }
       .rules .title {
         font-family: var(--mono);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.22em;
         color: var(--muted);
+        text-transform: uppercase;
         margin-bottom: 8px;
       }
       .rules p {
         margin: 0;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         line-height: 1.8;
         color: var(--muted);
       }
 
-      /* The report after the night. */
+      /* ---------- how to play ---------- */
+      /* A new player has thirty seconds. The panel is a set of short
+         blocks, not a page: a wall of text is not read. */
+      .howto {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--s5) var(--s6);
+        text-align: left;
+      }
+      .howto section {
+        min-width: 0;
+      }
+      .howto .ht-title {
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: 0.26em;
+        text-transform: uppercase;
+        color: var(--amber);
+        margin-bottom: 8px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      .howto p {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: var(--t-small);
+        line-height: 1.85;
+        color: var(--muted);
+      }
+      .howto p b,
+      .howto li b {
+        color: var(--text);
+        font-weight: 500;
+      }
+      .howto ul {
+        margin: 8px 0 0;
+        padding-left: 16px;
+        font-family: var(--mono);
+        font-size: var(--t-small);
+        line-height: 1.85;
+        color: var(--muted);
+      }
+      .howto li {
+        margin-bottom: 3px;
+      }
+      .ht-tools {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px 16px;
+      }
+      .ht-tool {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        line-height: 1.7;
+        min-width: 0;
+      }
+      .ht-tool .g {
+        color: var(--amber);
+        min-width: 2em;
+        flex: none;
+      }
+      .ht-tool .n {
+        color: var(--text);
+        flex: none;
+      }
+      .ht-tool .d {
+        color: var(--dim);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ht-keys {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px 16px;
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        line-height: 1.9;
+      }
+      .ht-keys kbd {
+        margin-right: 5px;
+      }
+      @media (max-width: 860px) {
+        .howto {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      /* ============================================================
+         THE REPORT AFTER THE NIGHT
+         ============================================================ */
+      .result-lead {
+        font-family: var(--mono);
+        font-size: var(--t-title);
+        letter-spacing: 0.08em;
+        color: var(--text);
+        text-align: left;
+        line-height: 1.6;
+        margin-bottom: var(--s4);
+      }
       .result-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 12px 18px;
-        margin: 18px 0;
+        gap: var(--s3) var(--s4);
+        margin: 0 0 var(--s5);
         text-align: left;
       }
       .result-grid > div {
         display: flex;
         flex-direction: column;
         gap: 4px;
+        border-left: 1px solid var(--line);
+        padding-left: var(--s3);
       }
       .result-grid span {
         font-family: var(--mono);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.22em;
         color: var(--muted);
         text-transform: uppercase;
       }
       .result-grid b {
         font-family: var(--mono);
-        font-size: 14px;
+        font-size: var(--t-lead);
         font-weight: 500;
         color: var(--text);
       }
       .result-readings {
-        margin: 4px 0 18px;
+        margin: 0 0 var(--s4);
         text-align: left;
       }
       .result-readings .title {
         font-family: var(--mono);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.22em;
         color: var(--muted);
+        text-transform: uppercase;
       }
       .result-readings ul {
         margin: 8px 0 0;
         padding: 0;
         list-style: none;
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         color: var(--text);
       }
       .result-readings li {
-        padding: 3px 0;
+        padding: 5px 0;
         border-bottom: 1px solid var(--line);
       }
       .result-readings .who {
@@ -653,82 +1070,152 @@
       }
       /* Where the money came from. */
       .result-payout {
-        margin: 4px 0 18px;
+        margin: 0 0 var(--s4);
         text-align: left;
       }
       .result-payout .title {
         font-family: var(--mono);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.22em;
         color: var(--muted);
+        text-transform: uppercase;
       }
       .result-payout ul {
         margin: 8px 0 0;
         padding: 0;
         list-style: none;
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         color: var(--text);
       }
       .result-payout li {
         display: flex;
         justify-content: space-between;
-        gap: 18px;
-        padding: 3px 0;
+        gap: var(--s4);
+        padding: 6px 0;
         border-bottom: 1px solid var(--line);
+      }
+      .result-payout li span:last-child {
+        color: var(--amber);
       }
       .result-payout li.total {
         font-weight: 600;
+        border-bottom: 1px solid var(--amber-dim);
+      }
+      .result-payout li.total span:last-child {
+        font-size: var(--t-lead);
       }
       .result-payout .share {
         display: flex;
         justify-content: space-between;
         align-items: baseline;
-        margin-top: 10px;
-        padding: 8px 10px;
-        border: 1px solid var(--line);
+        margin-top: var(--s3);
+        padding: 11px var(--s3);
+        border: 1px solid var(--amber-dim);
+        background: var(--amber-wash);
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.22em;
         text-transform: uppercase;
         color: var(--muted);
       }
       .result-payout .share b {
-        font-size: 16px;
+        font-size: 20px;
         letter-spacing: 0;
         text-transform: none;
-        color: var(--text);
+        color: var(--amber);
+      }
+      /* The verdict: one line, at the end of the report. */
+      .result-verdict {
+        margin-top: var(--s4);
+        padding: 9px var(--s3);
+        border-left: 2px solid var(--line-strong);
+        font-family: var(--mono);
+        font-size: var(--t-body);
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+        text-align: left;
+      }
+      .result-verdict.win {
+        border-left-color: var(--green);
+        color: var(--green);
+      }
+      .result-verdict.lose {
+        border-left-color: var(--red);
+        color: var(--red);
       }
 
       #toast {
-        position: absolute;
+        position: fixed;
         pointer-events: none;
-        z-index: 45;
+        z-index: 70;
         left: 50%;
         top: 78px;
         transform: translateX(-50%);
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         letter-spacing: 0.16em;
         color: var(--text);
-        background: rgba(10, 10, 14, 0.86);
-        border: 1px solid var(--line);
+        background: rgba(10, 10, 14, 0.92);
+        border: 1px solid var(--line-strong);
         padding: 10px 20px;
         opacity: 0;
         transition:
           opacity 0.3s ease,
           transform 0.3s ease;
+        max-width: 80vw;
+        text-align: center;
       }
       #toast.show {
         opacity: 1;
         transform: translateX(-50%) translateY(-6px);
       }
 
+      /* ---------- the lobby ---------- */
       #playerlist {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
         margin-top: 6px;
+      }
+      .prow {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        font-family: var(--mono);
+        font-size: var(--t-body);
+        letter-spacing: 0.1em;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 6px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        flex: none;
+      }
+      .prow .tag {
+        margin-left: auto;
+        color: var(--dim);
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.24em;
+      }
+      .prow .tag.host {
+        color: var(--amber);
+      }
+
+      .codebox {
+        font-family: var(--mono);
+        font-size: 22px;
+        letter-spacing: 0.34em;
+        color: var(--amber);
+        background: rgba(255, 180, 84, 0.07);
+        border: 1px solid var(--amber-dim);
+        padding: 14px 18px;
+        text-align: center;
+        word-break: break-all;
+        user-select: all;
       }
 
       .shophead {
@@ -736,56 +1223,53 @@
         justify-content: space-between;
         align-items: baseline;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-micro);
         letter-spacing: 0.22em;
         color: var(--muted);
         text-transform: uppercase;
-        margin: 4px 0 16px;
+        margin: 0 0 var(--s4);
         border-bottom: 1px solid var(--line);
-        padding-bottom: 12px;
+        padding-bottom: var(--s3);
       }
       .shophead .amt {
         color: var(--amber);
-        font-size: 20px;
+        font-size: 22px;
         letter-spacing: 0.1em;
       }
 
-      #shop .panel {
-        max-height: 88vh;
-        overflow-y: auto;
-      }
       .shopgrid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
-        gap: 10px;
+        gap: var(--s2);
       }
       .shopitem {
         border: 1px solid var(--line);
-        padding: 13px 15px;
+        padding: var(--s3) 15px;
         display: flex;
         flex-direction: column;
         gap: 9px;
-        min-height: 178px;
+        min-height: 172px;
       }
       .shopitem .nm {
         font-family: var(--mono);
-        font-size: 12px;
+        font-size: var(--t-body);
         letter-spacing: 0.16em;
         color: var(--text);
         text-transform: uppercase;
       }
       .shopitem .ds {
-        font-size: 10px;
+        font-size: var(--t-micro);
         color: var(--dim);
-        line-height: 1.75;
+        line-height: 1.7;
         flex: 1;
+        overflow: hidden;
       }
       .shopitem .meta {
         display: flex;
         justify-content: space-between;
         align-items: center;
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.14em;
         color: var(--muted);
       }
@@ -805,7 +1289,7 @@
         border: 1px solid var(--line-strong);
         color: var(--text);
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.16em;
         padding: 8px 10px;
         text-transform: uppercase;
@@ -817,6 +1301,10 @@
         border-color: var(--amber);
         color: var(--amber);
       }
+      .shopitem button:focus-visible {
+        outline: 1px solid var(--amber);
+        outline-offset: 2px;
+      }
       .shopitem button[disabled] {
         opacity: 0.3;
         cursor: default;
@@ -825,62 +1313,22 @@
         display: flex;
         gap: 6px;
       }
-      .prow {
-        display: flex;
-        align-items: center;
-        gap: 11px;
-        font-family: var(--mono);
-        font-size: 12px;
-        letter-spacing: 0.1em;
-        border-bottom: 1px solid var(--line);
-        padding-bottom: 7px;
-      }
-      .dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        flex: none;
-      }
-      .prow .tag {
-        margin-left: auto;
-        color: var(--dim);
-        font-size: 9px;
-        letter-spacing: 0.24em;
-      }
-      .prow .tag.host {
-        color: var(--amber);
-      }
 
-      .codebox {
-        font-family: var(--mono);
-        font-size: 19px;
-        letter-spacing: 0.34em;
-        color: var(--amber);
-        background: rgba(255, 180, 84, 0.07);
-        border: 1px solid var(--amber-dim);
-        padding: 13px 18px;
-        text-align: center;
-        word-break: break-all;
-        user-select: all;
-      }
-
-      /* ---------- journal ---------- */
+      /* ---------- the journal ---------- */
       /* The board holds fourteen evidence types and the whole roster, so it
          scrolls inside a fixed panel rather than growing past the screen. */
       #map-canvas {
         display: block;
         width: 100%;
-        height: min(56vh, 520px);
-        margin-top: 14px;
+        height: min(52vh, 520px);
+        margin-top: var(--s3);
         border: 1px solid rgba(150, 195, 230, 0.26);
-        border-radius: 3px;
         background: #0a0e13;
       }
       .progress {
         height: 3px;
         margin: 10px 0 2px;
         background: rgba(150, 195, 230, 0.14);
-        border-radius: 2px;
         overflow: hidden;
       }
       .progress > div {
@@ -889,17 +1337,6 @@
         background: linear-gradient(90deg, #ffb454, #ffd9a0);
         transition: width 0.25s ease;
       }
-      #journal .panel {
-        max-height: 90vh;
-        display: flex;
-        flex-direction: column;
-        /* The panel must not clip its own button.
-           A clipped button is not painted and not hit: the click lands on the
-           panel, and the one control the contract depends on cannot be
-           pressed at all. The readings scroll inside the body instead, so
-           nothing needs clipping. */
-        overflow: visible;
-      }
       #journal-body {
         overflow-y: auto;
         min-height: 0;
@@ -907,8 +1344,8 @@
            A row that moves is a button that cannot be pressed: the click
            lands where the button used to be, and the panel is what answers.
            The readings scroll inside this instead. */
-        height: 46vh;
-        margin-top: 14px;
+        height: min(44vh, 400px);
+        margin-top: var(--s3);
         padding-right: 6px;
       }
       #journal-body::-webkit-scrollbar {
@@ -925,11 +1362,7 @@
         /* The row is not a control: it must not be able to take the click
            that belongs to the button inside it. */
         pointer-events: none;
-        /* And it must keep its height.
-           The board is a column that clips whatever does not fit, and a full
-           board squeezed the row until the button was clipped out of the
-           panel: the control the contract depends on was there to look at and
-           could not be pressed. */
+        /* And it must keep its height. */
         flex: none;
       }
       #journal .row .btn {
@@ -940,19 +1373,20 @@
 
       #journal .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-        gap: 9px;
+        grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+        gap: var(--s2);
       }
       #journal-candidates {
-        margin-top: 20px;
+        margin-top: var(--s5);
         border-top: 1px solid var(--line);
-        padding-top: 16px;
+        padding-top: var(--s4);
       }
       #journal-candidates .title {
         font-family: var(--mono);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.3em;
         color: var(--dim);
+        text-transform: uppercase;
         margin-bottom: 10px;
       }
       #journal-candidates .chips {
@@ -964,7 +1398,7 @@
         border: 1px solid var(--line);
         padding: 6px 10px;
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.14em;
         color: var(--muted);
       }
@@ -973,41 +1407,76 @@
         color: var(--green);
         background: rgba(111, 207, 127, 0.08);
       }
+      /* An evidence card on the board. It always names the evidence: a
+         card that says nothing is not a checklist. */
       .ecard {
         border: 1px solid var(--line);
-        padding: 11px 13px;
-        min-height: 62px;
+        padding: 10px 12px;
+        min-height: 64px;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: var(--t-small);
         color: var(--dim);
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         display: flex;
         flex-direction: column;
         gap: 6px;
         justify-content: center;
+      }
+      .ecard .en {
+        color: var(--muted);
+        text-transform: uppercase;
+        font-size: var(--t-micro);
+        letter-spacing: 0.12em;
       }
       .ecard.found {
         border-color: var(--amber-dim);
         color: var(--text);
         background: rgba(255, 180, 84, 0.05);
       }
+      .ecard.found .en {
+        color: var(--text);
+      }
       .ecard .who {
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         color: var(--dim);
         letter-spacing: 0.16em;
+        text-transform: uppercase;
       }
       .ecard.found .who {
         color: var(--amber);
       }
 
+      /* The key on the plan. */
+      .mapkey {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 16px;
+        margin-top: var(--s3);
+        font-family: var(--mono);
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .mapkey span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .mapkey i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+
       /* ---------- results ---------- */
       .resultline {
         font-family: var(--mono);
-        font-size: 13px;
-        letter-spacing: 0.16em;
+        font-size: var(--t-body);
+        letter-spacing: 0.12em;
         color: var(--muted);
-        line-height: 2.2;
-        text-align: center;
+        line-height: 1.9;
       }
       .resultline b {
         color: var(--text);
@@ -1019,14 +1488,6 @@
       .resultline .lose {
         color: var(--red);
       }
-      /* The report grows with the night: a team of four, a long list of
-         readings and the money. It must scroll rather than run off the
-         bottom of the screen. */
-      #results .resultline {
-        max-height: 66vh;
-        overflow-y: auto;
-        padding-right: 8px;
-      }
 
       #lockhint {
         position: fixed;
@@ -1036,14 +1497,16 @@
         align-items: center;
         justify-content: center;
         flex-direction: column;
-        gap: 16px;
+        gap: var(--s4);
         background: rgba(4, 4, 7, 0.72);
         backdrop-filter: blur(3px);
         font-family: var(--mono);
-        font-size: 13px;
+        font-size: var(--t-lead);
         letter-spacing: 0.24em;
         color: var(--muted);
         text-transform: uppercase;
+        text-align: center;
+        padding: var(--s5);
       }
       #lockhint.active {
         display: flex;
@@ -1066,13 +1529,13 @@
       #voice {
         position: absolute;
         left: 50%;
-        bottom: 96px;
+        bottom: 108px;
         transform: translateX(-50%);
         display: none;
         align-items: center;
         gap: 9px;
         font-family: var(--mono);
-        font-size: 10px;
+        font-size: var(--t-micro);
         letter-spacing: 0.26em;
         color: var(--green);
         text-shadow: 0 2px 10px #000;
@@ -1099,15 +1562,50 @@
       }
       .prow .spk {
         color: var(--green);
-        font-size: 9px;
+        font-size: var(--t-eyebrow);
         letter-spacing: 0.2em;
       }
 
       .hide {
         display: none !important;
       }
+
+      /* ---------- small screens ---------- */
+      /* The runner's frame is 1280x720. Everything has to fit there and
+         at 1920x1080, and nothing may be clipped at either. */
+      @media (max-height: 780px) {
+        .panel {
+          padding: var(--s4) var(--s5);
+        }
+        #journal-body {
+          height: min(38vh, 340px);
+        }
+        #map-canvas {
+          height: min(46vh, 420px);
+        }
+        .shopitem {
+          min-height: 158px;
+        }
+      }
+      @media (max-width: 1180px) {
+        #evidence-panel {
+          width: 238px;
+        }
+        .ep-item {
+          font-size: 8px;
+        }
+        #stats {
+          width: 214px;
+        }
+      }
+      @media (max-width: 900px) {
+        .result-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
     </style>
   </head>
+
   <body>
     <canvas id="scene"></canvas>
 
@@ -1126,15 +1624,16 @@
       <h1 class="brand">UMBRA</h1>
       <div class="tagline">A paranormal investigation</div>
       <div class="row">
-        <button class="btn primary" id="btn-create">Create room</button>
-        <button class="btn" id="btn-join">Join room</button>
-        <button class="btn" id="btn-solo">Play alone</button>
+        <button class="btn primary btn-lg" id="btn-create">Create room</button>
+        <button class="btn btn-lg" id="btn-join">Join room</button>
+        <button class="btn btn-lg" id="btn-solo">Play alone</button>
       </div>
-      <div class="row">
-        <button class="btn" id="btn-settings">Settings</button>
-        <button class="btn" id="btn-credits">Credits</button>
+      <div class="row" style="margin-top: var(--s2)">
+        <button class="btn btn-sub" id="btn-howto">How to play</button>
+        <button class="btn btn-sub" id="btn-settings">Settings</button>
+        <button class="btn btn-sub" id="btn-credits">Credits</button>
       </div>
-      <p class="hint" style="margin-top: 34px; text-align: center">
+      <p class="hint" style="margin-top: var(--s6); text-align: center">
         Up to four investigators · host-authoritative netcode · no server required
       </p>
     </div>
@@ -1142,7 +1641,10 @@
     <!-- ============ JOIN ============ -->
     <div class="screen dimmed" id="joinpanel">
       <div class="panel">
-        <h2>Join a room</h2>
+        <div class="panel-head">
+          <div class="eyebrow">Join a room</div>
+          <h2>Enter the code</h2>
+        </div>
         <div class="field">
           <label for="join-code">Invite code</label>
           <input
@@ -1153,11 +1655,13 @@
           />
         </div>
         <div class="err" id="join-err"></div>
-        <div class="row" style="justify-content: flex-start">
+        <div class="panel-foot">
           <button class="btn primary" id="btn-join-go">Connect</button>
           <button class="btn" id="btn-join-back">Back</button>
+          <span class="spacer"></span>
+          <span class="hint">Enter connects</span>
         </div>
-        <p class="hint" style="margin-top: 18px">
+        <p class="hint" style="margin-top: var(--s3)">
           Paste the full invite code from your host, or open their invite link.
         </p>
       </div>
@@ -1166,7 +1670,10 @@
     <!-- ============ SETTINGS ============ -->
     <div class="screen dimmed" id="settingspanel">
       <div class="panel">
-        <h2>Settings</h2>
+        <div class="panel-head">
+          <div class="eyebrow">Settings</div>
+          <h2>How it looks and sounds</h2>
+        </div>
         <div class="field">
           <label for="set-quality">Graphics quality</label>
           <select id="set-quality">
@@ -1188,7 +1695,7 @@
           <label for="set-fov">Field of view</label>
           <input id="set-fov" type="range" min="60" max="100" value="72" />
         </div>
-        <div class="row" style="justify-content: flex-start">
+        <div class="panel-foot">
           <button class="btn primary" id="btn-settings-close">Done</button>
         </div>
       </div>
@@ -1197,71 +1704,257 @@
     <!-- ============ CREDITS ============ -->
     <div class="screen dimmed" id="creditspanel">
       <div class="panel">
-        <h2>Credits &amp; licences</h2>
+        <div class="panel-head">
+          <div class="eyebrow">Credits</div>
+          <h2>Credits &amp; licences</h2>
+        </div>
         <p class="hint" id="credits-body">
           Every asset used in this build is open-licensed or procedurally generated.
           Sources are listed in <b>public/assets/CREDITS.md</b>.
         </p>
-        <div class="row" style="justify-content: flex-start; margin-top: 18px">
+        <div class="panel-foot">
           <button class="btn primary" id="btn-credits-close">Back</button>
         </div>
       </div>
     </div>
 
+    <!-- ============ HOW TO PLAY ============ -->
+    <!-- A new player has thirty seconds to learn the game. This is where
+         they learn it: what a contract is, what the tools do, what the
+         dark costs, and how the night is paid. -->
+    <div class="screen dimmed" id="howto">
+      <div class="panel panel-wide">
+        <div class="panel-head">
+          <div class="eyebrow">How to play</div>
+          <h2>Thirty seconds, and you are in</h2>
+          <p class="lead">
+            You are paid to go into a house where something died and has not stopped
+            walking.
+          </p>
+        </div>
+        <div class="panel-scroll">
+          <div class="howto">
+            <section>
+              <div class="ht-title">The contract</div>
+              <p>
+                A night is a contract, and it is paid. There are two ways to end one.
+              </p>
+              <ul>
+                <li>
+                  <b>Name it.</b> Gather evidence and name the ghost on the board.
+                </li>
+                <li>
+                  <b>Carry it out.</b> Some nights hide an object. Find it and get it to
+                  the van.
+                </li>
+              </ul>
+              <p style="margin-top: 8px">
+                The team that breaks is the team the ghost comes for.
+              </p>
+            </section>
+
+            <section>
+              <div class="ht-title">The nerve</div>
+              <p>
+                Light is safe. Stand under a lamp and your nerve comes back. Your own
+                torch shows you the room, and the room takes something back — the dark
+                takes more than the torch does.
+              </p>
+              <p style="margin-top: 8px">
+                The ghost hunts when the team breaks, and it has a patience of its own,
+                so it comes even when everyone is holding on.
+              </p>
+            </section>
+
+            <section>
+              <div class="ht-title">The belt</div>
+              <div class="ht-tools">
+                <div class="ht-tool">
+                  <span class="g">FL</span><span class="n">Flashlight</span>
+                  <span class="d">shows you the room</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">EM</span><span class="n">EMF Reader</span>
+                  <span class="d">a level, and five is a reading</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">SB</span><span class="n">Spirit Box</span>
+                  <span class="d">ask it a question</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">TC</span><span class="n">Thermometer</span>
+                  <span class="d">a reading below freezing</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">SA</span><span class="n">Salt</span>
+                  <span class="d">it piles up where it walks</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">UV</span><span class="n">UV Light</span>
+                  <span class="d">prints, handprints, footsteps</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">VC</span><span class="n">Video Camera</span>
+                  <span class="d">the ghost on the feed</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">DT</span><span class="n">D.O.T.S.</span>
+                  <span class="d">a silhouette, through the lens</span>
+                </div>
+                <div class="ht-tool">
+                  <span class="g">GB</span><span class="n">Ghost Writing</span>
+                  <span class="d">the pages write on their own</span>
+                </div>
+              </div>
+              <p style="margin-top: 8px">
+                The shop sells the rest: candles, a crucifix, smudge sticks and sanity
+                pills.
+              </p>
+            </section>
+
+            <section>
+              <div class="ht-title">The board and the plan</div>
+              <p>
+                <b>Tab</b> opens the board. Every kind of evidence is on it; the ones
+                the team has are marked, the ones it has not are still out there. The
+                candidates below narrow with every reading, and the board says which
+                reading would rule out the most ghosts. When one ghost is left, name it.
+              </p>
+              <p style="margin-top: 8px">
+                <b>M</b> opens the plan. It follows the floor you are on: the truck, the
+                rooms, your team, and where the ghost was last seen.
+              </p>
+            </section>
+
+            <section>
+              <div class="ht-title">The pay</div>
+              <p>
+                The night pays on the contract: the base award, the difficulty, the
+                objective, the ghost's own rating, and what is left of the team. Every
+                investigator is paid their share of it, and the report after the night
+                shows where every coin came from.
+              </p>
+            </section>
+
+            <section>
+              <div class="ht-title">The keys</div>
+              <div class="ht-keys">
+                <div><kbd>W A S D</kbd> move</div>
+                <div><kbd>Shift</kbd> sprint</div>
+                <div><kbd>Ctrl</kbd> crouch</div>
+                <div><kbd>F</kbd> torch</div>
+                <div><kbd>E</kbd> use what is in hand</div>
+                <div><kbd>1</kbd>–<kbd>0</kbd> pick a tool</div>
+                <div><kbd>Tab</kbd> the board</div>
+                <div><kbd>M</kbd> the plan</div>
+                <div><kbd>T</kbd> talk</div>
+                <div><kbd>V</kbd> push to talk</div>
+                <div><kbd>Esc</kbd> pause</div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="panel-foot">
+          <button class="btn primary" id="btn-howto-close">Got it</button>
+          <span class="spacer"></span>
+          <span class="hint"><kbd>Esc</kbd> closes this</span>
+        </div>
+      </div>
+    </div>
+
     <!-- ============ LOBBY ============ -->
+    <!-- The front door of the room: the code, the team, the contract,
+         and the one button that starts the night. -->
     <div class="screen dimmed" id="lobby">
-      <div class="panel">
-        <h2 id="lobby-title">Waiting for investigators</h2>
-        <p class="hint" style="margin-bottom: 12px">
-          Share this code with your friends:
-        </p>
-        <div class="codebox" id="room-code">—</div>
-        <div class="row" style="justify-content: flex-start; margin: 12px 0 22px">
-          <button class="btn" id="btn-copy-code">Copy invite code</button>
-          <button class="btn" id="btn-copy-link">Copy invite link</button>
+      <div class="panel panel-mid">
+        <div class="panel-head">
+          <div class="eyebrow">Contract room</div>
+          <h2 id="lobby-title">Waiting for investigators</h2>
+          <p class="lead" id="lobby-lead">
+            Give the code to the others. The host sets the night.
+          </p>
         </div>
-        <h2 style="margin-bottom: 10px">Investigators</h2>
-        <div id="playerlist"></div>
-        <div class="row" style="justify-content: flex-start; margin-top: 24px">
-          <div class="field" style="margin: 0">
-            <label for="lobby-map">Location</label>
-            <select id="lobby-map"></select>
-          </div>
-          <div class="field" style="margin: 0">
-            <label for="lobby-diff">Difficulty</label>
-            <select id="lobby-diff">
-              <option value="easy">Easy</option>
-              <option value="medium" selected>Medium</option>
-              <option value="insane">Insane</option>
-              <option value="challenge">Challenge</option>
-            </select>
+
+        <div class="panel-scroll">
+          <div
+            style="
+              display: grid;
+              grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+              gap: var(--s5);
+            "
+          >
+            <section>
+              <div class="eyebrow" style="margin-bottom: var(--s2)">Invite code</div>
+              <div class="codebox" id="room-code">—</div>
+              <div class="row row-start" style="margin-top: var(--s2)">
+                <button class="btn btn-sub" id="btn-copy-code">Copy code</button>
+                <button class="btn btn-sub" id="btn-copy-link">Copy link</button>
+              </div>
+
+              <div class="eyebrow" style="margin: var(--s5) 0 var(--s2)">
+                Investigators
+              </div>
+              <div id="playerlist"></div>
+            </section>
+
+            <section>
+              <div class="eyebrow" style="margin-bottom: var(--s2)">The contract</div>
+              <div class="field" style="margin-top: 0">
+                <label for="lobby-map">Location</label>
+                <select id="lobby-map"></select>
+              </div>
+              <div class="field">
+                <label for="lobby-diff">Difficulty</label>
+                <select id="lobby-diff">
+                  <option value="easy">Easy</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="insane">Insane</option>
+                  <option value="challenge">Challenge</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="lobby-objective">Objective</label>
+                <select id="lobby-objective"></select>
+              </div>
+              <div class="err" id="lobby-err"></div>
+              <p class="hint" style="margin-top: var(--s3)">
+                The shop is open until the night starts. Everything bought there is
+                yours for the contract.
+              </p>
+            </section>
           </div>
         </div>
-        <div class="err" id="lobby-err"></div>
-        <div class="row" style="justify-content: flex-start; margin: 16px 0 22px">
-          <div class="field" style="margin: 0">
-            <label for="lobby-objective">Objective</label>
-            <select id="lobby-objective"></select>
-          </div>
-        </div>
-        <div class="row" style="justify-content: flex-start; margin-top: 16px">
+
+        <div class="panel-foot">
           <button class="btn" id="btn-shop">Equipment shop</button>
           <button class="btn primary" id="btn-start">Begin the investigation</button>
           <button class="btn danger" id="btn-leave">Leave room</button>
+          <span class="spacer"></span>
+          <span class="hint">Tab opens the board · M opens the plan</span>
         </div>
       </div>
     </div>
 
     <!-- ============ PAUSE ============ -->
     <div class="screen dimmed" id="pause">
-      <div class="panel" style="min-width: min(420px, 92vw)">
-        <h2>Paused</h2>
-        <div class="row" style="flex-direction: column; align-items: stretch">
-          <button class="btn primary" id="btn-resume">Resume</button>
-          <button class="btn" id="btn-pause-settings">Settings</button>
-          <button class="btn danger" id="btn-leave-contract">Leave the contract</button>
+      <div class="panel panel-mid">
+        <div class="panel-head">
+          <div class="eyebrow">Paused</div>
+          <h2>The house is holding its breath</h2>
         </div>
+        <div class="row" style="flex-direction: column; align-items: stretch">
+          <button class="btn primary btn-block" id="btn-resume">Resume</button>
+          <button class="btn btn-block" id="btn-pause-settings">Settings</button>
+          <button class="btn danger btn-block" id="btn-leave-contract">
+            Leave the contract
+          </button>
+        </div>
+
+        <div class="rule"></div>
+
+        <div class="eyebrow" style="margin-bottom: var(--s2)">The belt</div>
         <div id="tool-legend"></div>
+
         <div class="rules">
           <div class="title">The nerve</div>
           <p>
@@ -1271,38 +1964,68 @@
             it comes even when everyone is holding on.
           </p>
         </div>
-        <p class="hint" style="margin-top: 18px">
-          Esc resumes · M opens the plan · Tab opens the evidence board · 1-0 pick a
-          tool. Leaving ends the contract for everyone.
-        </p>
+
+        <div class="panel-foot">
+          <span class="hint">
+            <kbd>Esc</kbd> resumes · <kbd>M</kbd> plan · <kbd>Tab</kbd> board ·
+            <kbd>F</kbd> torch · <kbd>1</kbd>–<kbd>0</kbd> pick a tool
+          </span>
+        </div>
       </div>
     </div>
 
     <!-- ============ HUD ============ -->
     <div id="hud">
       <div id="crosshair"></div>
+
       <div id="objective">—<span class="sub"></span></div>
-      <div id="stats">
-        <div class="meterlabel">Sanity</div>
-        <div class="meter"><i id="sanityFill"></i></div>
-        <div class="meterlabel">Stamina</div>
-        <div class="meter"><i id="staminaFill"></i></div>
-        <div class="meterlabel">Battery</div>
-        <div class="battery"><i id="batteryFill"></i></div>
-      </div>
+
+      <!-- The vitals: nerve, wind and torch. -->
+      <section id="stats" aria-label="The investigator">
+        <div class="meter-row" id="meter-sanity">
+          <span class="mr-name">Sanity</span>
+          <span class="mr-bar"><i id="sanityFill"></i></span>
+          <span class="mr-val" id="sanityVal">100%</span>
+          <span class="mr-state" id="sanityState">Steady</span>
+        </div>
+        <div class="meter-row" id="meter-stamina">
+          <span class="mr-name">Stamina</span>
+          <span class="mr-bar"><i id="staminaFill"></i></span>
+          <span class="mr-val" id="staminaVal">100%</span>
+          <span class="mr-state" id="staminaState">Fresh</span>
+        </div>
+        <div class="meter-row" id="meter-torch">
+          <span class="mr-name">Torch</span>
+          <span class="mr-bar"><i id="batteryFill"></i></span>
+          <span class="mr-val" id="torchVal">100%</span>
+          <span class="mr-state" id="torchState">Charged</span>
+        </div>
+        <div id="hud-alert"></div>
+      </section>
+
+      <!-- What the team knows. -->
+      <section id="evidence-panel" aria-label="Evidence">
+        <div class="ep-head">
+          <span class="ep-title">Evidence</span>
+          <span class="ep-count" id="evidence-count">0 / 0</span>
+        </div>
+        <div class="ep-grid" id="evidence-grid"></div>
+        <div class="ep-next" id="evidence-next"></div>
+      </section>
+
       <div id="readout">
-        <span class="lbl">Equipment</span>
+        <span class="lbl">In hand</span>
         <div id="readout-value">—</div>
+        <span class="rd-sub" id="readout-sub"></span>
       </div>
-      <div id="evidence-hints"></div>
-      <div id="perf"></div>
+
       <div id="hotbar"></div>
       <div id="prompt"></div>
       <div id="voice">
         <span class="dot-live"></span><span id="voice-label">TRANSMITTING</span>
       </div>
 
-      <div id="toast"></div>
+      <div id="perf"></div>
     </div>
 
     <!-- The chat and the toast live outside the HUD: the HUD is hidden while
@@ -1328,65 +2051,95 @@
 
     <!-- ============ JOURNAL ============ -->
     <div class="screen dimmed" id="journal">
-      <div class="panel" style="min-width: min(860px, 94vw)">
-        <h2>Evidence board</h2>
-        <div class="hint" id="journal-summary">No evidence recorded yet.</div>
+      <div class="panel panel-wide">
+        <div class="panel-head">
+          <div class="eyebrow">Evidence board</div>
+          <h2>What the team has found</h2>
+          <p class="lead" id="journal-summary">No evidence recorded yet.</p>
+        </div>
         <div class="hint" id="journal-hints"></div>
         <div class="progress"><div id="journal-progress"></div></div>
         <div id="journal-body">
           <div class="grid" id="journal-grid"></div>
           <div id="journal-candidates">
-            <div class="title">CANDIDATES</div>
+            <div class="title">Candidates</div>
             <div class="chips" id="journal-chips"></div>
           </div>
         </div>
-        <div class="row" style="justify-content: space-between; margin-top: 22px">
+        <div class="panel-foot">
           <button class="btn" id="btn-journal-close">Close</button>
           <button class="btn primary" id="btn-identify" style="display: none">
             Submit the ghost
           </button>
+          <span class="spacer"></span>
+          <span class="hint"><kbd>Tab</kbd> closes the board</span>
         </div>
       </div>
     </div>
 
     <!-- ============ FLOOR PLAN ============ -->
     <div class="screen dimmed" id="map">
-      <div class="panel" style="min-width: min(900px, 95vw)">
-        <h2>Floor plan</h2>
-        <div class="hint" id="map-summary">The building as it stands.</div>
+      <div class="panel panel-wide">
+        <div class="panel-head">
+          <div class="eyebrow">Floor plan</div>
+          <h2>Where you are</h2>
+          <p class="lead" id="map-summary">The building as it stands.</p>
+        </div>
         <canvas id="map-canvas"></canvas>
-        <div class="row" style="justify-content: flex-start; margin-top: 18px">
+        <div class="mapkey">
+          <span><i style="background: #7fd4ff"></i>You</span>
+          <span><i style="background: #68d391"></i>Team</span>
+          <span><i style="background: #ff6b6b"></i>Ghost</span>
+          <span><i style="background: #e9c46a"></i>Truck</span>
+          <span><i style="background: #b794f6"></i>Objective</span>
+        </div>
+        <div class="panel-foot">
           <button class="btn primary" id="btn-map-close">Close</button>
-          <div class="hint" style="margin-left: 16px">
-            M — open the plan · the plan follows the floor you are on
-          </div>
+          <span class="spacer"></span>
+          <span class="hint">
+            <kbd>M</kbd> opens the plan · the plan follows the floor you are on
+          </span>
         </div>
       </div>
     </div>
 
     <!-- ============ SHOP ============ -->
     <div class="screen dimmed" id="shop">
-      <div class="panel" style="min-width: min(880px, 94vw)">
-        <h2>Truck shop</h2>
-        <div class="shophead">
-          <span>Funds available</span>
-          <span class="amt" id="shop-money">$0</span>
+      <div class="panel panel-wide" style="height: min(88vh, 860px)">
+        <div class="panel-head">
+          <div class="eyebrow">Equipment</div>
+          <h2>Truck shop</h2>
+          <div class="shophead">
+            <span>Funds available</span>
+            <span class="amt" id="shop-money">$0</span>
+          </div>
         </div>
-        <div class="shopgrid" id="shop-grid"></div>
-        <div class="row" style="justify-content: flex-start; margin-top: 22px">
+        <div class="panel-scroll">
+          <div class="shopgrid" id="shop-grid"></div>
+        </div>
+        <div class="panel-foot">
           <button class="btn primary" id="btn-shop-close">Close shop</button>
+          <span class="spacer"></span>
+          <span class="hint">The shop closes when the night starts</span>
         </div>
       </div>
     </div>
 
     <!-- ============ RESULTS ============ -->
     <div class="screen dimmed" id="results">
-      <div class="panel">
-        <h2 id="results-title">Investigation ended</h2>
-        <div class="resultline" id="results-body"></div>
-        <div class="row" style="justify-content: flex-start; margin-top: 24px">
+      <div class="panel panel-mid">
+        <div class="panel-head">
+          <div class="eyebrow" id="results-eyebrow">Night report</div>
+          <h2 id="results-title">Investigation ended</h2>
+        </div>
+        <div class="panel-scroll">
+          <div class="resultline" id="results-body"></div>
+        </div>
+        <div class="panel-foot">
           <button class="btn primary" id="btn-again">Return to the truck</button>
           <button class="btn" id="btn-results-close">Leave</button>
+          <span class="spacer"></span>
+          <span class="hint"><kbd>Esc</kbd> returns to the truck</span>
         </div>
       </div>
     </div>

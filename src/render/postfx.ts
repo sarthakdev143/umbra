@@ -19,6 +19,10 @@ export const GradeShader = {
     uHallucination: { value: 0.0 },
     uFlash: { value: 0.0 },
     uSaturation: { value: 1.0 },
+    /** How cold the shadows are. The night is blue; the torch is not. */
+    uCold: { value: 0.35 },
+    /** How much heat the light the investigator carries keeps. */
+    uWarm: { value: 0.45 },
     uResolution: { value: [1, 1] as [number, number] },
   },
   vertexShader: /* glsl */ `
@@ -37,6 +41,8 @@ export const GradeShader = {
     uniform float uHallucination;
     uniform float uFlash;
     uniform float uSaturation;
+    uniform float uCold;
+    uniform float uWarm;
     uniform vec2 uResolution;
     varying vec2 vUv;
 
@@ -81,6 +87,22 @@ export const GradeShader = {
       // Vignette.
       float vig = smoothstep(0.92, 0.18, r2 * (1.6 + 0.9 * uHallucination));
       colour *= mix(1.0, vig, uVignette);
+
+      // The split tone.
+      //
+      // The night is cold and the torch is warm, so the shadows go blue and
+      // the light the investigator is carrying keeps its heat. Amber is the
+      // only warm colour in the game, and this is where that promise is
+      // kept: the whole frame is blue except for what the player holds.
+      float tone = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+      float shadowMask = 1.0 - smoothstep(0.0, 0.45, tone);
+      colour = mix(colour, colour * vec3(0.80, 0.93, 1.24), shadowMask * uCold);
+      float highMask = smoothstep(0.45, 1.30, tone);
+      colour = mix(colour, colour * vec3(1.09, 1.0, 0.86), highMask * uWarm);
+
+      // The night is not a void. A little of the sky is left in the black,
+      // so the dark reads as a place rather than as a missing picture.
+      colour += vec3(0.0016, 0.0022, 0.0042) * (1.0 - shadowMask * 0.35);
 
       // Animated film grain, heavier in shadow.
       float n = hash(uv * uResolution + fract(uTime) * 137.0);

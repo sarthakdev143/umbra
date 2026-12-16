@@ -34,6 +34,38 @@ export class RemoteAvatar {
       color: 0xb9a48c,
       roughness: 0.9,
     });
+    // The reflective band on the jacket. It is the one warm colour in the
+    // game and it is on the thing the player has to find in the dark: a
+    // teammate has to be readable across a room without a nameplate.
+    const hiVis = new THREE.MeshStandardMaterial({
+      color: 0xffb454,
+      roughness: 0.5,
+      metalness: 0.02,
+      emissive: 0x4a3110,
+      emissiveIntensity: 0.7,
+    });
+    // The torch in the investigator's hand: a dark barrel and a lit lens.
+    const torchBody = new THREE.MeshStandardMaterial({
+      color: 0x2b2d31,
+      roughness: 0.45,
+      metalness: 0.4,
+      emissive: 0x0a0b0d,
+      emissiveIntensity: 0.3,
+    });
+    const torchLens = new THREE.MeshStandardMaterial({
+      color: 0x241c10,
+      roughness: 0.25,
+      metalness: 0.1,
+      emissive: 0xffcf86,
+      emissiveIntensity: 2.4,
+    });
+    // The haversack on the back: the silhouette of somebody carrying
+    // equipment, and the only way to tell which way they are facing.
+    const bag = new THREE.MeshStandardMaterial({
+      color: 0x2f3339,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), skin);
     head.position.y = 1.62;
@@ -63,18 +95,60 @@ export class RemoteAvatar {
     legR.position.set(-0.095, 0.44, 0);
     legR.castShadow = true;
 
+    // The reflective band across the chest.
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.175, 0.175, 0.05, 18),
+      hiVis,
+    );
+    band.position.y = 1.33;
+    band.castShadow = true;
+
+    // The haversack, behind the shoulders.
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.14), bag);
+    pack.position.set(0, 1.12, 0.16);
+    pack.castShadow = true;
+
+    // The torch, in the right hand, pointing where the investigator walks.
+    // It is a child of the arm, so it swings with the walk cycle.
+    const torch = new THREE.Group();
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.017, 0.019, 0.14, 12),
+      torchBody,
+    );
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.z = -0.05;
+    barrel.castShadow = true;
+    const torchHead = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.027, 0.019, 0.05, 14),
+      torchBody,
+    );
+    torchHead.rotation.x = Math.PI / 2;
+    torchHead.position.z = -0.135;
+    torchHead.castShadow = true;
+    const lens = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.008, 14),
+      torchLens,
+    );
+    lens.rotation.x = Math.PI / 2;
+    lens.position.z = -0.162;
+    torch.add(barrel, torchHead, lens);
+    torch.position.set(0, -0.27, -0.02);
+    torch.rotation.x = -0.12;
+    armR.add(torch);
+
     this.armL = armL;
     this.armR = armR;
     this.legL = legL;
     this.legR = legR;
     this.body.add(head, torso, hips, armL, armR, legL, legR);
+    this.body.add(band, pack);
     this.group.add(this.body);
 
     this.nameplate = new THREE.Sprite(
       new THREE.SpriteMaterial({ transparent: true, depthTest: false }),
     );
     this.nameplate.position.y = 1.95;
-    this.nameplate.scale.set(0.9, 0.22, 1);
+    this.nameplate.scale.set(0.78, 0.2, 1);
     this.group.add(this.nameplate);
     this.setName(name);
   }
@@ -85,12 +159,18 @@ export class RemoteAvatar {
     canvas.height = 64;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.font = '600 28px ui-monospace, monospace';
+      // The plate is drawn around the name rather than across the whole
+      // canvas, so a short name does not sit on a wide black slab.
+      const label = name.slice(0, 14).toUpperCase();
+      ctx.font = '600 26px ui-monospace, monospace';
+      const width = Math.min(248, ctx.measureText(label).width + 22);
+      const left = (256 - width) / 2;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(0, 8, 256, 48);
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(6, 6, 9, 0.62)';
+      ctx.fillRect(left, 12, width, 40);
       ctx.fillStyle = '#ffb454';
-      ctx.fillText(name.slice(0, 14).toUpperCase(), 128, 40);
+      ctx.fillText(label, 128, 32);
     }
     this.nameTexture?.dispose();
     this.nameTexture = new THREE.CanvasTexture(canvas);
