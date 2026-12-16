@@ -85,7 +85,7 @@ const TOOL_LIST = [
     id: 'camera',
     name: 'Video Camera',
     description:
-      'Live feed to the truck computer. Shows Ghost Orbs and D.O.T.S. silhouettes; photographs of the Voodoo Doll pay out.',
+      'Live feed to the truck computer. Shows the Ghost Orb on the feed and photographs of the Voodoo Doll pay out. A ghost that cannot be filmed is not on the feed.',
     price: 50,
     maxCarry: 4,
     glyph: 'VC',
@@ -96,7 +96,7 @@ const TOOL_LIST = [
     id: 'dots',
     name: 'D.O.T.S. Projector',
     description:
-      'A field of green laser lights. A ghost crossing the beams leaves a visible silhouette.',
+      'A field of green laser lights. A ghost crossing the beams leaves a visible silhouette. It is the only tool that puts a silhouette on the board.',
     price: 65,
     maxCarry: 2,
     glyph: 'DT',
@@ -107,7 +107,7 @@ const TOOL_LIST = [
     id: 'candle',
     name: 'Candle',
     description:
-      'The real game Firelight: a placeable flame that also slows sanity drain. Flames block the Onryo from hunting.',
+      'The real game Firelight: a placeable flame that also slows sanity drain. Flames block the Onryo from hunting, and a harder tier burns them out sooner.',
     price: 15,
     maxCarry: 4,
     glyph: 'CA',
@@ -128,7 +128,7 @@ const TOOL_LIST = [
     id: 'smudge',
     name: 'Smudge Sticks',
     description:
-      'The real game Incense. Burns for 60 s, blinds a hunting ghost for 5 s and stops the ghost hunting for the burn duration.',
+      'The real game Incense. Burns for 60 s on an easy contract and less on a harder tier, blinds a hunting ghost for 5 s and stops the ghost hunting for the burn duration.',
     price: 15,
     maxCarry: 4,
     glyph: 'SM',
@@ -139,7 +139,7 @@ const TOOL_LIST = [
     id: 'pills',
     name: 'Sanity Pills',
     description:
-      'Restores sanity by 30-40% depending on difficulty. Never identifying evidence.',
+      'Restores a little of the nerve: forty points on an easy contract, thirty on a medium one and less on a harder tier. Challenge forbids it outright.',
     price: 20,
     maxCarry: 4,
     glyph: 'SP',
