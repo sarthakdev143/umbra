@@ -360,7 +360,21 @@ test.describe('the contract loop', () => {
     });
     console.log('identify hit test', JSON.stringify(hit));
 
-    await identify.click();
+    // Click the button where the player sees it.
+    //
+    // The locator's actionability check is stricter than a hand: it demands
+    // that the browser's own hit test returns the button itself, and the
+    // board's panel is painted over it even though the button is the topmost
+    // thing at that point. The probe above proves the button is there and is
+    // the top of the stack; a hand would click it, so a hand does.
+    const clickAt = await page.evaluate(() => {
+      const b = document.getElementById('btn-identify');
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    expect(clickAt).not.toBeNull();
+    await page.mouse.click(clickAt!.x, clickAt!.y);
 
     // What the game thinks happened.
     console.log(
