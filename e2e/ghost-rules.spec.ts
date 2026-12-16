@@ -445,8 +445,31 @@ test.describe('the ghost rules', () => {
         )
         .toBe('wraith');
 
-      // The other investigator raises the crucifix on the host's ghost.
-      const raised = await b.evaluate(() => {
+      // The other investigator raises the crucifix.
+      //
+      // The ghost lives on the host, so the host is the machine that has to
+      // hear about it: the crucifix another investigator raised has to reach
+      // the host, and the host's list of raised crucifixes is what holds the
+      // ghost off.
+      await b.evaluate(() => {
+        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
+        g2.G.equipment?.equip('crucifix');
+      });
+      await b.keyboard.press('KeyE');
+      await expect
+        .poll(
+          async () =>
+            a.evaluate(
+              () =>
+                (window as unknown as { __umbra: Debug }).__umbra.G.remoteCrucifix
+                  .length ?? 0,
+            ),
+          { timeout: QUICK_TIMEOUT, intervals: [250] },
+        )
+        .toBeGreaterThan(0);
+
+      // The ghost is held where the crucifix is, and it is made to hunt.
+      const raised = await a.evaluate(() => {
         const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         const ghost = g2.G.ghost;
         const spot = g2.G.remoteCrucifix[0];

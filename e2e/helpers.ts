@@ -388,7 +388,12 @@ export const readReport = (page: Page): Promise<Report> =>
       items.push({ label, amount: money(inner) });
     }
     const total = items.find((item) => /^total\b/i.test(item.label))?.amount ?? 0;
-    const share = money(body.match(/class="share">Your share<b>([\s\S]*?)<\/b>/)?.[1]);
+    // The share is a label and a value: the label is a span and the value
+    // is the first bold thing after it. The window is bounded so the match
+    // cannot run past the share and pick up something else.
+    const share = money(
+      body.match(/class="share"[\s\S]{0,80}?<b>([\s\S]*?)<\/b>/)?.[1],
+    );
     const wallet = money(body.match(/<span>Wallet<\/span><b>([\s\S]*?)<\/b>/)?.[1]);
     return { items, total, share, wallet };
   });
