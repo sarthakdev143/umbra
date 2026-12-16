@@ -1,162 +1,116 @@
 import { test, expect, type Page } from '@playwright/test';
+import {
+  boot,
+  BOOT_TIMEOUT,
+  HUD_TIMEOUT,
+  LONG_TIMEOUT,
+  LOBBY_TIMEOUT,
+  QUICK_TIMEOUT,
+  holdGhostAt,
+  openBoard,
+  pinGhost,
+  readBoard,
+  readCarrying,
+  readDead,
+  readJournal,
+  readReadings,
+  readReport,
+  readToast,
+  readWallet,
+  relayQuery,
+  restoreRandom,
+  startSolo,
+  watchReadings,
+} from './helpers';
 
 /**
  * The contract loop, end to end.
  *
- * These tests play the game through its real interface — clicks and key presses — and
- * read the state the game publishes. They are slow in CI because the runner renders
- * in software, so the timeouts are generous.
+ * These tests play the game through its real interface - clicks and key
+ * presses - and read the state the game publishes. They are slow in CI
+ * because the runner renders in software, so the timeouts are generous.
+ *
+ * Two rules the suite follows, both learned the hard way:
+ *
+ *   1. a test that needs a ghost with a property pins that ghost by its
+ *      roster id, because the contract draws one at random and the ghosts
+ *      differ in exactly the ways a test can trip over;
+ *   2. a test never reads a live value once. The runner draws at about a
+ *      frame a second, so a value the game has not written yet reads as
+ *      empty, and a test that reads it once is a test that lies.
  */
 
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
-
-const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 90_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 90_000 },
-  );
-};
-
-interface State {
-  phase: string;
-  audio: string | null;
-  player: { x: number; y: number; z: number } | null;
-  ghost: { id: string; mode: string; x: number; y: number; z: number } | null;
-  journal: string[];
-  evidenceDefs: string[];
-  money: number;
-  owned: Record<string, number>;
-  upgrades: Record<string, number>;
-  tools: string[];
-  bots: number;
-  code: string | null;
-  isHost: boolean;
-}
-
-const read = (page: Page) =>
+/** The ghost the contract drew, and whether it is there yet. */
+const readGhostId = (page: Page): Promise<string | null> =>
   page.evaluate(() => {
-    const g = (window as unknown as { __umbra: Record<string, never> })
-      .__umbra as never as {
-      phase: string;
-      G: Record<string, never>;
-      session: {
-        journal: { list(): unknown[] };
-        match: { players: Record<string, unknown> };
-      };
-      transport: { roomId: string; isHost: boolean };
-      player: { position: { x: number; y: number; z: number } };
-    };
-    const G = g.G as unknown as {
-      ghost: {
-        ghostId: string;
-        state: { mode: string; pos: { x: number; y: number; z: number } };
-      } | null;
-      audio: { context: { state: string } } | null;
-      equipment: { inventory: string[]; carrying: string | null };
-      economy: {
-        money: number;
-        owned: Record<string, number>;
-        upgrades: Record<string, number>;
-      } | null;
-      bots: unknown[];
-    };
-    const evidenceDefs = (g.G as unknown as { evidenceDefs: { id: string }[] })
-      .evidenceDefs;
-    return {
-      phase: g.phase,
-      audio: G.audio ? G.audio.context.state : null,
-      player: g.player
-        ? {
-            x: +g.player.position.x.toFixed(2),
-            y: +g.player.position.y.toFixed(2),
-            z: +g.player.position.z.toFixed(2),
-          }
-        : null,
-      ghost: G.ghost
-        ? {
-            id: G.ghost.ghostId,
-            mode: G.ghost.state.mode,
-            x: +G.ghost.state.pos.x.toFixed(2),
-            y: +G.ghost.state.pos.y.toFixed(2),
-            z: +G.ghost.state.pos.z.toFixed(2),
-          }
-        : null,
-      journal: (g.session.journal.list() as { evidence: string }[]).map(
-        (e) => e.evidence,
-      ),
-      evidenceDefs: evidenceDefs.map((e) => e.id),
-      money: G.economy ? G.economy.money : -1,
-      owned: G.economy ? G.economy.owned : {},
-      upgrades: G.economy ? G.economy.upgrades : {},
-      tools: G.equipment ? G.equipment.inventory : [],
-      bots: (G.bots || []).length,
-      code: g.transport ? g.transport.roomId : null,
-      isHost: g.transport ? g.transport.isHost : false,
-    } as unknown as State;
+    const g = (
+      window as unknown as {
+        __umbra: { G: { ghost: { ghostId: string } | null } };
+      }
+    ).__umbra;
+    return g.G.ghost ? g.G.ghost.ghostId : null;
   });
-
-/**
- * Draw a particular ghost. The contract picks one at random, so the draw is
- * pinned; everything after it is the game's own behaviour.
- */
-const pinGhost = async (page: Page, id: string) => {
-  await page.evaluate((wanted: string) => {
-    const g = (window as unknown as { __umbra: Record<string, never> })
-      .__umbra as never as {
-      G: { ghostRoster: { id: string }[] };
-    };
-    const original = Math.random;
-    (window as unknown as { __restoreRandom?: () => void }).__restoreRandom = () => {
-      Math.random = original;
-    };
-    Math.random = () => {
-      const roster = g.G.ghostRoster;
-      const index = roster.findIndex((ghost) => ghost.id === wanted);
-      if (index < 0) return 0.5;
-      return (index + 0.5) / roster.length;
-    };
-  }, id);
-};
-
-/** Start a solo contract and return once the HUD is live. */
-const startSolo = async (page: Page) => {
-  page.on('console', (m) => {
-    if (m.text().startsWith('[umbra]')) console.log('[page]', m.text());
-  });
-  await boot(page, '?relay=' + encodeURIComponent(RELAY));
-  await page.click('#btn-create');
-  await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
-  await page.click('#btn-start');
-  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-  await page.waitForTimeout(2000);
-};
 
 test.describe('the contract loop', () => {
   // A solo contract, from the room to the win screen, on a runner that
   // renders in software. The default hundred and twenty seconds is not
   // enough for that any more.
-  test.setTimeout(300_000);
+  test.setTimeout(1_200_000);
+
   test('boots clean, makes a room and starts a contract', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
 
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
-    await expect(page.locator('#menu')).toHaveClass(/active/, { timeout: 60_000 });
+    await boot(page, relayQuery());
+    await expect(page.locator('#menu')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
 
     // The menu must unlock audio: the buttons are what players press.
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
 
-    const s = await read(page);
+    // The audio context is resumed by the click that opened the menu, and a
+    // resume is a promise: the context is still suspended a moment after
+    // the click, so the state is waited for rather than read once.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const g = (
+              window as unknown as {
+                __umbra: { G: { audio: { context: { state: string } } | null } };
+              }
+            ).__umbra;
+            return g.G.audio ? g.G.audio.context.state : null;
+          }),
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBe('running');
+
+    const s = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            phase: string;
+            G: { bots: unknown[] };
+            transport: { roomId: string } | null;
+          };
+        }
+      ).__umbra;
+      return {
+        phase: g.phase,
+        code: g.transport ? g.transport.roomId : null,
+        bots: (g.G.bots || []).length,
+      };
+    });
     expect(s.phase).toBe('in_game');
-    expect(s.audio).toBe('running');
     expect(s.code).toBeTruthy();
     expect(s.bots).toBeGreaterThan(0);
     expect(errors).toEqual([]);
@@ -166,24 +120,53 @@ test.describe('the contract loop', () => {
     page,
   }) => {
     await startSolo(page);
-    const before = await read(page);
+    const before = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: { player: { position: { x: number; y: number; z: number } } };
+        }
+      ).__umbra;
+      return { ...g.player.position };
+    });
 
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(3000);
+    // The distance is waited for, not timed: a runner that draws at about a
+    // frame a second covers a different distance in three seconds than one
+    // that draws at sixty, and the test used to fail on the slow one.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            (from: { x: number; z: number }) => {
+              const g = (
+                window as unknown as {
+                  __umbra: {
+                    player: { position: { x: number; y: number; z: number } };
+                  };
+                }
+              ).__umbra;
+              const p = g.player.position;
+              return Math.hypot(p.x - from.x, p.z - from.z);
+            },
+            { x: before.x, z: before.z },
+          ),
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBeGreaterThan(0.5);
     await page.keyboard.up('KeyW');
-    await page.waitForTimeout(800);
 
-    const after = await read(page);
-    expect(after.player).not.toBeNull();
-    const moved = Math.hypot(
-      (after.player?.x ?? 0) - (before.player?.x ?? 0),
-      (after.player?.z ?? 0) - (before.player?.z ?? 0),
-    );
+    const after = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: { player: { position: { x: number; y: number; z: number } } };
+        }
+      ).__umbra;
+      return { ...g.player.position };
+    });
+    const moved = Math.hypot(after.x - before.x, after.z - before.z);
     expect(moved).toBeGreaterThan(0.5);
     // The body origin sits a fixed height above the floor.
-    expect(Math.abs((after.player?.y ?? 99) - (before.player?.y ?? 0))).toBeLessThan(
-      1.5,
-    );
+    expect(Math.abs(after.y - before.y)).toBeLessThan(1.5);
   });
 
   test('evidence can be gathered, narrows the roster and wins the contract', async ({
@@ -194,229 +177,129 @@ test.describe('the contract loop', () => {
     // pinned to a ghost with that evidence and the ghost is held in front of
     // the investigator, because a ghost that wanders out of the beam leaves no
     // reading behind and the test was passing on the luck of the draw.
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await pinGhost(page, 'aswang');
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await page.waitForTimeout(2000);
-
-    // Bring the ghost next to the investigator so its signals are readable,
-    // and keep it there.
-    await page.evaluate(() => {
-      const g = (
-        window as unknown as { __umbra: { G: { ghost: { position: unknown } } } }
-      ).__umbra;
-      const ghost = g.G.ghost as unknown as {
-        position: { x: number; y: number; z: number };
-      };
-      const player = (
-        window as unknown as {
-          __umbra: { player: { position: { x: number; y: number; z: number } } };
-        }
-      ).__umbra.player.position;
-      const x = player.x + 1.2;
-      const y = player.y;
-      const z = player.z + 1.2;
-      ghost.position.x = x;
-      ghost.position.y = y;
-      ghost.position.z = z;
-      window.setInterval(() => {
-        const live = (
-          window as unknown as {
-            __umbra: {
-              G: { ghost: { position: { x: number; y: number; z: number } } };
-            };
-          }
-        ).__umbra;
-        live.G.ghost.position.x = x;
-        live.G.ghost.position.y = y;
-        live.G.ghost.position.z = z;
-      }, 16);
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
     });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('aswang');
+    await restoreRandom(page);
 
-    // Hold the D.O.T.S. projector and scan repeatedly.
+    // The ghost is held next to the investigator so its signals are readable.
+    await holdGhostAt(page, 1.5);
+
+    // The D.O.T.S. projector is the eighth slot of the loadout.
     await page.keyboard.press('Digit8');
-    await page.waitForTimeout(600);
-    const equipped = await page.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: { G: { equipment: { carrying: string | null } } };
-        }
-      ).__umbra;
-      return g.G.equipment.carrying;
-    });
-    expect(equipped).toBe('dots');
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('dots');
 
-    for (let i = 0; i < 8; i++) {
-      await page.keyboard.press('KeyE');
-      await page.waitForTimeout(500);
-    }
+    // The projector is used until it has read the ghost. Each poll takes the
+    // projector out and fires it, so the reading arrives on the game's own
+    // schedule rather than on the test's.
+    await expect
+      .poll(
+        async () => {
+          await page.keyboard.press('KeyE');
+          const journal = await readJournal(page);
+          return journal.some((entry) => entry.evidence === 'dots');
+        },
+        { timeout: LONG_TIMEOUT, intervals: [1000] },
+      )
+      .toBe(true);
 
-    const s = await read(page);
-    expect(s.journal.length).toBeGreaterThan(0);
-    expect(s.evidenceDefs.length).toBeGreaterThan(5);
+    const journal = await readJournal(page);
+    expect(journal.length).toBeGreaterThan(0);
+    // And the board knows what a reading means.
+    const defs = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __umbra: { G: { evidenceDefs: { id: string }[] } };
+          }
+        ).__umbra.G.evidenceDefs.length,
+    );
+    expect(defs).toBeGreaterThan(5);
   });
 
-  test('the contract can be won by identifying the ghost', async ({ page }) => {
-    await startSolo(page);
-
-    // Put the ghost next to the investigator so its evidence signals are readable.
-    await page.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: {
-            G: { ghost: { position: { x: number; y: number; z: number } } };
-            player: { position: { x: number; y: number; z: number } };
-          };
-        }
-      ).__umbra;
-      const ghost = g.G.ghost.position;
-      const player = g.player.position;
-      ghost.x = player.x + 1.0;
-      ghost.y = player.y;
-      ghost.z = player.z + 1.0;
+  test('the contract can be won by naming the ghost on the board', async ({ page }) => {
+    // The board names a ghost when the readings leave one candidate, and the
+    // readings it is given are the ghost's own identifying set: the first
+    // three entries of its roster entry, which are unique per ghost. The
+    // draw is pinned so the expectation names a particular ghost.
+    await boot(page, relayQuery());
+    await pinGhost(page, 'wraith');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
     });
-
-    // Scan with the projector until the evidence identifies the ghost.
-    // The board is driven to name the ghost: the ghost's own readings go on
-    // the board, the way they do in a contract. The board names a ghost when
-    // the readings leave exactly one candidate, so the whole of that ghost's
-    // evidence goes on. A scan of the projector leaves whatever readings it
-    // happens to catch behind, and most of those runs never named a ghost.
-    await page.evaluate(() => {
-      const g = (window as unknown as { __umbra: Record<string, never> })
-        .__umbra as never as {
-        G: {
-          session: {
-            recordEvidence: (
-              id: string,
-              tool: string,
-              value: number,
-              player: string,
-            ) => void;
-          };
-          ghostRoster: { id: string; evidence: string[] }[];
-          ghost: { ghostId: string } | null;
-          selfId: string;
-        };
-      };
-      const ghost = g.G.ghostRoster.find((x) => x.id === g.G.ghost?.ghostId);
-      if (!ghost) return;
-      for (const evidence of ghost.evidence) {
-        g.G.session.recordEvidence(evidence, 'book', 1, g.G.selfId);
-      }
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
     });
-    await page.waitForTimeout(1200);
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('wraith');
+    await restoreRandom(page);
 
-    const s = await read(page);
-    expect(s.journal.length).toBeGreaterThanOrEqual(3);
-
-    // The board names the ghost, and the team submits it. The contract is
-    // won when an investigator says so, not when the board notices.
-    await page.keyboard.press('Tab');
-    await expect(page.locator('#journal')).toHaveClass(/active/, { timeout: 20_000 });
-    const identify = page.locator('#btn-identify');
-    await expect(identify).toBeVisible({ timeout: 30_000 });
-
-    // The board has to name the ghost that is in the building. Waiting for
-    // the name, and saying which ghost was expected, turns a mystery
-    // timeout into a statement about what went wrong.
-    const ghostName = await page.evaluate(() => {
+    // The team records the ghost's own identifying evidence.
+    await page.evaluate(() => {
       const g = (
         window as unknown as {
           __umbra: {
             G: {
-              ghostRoster: { id: string; name: string }[];
+              session: {
+                recordEvidence: (
+                  id: string,
+                  tool: string,
+                  value: number,
+                  player: string,
+                ) => void;
+              } | null;
+              ghostRoster: { id: string; evidence: string[] }[];
               ghost: { ghostId: string } | null;
+              selfId: string;
             };
           };
         }
       ).__umbra;
-      const id = g.G.ghost?.ghostId;
-      return g.G.ghostRoster.find((r) => r.id === id)?.name ?? id ?? '';
+      const ghost = g.G.ghostRoster.find((x) => x.id === g.G.ghost?.ghostId);
+      if (!ghost || !g.G.session) return;
+      const tools: Record<string, string> = {
+        emf5: 'emf',
+        spiritbox: 'spiritbox',
+        freezing: 'thermometer',
+        uv: 'uv',
+        dots: 'dots',
+        writing: 'book',
+        ball: 'camera',
+      };
+      for (const evidence of ghost.evidence.slice(0, 3)) {
+        g.G.session.recordEvidence(evidence, tools[evidence] ?? 'book', 1, g.G.selfId);
+      }
     });
+
+    // The board is opened and it names the ghost.
+    await openBoard(page);
     await expect
-      .poll(async () => (await identify.textContent()) ?? '', {
-        timeout: 60_000,
+      .poll(async () => (await readBoard(page)).named, {
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
-      .toContain(ghostName);
+      .toBe('Wraith');
 
     // Where the button is, and what is under the pointer. The runner draws at
     // about a frame a second, so the hit test can be looking at an old frame.
-    const geometry = await page.evaluate(() => {
-      const button = document.getElementById('btn-identify');
-      if (!button) return null;
-      const box = button.getBoundingClientRect();
-      const row = button.parentElement?.getBoundingClientRect();
-      const under = document.elementFromPoint(
-        box.left + box.width / 2,
-        box.top + box.height / 2,
-      );
-      return {
-        button: { x: box.x, y: box.y, w: box.width, h: box.height },
-        row: row ? { x: row.x, y: row.y, w: row.width, h: row.height } : null,
-        under: under ? under.tagName + '#' + under.id + '.' + under.className : 'none',
-      };
-    });
-    console.log('identify geometry', JSON.stringify(geometry));
-    const hit = await page.evaluate(() => {
-      const button = document.getElementById('btn-identify');
-      if (!button) return null;
-      const box = button.getBoundingClientRect();
-      const style = getComputedStyle(button);
-      const chain: string[] = [];
-      let node: HTMLElement | null = button as HTMLElement;
-      while (node && chain.length < 6) {
-        const s = getComputedStyle(node);
-        chain.push(
-          (node.id || node.className || node.tagName) +
-            ':' +
-            s.pointerEvents +
-            '/' +
-            s.position +
-            '/' +
-            s.zIndex,
-        );
-        node = node.parentElement;
-      }
-      const at = document.elementFromPoint(
-        box.left + box.width / 2,
-        box.top + box.height / 2,
-      );
-      const panel = button.closest('.panel') as HTMLElement | null;
-      const panelBox = panel ? panel.getBoundingClientRect() : null;
-      return {
-        pointerEvents: style.pointerEvents,
-        position: style.position,
-        zIndex: style.zIndex,
-        chain,
-        at: at ? at.tagName + '#' + at.id + '.' + at.className : 'none',
-        button: { x: box.left, y: box.top, w: box.width, h: box.height },
-        panel: panelBox
-          ? {
-              x: panelBox.left,
-              y: panelBox.top,
-              w: panelBox.width,
-              h: panelBox.height,
-              client: panel.clientHeight,
-              scroll: panel.scrollHeight,
-              overflow: getComputedStyle(panel).overflow,
-            }
-          : null,
-      };
-    });
-    console.log('identify hit test', JSON.stringify(hit));
-
-    // Click the button where the player sees it.
-    //
-    // The locator's actionability check is stricter than a hand: it demands
-    // that the browser's own hit test returns the button itself, and the
-    // board's panel is painted over it even though the button is the topmost
-    // thing at that point. The probe above proves the button is there and is
-    // the top of the stack; a hand would click it, so a hand does.
     const clickAt = await page.evaluate(() => {
       const b = document.getElementById('btn-identify');
       if (!b) return null;
@@ -426,52 +309,49 @@ test.describe('the contract loop', () => {
     expect(clickAt).not.toBeNull();
     await page.mouse.click(clickAt!.x, clickAt!.y);
 
-    // What the game thinks happened.
-    console.log(
-      'phase after the click',
-      await page.evaluate(
-        () => (window as unknown as { __umbra: { phase: string } }).__umbra.phase,
-      ),
-    );
-
     // The win screen must appear: the contract is complete.
-    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     const resultText = await page.locator('#results').innerText();
     expect(resultText.toLowerCase()).toContain('complete');
   });
 
   test('a photo contract can be won by photographing the ghost', async ({ page }) => {
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    // The ghost is drawn at random and it roams, so a runner that draws at
+    // about a frame a second would let it walk out of the picture before the
+    // camera came out of the bag. The draw is pinned and the ghost is held.
+    await boot(page, relayQuery());
+    await pinGhost(page, 'dayan');
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.selectOption('#lobby-objective', 'photo');
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await page.waitForTimeout(2000);
-
-    // Put the ghost in front of the investigator.
-    await page.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: {
-            G: { ghost: { position: { x: number; y: number; z: number } } };
-            player: { position: { x: number; y: number; z: number } };
-          };
-        }
-      ).__umbra;
-      const ghost = g.G.ghost.position;
-      const player = g.player.position;
-      ghost.x = player.x + 1.5;
-      ghost.y = player.y;
-      ghost.z = player.z;
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
     });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('dayan');
+    await restoreRandom(page);
+
+    await holdGhostAt(page, 1.5);
 
     // The camera is the seventh slot of the loadout.
     await page.keyboard.press('Digit7');
-    await page.waitForTimeout(500);
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('camera');
     await page.keyboard.press('KeyE');
 
-    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: LONG_TIMEOUT,
+    });
     const text = await page.locator('#results').innerText();
     expect(text.toLowerCase()).toContain('complete');
   });
@@ -482,13 +362,20 @@ test.describe('the contract loop', () => {
     // and the Shade cannot hunt in the room they are in. The draw is pinned to
     // a ghost that hunts, so the test proves the kill and the coming back and
     // not the luck of the draw.
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await pinGhost(page, 'spirit');
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await page.waitForTimeout(2000);
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('spirit');
+    await restoreRandom(page);
 
     // Make the ghost hunt, and give it the investigator's position.
     await page.evaluate(() => {
@@ -501,7 +388,12 @@ test.describe('the contract loop', () => {
                 forceHunt(): void;
               };
             };
-            player: { position: { x: number; y: number; z: number } };
+            player: {
+              position: { x: number; y: number; z: number };
+              sanity: number;
+              flashlightOn: boolean;
+              yaw: number;
+            };
           };
         }
       ).__umbra;
@@ -528,35 +420,263 @@ test.describe('the contract loop', () => {
     // It must kill. The ghost was put a step away, so the hunt is over
     // before anything can watch it: the death is the proof.
     await expect
-      .poll(
-        async () =>
-          page.evaluate(
-            () =>
-              (
-                window as unknown as {
-                  __umbra: { player: { dead: boolean } };
-                }
-              ).__umbra.player.dead,
-          ),
-        { timeout: 90_000, intervals: [1000] },
-      )
+      .poll(async () => readDead(page), { timeout: LONG_TIMEOUT, intervals: [1000] })
       .toBe(true);
 
     // And, on a normal contract, the investigator comes back at the truck.
+    // That is eight seconds of wall clock, so a quick state and not a hunt.
+    await expect
+      .poll(async () => readDead(page), { timeout: QUICK_TIMEOUT, intervals: [1000] })
+      .toBe(false);
+  });
+
+  test('on the challenge tier the medicine does nothing and the dead stay dead', async ({
+    page,
+  }) => {
+    // The challenge tier is the one without a safety net: the medicine does
+    // nothing and a dead investigator stays dead. It is the tier the team
+    // starts with the whole kit on, and the kit has no pills in it, so the
+    // pills are bought in the truck - the investigator has them in hand and
+    // they still do nothing.
+    await boot(page, relayQuery());
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+
+    await page.click('#btn-shop');
+    await expect(page.locator('#shop')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
+    const card = page
+      .locator('#shop-grid .shopitem')
+      .filter({ hasText: 'SANITY PILLS' })
+      .first();
+    await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
+    await card.locator('button').first().click();
+    await page.click('#btn-shop-close');
+
+    await page.selectOption('#lobby-diff', 'challenge');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+
+    /* --- the medicine does nothing ---------------------------------------- */
+    await watchReadings(page);
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: { equipment: { equip(id: string): void } | null };
+            player: { sanity: number } | null;
+          };
+        }
+      ).__umbra;
+      g.G.equipment?.equip('pills');
+      // Low enough that a pill would show, high enough that the investigator
+      // is not already dying.
+      if (g.player) g.player.sanity = 40;
+    });
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('pills');
+
+    await page.keyboard.press('KeyE');
+    // The reading is waited for: the tool is used on the game's own frame.
     await expect
       .poll(
-        async () =>
-          page.evaluate(
-            () =>
-              (
-                window as unknown as {
-                  __umbra: { player: { dead: boolean } };
-                }
-              ).__umbra.player.dead,
-          ),
-        { timeout: 120_000, intervals: [1000] },
+        async () => {
+          const readings = await readReadings(page);
+          return readings.length;
+        },
+        { timeout: QUICK_TIMEOUT, intervals: [250] },
       )
-      .toBe(false);
+      .toBeGreaterThan(0);
+
+    const used = (await readReadings(page))[0];
+    // The nerve is exactly where it was: the medicine did not restore a
+    // thing. The reading is taken at the frame the pill was used, so the
+    // nerve cannot have drifted between the two numbers.
+    expect(used.after - used.before).toBeLessThanOrEqual(1);
+    // And the investigator is told why.
+    expect(used.label.toLowerCase()).toContain('does nothing');
+    await expect
+      .poll(async () => readToast(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toContain('does nothing');
+
+    /* --- and the dead stay dead ------------------------------------------- */
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              ghost: {
+                position: { x: number; y: number; z: number };
+                forceHunt(): void;
+              };
+            };
+            player: {
+              position: { x: number; y: number; z: number };
+              sanity: number;
+              flashlightOn: boolean;
+              yaw: number;
+            };
+          };
+        }
+      ).__umbra;
+      if (g.player.sanity !== undefined) g.player.sanity = 1;
+      g.G.ghost.forceHunt();
+      const ghost = g.G.ghost.position;
+      const player = g.player.position;
+      ghost.x = player.x + 0.8;
+      ghost.y = player.y;
+      ghost.z = player.z + 0.8;
+      if (g.player.flashlightOn) g.player.flashlightOn = false;
+      g.player.yaw = g.player.yaw + Math.PI;
+    });
+
+    await expect
+      .poll(async () => readDead(page), { timeout: LONG_TIMEOUT, intervals: [1000] })
+      .toBe(true);
+
+    // Permadeath ends the night for everybody.
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: LONG_TIMEOUT,
+    });
+    const title = await page.locator('#results-title').innerText();
+    expect(title.toLowerCase()).toContain('failed');
+
+    // The investigator comes back at the truck after eight seconds on any
+    // other tier. On this one they do not, and the wait is longer than that
+    // so the coming back could not have been missed.
+    await page.waitForTimeout(30_000);
+    expect(await readDead(page)).toBe(true);
+  });
+
+  test('a won contract pays exactly what the report says, and the night is not paid twice', async ({
+    page,
+  }) => {
+    // One investigator, one won contract. The report says where the money
+    // came from and what this investigator takes, and the wallet has to take
+    // exactly that.
+    await boot(page, relayQuery());
+    await pinGhost(page, 'dayan');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await page.selectOption('#lobby-objective', 'photo');
+
+    const before = await readWallet(page);
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('dayan');
+    await restoreRandom(page);
+
+    await holdGhostAt(page, 1.5);
+    await page.keyboard.press('Digit7');
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('camera');
+    await page.keyboard.press('KeyE');
+
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: LONG_TIMEOUT,
+    });
+
+    // The report is the contract: the parts add up to the total, and this
+    // investigator is the only one in the room, so the share is the whole
+    // award.
+    const report = await readReport(page);
+    expect(report.total).toBeGreaterThan(0);
+    const parts = report.items.filter((item) => !/^total\b/i.test(item.label));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.reduce((sum, part) => sum + part.amount, 0)).toBe(report.total);
+    expect(report.share).toBe(report.total);
+
+    // And the wallet took exactly that much.
+    const after = await readWallet(page);
+    expect(after - before).toBe(report.share);
+    // The report's own wallet line agrees with the wallet.
+    expect(report.wallet).toBe(after);
+
+    // The same night is not paid twice: the payout the game published is
+    // handed to the wallet again, and the wallet refuses it.
+    const again = await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              economy: {
+                applyPayout: (
+                  payout: {
+                    total: number;
+                    shares: Record<string, number>;
+                    contractId: string;
+                  },
+                  playerId: string,
+                ) => number;
+                money: number;
+              } | null;
+              payout: {
+                total: number;
+                shares: Record<string, number>;
+                contractId: string;
+              } | null;
+              paidContractId: string | null;
+              selfId: string;
+            };
+            session: {
+              match: {
+                payout?: {
+                  total: number;
+                  shares: Record<string, number>;
+                  contractId: string;
+                };
+              };
+            } | null;
+          };
+        }
+      ).__umbra;
+      const payout = g.G.payout ?? g.session?.match.payout ?? null;
+      if (!payout || !g.G.economy) {
+        return { share: -1, money: -1, paid: null, contractId: null };
+      }
+      const share = g.G.economy.applyPayout(payout, g.G.selfId);
+      return {
+        share,
+        money: g.G.economy.money,
+        paid: g.G.paidContractId,
+        contractId: payout.contractId,
+      };
+    });
+    expect(again.share).toBe(0);
+    expect(again.money).toBe(after);
+    // The game itself remembers which night it has paid for.
+    expect(again.paid).toBe(again.contractId);
+
+    // And the wallet keeps it across a reload: the money is the player's.
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { __umbra?: { ready?: boolean } }).__umbra?.ready ===
+        true,
+      { timeout: BOOT_TIMEOUT },
+    );
+    await expect
+      .poll(async () => readWallet(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe(after);
   });
 
   test('the witnessed tells put real objects in the world', async ({ page }) => {
@@ -607,42 +727,73 @@ test.describe('the contract loop', () => {
   }) => {
     await startSolo(page);
     await page.keyboard.press('Escape');
-    await expect(page.locator('#pause')).toHaveClass(/active/, { timeout: 15_000 });
+    await expect(page.locator('#pause')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await page.click('#btn-leave-contract');
-    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
   });
 
   test('the shop takes money and the bought tool reaches the loadout', async ({
     page,
   }) => {
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // Open the shop from the lobby, the way a player does.
     await page.click('#btn-shop');
-    await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
-    const before = await read(page);
+    await expect(page.locator('#shop')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
+    const before = await readWallet(page);
 
     const card = page
       .locator('#shop-grid .shopitem')
       .filter({ hasText: 'CRUCIFIX' })
       .first();
-    await expect(card).toHaveCount(1, { timeout: 20_000 });
+    await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
     await card.locator('button').first().click();
-    await page.waitForTimeout(600);
 
-    const after = await read(page);
-    expect(after.money).toBeLessThan(before.money);
-    expect(after.owned['crucifix'] ?? 0).toBeGreaterThan(0);
+    // The purchase is waited for: the shop takes the money and puts the tool
+    // in the wallet on the game's own frame.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { G: { economy: { owned: Record<string, number> } | null } };
+                }
+              ).__umbra.G.economy?.owned['crucifix'] ?? 0,
+          ),
+        { timeout: QUICK_TIMEOUT, intervals: [250] },
+      )
+      .toBeGreaterThan(0);
+
+    const after = await readWallet(page);
+    expect(after).toBeLessThan(before);
 
     // And it must be in hand when the contract starts.
     await page.click('#btn-shop-close');
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await page.waitForTimeout(1500);
-    const inMatch = await read(page);
-    expect(inMatch.tools).toContain('crucifix');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    const inMatch = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __umbra: { G: { equipment: { inventory: string[] } | null } };
+          }
+        ).__umbra.G.equipment?.inventory ?? [],
+    );
+    expect(inMatch).toContain('crucifix');
   });
 });
 
@@ -650,29 +801,56 @@ test.describe('two investigators', () => {
   test('join one room, see each other and enter the contract together', async ({
     browser,
   }) => {
+    test.setTimeout(960_000);
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     const a = await ctxA.newPage();
     const b = await ctxB.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
-    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
+    await expect(b.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
-    const sa = await read(a);
-    const sb = await read(b);
-    expect(sa.isHost).not.toBe(sb.isHost);
+    const sa = await a.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __umbra: { transport: { isHost: boolean } | null };
+          }
+        ).__umbra.transport?.isHost ?? false,
+    );
+    const sb = await b.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __umbra: { transport: { isHost: boolean } | null };
+          }
+        ).__umbra.transport?.isHost ?? false,
+    );
+    expect(sa).not.toBe(sb);
 
     await a.click('#btn-start');
-    await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(a.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect(b.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
 
     await ctxA.close();
     await ctxB.close();

@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './helpers';
 
 /**
  * Feature-level checks for the objective item and the voice channel.
@@ -7,28 +8,14 @@ import { test, expect } from '@playwright/test';
  * because both sides rebuild the level from the shared seed.
  */
 
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
-
-const boot = async (page: import('@playwright/test').Page, query: string) => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 60_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 60_000 },
-  );
-};
-
 interface ObjectiveProbe {
   id: string | null;
   kind: string | null;
-  pos: { x: number; y: number; z: number } | null;
+  pos: { x: number; y: number; z: number };
   destroyed: boolean;
 }
 
-const readObjective = (page: import('@playwright/test').Page) =>
+const readObjective = (page: Page) =>
   page.evaluate(() => {
     const g = (window as unknown as { __umbra: { G: { objectives?: unknown } } })
       .__umbra;
@@ -39,12 +26,15 @@ const readObjective = (page: import('@playwright/test').Page) =>
     return {
       id: item?.id ?? null,
       kind: item?.kind ?? null,
-      pos: item ? { x: item.pos.x, y: item.pos.y, z: item.pos.z } : null,
+      pos: item
+        ? { x: item.pos.x, y: item.pos.y, z: item.pos.z }
+        : { x: 0, y: 0, z: 0 },
       destroyed: sys.destroyed(),
     };
   });
 
 test.describe('objective item', () => {
+  test.setTimeout(720_000);
   test('the item is placed in the world, and in the same place on every client', async ({
     browser,
   }) => {
@@ -53,20 +43,26 @@ test.describe('objective item', () => {
     const a = await ctxA.newPage();
     const b = await ctxB.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 30_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // Choose the bone contract before loading in.
     await a.selectOption('#lobby-objective', 'bone');
     await a.click('#btn-start');
-    await expect(a.locator('#hud.active')).toHaveClass(/active/, { timeout: 120_000 });
-    await expect(b.locator('#hud.active')).toHaveClass(/active/, { timeout: 120_000 });
+    await expect(a.locator('#hud.active')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect(b.locator('#hud.active')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
 
     const itemA = await readObjective(a);
     const itemB = await readObjective(b);
@@ -86,12 +82,14 @@ test.describe("the investigator's tools", () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(page, relay);
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
     await page.waitForTimeout(2500);
 
     // Listen to what the audio engine is asked to play.
@@ -124,7 +122,7 @@ test.describe("the investigator's tools", () => {
           page.evaluate(
             () => (window as unknown as { __played?: string[] }).__played ?? [],
           ),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .not.toHaveLength(0);
 
@@ -137,23 +135,27 @@ test.describe('the text chat', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(page, relay);
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // T opens the line to talk on.
     await page.keyboard.press('KeyT');
-    await expect(page.locator('#chat-input')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#chat-input')).toBeVisible({ timeout: QUICK_TIMEOUT });
 
     // The line is typed and sent.
     await page.locator('#chat-input').fill('anyone there');
     await page.locator('#chat-input').press('Enter');
-    await expect(page.locator('#chat-input')).toHaveValue('', { timeout: 15_000 });
+    await expect(page.locator('#chat-input')).toHaveValue('', {
+      timeout: QUICK_TIMEOUT,
+    });
 
     // And the room has it.
     await expect(page.locator('#chat')).toContainText('anyone there', {
-      timeout: 20_000,
+      timeout: QUICK_TIMEOUT,
     });
 
     await ctx.close();
@@ -165,10 +167,12 @@ test.describe('voice chat', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(page, relay);
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     await expect
       .poll(
@@ -182,13 +186,15 @@ test.describe('voice chat', () => {
             const v = g.G.voice;
             return v ? { supported: v.supported, enabled: v.enabled } : null;
           }),
-        { timeout: 30_000 },
+        { timeout: QUICK_TIMEOUT },
       )
       .toMatchObject({ supported: true, enabled: true });
 
     // Hold V and confirm the transmitting indicator appears.
     await page.keyboard.down('KeyV');
-    await expect(page.locator('#voice')).toHaveClass(/active/, { timeout: 15_000 });
+    await expect(page.locator('#voice')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await page.keyboard.up('KeyV');
 
     await ctx.close();

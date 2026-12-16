@@ -1,4 +1,19 @@
 import { test, expect, type Page } from '@playwright/test';
+import {
+  HUD_TIMEOUT,
+  LONG_TIMEOUT,
+  LOBBY_TIMEOUT,
+  QUICK_TIMEOUT,
+  boot,
+  pinGhost,
+  pinTierMislead,
+  readCarrying,
+  readJournal as readEntries,
+  readReadings,
+  relayQuery,
+  restoreRandom,
+  watchReadings,
+} from './helpers';
 
 /**
  * Deep checks for the parts of Umbra that the contract suite does not prove yet:
@@ -15,10 +30,6 @@ import { test, expect, type Page } from '@playwright/test';
  */
 
 /** The runner's environment, without pulling in the node type definitions. */
-declare const process: { env: Record<string, string | undefined> };
-
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
 
 /* ------------------------------------------------------------- page shapes */
 
@@ -132,17 +143,6 @@ interface DeepState {
 
 /* ----------------------------------------------------------------- helpers */
 
-const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 90_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 90_000 },
-  );
-};
-
 /** The ghost, or null while the contract has not made one yet. */
 const readGhost = (page: Page) =>
   page.evaluate(() => {
@@ -160,11 +160,8 @@ const readGhost = (page: Page) =>
   });
 
 /** The evidence the shared journal holds. */
-const readJournal = (page: Page) =>
-  page.evaluate(() => {
-    const g = (window as unknown as { __umbra: Umbra }).__umbra;
-    return g.session ? g.session.journal.list().map((e) => e.evidence) : [];
-  });
+const readJournal = async (page: Page): Promise<string[]> =>
+  (await readEntries(page)).map((entry) => entry.evidence);
 
 /** The card of one tool in the truck shop. */
 const shopCard = (page: Page, name: string) =>
@@ -173,14 +170,14 @@ const shopCard = (page: Page, name: string) =>
 /** Buy one of a tool in the truck shop. */
 const buyInShop = async (page: Page, name: string) => {
   const card = shopCard(page, name);
-  await expect(card).toHaveCount(1, { timeout: 20_000 });
+  await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
   await card.locator('button').first().click();
 };
 
 /** Buy the next upgrade level of a tool in the truck shop. */
 const upgradeInShop = async (page: Page, name: string) => {
   const card = shopCard(page, name);
-  await expect(card).toHaveCount(1, { timeout: 20_000 });
+  await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
   await card.locator('button').nth(1).click();
 };
 
@@ -190,11 +187,13 @@ test.describe('the ghost performs its tells', () => {
   test('a witnessed tell reaches the journal and puts a prop in the scene', async ({
     page,
   }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(960_000);
 
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // A contract draws its ghost at random and only some ghosts have a tell at all,
     // so the draw is pinned to a ghost that can perform one and the spot where that
@@ -285,7 +284,7 @@ test.describe('the ghost performs its tells', () => {
     });
 
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
 
     // Watch the world from the start: record every event the game publishes and
     // note the props that appear in the scene.
@@ -322,7 +321,7 @@ test.describe('the ghost performs its tells', () => {
 
     await expect
       .poll(async () => (await readGhost(page))?.id ?? null, {
-        timeout: 120_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBeTruthy();
@@ -373,7 +372,7 @@ test.describe('the ghost performs its tells', () => {
             const g = (window as unknown as { __umbra: Umbra }).__umbra;
             return g.player ? g.player.flashlightOn : null;
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBe(false);
 
@@ -391,7 +390,7 @@ test.describe('the ghost performs its tells', () => {
               kinds.includes('ghostDoll')
             );
           }),
-        { timeout: 420_000, intervals: [1000] },
+        { timeout: LONG_TIMEOUT, intervals: [1000] },
       )
       .toBe(true);
 
@@ -406,60 +405,52 @@ test.describe('the ghost performs its tells', () => {
 
     // 1. the ghost published the world event for the tell it can perform
     expect(seen.events).toContain(TELL_EVENT[tell.tell]);
-    // 2. the evidence landed in the shared journal
-    const journal = await readJournal(page);
-    expect(journal).toContain(TELL_EVIDENCE[tell.tell]);
+    // 2. the evidence landed in the shared journal.
+    //
+    // The journal is written a frame after the tell, and the runner draws at
+    // about a frame a second, so the reading is waited for rather than read
+    // once.
+    await expect
+      .poll(async () => (await readJournal(page)).includes(TELL_EVIDENCE[tell.tell]), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBe(true);
     // 3. a prop really appeared in the scene
     expect(seen.maxLiveProps).toBeGreaterThan(0);
     expect(seen.propInScene).toBe(true);
   });
 });
 
-/**
- * Draw a particular ghost. The contract picks one at random, so the draw is
- * pinned; everything after it is the game's own behaviour.
- */
-const pinGhost = async (page: Page, id: string) => {
-  await page.evaluate((wanted: string) => {
-    const g = (window as unknown as { __umbra: Umbra }).__umbra;
-    const original = Math.random;
-    (window as unknown as { __restoreRandom?: () => void }).__restoreRandom = () => {
-      Math.random = original;
-    };
-    Math.random = () => {
-      const roster = g.G.ghostRoster ?? [];
-      const index = roster.findIndex((ghost) => ghost.id === wanted);
-      if (index < 0) return 0.5;
-      return (index + 0.5) / roster.length;
-    };
-  }, id);
-};
-
 test.describe('a smudge drives the ghost away', () => {
   test('a burned smudge breaks the hunt and stops the ghost closing in', async ({
     page,
   }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(960_000);
 
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     // The smudge reading belongs to the ghost that was blinded by the smoke,
     // and only the ghosts whose evidence lists it leave that reading behind.
     // The draw is pinned to one of them.
     await pinGhost(page, 'spirit');
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // Smudge sticks come from the truck, the way a player buys them.
     await page.click('#btn-shop');
-    await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(page.locator('#shop')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await buyInShop(page, 'SMUDGE');
     await page.click('#btn-shop-close');
 
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
     await expect
       .poll(async () => (await readGhost(page))?.id ?? null, {
-        timeout: 120_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBeTruthy();
@@ -481,7 +472,7 @@ test.describe('a smudge drives the ghost away', () => {
             const g = (window as unknown as { __umbra: Umbra }).__umbra;
             return g.player ? g.player.flashlightOn : null;
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBe(false);
 
@@ -523,7 +514,7 @@ test.describe('a smudge drives the ghost away', () => {
           }
           return sawHunt && burned;
         },
-        { timeout: 90_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBe(true);
     expect(sawHunt, 'the ghost must be hunting before the smudge').toBe(true);
@@ -531,7 +522,7 @@ test.describe('a smudge drives the ghost away', () => {
     // The hunt is broken: the ghost is blinded and stands still.
     await expect
       .poll(async () => (await readGhost(page))?.mode ?? null, {
-        timeout: 30_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBe('frozen');
@@ -595,7 +586,7 @@ test.describe('a smudge drives the ghost away', () => {
     // the runner draws at about a frame a second.
     await expect
       .poll(async () => (await readJournal(page)).includes('smudge'), {
-        timeout: 60_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBe(true);
@@ -604,15 +595,19 @@ test.describe('a smudge drives the ghost away', () => {
 
 test.describe('upgrades change how a tool behaves', () => {
   test('a bought upgrade changes the tool in a live contract', async ({ page }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(960_000);
 
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // The truck shop: buy the tools and one upgrade level of each of three tracks.
     await page.click('#btn-shop');
-    await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(page.locator('#shop')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await buyInShop(page, 'SMUDGE');
     await buyInShop(page, 'CRUCIFIX');
     await upgradeInShop(page, 'CRUCIFIX');
@@ -621,10 +616,10 @@ test.describe('upgrades change how a tool behaves', () => {
     await page.click('#btn-shop-close');
 
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
     await expect
       .poll(async () => (await readGhost(page))?.id ?? null, {
-        timeout: 120_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBeTruthy();
@@ -674,7 +669,7 @@ test.describe('upgrades change how a tool behaves', () => {
             };
             return equipment.protectedAt(probe);
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBe(true);
 
@@ -697,7 +692,7 @@ test.describe('upgrades change how a tool behaves', () => {
               z: player.position.z,
             });
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBe(false);
 
@@ -718,7 +713,7 @@ test.describe('upgrades change how a tool behaves', () => {
             const pile = piles[piles.length - 1];
             return { radius: pile.radius, t: pile.t };
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toMatchObject({ radius: 3.25 });
 
@@ -737,7 +732,7 @@ test.describe('upgrades change how a tool behaves', () => {
             const pile = piles[piles.length - 1];
             return { radius: pile.radius, t: pile.t };
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toMatchObject({ radius: 3 });
 
@@ -758,7 +753,7 @@ test.describe('upgrades change how a tool behaves', () => {
             const pile = piles[piles.length - 1];
             return { radius: pile.radius, amount: pile.amount };
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toMatchObject({ radius: 1.32 });
 
@@ -777,7 +772,7 @@ test.describe('upgrades change how a tool behaves', () => {
             const pile = piles[piles.length - 1];
             return { radius: pile.radius, amount: pile.amount };
           }),
-        { timeout: 30_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toMatchObject({ radius: 1.2 });
 
@@ -798,7 +793,7 @@ test.describe('upgrades change how a tool behaves', () => {
 
 test.describe('voice chat', () => {
   test('two investigators share a voice channel', async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(960_000);
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -807,15 +802,17 @@ test.describe('voice chat', () => {
     const a = await ctxA.newPage();
     const b = await ctxB.newPage();
 
-    const relay = '?relay=' + encodeURIComponent(RELAY);
+    const relay = relayQuery();
     await boot(a, relay);
     await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
     const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
-    await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
+    await expect(a.locator('#playerlist .prow')).toHaveCount(2, {
+      timeout: LOBBY_TIMEOUT,
+    });
 
     // The microphone is acquired on the client side.
     const voice = (page: Page) =>
@@ -849,10 +846,10 @@ test.describe('voice chat', () => {
       });
 
     await expect
-      .poll(async () => voice(a), { timeout: 60_000, intervals: [1000] })
+      .poll(async () => voice(a), { timeout: QUICK_TIMEOUT, intervals: [1000] })
       .toMatchObject({ supported: true, enabled: true });
     await expect
-      .poll(async () => voice(b), { timeout: 60_000, intervals: [1000] })
+      .poll(async () => voice(b), { timeout: QUICK_TIMEOUT, intervals: [1000] })
       .toMatchObject({ supported: true, enabled: true });
 
     const speakerId = await a.evaluate(() => {
@@ -865,7 +862,7 @@ test.describe('voice chat', () => {
     await a.keyboard.down('KeyV');
     await expect
       .poll(async () => (await voice(a))?.talking ?? null, {
-        timeout: 30_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBe(true);
@@ -889,7 +886,7 @@ test.describe('voice chat', () => {
             const peers = g.G.voice?.peers ?? [];
             return peers.some((peer) => peer.id === id && peer.talking);
           }, speakerId),
-        { timeout: 60_000, intervals: [1000] },
+        { timeout: QUICK_TIMEOUT, intervals: [1000] },
       )
       .toBe(true);
 
@@ -897,7 +894,7 @@ test.describe('voice chat', () => {
     await a.keyboard.up('KeyV');
     await expect
       .poll(async () => (await voice(a))?.talking ?? null, {
-        timeout: 30_000,
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
       .toBe(false);
@@ -919,11 +916,165 @@ test.describe('voice chat', () => {
             const peers = g.G.voice?.peers ?? [];
             return peers.some((peer) => peer.id === id && !peer.talking);
           }, speakerId),
-        { timeout: 60_000, intervals: [1000] },
+        { timeout: QUICK_TIMEOUT, intervals: [1000] },
       )
       .toBe(true);
 
     await ctxA.close();
     await ctxB.close();
+  });
+});
+
+test.describe('the camera on the board', () => {
+  test('a photograph puts the ghost orb on the board, and the camera puts nothing else there', async ({
+    page,
+  }) => {
+    test.setTimeout(960_000);
+
+    await boot(page, relayQuery());
+    // The tier's lie is switched off: this test is about what the camera
+    // says, not about what the tier does to what it says.
+    await pinTierMislead(page, 0);
+    await pinGhost(page, 'dayan');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect
+      .poll(async () => (await readGhost(page))?.id ?? null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBe('dayan');
+    await restoreRandom(page);
+
+    // The ghost orb: the prop the orb hovers over. Without one the camera
+    // has nothing to photograph.
+    const orb = await page.evaluate(() => {
+      const level = (
+        window as unknown as {
+          __umbra: {
+            G: { level: { props: { kind: string; pos: Vec3 }[] } | null };
+          };
+        }
+      ).__umbra.G.level;
+      const prop = level?.props.find(
+        (p) => p.kind === 'ball' || p.kind === 'ghost_orb' || p.kind === 'orb',
+      );
+      return prop ? { x: prop.pos.x, y: prop.pos.y, z: prop.pos.z } : null;
+    });
+    expect(
+      orb,
+      'the map must place a ghost orb for the camera to have anything to photograph',
+    ).not.toBeNull();
+
+    // The ghost stands over the orb and the investigator stands next to it.
+    // The ghost is held there: a runner that draws at about a frame a second
+    // would let it drift out of the picture before the camera came out of
+    // the bag.
+    await page.evaluate((pos: Vec3) => {
+      const g = (window as unknown as { __umbra: Umbra }).__umbra;
+      const hold = { x: pos.x, y: pos.y, z: pos.z };
+      (window as unknown as { __umbraHold?: Vec3 }).__umbraHold = hold;
+      const player = g.player;
+      if (!player) return;
+      player.placeAt({ x: pos.x + 1.5, y: player.position.y, z: pos.z });
+      window.setInterval(() => {
+        const live = (window as unknown as { __umbra: Umbra }).__umbra;
+        const ghost = live.G.ghost;
+        const where = (window as unknown as { __umbraHold?: Vec3 }).__umbraHold;
+        if (!ghost || !where) return;
+        ghost.position.x = where.x;
+        ghost.position.y = where.y;
+        ghost.position.z = where.z;
+      }, 16);
+    }, orb as Vec3);
+
+    // Watch every reading the camera makes.
+    await watchReadings(page);
+
+    // The camera is the seventh slot of the loadout.
+    await page.keyboard.press('Digit7');
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('camera');
+    await page.keyboard.press('KeyE');
+
+    await expect
+      .poll(async () => (await readReadings(page)).length, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBeGreaterThan(0);
+    const first = (await readReadings(page))[0];
+    // The reading is the ghost orb, and it is the camera's own.
+    expect(first.evidence).toBe('ball');
+    expect(first.negative).toBe(false);
+    expect(first.unreliable).toBe(false);
+
+    // And it is on the board.
+    await expect
+      .poll(
+        async () => {
+          const entries = await readEntries(page);
+          return entries.some(
+            (entry) => entry.evidence === 'ball' && entry.tool === 'camera',
+          );
+        },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBe(true);
+    // The projector reading is not on the board: the camera never puts it there.
+    const journal = await readEntries(page);
+    expect(journal.filter((entry) => entry.evidence === 'dots')).toHaveLength(0);
+
+    // Now the ghost is out of the picture: the camera has nothing to report.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Umbra }).__umbra;
+      const hold = (window as unknown as { __umbraHold?: Vec3 }).__umbraHold;
+      const player = g.player;
+      if (!hold || !player) return;
+      hold.x = player.position.x + 40;
+      hold.y = player.position.y;
+      hold.z = player.position.z;
+    });
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const g = (window as unknown as { __umbra: Umbra }).__umbra;
+            const ghost = g.G.ghost;
+            const player = g.player;
+            if (!ghost || !player) return -1;
+            return Math.hypot(
+              ghost.position.x - player.position.x,
+              ghost.position.z - player.position.z,
+            );
+          }),
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBeGreaterThan(20);
+
+    await page.keyboard.press('KeyE');
+    await expect
+      .poll(async () => (await readReadings(page)).length, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe(2);
+    const second = (await readReadings(page))[1];
+    // The camera said there was nothing in the frame...
+    expect(second.evidence).toBe('ball');
+    expect(second.negative).toBe(true);
+    // ...and nothing new is on the board.
+    const after = await readEntries(page);
+    expect(after.filter((entry) => entry.tool === 'camera')).toHaveLength(1);
   });
 });

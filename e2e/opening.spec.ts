@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './helpers';
 
 /**
  * The opening:
@@ -13,27 +14,15 @@ import { test, expect, type Page } from '@playwright/test';
  * The runner renders in software, so the timeouts are generous.
  */
 
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
-
-const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 90_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 90_000 },
-  );
-};
-
 /** Start a solo contract and wait for the HUD. */
 const startSolo = async (page: Page) => {
-  await boot(page, '?relay=' + encodeURIComponent(RELAY));
+  await boot(page, relayQuery());
   await page.click('#btn-create');
-  await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+  await expect(page.locator('#lobby')).toHaveClass(/active/, {
+    timeout: LOBBY_TIMEOUT,
+  });
   await page.click('#btn-start');
-  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
   await page.waitForTimeout(2500);
 };
 
@@ -90,7 +79,7 @@ const readWorld = async (page: Page) =>
   });
 test.describe('the opening', () => {
   test('the investigator starts in a room with the view open', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(960_000);
     await startSolo(page);
 
     const opening = await page.evaluate(() => {
@@ -213,7 +202,7 @@ test.describe('the opening', () => {
   });
 
   test('the torch beam points away from the lens', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(960_000);
     await startSolo(page);
 
     const beam = await page.evaluate(() => {
@@ -248,7 +237,7 @@ test.describe('the opening', () => {
   });
 
   test('the walls stop a line of sight and a sound', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(960_000);
     await startSolo(page);
 
     const walls = await page.evaluate(() => {
@@ -289,7 +278,7 @@ test.describe('the opening', () => {
   });
 
   test('a second contract is built on fresh geometry', async ({ page }) => {
-    test.setTimeout(720_000);
+    test.setTimeout(960_000);
     await startSolo(page);
 
     const first = await readWorld(page);
@@ -301,14 +290,20 @@ test.describe('the opening', () => {
 
     // Leave the contract the way a player does, then start another.
     await page.keyboard.press('Escape');
-    await expect(page.locator('#pause')).toHaveClass(/active/, { timeout: 20_000 });
+    await expect(page.locator('#pause')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await page.click('#btn-leave-contract');
-    await expect(page.locator('#results')).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(page.locator('#results')).toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
     await page.click('#btn-results-close');
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
     await page.waitForTimeout(2500);
 
     const second = await readWorld(page);
@@ -326,7 +321,7 @@ test.describe('the opening', () => {
   test('an investigator who falls out of the world is put back on their feet', async ({
     page,
   }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(960_000);
     await startSolo(page);
 
     // Drop the player through the floor.
@@ -342,7 +337,22 @@ test.describe('the opening', () => {
       if (!p) return;
       p.placeAt({ x: p.position.x, y: -40, z: p.position.z });
     });
-    await page.waitForTimeout(1500);
+    // The rescue is waited for: it happens on a frame, and the runner
+    // draws at about a frame a second.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { G: { fallRescues: number } };
+                }
+              ).__umbra.G.fallRescues,
+          ),
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBeGreaterThan(0);
 
     const rescued = await page.evaluate(() => {
       const g = (window as unknown as { __umbra: Record<string, never> })

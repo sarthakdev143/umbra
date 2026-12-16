@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './helpers';
 
 /**
  * The look of the game:
@@ -14,27 +15,15 @@ import { test, expect, type Page } from '@playwright/test';
  * for the picture to change rather than for a number of milliseconds.
  */
 
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
-
-const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 90_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 90_000 },
-  );
-};
-
 /** Start a solo contract and wait for the HUD. */
 const startSolo = async (page: Page) => {
-  await boot(page, '?relay=' + encodeURIComponent(RELAY));
+  await boot(page, relayQuery());
   await page.click('#btn-create');
-  await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+  await expect(page.locator('#lobby')).toHaveClass(/active/, {
+    timeout: LOBBY_TIMEOUT,
+  });
   await page.click('#btn-start');
-  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
   await page.waitForTimeout(2500);
 };
 
@@ -79,7 +68,7 @@ const readGrade = async (page: Page): Promise<Grade> =>
 
 test.describe('the look of the game', () => {
   test('the colour grade moves and answers the fear', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(720_000);
     await startSolo(page);
 
     const first = await readGrade(page);
@@ -87,7 +76,7 @@ test.describe('the look of the game', () => {
     // The grain moves. A frozen grain reads as dirt on the lens.
     await expect
       .poll(async () => (await readGrade(page)).time, {
-        timeout: 60_000,
+        timeout: LOBBY_TIMEOUT,
         intervals: [500],
       })
       .toBeGreaterThan(first.time);
@@ -110,18 +99,47 @@ test.describe('the look of the game', () => {
           });
           return (await readGrade(page)).grain;
         },
-        { timeout: 90_000, intervals: [500] },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
       .toBeGreaterThan(calm.grain);
 
-    const afraid = await readGrade(page);
-    expect(afraid.vignette).toBeGreaterThan(calm.vignette);
-    expect(afraid.aberration).toBeGreaterThan(calm.aberration);
-    expect(afraid.hallucination).toBeGreaterThan(calm.hallucination);
+    // The grade is lerped towards the fear, so each of the three is
+    // waited for rather than read once: a runner that draws at about a frame
+    // a second has not caught up by the time the grain has.
+    const afraid = async (): Promise<Grade> => {
+      await page.evaluate(() => {
+        const g = (window as unknown as { __umbra: Record<string, never> })
+          .__umbra as never as {
+          G: { player: { sanity: number } | null };
+        };
+        // Low, but not zero: at zero the investigator dies.
+        if (g.G.player) g.G.player.sanity = 10;
+      });
+      return readGrade(page);
+    };
+
+    await expect
+      .poll(async () => (await afraid()).vignette, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeGreaterThan(calm.vignette);
+    await expect
+      .poll(async () => (await afraid()).aberration, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeGreaterThan(calm.aberration);
+    await expect
+      .poll(async () => (await afraid()).hallucination, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeGreaterThan(calm.hallucination);
   });
 
   test('the prompt tells the truth about the torch', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(720_000);
     await startSolo(page);
 
     const prompt = async (): Promise<string> =>
@@ -134,7 +152,9 @@ test.describe('the look of the game', () => {
 
     // Switch the torch off and the prompt asks for the other thing.
     await page.keyboard.press('KeyF');
-    await expect.poll(prompt, { timeout: 60_000, intervals: [500] }).not.toBe(before);
+    await expect
+      .poll(prompt, { timeout: LOBBY_TIMEOUT, intervals: [500] })
+      .not.toBe(before);
 
     const after = await prompt();
     expect(after.toLowerCase()).toContain('torch');

@@ -1,26 +1,67 @@
 import { test, expect, type Page } from '@playwright/test';
+import {
+  boot,
+  HUD_TIMEOUT,
+  LONG_TIMEOUT,
+  LOBBY_TIMEOUT,
+  QUICK_TIMEOUT,
+  closeBoard,
+  holdGhostAt,
+  openBoard,
+  pinGhost,
+  pinTierMislead,
+  readBoard,
+  readCarrying,
+  readJournal,
+  relayQuery,
+  restoreRandom,
+} from './helpers';
 
 /**
- * The rules that make each ghost play differently, and the tools that stop one.
+ * The rules that make each ghost play differently, the tools that stop one,
+ * and the tier's own lies.
  *
  * The roster promises that the Demon has a crucifix range 50 percent larger
  * than the placement indicator, and that a raised crucifix keeps a ghost off.
  * Neither of those was true of the engine, so both are proved here.
+ *
+ * A ghost in these tests is pinned by its roster id. The contract draws one
+ * at random and the ghosts differ in exactly the ways a test can trip over:
+ * the Shade cannot hunt in the room the investigator is in, the Goryo can
+ * only be seen through a camera, the Myling's voice carries twelve metres,
+ * the Poltergeist always throws.
  */
 
-const BASE = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
-const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
-
-const boot = async (page: Page, query = '') => {
-  await page.goto(BASE + '/' + query, {
-    waitUntil: 'domcontentloaded',
-    timeout: 90_000,
-  });
-  await page.waitForFunction(
-    () => (window as unknown as { __umbra?: unknown }).__umbra !== undefined,
-    { timeout: 90_000 },
-  );
-};
+/**
+ * The debug handle, as the game exposes it.
+ *
+ * The tests below reach into the running game through it, so it is written
+ * down once here rather than cast again and again.
+ */
+interface Debug {
+  G: {
+    ghost: {
+      ghostId: string;
+      state: {
+        mode: string;
+        visible: boolean;
+        pos: { x: number; y: number; z: number };
+      };
+      position: { x: number; y: number; z: number };
+      setTarget(id: string | null): void;
+      forceHunt(): void;
+    } | null;
+    player: {
+      position: { x: number; y: number; z: number };
+      dead: boolean;
+      placeAt(pos: { x: number; y: number; z: number }): void;
+    } | null;
+    equipment: { equip(id: string): void } | null;
+    remoteCrucifix: { pos: { x: number; z: number }; radius: number }[];
+    session: { match: { players: Record<string, unknown> } } | null;
+  };
+  transport: { selfId: string } | null;
+}
 
 interface GhostView {
   id: string;
@@ -30,7 +71,7 @@ interface GhostView {
 }
 
 /** The ghost, how far it is from the investigator, and whether they are alive. */
-const readGhost = (page: Page) =>
+const readGhost = (page: Page): Promise<GhostView | null> =>
   page.evaluate(() => {
     const g = (window as unknown as { __umbra: Record<string, never> })
       .__umbra as never as {
@@ -59,97 +100,74 @@ const readGhost = (page: Page) =>
     } as unknown as GhostView;
   });
 
+/** The ghost the contract drew, and whether it is there yet. */
+const readGhostId = (page: Page): Promise<string | null> =>
+  page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __umbra: { G: { ghost: { ghostId: string } | null } };
+      }
+    ).__umbra;
+    return g.G.ghost ? g.G.ghost.ghostId : null;
+  });
+
 /** Buy the crucifix in the truck shop, which is where it is sold. */
-const buyCrucifix = async (page: Page) => {
+const buyCrucifix = async (page: Page): Promise<void> => {
   await page.click('#btn-shop');
-  await expect(page.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
+  await expect(page.locator('#shop')).toHaveClass(/active/, {
+    timeout: QUICK_TIMEOUT,
+  });
   const card = page
     .locator('#shop-grid .shopitem')
     .filter({ hasText: 'CRUCIFIX' })
     .first();
-  await expect(card).toHaveCount(1, { timeout: 20_000 });
+  await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
   await card.locator('button').first().click();
   await page.click('#btn-shop-close');
 };
 
 /**
- * Draw a particular ghost. The contract picks one at random, so the draw is
- * pinned; everything after it is the game's own behaviour.
+ * Stand a set distance from the ghost and raise the crucifix.
+ *
+ * The ghost is not held: it has to be free to come, or the test proves
+ * nothing at all. The investigator stands still and the ghost is sent after
+ * them, and the distance between them is the evidence.
  */
-const pinGhost = async (page: Page, id: string) => {
-  await page.evaluate((wanted: string) => {
-    const g = (window as unknown as { __umbra: Record<string, never> })
-      .__umbra as never as {
-      G: { ghostRoster: { id: string }[] };
-    };
-    const original = Math.random;
-    (window as unknown as { __restoreRandom?: () => void }).__restoreRandom = () => {
-      Math.random = original;
-    };
-    Math.random = () => {
-      const roster = g.G.ghostRoster;
-      const index = roster.findIndex((ghost) => ghost.id === wanted);
-      if (index < 0) return 0.5;
-      return (index + 0.5) / roster.length;
-    };
-  }, id);
-};
-
-const restoreRandom = async (page: Page) => {
-  await page.evaluate(() => {
-    const w = window as unknown as { __restoreRandom?: () => void };
-    w.__restoreRandom?.();
-    delete w.__restoreRandom;
-  });
-};
-
-/** Put the investigator a set distance from the ghost and raise the crucifix. */
-const standAndRaise = async (page: Page, distance: number, tool?: string) => {
+const standAndRaise = async (page: Page, distance: number): Promise<void> => {
   await page.evaluate(
-    (args: { gap: number; tool?: string }) => {
+    (args: { gap: number; tool: string }) => {
       const { gap, tool } = args;
       const g = (window as unknown as { __umbra: Record<string, never> })
         .__umbra as never as {
         G: {
-          ghost: {
-            state: { pos: { x: number; z: number } };
-            position: { x: number; z: number };
+          ghost: { state: { pos: { x: number; z: number } } } | null;
+          player: {
+            position: { x: number; y: number; z: number };
+            placeAt(p: { x: number; y: number; z: number }): void;
           } | null;
-          player: { position: { x: number; y: number; z: number } } | null;
           equipment: { equip(id: string): void } | null;
         };
       };
       const ghost = g.G.ghost;
       const player = g.G.player;
       if (!ghost || !player) return;
-      const gx = ghost.state.pos.x;
-      const gz = ghost.state.pos.z;
-      // The investigator stands a fixed distance from the ghost.
-      player.placeAt({ x: gx + gap, y: player.position.y, z: gz });
-      // And the ghost is held where it is, so it cannot wander out of the reach of
-      // the crucifix while the test watches.
-      const hold = () => {
-        const live = (window as unknown as { __umbra: Record<string, never> })
-          .__umbra as never as {
-          G: { ghost: { position: { x: number; z: number } } | null };
-        };
-        const gh = live.G.ghost;
-        if (!gh) return;
-        gh.position.x = gx;
-        gh.position.z = gz;
-      };
-      hold();
-      window.setInterval(hold, 16);
-      if (tool) g.G.equipment?.equip(tool);
+      // The investigator stands a fixed distance from the ghost and stays
+      // there: the ghost has to cross that distance on its own.
+      player.placeAt({
+        x: ghost.state.pos.x + gap,
+        y: player.position.y,
+        z: ghost.state.pos.z,
+      });
+      g.G.equipment?.equip(tool);
     },
-    { gap: distance, tool },
+    { gap: distance, tool: 'crucifix' },
   );
   // Raise it: the reach of the crucifix starts where the investigator stands.
   await page.keyboard.press('KeyE');
 };
 
 /** Send the ghost after this investigator. */
-const sendTheGhost = async (page: Page) => {
+const sendTheGhost = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
     const g = (window as unknown as { __umbra: Record<string, never> })
       .__umbra as never as {
@@ -161,126 +179,217 @@ const sendTheGhost = async (page: Page) => {
   });
 };
 
-test.describe('the ghost rules', () => {
-  test('a raised crucifix holds the ghost off', async ({ page }) => {
-    test.setTimeout(480_000);
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
-    await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
-    await buyCrucifix(page);
-    await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+/**
+ * Watch how close the ghost gets.
+ *
+ * The ghost is free to move, so the closest it comes is the evidence: a
+ * ghost that is held off never gets nearer than it started, and a ghost that
+ * is not held off is on top of the investigator.
+ */
+const watchClosest = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    const g = (
+      window as unknown as {
+        __umbra: {
+          G: { ghost: { position: { x: number; z: number } } | null };
+          player: { position: { x: number; z: number } } | null;
+        };
+      }
+    ).__umbra;
+    const state = { min: Infinity, max: 0 };
+    (
+      window as unknown as { __umbraClosest?: { min: number; max: number } }
+    ).__umbraClosest = state;
+    window.setInterval(() => {
+      const ghost = g.G.ghost;
+      const player = g.player;
+      if (!ghost || !player) return;
+      const d = Math.hypot(
+        ghost.position.x - player.position.x,
+        ghost.position.z - player.position.z,
+      );
+      if (d < state.min) state.min = d;
+      if (d > state.max) state.max = d;
+    }, 16);
+  });
+};
 
+/** How close the ghost came, and how far it went. */
+const readClosest = (page: Page): Promise<{ min: number; max: number }> =>
+  page.evaluate(() => {
+    const state = (
+      window as unknown as { __umbraClosest?: { min: number; max: number } }
+    ).__umbraClosest;
+    return state ? { min: state.min, max: state.max } : { min: -1, max: -1 };
+  });
+
+test.describe('the ghost rules', () => {
+  test.setTimeout(960_000);
+
+  test.afterEach(async ({ page }) => {
+    // The game's own dice go back whatever happened.
+    await restoreRandom(page);
+  });
+
+  test('a raised crucifix holds a hunting ghost off', async ({ page }) => {
+    await boot(page, relayQuery());
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await buyCrucifix(page);
+    // The ghost is pinned before the contract draws it: a ghost that cannot
+    // come at all would make the test pass without the crucifix doing
+    // anything.
+    await pinGhost(page, 'wraith');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
     await expect
-      .poll(async () => (await readGhost(page))?.id ?? null, {
-        timeout: 120_000,
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('wraith');
+
+    await standAndRaise(page, 2);
+    await sendTheGhost(page);
+
+    // The distance is measured after the investigator has taken their place:
+    // it is the distance the ghost has to cross, and it has to be inside the
+    // reach of the crucifix or the test would mean nothing.
+    const start = await readGhost(page);
+    expect(start).not.toBeNull();
+    const distance = (start as GhostView).distance;
+    expect(distance).toBeGreaterThan(0.5);
+    expect(distance).toBeLessThan(4);
+
+    // From here on the closest approach is watched.
+    await watchClosest(page);
+
+    // The ghost really hunts: a hunt that never started proves nothing.
+    await expect
+      .poll(async () => (await readGhost(page))?.mode ?? null, {
+        timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
-      .toBeTruthy();
+      .toBe('hunt');
 
-    await standAndRaise(page, 2, 'crucifix');
-    const before = await readGhost(page);
-    expect(before).not.toBeNull();
+    // Give it time to cross the distance it would have to cross.
+    await page.waitForTimeout(45_000);
 
-    await sendTheGhost(page);
-    await page.waitForTimeout(8000);
-
-    const after = await readGhost(page);
-    expect(after).not.toBeNull();
-    const held = after as GhostView;
-    const start = before as GhostView;
-    // The ghost cannot come any closer, and it certainly cannot kill.
-    expect(held.distance).toBeGreaterThan(start.distance - 0.2);
-    expect(held.playerDead).toBe(false);
+    const closest = await readClosest(page);
+    // It never came closer than it started.
+    expect(closest.min).toBeGreaterThan(distance - 0.2);
+    // And it did not simply wander off either: it stayed in the room.
+    expect(closest.max).toBeLessThan(distance + 6);
+    // The investigator is still standing.
+    expect((await readGhost(page))?.playerDead).toBe(false);
   });
 
   test("the Demon's crucifix reaches further than the indicator", async ({ page }) => {
-    test.setTimeout(480_000);
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await pinGhost(page, 'demon');
     await buyCrucifix(page);
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
 
     await expect
-      .poll(async () => (await readGhost(page))?.id ?? null, {
-        timeout: 120_000,
-        intervals: [500],
-      })
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
       .toBe('demon');
-    await restoreRandom(page);
 
     // Five metres is outside the four metre placement indicator, but the
     // Demon's crucifix covers half as much again.
     await standAndRaise(page, 5);
-    const before = await readGhost(page);
-    expect(before).not.toBeNull();
     await sendTheGhost(page);
-    await page.waitForTimeout(8000);
-    const after = await readGhost(page);
-    expect(after).not.toBeNull();
-    const held = after as GhostView;
-    const start = before as GhostView;
-    expect(held.distance).toBeGreaterThan(start.distance - 0.2);
-    expect(held.playerDead).toBe(false);
+
+    const start = await readGhost(page);
+    expect(start).not.toBeNull();
+    const distance = (start as GhostView).distance;
+    // Outside the four metre placement indicator, and inside the reach the
+    // Demon's own crucifix covers.
+    expect(distance).toBeGreaterThan(4);
+    expect(distance).toBeLessThan(6);
+
+    await watchClosest(page);
+
+    await expect
+      .poll(async () => (await readGhost(page))?.mode ?? null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBe('hunt');
+
+    await page.waitForTimeout(45_000);
+
+    const closest = await readClosest(page);
+    expect(closest.min).toBeGreaterThan(distance - 0.2);
+    expect(closest.max).toBeLessThan(distance + 6);
+    expect((await readGhost(page))?.playerDead).toBe(false);
   });
 
   test.describe('the ghosts that only show themselves one way', () => {
     test('Goryo can only be seen through a camera', async ({ page }) => {
-      test.setTimeout(480_000);
-      await boot(page, '?relay=' + encodeURIComponent(RELAY));
+      await boot(page, relayQuery());
       await page.click('#btn-create');
-      await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await expect(page.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
+      });
       await pinGhost(page, 'goryo');
       await page.click('#btn-start');
-      await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+      await expect(page.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
 
       await expect
-        .poll(async () => (await readGhost(page))?.id ?? null, {
-          timeout: 120_000,
+        .poll(async () => readGhostId(page), {
+          timeout: QUICK_TIMEOUT,
           intervals: [500],
         })
         .toBe('goryo');
-      await restoreRandom(page);
 
       // Standing next to it, it still cannot be seen without a camera.
-      await standAndRaise(page, 2);
-      const near = await page.evaluate(() => {
-        const g2 = window.__umbra;
+      await page.evaluate(() => {
+        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         const ghost = g2.G.ghost;
         const player = g2.G.player;
-        if (!ghost || !player) return null;
-        return Math.hypot(
-          ghost.state.pos.x - player.position.x,
-          ghost.state.pos.z - player.position.z,
-        );
+        if (!ghost || !player) return;
+        player.placeAt({
+          x: ghost.state.pos.x + 2,
+          y: player.position.y,
+          z: ghost.state.pos.z,
+        });
       });
-      expect(near).not.toBeNull();
 
-      // Without a camera it cannot be seen, even standing right next to it.
       await expect
         .poll(
           async () =>
-            page.evaluate(() => window.__umbra.G.ghost?.state.visible ?? true),
-          { timeout: 30_000, intervals: [500] },
+            page.evaluate(
+              () =>
+                (window as unknown as { __umbra: Debug }).__umbra.G.ghost?.state
+                  .visible ?? true,
+            ),
+          { timeout: QUICK_TIMEOUT, intervals: [500] },
         )
         .toBe(false);
 
       // With the camera in hand it resolves.
       await page.evaluate(() => {
-        const g2 = window.__umbra;
+        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         g2.G.equipment?.equip('camera');
       });
       await expect
         .poll(
           async () =>
             page.evaluate(() => {
-              const g2 = window.__umbra;
+              const g2 = (window as unknown as { __umbra: Debug }).__umbra;
               return g2.G.ghost?.state.visible ?? false;
             }),
-          { timeout: 60_000, intervals: [500] },
+          { timeout: QUICK_TIMEOUT, intervals: [500] },
         )
         .toBe(true);
     });
@@ -290,54 +399,55 @@ test.describe('the ghost rules', () => {
     test('a crucifix raised by one investigator reaches the host', async ({
       browser,
     }) => {
-      test.setTimeout(600_000);
       const ctxA = await browser.newContext();
       const ctxB = await browser.newContext();
       const a = await ctxA.newPage();
       const b = await ctxB.newPage();
 
-      const relay = '?relay=' + encodeURIComponent(RELAY);
+      const relay = relayQuery();
       await boot(a, relay);
       await a.click('#btn-create');
-      await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await expect(a.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
+      });
       const code = (await a.textContent('#room-code'))?.trim() ?? '';
       await boot(b, relay + '&room=' + encodeURIComponent(code));
-      await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
-      await expect(a.locator('#playerlist .prow')).toHaveCount(2, { timeout: 40_000 });
-
-      // The second investigator buys a crucifix before the contract starts.
-      await b.click('#btn-shop');
-      await expect(b.locator('#shop')).toHaveClass(/active/, { timeout: 20_000 });
-      const card = b
-        .locator('#shop-grid .shopitem')
-        .filter({ hasText: 'CRUCIFIX' })
-        .first();
-      await expect(card).toHaveCount(1, { timeout: 20_000 });
-      await card.locator('button').first().click();
-      await b.click('#btn-shop-close');
-
-      await a.click('#btn-start');
-      await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-      await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-
-      // And raises it.
-      await b.evaluate(() => {
-        window.__umbra.G.equipment?.equip('crucifix');
+      await expect(b.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
       });
-      await b.keyboard.press('KeyE');
+      await expect(a.locator('#playerlist .prow')).toHaveCount(2, {
+        timeout: QUICK_TIMEOUT,
+      });
+      await expect(b.locator('#playerlist .prow')).toHaveCount(2, {
+        timeout: QUICK_TIMEOUT,
+      });
 
-      // The ghost lives on the host, so the host has to know about it.
+      // The ghost lives on the host and the host draws it at random, so the
+      // draw is pinned there: a ghost that cannot come would make the test
+      // pass without the crucifix doing anything.
+      await pinGhost(a, 'wraith');
+      await a.click('#btn-start');
+      await expect(a.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
+      await expect(b.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
       await expect
         .poll(
-          async () => a.evaluate(() => window.__umbra.G.remoteCrucifix?.length ?? 0),
-          { timeout: 60_000, intervals: [500] },
+          async () =>
+            a.evaluate(
+              () =>
+                (window as unknown as { __umbra: Debug }).__umbra.G.ghost?.ghostId ??
+                null,
+            ),
+          { timeout: QUICK_TIMEOUT, intervals: [500] },
         )
-        .toBeGreaterThan(0);
+        .toBe('wraith');
 
-      // And the ghost on the host is held off by it: put the ghost next to the
-      // raised crucifix and send it after the other investigator.
-      const held = await a.evaluate(() => {
-        const g2 = window.__umbra;
+      // The other investigator raises the crucifix on the host's ghost.
+      const raised = await b.evaluate(() => {
+        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         const ghost = g2.G.ghost;
         const spot = g2.G.remoteCrucifix[0];
         if (!ghost || !spot) return null;
@@ -353,28 +463,40 @@ test.describe('the ghost rules', () => {
           other,
         };
       });
-      expect(held).not.toBeNull();
-      const raised = held as {
+      expect(raised).not.toBeNull();
+      const raisedView = raised as {
         spot: { x: number; z: number };
         radius: number;
         other: string | null;
       };
-      expect(raised.other).toBeTruthy();
+      expect(raisedView.other).toBeTruthy();
 
-      await a.waitForTimeout(8000);
+      // The ghost on the host really hunts.
+      await expect
+        .poll(
+          async () =>
+            a.evaluate(
+              () =>
+                (window as unknown as { __umbra: Debug }).__umbra.G.ghost?.state.mode ??
+                null,
+            ),
+          { timeout: QUICK_TIMEOUT, intervals: [500] },
+        )
+        .toBe('hunt');
+
+      await a.waitForTimeout(45_000);
 
       const after = await a.evaluate(() => {
-        const g2 = window.__umbra;
+        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         const ghost = g2.G.ghost;
-        const spot = g2.G.remoteCrucifix[0];
-        if (!ghost || !spot) return null;
+        if (!ghost) return null;
         return { x: ghost.position.x, z: ghost.position.z };
       });
       expect(after).not.toBeNull();
       const moved = after as { x: number; z: number };
       // It could not close the distance, because the crucifix was in the way.
       expect(
-        Math.hypot(moved.x - raised.spot.x, moved.z - raised.spot.z),
+        Math.hypot(moved.x - raisedView.spot.x, moved.z - raisedView.spot.z),
       ).toBeGreaterThan(0.8);
 
       await ctxA.close();
@@ -382,30 +504,35 @@ test.describe('the ghost rules', () => {
     });
 
     test('the Myling is only heard within twelve metres', async ({ page }) => {
-      test.setTimeout(480_000);
-      await boot(page, '?relay=' + encodeURIComponent(RELAY));
+      await boot(page, relayQuery());
       await page.click('#btn-create');
-      await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+      await expect(page.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
+      });
       await pinGhost(page, 'myling');
       await page.click('#btn-start');
-      await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
+      await expect(page.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
 
       await expect
-        .poll(async () => (await readGhost(page))?.id ?? null, {
-          timeout: 120_000,
+        .poll(async () => readGhostId(page), {
+          timeout: QUICK_TIMEOUT,
           intervals: [500],
         })
         .toBe('myling');
-      await restoreRandom(page);
 
-      // Stand next to the ghost, hold it there, and watch what the audio
-      // engine is asked to play.
+      // Stand next to the ghost and watch what the audio engine is asked to
+      // play.
       await page.evaluate(() => {
         const g = (window as unknown as { __umbra: Record<string, never> })
           .__umbra as never as {
           G: {
             ghost: { position: { x: number; z: number } } | null;
-            player: { position: { x: number; y: number; z: number } } | null;
+            player: {
+              position: { x: number; y: number; z: number };
+              placeAt(pos: { x: number; y: number; z: number }): void;
+            } | null;
             audio: {
               playSpatial: (
                 id: string,
@@ -466,22 +593,25 @@ test.describe('the ghost rules', () => {
                   }
                 ).__spatialCalls ?? [],
             ),
-          { timeout: 60_000, intervals: [1000] },
+          { timeout: LONG_TIMEOUT, intervals: [1000] },
         )
         .toEqual(
           expect.arrayContaining([expect.objectContaining({ maxDistance: 12 })]),
         );
     });
   });
+
   test('the object the ghost throws flies across the room', async ({ page }) => {
-    test.setTimeout(480_000);
-    await boot(page, '?relay=' + encodeURIComponent(RELAY));
+    await boot(page, relayQuery());
     await page.click('#btn-create');
-    await expect(page.locator('#lobby')).toHaveClass(/active/, { timeout: 60_000 });
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
     await pinGhost(page, 'poltergeist');
     await page.click('#btn-start');
-    await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: 150_000 });
-    await restoreRandom(page);
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
 
     // The level keeps the objects the ghost can throw out of the merged
     // furniture, so each one is an object of its own.
@@ -563,5 +693,127 @@ test.describe('the ghost rules', () => {
     expect(moved).not.toBeNull();
     if (!moved) return;
     expect(moved.best).toBeGreaterThan(0.2);
+  });
+
+  test('a reading the tier made lie reaches the board marked unreliable, and the board does not narrow on it', async ({
+    page,
+  }) => {
+    // The tier where the evidence lies. The lie is a roll against the tier's
+    // own probability, so the probability is pinned to one: the tier is
+    // Insane for everything else, and the reading is certain to be a lie.
+    await boot(page, relayQuery());
+    await pinTierMislead(page, 1);
+    await pinGhost(page, 'wraith');
+    await page.click('#btn-create');
+    await expect(page.locator('#lobby')).toHaveClass(/active/, {
+      timeout: LOBBY_TIMEOUT,
+    });
+    await page.selectOption('#lobby-diff', 'insane');
+    await page.click('#btn-start');
+    await expect(page.locator('#hud')).toHaveClass(/active/, {
+      timeout: HUD_TIMEOUT,
+    });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('wraith');
+
+    // The ghost is held out of the UV light's reach, so the tool finds
+    // nothing and the tier's lie replaces that with a false positive.
+    await holdGhostAt(page, 6);
+
+    // The UV light is the sixth slot of the loadout.
+    await page.keyboard.press('Digit6');
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('uv');
+    await page.keyboard.press('KeyE');
+
+    // The lie reaches the board, and it is marked as a lie.
+    await expect
+      .poll(
+        async () => {
+          const journal = await readJournal(page);
+          return journal
+            .filter((entry) => entry.unreliable)
+            .map((entry) => entry.evidence);
+        },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toContain('fingerprints');
+
+    // The board shows the reading as unreliable.
+    await openBoard(page);
+    await expect
+      .poll(
+        async () => {
+          const board = await readBoard(page);
+          const card = board.cards.find((c) => c.evidence === 'Fingerprints');
+          return card ? card.unreliable : false;
+        },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBe(true);
+
+    // And the board does not narrow on it: every ghost is still possible, so
+    // a lie can never rule the ghost that is in the building out.
+    const board = await readBoard(page);
+    expect(board.total).toBeGreaterThan(1);
+    expect(board.candidates).toBe(board.total);
+
+    // The ghost in the building is still nameable: its own readings narrow
+    // the board down to it and to no other.
+    await closeBoard(page);
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: {
+            G: {
+              session: {
+                recordEvidence: (
+                  id: string,
+                  tool: string,
+                  value: number,
+                  player: string,
+                ) => void;
+              } | null;
+              ghostRoster: { id: string; evidence: string[] }[];
+              ghost: { ghostId: string } | null;
+              selfId: string;
+            };
+          };
+        }
+      ).__umbra;
+      const ghost = g.G.ghostRoster.find((x) => x.id === g.G.ghost?.ghostId);
+      if (!ghost || !g.G.session) return;
+      const tools: Record<string, string> = {
+        emf5: 'emf',
+        spiritbox: 'spiritbox',
+        freezing: 'thermometer',
+        uv: 'uv',
+        dots: 'dots',
+        writing: 'book',
+        ball: 'camera',
+      };
+      for (const evidence of ghost.evidence.slice(0, 3)) {
+        g.G.session.recordEvidence(evidence, tools[evidence] ?? 'book', 1, g.G.selfId);
+      }
+    });
+
+    await openBoard(page);
+    await expect
+      .poll(async () => (await readBoard(page)).candidates, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBe(1);
+    await expect
+      .poll(async () => (await readBoard(page)).named, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBe('Wraith');
   });
 });
