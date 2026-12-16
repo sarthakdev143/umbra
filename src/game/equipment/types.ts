@@ -126,6 +126,10 @@ export interface EquipmentSystem {
   cycleSelection(delta: number): void;
   /** The reach of the raised crucifix, in metres. */
   readonly protectionRadius: number;
+  /** True when a raised crucifix protects this position. */
+  protectedAt(pos: Vec3): boolean;
+  /** Where the crucifix was raised, or null when none is raised. */
+  readonly holderPosition: Vec3 | null;
   /** The ghost walked over a pile: the salt is gone. */
   scatterSaltAt(pos: Vec3): void;
   /** Replace the carried loadout, e.g. from what the player bought. */

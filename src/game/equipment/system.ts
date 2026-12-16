@@ -54,6 +54,23 @@ function round1(value: number): number {
 /** The signal a reading needs before it counts as a result. */
 const SIGNAL_THRESHOLD = 0.03;
 
+/**
+ * How long a raised crucifix lasts, in seconds.
+ *
+ * The crucifix is not a permanent shield. Its own description says it burns
+ * down near a ghost, and without that one raised crucifix protected the
+ * investigator for the whole contract.
+ */
+const CRUCIFIX_LIFE = 45;
+
+/**
+ * How fast the crucifix burns down while the ghost is inside its reach.
+ *
+ * The ghost is held off at the edge of the radius, so the crucifix burns for
+ * as long as the investigator keeps it up.
+ */
+const CRUCIFIX_BURN_RATE = 3.5;
+
 /** The evidence the ghost leaves on the floor for the investigators to find. */
 type GhostTell = 'salt' | 'candle' | 'smudge';
 
@@ -188,6 +205,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private smudges: Smudge[] = [];
   private candles: Candle[] = [];
   private crucifix = false;
+  /** How much of the raised crucifix is left, in seconds. */
+  private crucifixLife = 0;
   private lastEmfSignal = 0;
   /** Readings the ghost itself produced, waiting to be put on the board. */
   private readonly pending: EvidenceReading[] = [];
@@ -421,6 +440,28 @@ class EquipmentSystemImpl implements EquipmentSystem {
           ctx.emit({ kind: 'saltBreak', pos: pile.pos });
           // The pile is scattered, so the investigators find the disturbed salt.
           this.noteSaltDisturbed(ctx);
+        }
+      }
+    }
+
+    // The crucifix burns down near the ghost. Its own description says so, and
+    // without this one raised crucifix protected the investigator for the
+    // whole contract: the ghost could never come, so the tool never had to
+    // be raised a second time.
+    if (this.crucifix && this.holderPos && ctx.ghostPos) {
+      const radius = this.stat('crucifix', 'protectionRadius');
+      const d = Math.hypot(
+        ctx.ghostPos.x - this.holderPos.x,
+        ctx.ghostPos.z - this.holderPos.z,
+      );
+      // The ghost is held off at the edge of the radius, so it burns down
+      // for as long as the investigator keeps it up.
+      if (d <= radius * 1.25) {
+        this.crucifixLife -= dt * CRUCIFIX_BURN_RATE;
+        if (this.crucifixLife <= 0) {
+          this.crucifix = false;
+          this.crucifixLife = 0;
+          this.holderPos = null;
         }
       }
     }
@@ -711,6 +752,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   private useCrucifix(ctx: EquipmentContext): EvidenceReading | null {
     this.crucifix = true;
+    // A fresh raise is a fresh crucifix: it has its full life again.
+    this.crucifixLife = this.consumableLife(ctx, CRUCIFIX_LIFE);
     this.holderPos = { ...ctx.position };
     ctx.emit({ kind: 'crucifix', pos: ctx.position });
     return null;
@@ -944,6 +987,17 @@ class EquipmentSystemImpl implements EquipmentSystem {
       default:
         return null;
     }
+  }
+
+  /**
+   * Where the crucifix was raised.
+   *
+   * The protection is measured from here and not from where the investigator
+   * stands now: walking away from a raised crucifix leaves it behind, so
+   * every ghost has to measure its reach from the same place.
+   */
+  get holderPosition(): { x: number; y: number; z: number } | null {
+    return this.holderPos ? { ...this.holderPos } : null;
   }
 
   /** True when a crucifix is held up near a position (used by the ghost to check protection). */
