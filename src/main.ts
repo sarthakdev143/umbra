@@ -708,6 +708,11 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
         off();
         reject(new Error('the relay did not answer in time'));
       }, 20000);
+    }).catch((err: unknown) => {
+      // A join that failed left its socket open, so the relay held a
+      // connection for a room nobody was ever going to be in.
+      ws.close();
+      throw err;
     });
     return ws;
   }
