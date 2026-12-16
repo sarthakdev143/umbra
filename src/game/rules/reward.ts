@@ -2,9 +2,12 @@
  * Contract payout.
  *
  * The breakdown is the same contract the match layer already pays out, split
- * into readable parts. The total is identical to payout() in src/game/match.ts
- * and to contractPayout() in src/game/economy: the base is scaled by the
- * difficulty, then by the objective, then by the ghost's own difficulty rating.
+ * into readable parts. The total is identical to payout() in src/game/match.ts:
+ * the base is scaled by the difficulty, then by the objective, then by the
+ * ghost's own difficulty rating.
+ *
+ * The difficulty multiplier is read from the tier profile (./difficulty.ts),
+ * which is also what the lobby shows, so the two cannot drift apart.
  *
  * The parts are increments, not factors, so the total is always exactly the
  * sum of the breakdown:
@@ -20,6 +23,7 @@
 
 import type { Difficulty } from '../../core/types.js';
 import { CHALLENGE_RULES } from './challenge.js';
+import { getDifficultyProfile } from './difficulty.js';
 
 /**
  * The objective kinds a contract can have. Mirrors ObjectiveKind in
@@ -54,14 +58,6 @@ export const BASE_REWARD = 120;
 
 /** How many players a full team has, used to scale the survival bonus. */
 export const TEAM_SIZE = 4;
-
-/** The difficulty multipliers, matching CONFIG.economy.difficultyMultiplier. */
-const DIFFICULTY_MULTIPLIER: Record<Difficulty, number> = {
-  easy: 0.7,
-  medium: 1,
-  insane: 1.6,
-  challenge: 2.1,
-};
 
 /**
  * The survival bonus per tier, as a fraction of the base award.
@@ -119,7 +115,7 @@ export function contractReward(
 ): RewardBreakdown {
   const baseAward = Math.max(0, Math.round(base));
 
-  const scaled = baseAward * DIFFICULTY_MULTIPLIER[difficulty];
+  const scaled = baseAward * getDifficultyProfile(difficulty).reward;
   const withObjective = scaled * objectiveMultiplier(objective);
   const withGhost = withObjective * ghostTerm(ghostDifficulty);
 

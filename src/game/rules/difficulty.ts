@@ -11,11 +11,17 @@
  *  - Insane hunts constantly and quickly, evidence lies and gear breaks faster.
  *  - Challenge sits above Insane and adds permadeath (see ./challenge.ts).
  *
+ * A multiplier is only worth having when the layer that owns the behaviour
+ * reads it, so the resolvers at the bottom of this file are the one place each
+ * multiplier turns into a number: the ghost brain, the evidence and the
+ * equipment all go through them instead of re-deriving the formula.
+ *
  * Pure data and one pure lookup: no state, no randomness, no side effects, so
  * the whole table can be asserted in a unit test.
  */
 
 import type { Difficulty } from '../../core/types.js';
+import { CHALLENGE_RULES } from './challenge.js';
 
 export interface DifficultyProfile {
   /** The tier this profile describes. */
@@ -50,12 +56,24 @@ export interface DifficultyProfile {
   evidenceMislead: number;
   /** How quickly consumables are used up, 1 = normal. */
   itemDecay: number;
-  /** Multiplier on the money earned. */
+  /**
+   * Multiplier on the money earned. The payout helper reads this field, so the
+   * tier the lobby shows and the tier the contract pays for are the same one.
+   */
   reward: number;
   /** True when a dead player stays dead for the rest of the contract. */
   permadeath: boolean;
   /** True when the team starts with every tool unlocked. */
   fullLoadout: boolean;
+  /**
+   * The tools the team starts the contract with. Empty means "the kit the team
+   * already owns": only a tier that hands out the whole roster fills this.
+   */
+  startLoadout: readonly string[];
+  /** True when the ghost never stops hunting. */
+  permanentHunt: boolean;
+  /** True when sanity cannot be restored by medication. */
+  noMedication: boolean;
   /** Label shown in the lobby. */
   label: string;
   description: string;
@@ -65,8 +83,9 @@ export interface DifficultyProfile {
  * The four tiers, ordered from gentlest to harshest.
  *
  * The reward multipliers match CONFIG.economy.difficultyMultiplier and the
- * multipliers used by payout() in src/game/match.ts, so the lobby, the payout
- * helper and this table never drift apart.
+ * multipliers used by payout() in src/game/match.ts, and the payout helper
+ * reads them from here, so the lobby, the payout and this table cannot drift
+ * apart.
  */
 export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
   easy: {
@@ -82,6 +101,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     reward: 0.7,
     permadeath: false,
     fullLoadout: false,
+    startLoadout: [],
+    permanentHunt: false,
+    noMedication: false,
     label: 'Easy',
     description:
       'A forgiving contract. The ghost is timid, hunts rarely, and the evidence always tells the truth.',
@@ -99,6 +121,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     reward: 1,
     permadeath: false,
     fullLoadout: false,
+    startLoadout: [],
+    permanentHunt: false,
+    noMedication: false,
     label: 'Medium',
     description:
       'The intended experience. The ghost hunts once the team breaks, and the gear lasts about as long as it should.',
@@ -116,6 +141,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     reward: 1.6,
     permadeath: false,
     fullLoadout: false,
+    startLoadout: [],
+    permanentHunt: false,
+    noMedication: false,
     label: 'Insane',
     description:
       'The ghost hunts constantly and quickly, the evidence lies, and equipment burns through fast.',
@@ -131,8 +159,13 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     evidenceMislead: 0.3,
     itemDecay: 1.8,
     reward: 2.1,
-    permadeath: true,
-    fullLoadout: true,
+    // The challenge rules are the source for these: the tier table and
+    // ./challenge.ts must not be able to disagree about Challenge.
+    permadeath: CHALLENGE_RULES.permadeath,
+    fullLoadout: CHALLENGE_RULES.fullLoadout,
+    startLoadout: challengeKit(),
+    permanentHunt: CHALLENGE_RULES.permanentHunt,
+    noMedication: CHALLENGE_RULES.noMedication,
     label: 'Challenge',
     description:
       'Permadeath with no safety net. One death ends your contract, and the team starts with the full loadout.',
@@ -144,4 +177,55 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
  */
 export function getDifficultyProfile(difficulty: Difficulty): DifficultyProfile {
   return DIFFICULTY_PROFILES[difficulty];
+}
+
+/**
+ * The kit Challenge hands out: the whole roster, minus the sanity pills.
+ *
+ * Challenge forbids medication, so the team starts with every tool it needs
+ * and no way to undo a bad sanity run.
+ */
+function challengeKit(): readonly string[] {
+  return CHALLENGE_RULES.loadout.filter((id) => id !== 'pills');
+}
+
+/**
+ * The seconds between two ambient ghost events - a thrown object, a flickering
+ * light - on this tier. The tier's event rate shortens the interval, so 1.8
+ * means the ghost works the world over 1.8 times as often.
+ */
+export function ghostEventInterval(
+  profile: DifficultyProfile,
+  baseSeconds: number,
+): number {
+  return baseSeconds / Math.max(0.05, profile.eventFrequency);
+}
+
+/**
+ * The points per second the ghost bleeds the investigators' nerve on this
+ * tier. The tier's drain rate scales the ghost's own rate.
+ */
+export function sanityDrainRate(profile: DifficultyProfile, baseRate: number): number {
+  return baseRate * profile.sanityDrain;
+}
+
+/**
+ * True when a reading lies on this tier.
+ *
+ * The roll comes from the caller's own random source: the rules layer holds no
+ * randomness, so a tier can be asserted in a unit test.
+ */
+export function readingMisleads(profile: DifficultyProfile, roll: number): boolean {
+  return roll < profile.evidenceMislead;
+}
+
+/**
+ * How long a consumable lasts on this tier, in seconds. The tier's decay rate
+ * shortens the burn, so 1.8 means a candle burns 1/1.8 as long.
+ */
+export function consumableLifetime(
+  profile: DifficultyProfile,
+  seconds: number,
+): number {
+  return seconds / Math.max(0.05, profile.itemDecay);
 }

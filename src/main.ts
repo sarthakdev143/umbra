@@ -235,6 +235,8 @@ interface DifficultyProfileLike {
   reward: number;
   permadeath: boolean;
   fullLoadout: boolean;
+  /** The kit a challenge contract hands out. */
+  startLoadout?: string[];
 }
 interface RulesModuleApi {
   getDifficultyProfile(d: string): DifficultyProfileLike;
