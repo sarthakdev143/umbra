@@ -1,11 +1,26 @@
 /**
  * Fallback transport: a plain WebSocket to the relay in server/index.mjs.
  *
- * The relay is a dumb pipe — it forwards envelopes between peers in a room and keeps
+ * The relay is a dumb pipe - it forwards envelopes between peers in a room and keeps
  * membership. It holds no game state and runs no simulation, so the host peer remains
  * the authority in this mode too (the first peer to join a room is the host).
+ *
+ * What this transport owns
+ * ------------------------
+ *  - The room's order (RoomLedger). The relay is the only machine that knows the
+ *    order the peers joined in, and it hands it out: the whole roster when a peer
+ *    joins, one arrival or one departure at a time after that. The owner is the
+ *    first peer of that order, so every machine agrees on who owns the room and
+ *    the room never has two owners.
+ *  - The rejoin. A machine that lost its connection comes back into the same room
+ *    under the same id - the id is the player's identity, so the roster, the order
+ *    and the payout split still mean the same thing - and the room tells it where
+ *    the contract is.
+ *  - The failure modes. An unreachable relay, a relay that answers too late and a
+ *    full room all say so in words a player can read, never in silence.
  */
 
+import { RoomLedger } from './room';
 import type {
   NetMessage,
   PeerInfo,
@@ -27,67 +42,181 @@ export interface WsTransportOptions {
   room: string;
   name?: string;
   color?: string;
+  /**
+   * The most investigators the room may hold.
+   *
+   * The relay itself has no limit, so the limit is checked here: a player who
+   * cannot get a place in the room is told so rather than joining a room that
+   * will never start.
+   */
+  maxPeers?: number;
+  /** How long the relay may take to answer a join before it is called a failure. */
+  joinTimeoutMs?: number;
 }
+
+/**
+ * How many bytes may sit in the socket's send queue before the pipe counts as
+ * backed up.
+ *
+ * The world stream is about 6 kB/s per peer, so a quarter of a megabyte is
+ * roughly forty seconds of backlog on a link that has stopped moving. At that
+ * point the stream is dropped rather than queued: a queued frame is a frame
+ * that arrives too late to be true.
+ */
+const CONGESTION_BYTES = 256 * 1024;
+
+/**
+ * How many messages may wait for the relay to name this machine.
+ *
+ * The queue is capped so a relay that never answers cannot grow it without end.
+ * The oldest go first: a chat line is newer than the snapshot burst behind it,
+ * and a chat line that arrives late is still worth reading.
+ */
+const MAX_PENDING = 32;
+
+/** How long a join may take before the relay is called unreachable. */
+const DEFAULT_JOIN_TIMEOUT_MS = 15000;
 
 export class WsTransport implements Transport {
   readonly kind = 'relay' as const;
   selfId = '';
-  isHost = false;
   roomId: string;
   readonly peers = new Map<string, PeerInfo>();
-  /**
-   * The room's peers in the order they joined, this machine included.
-   *
-   * The relay is the only thing that knows the order, and it tells every
-   * machine: the joining machine gets the whole roster and the others are
-   * told about one arrival or one departure at a time. The room's owner is
-   * the first of the order, so every machine agrees on who owns it.
-   */
-  private roomOrder: string[] = [];
 
-  private ws: WebSocket;
+  private readonly opts: WsTransportOptions;
+  /** The room's order and its owner. The one place the answer comes from. */
+  private ledger: RoomLedger;
+  /** The socket in use. A socket that was replaced is ignored from then on. */
+  private current: WebSocket | null = null;
   private listeners = new Map<TransportEvent, Set<(p: unknown) => void>>();
   private authValues = new Map<string, unknown>();
+  /** Who wrote each cached value, so a cached value is not credited to the wrong peer. */
+  private authFrom = new Map<string, string>();
   private userValues = new Map<string, Record<string, unknown>>();
   private userValueListeners = new Map<
     string,
     Set<(id: string, value: unknown) => void>
   >();
-  private closed = false;
+  /** True once the caller has closed this transport for good. */
+  private disposed = false;
+  /** True while this machine is in the room. */
+  private connected = false;
   /** Messages sent before the relay assigns our id are held here. */
   private pending: { target: string | 'all'; msg: NetMessage }[] = [];
   /** Voice signalling sent before the relay assigns our id is held here too. */
   private pendingVoice: { target: string | 'all'; signal: VoiceSignal }[] = [];
+  /** Settles when the relay has named this machine and given it the roster. */
+  private joining: { resolve: () => void; reject: (err: Error) => void } | null = null;
+  private joinTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(opts: WsTransportOptions) {
+    this.opts = opts;
     this.roomId = opts.room;
-    this.ws = new WebSocket(opts.url);
-    this.ws.addEventListener('open', () => {
-      // Joining the room is not done until the relay replies with our id and the
-      // room roster, so 'connected' is reported from the 'joined' handler instead.
-      this.ws.send(
-        JSON.stringify({
-          t: 'join',
-          room: opts.room,
-          id: this.selfId || undefined,
-          name: opts.name,
-        }),
-      );
-    });
-    this.ws.addEventListener('message', (ev) => this.onMessage(String(ev.data)));
-    this.ws.addEventListener('close', () => {
-      this.closed = true;
-      this.emit('status', { state: 'closed' });
-    });
-    this.ws.addEventListener('error', () => {
-      this.emit('status', { state: 'failed', detail: 'relay unreachable' });
-    });
+    this.ledger = new RoomLedger('');
+    // The join is on a clock from the start: a relay that never answers is
+    // said out loud rather than waited on for ever.
+    this.startJoinTimer();
+    this.openSocket();
+  }
+
+  /** True when this machine owns the room. */
+  get isHost(): boolean {
+    return this.ledger.isOwner;
+  }
+
+  /** The peer that owns the room, as every machine works it out. */
+  get ownerId(): string | null {
+    return this.ledger.owner;
   }
 
   /** The relay assigns the id; the caller must await 'peer-join'-style readiness. */
   setSelf(id: string): void {
     this.selfId = id;
+    const ledger = new RoomLedger(id);
+    for (const peer of this.peers.keys()) ledger.admit(peer);
+    this.ledger = ledger;
   }
+
+  /* ------------------------------------------------------------- the socket */
+
+  /**
+   * Open a socket to the relay and ask to join the room.
+   *
+   * A socket that has been replaced is ignored from then on: its close and
+   * error events belong to a connection the room has already forgotten.
+   */
+  private openSocket(): WebSocket {
+    const ws = new WebSocket(this.opts.url);
+    this.current = ws;
+    ws.addEventListener('open', () => {
+      if (ws !== this.current) return;
+      // Joining the room is not done until the relay replies with our id and the
+      // room roster, so 'connected' is reported from the 'joined' handler instead.
+      ws.send(
+        JSON.stringify({
+          t: 'join',
+          room: this.opts.room,
+          // The id is the player's identity. A machine that comes back keeps
+          // it, so the room's order, the roster and the payout split still mean
+          // the same thing. The relay only names a machine that has no id.
+          id: this.selfId || undefined,
+          name: this.opts.name,
+        }),
+      );
+    });
+    ws.addEventListener('message', (ev) => {
+      if (ws !== this.current) return;
+      this.onMessage(String(ev.data));
+    });
+    ws.addEventListener('close', () => {
+      if (ws !== this.current) return;
+      this.onClose();
+    });
+    ws.addEventListener('error', () => {
+      if (ws !== this.current) return;
+      this.emit('status', { state: 'failed', detail: 'the relay is unreachable' });
+    });
+    return ws;
+  }
+
+  private onClose(): void {
+    this.connected = false;
+    this.peers.clear();
+    // The room is gone as far as this machine knows: nobody is in it until a
+    // rejoin says otherwise, and a machine that is not in the room does not
+    // own it.
+    this.ledger.reset([]);
+    this.failJoin(new Error('the relay closed the connection'));
+    this.emit('status', { state: 'closed' });
+  }
+
+  private startJoinTimer(): void {
+    if (this.joinTimer) clearTimeout(this.joinTimer);
+    const limit = this.opts.joinTimeoutMs ?? DEFAULT_JOIN_TIMEOUT_MS;
+    this.joinTimer = setTimeout(() => {
+      this.joinTimer = null;
+      // A relay that answers too late is a relay the player has to hear about.
+      this.failJoin(new Error('the relay did not answer in time'));
+      this.emit('status', {
+        state: 'failed',
+        detail: 'the relay did not answer in time',
+      });
+      // The socket is of no use now: the room never answered.
+      this.closeSocket();
+    }, limit);
+  }
+
+  private failJoin(err: Error): void {
+    if (this.joinTimer) {
+      clearTimeout(this.joinTimer);
+      this.joinTimer = null;
+    }
+    const joining = this.joining;
+    this.joining = null;
+    joining?.reject(err);
+  }
+
+  /* ------------------------------------------------------------ the messages */
 
   private onMessage(raw: string): void {
     let msg: Record<string, unknown>;
@@ -99,31 +228,72 @@ export class WsTransport implements Transport {
     switch (msg.t) {
       case 'joined': {
         const peers = (msg.peers as string[]) ?? [];
+        const previous = this.selfId;
         this.selfId = String(msg.id);
-        this.roomOrder = peers.slice();
-        // The first peer to join a room owns authority for it.
-        this.isHost = peers.length === 0 || peers[0] === this.selfId;
-        for (const p of peers) if (p !== this.selfId) this.peers.set(p, { id: p });
+        if (previous && previous !== this.selfId) {
+          // This machine is in the room under a new name. The game has to know:
+          // the old id belongs to a connection the relay has dropped.
+          this.emit('self-change', { id: this.selfId });
+        }
+        this.ledger = new RoomLedger(this.selfId);
+        // The relay's roster is the truth about the room: it says who is in it
+        // and in which order, and the order says who owns it.
+        this.ledger.reset(peers);
+        this.peers.clear();
+        for (const p of this.ledger.roster) {
+          if (p !== this.selfId) this.peers.set(p, { id: p });
+        }
+        const limit = this.opts.maxPeers ?? 0;
+        if (limit > 0 && this.ledger.roster.length > limit) {
+          this.emit('status', {
+            state: 'failed',
+            detail:
+              'the room is full (' + this.ledger.roster.length + ' investigators)',
+          });
+          this.disposed = true;
+          this.closeSocket();
+          this.failJoin(new Error('the room is full'));
+          return;
+        }
+        this.connected = true;
+        if (this.joinTimer) {
+          clearTimeout(this.joinTimer);
+          this.joinTimer = null;
+        }
         this.emit('status', { state: 'connected' });
         this.flushPending();
+        const joining = this.joining;
+        this.joining = null;
+        joining?.resolve();
         break;
       }
       case 'peer-join': {
         const id = String(msg.id);
         this.peers.set(id, { id });
-        if (!this.roomOrder.includes(id)) this.roomOrder.push(id);
-        this.electHost();
+        this.ledger.admit(id);
         this.emit('peer-join', { id });
         break;
       }
       case 'peer-leave': {
         const id = String(msg.id);
+        const wasOwner = this.ledger.owns(id);
         this.peers.delete(id);
-        this.roomOrder = this.roomOrder.filter((p) => p !== id);
-        // The room belongs to the peer that opened it. When that peer leaves,
-        // the next one in the room's order takes the room over, so a contract
-        // carries on with a new host instead of ending with the old one.
-        this.electHost();
+        this.ledger.depart(id);
+        if (wasOwner) {
+          // The room changed hands. Whoever holds it now is the peer that has
+          // been in the room longest, and every machine works that out the same
+          // way.
+          this.emit('host-change', { id: this.ledger.owner ?? id });
+        }
+        if (id === this.selfId && this.connected) {
+          // The relay says this machine has left the room while its own socket
+          // is still open. That is what happens when a machine comes back
+          // before the relay noticed the old connection dying: the relay drops
+          // the stale one and takes the live one with it. The machine is still
+          // here, so it comes back under a fresh id and takes its place in the
+          // room again.
+          this.comeBackUnderNewId();
+        }
         this.emit('peer-leave', { id });
         break;
       }
@@ -134,39 +304,36 @@ export class WsTransport implements Transport {
         if (payload.kind === 'msg') {
           this.emit('message', { from, msg: payload.msg });
         } else if (payload.kind === 'auth') {
-          // Only the host writes the authoritative state.
+          // Only the owner writes the authoritative state.
           //
           // The relay carries whatever anybody sends it, so without this check
-          // any peer in the room could take the contract away from the host
-          // and hand the team a building of their own.
-          // The room belongs to the peer that opened it, and only that
-          // peer writes the state everyone else reads. The guard used to
-          // skip the check on the host itself, which meant any peer could
-          // replace the contract the host was running.
-          const owner = this.hostPeerId();
-          if (from !== owner) break;
+          // any peer in the room could take the contract away from the owner
+          // and hand the team a building of their own. The room belongs to the
+          // peer that opened it, and only that peer writes the state everyone
+          // else reads.
+          if (from !== this.ownerId) break;
           this.authValues.set(payload.key, payload.value);
+          this.authFrom.set(payload.key, from);
           this.emit(
             '__auth__' as TransportEvent,
             {
               key: payload.key,
               value: payload.value,
+              from,
             } as never,
           );
         } else if (payload.kind === 'user') {
           this.setUserValueLocal(payload.key, from, payload.value);
         } else if (payload.kind === 'auth-req') {
-          // Somebody joined and asked what the room is. The host answers that
+          // Somebody joined and asked what the room is. The owner answers that
           // one peer, and the relay delivers it to that peer alone.
           if (!this.isHost) break;
           for (const [key, value] of this.authValues) {
-            this.ws.send(
-              JSON.stringify({
-                t: 'to',
-                payload: { kind: 'auth', key, value },
-                to: from,
-              }),
-            );
+            this.rawSend({
+              t: 'to',
+              payload: { kind: 'auth', key, value },
+              to: from,
+            });
           }
         } else if (payload.kind === 'voice') {
           this.emit('voice-signal', { id: from, signal: payload.signal });
@@ -175,7 +342,39 @@ export class WsTransport implements Transport {
       }
       case 'pong':
         break;
+      case 'ping':
+        // The relay asks whether this machine is still there. The answer is
+        // what keeps the room honest: a laptop that sleeps leaves a socket
+        // that looks open, and the relay has to be able to drop it so the
+        // contract changes hands instead of waiting for the network.
+        this.rawSend({ t: 'pong' });
+        break;
     }
+  }
+
+  /**
+   * Come back into the room under a fresh id.
+   *
+   * The id belonged to the connection the relay just dropped. A new
+   * incarnation needs a new id, or the room would keep counting the dead one
+   * as a second player.
+   */
+  private comeBackUnderNewId(): void {
+    this.selfId = '';
+    this.ledger = new RoomLedger('');
+    this.ledger.reset([]);
+    this.peers.clear();
+    const old = this.current;
+    this.current = null;
+    if (old) {
+      try {
+        old.close();
+      } catch {
+        /* already closed */
+      }
+    }
+    this.startJoinTimer();
+    this.openSocket();
   }
 
   private emit<K extends TransportEvent>(type: K, payload: TransportEventMap[K]): void {
@@ -203,28 +402,7 @@ export class WsTransport implements Transport {
     return () => set!.delete(cb as (p: unknown) => void);
   }
 
-  /**
-   * The peer that owns the room: the first one to join it.
-   *
-   * The relay does not say who the host is, but the room is filled in the
-   * order people joined it and the first one owns it.
-   */
-  private hostPeerId(): string | null {
-    // The room's owner is the first of the room's order, and the order
-    // includes this machine.
-    return this.roomOrder[0] ?? this.selfId;
-  }
-
-  /**
-   * The room's owner is the peer that opened it.
-   *
-   * When that peer leaves, the next one in the room's order takes the room
-   * over: every machine works it out the same way, so the room has one owner
-   * at a time.
-   */
-  private electHost(): void {
-    this.isHost = this.roomOrder.length === 0 || this.roomOrder[0] === this.selfId;
-  }
+  /* --------------------------------------------------------------- the values */
 
   private setUserValueLocal(key: string, id: string, value: unknown): void {
     let rec = this.userValues.get(key);
@@ -246,8 +424,16 @@ export class WsTransport implements Transport {
 
   setUserValue(key: string, value: unknown): void {
     this.setUserValueLocal(key, this.selfId, value);
-    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'user', key, value } }));
+    if (this.disposed) return;
+    const ws = this.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (this.congested()) {
+      // A position that has been queued behind a backlog is a position that
+      // arrives too late to be true. The next one carries the truth, so this
+      // one goes and the room keeps the last place it knew about.
+      return;
+    }
+    ws.send(JSON.stringify({ t: 'to', payload: { kind: 'user', key, value } }));
   }
 
   onUserValue(key: string, cb: (id: string, value: unknown) => void): () => void {
@@ -273,6 +459,27 @@ export class WsTransport implements Transport {
     for (const q of voice) this.sendVoiceSignal(q.target, q.signal);
   }
 
+  /* ------------------------------------------------------------- the traffic */
+
+  /**
+   * Send one envelope to the relay.
+   *
+   * The relay's own form: a message with no peer is a broadcast to the room,
+   * a message with one is delivered to that peer alone.
+   */
+  private rawSend(envelope: Record<string, unknown>): void {
+    const ws = this.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(envelope));
+  }
+
+  /** True when the pipe has a backlog of unsent bytes. */
+  congested(): boolean {
+    const ws = this.current;
+    if (!ws) return false;
+    return ws.bufferedAmount > CONGESTION_BYTES;
+  }
+
   /* --- Voice ---------------------------------------------------------------- */
 
   /**
@@ -282,16 +489,18 @@ export class WsTransport implements Transport {
    * '{t:"to", to:<peer>}' envelope delivers them to exactly one peer.
    */
   sendVoiceSignal(target: string | 'all', signal: VoiceSignal): void {
-    if (this.closed) return;
-    if (!this.selfId || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.disposed) return;
+    const ws = this.current;
+    if (!this.selfId || !ws || ws.readyState !== WebSocket.OPEN) {
       this.pendingVoice.push({ target, signal });
+      while (this.pendingVoice.length > MAX_PENDING) this.pendingVoice.shift();
       return;
     }
     const payload = { kind: 'voice' as const, signal };
     if (target === 'all') {
-      this.ws.send(JSON.stringify({ t: 'to', payload }));
+      ws.send(JSON.stringify({ t: 'to', payload }));
     } else {
-      this.ws.send(JSON.stringify({ t: 'to', payload, to: target }));
+      ws.send(JSON.stringify({ t: 'to', payload, to: target }));
     }
   }
 
@@ -300,19 +509,19 @@ export class WsTransport implements Transport {
   }
 
   send(target: string | 'all', msg: NetMessage): void {
-    if (this.closed) return;
-    if (!this.selfId) {
+    if (this.disposed) return;
+    const ws = this.current;
+    if (!this.selfId || !ws || ws.readyState !== WebSocket.OPEN) {
+      // The relay has not named this machine yet, or the socket is down. The
+      // message waits; the queue is capped so it cannot grow without end.
       this.pending.push({ target, msg });
-      return;
-    }
-    if (this.ws.readyState !== WebSocket.OPEN) {
-      this.pending.push({ target, msg });
+      while (this.pending.length > MAX_PENDING) this.pending.shift();
       return;
     }
     if (target === 'all') {
-      this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'msg', msg } }));
+      ws.send(JSON.stringify({ t: 'to', payload: { kind: 'msg', msg } }));
     } else {
-      this.ws.send(
+      ws.send(
         JSON.stringify({
           t: 'to',
           payload: { kind: 'msg', msg },
@@ -325,47 +534,89 @@ export class WsTransport implements Transport {
   setAuthoritative(key: string, value: unknown): void {
     if (!this.isHost) return;
     this.authValues.set(key, value);
+    this.authFrom.set(key, this.selfId);
     // The relay is a dumb pipe: it forwards a broadcast to the other peers in the
     // room, but never back to the sender. The host would therefore never see its
     // own authoritative values, which means no bots, no world events and no lobby
     // roster on the host. Trystero's state delivers them locally, so this
     // transport does the same and the two behave identically.
-    this.emit('__auth__' as TransportEvent, { key, value } as never);
-    this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } }));
+    this.emit('__auth__' as TransportEvent, { key, value, from: this.selfId } as never);
+    if (this.congested()) {
+      // The pipe is backed up. The world state is the only traffic that may be
+      // dropped - the next frame carries everything this one did - so the frame
+      // goes and the chat, the evidence and the voice do not.
+      return;
+    }
+    this.rawSend({ t: 'to', payload: { kind: 'auth', key, value } });
   }
 
-  onAuthoritative(key: string, cb: (value: unknown) => void): () => void {
+  onAuthoritative(
+    key: string,
+    cb: (value: unknown, from?: string) => void,
+  ): () => void {
     const off = this.on(
       '__auth__' as TransportEvent,
       ((p: unknown) => {
-        const rec = p as { key: string; value: unknown };
-        if (rec.key === key) cb(rec.value);
+        const rec = p as { key: string; value: unknown; from?: string };
+        if (rec.key === key) cb(rec.value, rec.from);
       }) as (p: unknown) => void,
     );
     const current = this.authValues.get(key);
-    if (current !== undefined) cb(current);
+    if (current !== undefined) cb(current, this.authFrom.get(key));
     return off;
   }
 
   requestAuthoritative(): void {
+    const ws = this.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
     if (this.isHost) {
       for (const [key, value] of this.authValues) {
-        this.ws.send(
-          JSON.stringify({ t: 'to', payload: { kind: 'auth', key, value } }),
-        );
+        this.rawSend({ t: 'to', payload: { kind: 'auth', key, value } });
       }
     } else {
-      this.ws.send(JSON.stringify({ t: 'to', payload: { kind: 'auth-req' } }));
+      this.rawSend({ t: 'to', payload: { kind: 'auth-req' } });
+    }
+  }
+
+  /* --------------------------------------------------------------- the rejoin */
+
+  /**
+   * Come back into the room after the connection dropped.
+   *
+   * The player keeps their id, so the room's order, the roster and the payout
+   * split still mean the same thing. The room answers with the whole
+   * contract, so the player sees where the night is rather than an empty
+   * lobby.
+   */
+  async reconnect(): Promise<void> {
+    if (this.disposed) throw new Error('this transport has been closed');
+    if (this.connected) return;
+    const wait = new Promise<void>((resolve, reject) => {
+      this.joining = { resolve, reject };
+    });
+    this.startJoinTimer();
+    this.openSocket();
+    await wait;
+  }
+
+  private closeSocket(): void {
+    const ws = this.current;
+    this.current = null;
+    if (!ws) return;
+    try {
+      ws.close();
+    } catch {
+      /* already closed */
     }
   }
 
   close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    try {
-      this.ws.close();
-    } catch {
-      /* already closed */
-    }
+    if (this.disposed) return;
+    this.disposed = true;
+    this.closeSocket();
+    // The socket is gone and the close event it would have raised is ignored
+    // (the socket has been replaced by nothing), so the machine is put out of
+    // the room here: it owns nothing, and the room is not waiting for it.
+    this.onClose();
   }
 }

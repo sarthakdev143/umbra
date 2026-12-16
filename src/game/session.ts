@@ -5,6 +5,20 @@
  * stream and publishes snapshots at 15 Hz; clients publish their input at 30 Hz and
  * render interpolated snapshots. Both the P2P and the relay transport behave identically
  * because the authority lives above the transport, not inside it.
+ *
+ * What the session guarantees
+ * ---------------------------
+ *  - One owner. The room's owner is worked out by the transport from the room's join
+ *    order, and the session believes a published state only when it came from that
+ *    owner. A peer that answers a peer's write cannot take the contract away.
+ *  - A whole state. The contract travels as one value: the players, the journal, the
+ *    objective, the ghost, the phase and the payout. A machine that joins late is told
+ *    what the room is instead of waiting for the room to change.
+ *  - Once only. The same night is paid once, the same reading is recorded once and the
+ *    same act is applied once, whatever order the messages arrive in.
+ *  - A world that does not break. The frames are interpolated, and a ghost that has
+ *    stopped being heard holds the last place it was seen rather than appearing in the
+ *    middle of the floor.
  */
 
 import type {
@@ -22,6 +36,66 @@ import { Rng } from '../core/rng';
 import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 
+/**
+ * The contract's payout, as the host published it.
+ *
+ * The wallet is personal, so the host cannot credit everybody's balance out of its own
+ * game. It publishes the whole award, the share each investigator takes, and the
+ * breakdown that says where the money came from; every machine then takes the share that
+ * belongs to it.
+ */
+export interface PayoutPayload {
+  /** The whole award, before it was split. */
+  total: number;
+  /** Player id -> the dollars that player takes. */
+  shares: Record<string, number>;
+  /**
+   * The contract the payout belongs to, so a payout left over from an earlier contract
+   * is ignored instead of paid twice.
+   */
+  contractId: string;
+  /** The host's breakdown, so every machine shows the same numbers. */
+  breakdown?: {
+    base: number;
+    difficulty: number;
+    objective: number;
+    ghost: number;
+    survival: number;
+  };
+}
+
+/** What the network is doing, for the game to show the player. */
+export interface NetStatus {
+  /** True when the owner has stopped publishing the world. */
+  stale: boolean;
+  /** True when the pipe is backed up and the world stream is being dropped. */
+  congested: boolean;
+  /** The peer that owns the room. */
+  ownerId: string | null;
+}
+
+/** A remote investigator's position, as last heard from the room. */
+export interface RemotePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  crouch: boolean;
+  sprint: boolean;
+  sanity: number;
+  stamina: number;
+  dead: boolean;
+  /** How long ago (in milliseconds) this position was heard. */
+  age: number;
+}
+
+/** What the session needs to know about this machine to say hello again. */
+export interface SessionIdentity {
+  name?: string;
+  color?: string;
+}
+
 export interface SessionCallbacks {
   onState?: (state: MatchState) => void;
   onSnapshot?: (
@@ -31,18 +105,7 @@ export interface SessionCallbacks {
   ) => void;
   onJournal?: (entries: JournalEntry[]) => void;
   /** The contract's payout, published by the host. */
-  onPayout?: (payout: {
-    total: number;
-    shares: Record<string, number>;
-    contractId: string;
-    breakdown?: {
-      base: number;
-      difficulty: number;
-      objective: number;
-      ghost: number;
-      survival: number;
-    };
-  }) => void;
+  onPayout?: (payout: PayoutPayload) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
   /** An event raised on this machine, so the host hears its own world too. */
@@ -53,10 +116,84 @@ export interface SessionCallbacks {
    */
   onAct?: (from: PlayerId, kind: string, payload: unknown) => void;
   onPlayersChanged?: (players: Record<string, PlayerInfo>) => void;
+  /** The room changed hands. */
+  onOwnerChange?: (ownerId: string | null) => void;
+  /** The network's health changed. */
+  onNet?: (status: NetStatus) => void;
 }
 
 const STATE_KEY = 'match';
 const SNAPSHOT_KEY = 'snapshot';
+/** The key the game publishes each investigator's position under. */
+const POSE_KEY = 'pose';
+
+/** How often the owner republishes the contract, in milliseconds. */
+const STATE_PERIOD_MS = 500;
+
+/** How long the world may be silent before it counts as stale, in milliseconds. */
+const STALE_MS = 1500;
+
+/** How many frames the interpolation keeps. */
+const SNAP_BUFFER = 6;
+
+/** How many act ids are remembered, so a repeated act is applied once. */
+const ACT_MEMORY = 64;
+
+/** The clock the session reads. */
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/** A finite number, or null when the value is not one. */
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** A number between 0 and 1. */
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/** The shortest way round from one angle to another, in radians. */
+function shortestAngle(from: number, to: number): number {
+  let delta = (to - from) % (Math.PI * 2);
+  if (delta > Math.PI) delta -= Math.PI * 2;
+  if (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+/** One frame of the world, with the time it arrived. */
+interface WorldFrame {
+  at: number;
+  players: PlayerState[];
+  ghost: GhostSnapshot | null;
+}
+
+/**
+ * The ghost between two frames.
+ *
+ * The older frame decides what the ghost is (its mode, whether it can be seen); the
+ * position is worked out between the two. A frame that says nothing about the ghost
+ * leaves the ghost where it was: a ghost that has gone quiet is not a ghost that has
+ * moved to the middle of the floor.
+ */
+function blendGhost(
+  older: GhostSnapshot | null,
+  newer: GhostSnapshot | null,
+  t: number,
+): GhostSnapshot | null {
+  if (!older) return newer;
+  if (!newer) return older;
+  return {
+    ...older,
+    pos: {
+      x: older.pos.x + (newer.pos.x - older.pos.x) * t,
+      y: older.pos.y + (newer.pos.y - older.pos.y) * t,
+      z: older.pos.z + (newer.pos.z - older.pos.z) * t,
+    },
+    yaw: older.yaw + shortestAngle(older.yaw, newer.yaw) * t,
+  };
+}
 
 export class GameSession {
   readonly transport: Transport;
@@ -65,20 +202,78 @@ export class GameSession {
   readonly rng: Rng;
 
   private cb: SessionCallbacks;
+  private identity: SessionIdentity;
   private tick = 0;
-  private snapAccum = 0;
-  /** Seconds since the state was last published. */
-  private stateAccum = 0;
-  private inputAccum = 0;
+  /** The version of the published state. */
+  private stateSeq = 0;
+  /** The version of the published world frame. */
+  private snapSeq = 0;
+  /** The newest state version this machine has applied. */
+  private appliedState = -1;
+  /** The newest frame version this machine has applied. */
+  private appliedSnapshot = -1;
+  /** The contracts this machine has already been paid for. */
+  private paidContracts = new Set<string>();
+  /** The act ids that have been applied, so a repeated act is applied once. */
+  private seenActs: string[] = [];
+  private seenActIds = new Set<string>();
+  private actCounter = 0;
   private pendingEvents: WorldEvent[] = [];
   private unsubs: Array<() => void> = [];
+  /** The world frames that have arrived, with the time they arrived. */
+  private frames: WorldFrame[] = [];
+  /** The events waiting to go out with the next frame. */
+  private outEvents: WorldEvent[] = [];
+  /** The ghost as the owner last published it. Never a made-up place. */
+  private lastGhost: GhostSnapshot | null = null;
+  /** When the last frame arrived. */
+  private lastFrameAt = 0;
+  /** The remote investigators' positions, as last heard. */
+  private poses = new Map<string, { pose: RemotePose; at: number }>();
+  /** When the contract was last published. */
+  private lastStateAt = 0;
+  /** The heartbeat: the owner republishes the contract, the world is interpolated. */
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private lastStatus = '';
 
-  constructor(transport: Transport, cb: SessionCallbacks = {}) {
+  constructor(
+    transport: Transport,
+    cb: SessionCallbacks = {},
+    identity: SessionIdentity = {},
+  ) {
     this.transport = transport;
     this.cb = cb;
+    this.identity = identity;
     this.rng = new Rng(Date.now() & 0xffffffff);
     this.match.seed = this.rng.int(1, 0x7fffffff);
     this.wire();
+    // The machine says who it is. The owner puts it in the roster on that
+    // word, so the room knows who is in it - and knows it again after a
+    // rejoin, when the machine says it a second time.
+    this.sayHello();
+    // The contract is republished on a timer and the world is interpolated
+    // between the frames that arrive. The game loop may also call advance(); both
+    // drive the same clock, and the work is done by the time that has passed
+    // rather than by the number of calls, so calling both is harmless.
+    const period = Math.max(16, Math.round(1000 / CONFIG.net.snapshotHz));
+    this.timer = setInterval(() => this.pulse(now()), period);
+  }
+
+  /* ------------------------------------------------------------- the room */
+
+  /** The peer that owns the room, as every machine works it out. */
+  get ownerId(): string | null {
+    return this.transport.ownerId ?? null;
+  }
+
+  /** True when this machine owns the room. */
+  get isOwner(): boolean {
+    return this.transport.isHost;
+  }
+
+  /** The ghost as the owner last published it. */
+  get ghost(): GhostSnapshot | null {
+    return this.lastGhost;
   }
 
   private wire(): void {
@@ -92,22 +287,13 @@ export class GameSession {
       }),
     );
     this.unsubs.push(
-      this.transport.onAuthoritative(STATE_KEY, (value) => {
-        if (!value || typeof value !== 'object') return;
-        Object.assign(this.match, value as MatchState);
-        this.cb.onState?.(this.match);
-        this.cb.onPlayersChanged?.(this.match.players);
+      this.transport.onAuthoritative(STATE_KEY, (value, from) => {
+        this.onPublishedState(value, from);
       }),
     );
     this.unsubs.push(
-      this.transport.onAuthoritative(SNAPSHOT_KEY, (value) => {
-        if (!value || typeof value !== 'object') return;
-        const snap = value as {
-          players: PlayerState[];
-          ghost: GhostSnapshot | null;
-          events: WorldEvent[];
-        };
-        this.cb.onSnapshot?.(snap.players, snap.ghost, snap.events ?? []);
+      this.transport.onAuthoritative(SNAPSHOT_KEY, (value, from) => {
+        this.onPublishedFrame(value, from);
       }),
     );
     this.unsubs.push(
@@ -115,12 +301,172 @@ export class GameSession {
         if (this.transport.isHost) this.publishState();
       }),
     );
+    this.unsubs.push(
+      this.transport.on('peer-leave', ({ id }) => {
+        // The investigator is gone: their position is gone with them.
+        this.poses.delete(id);
+      }),
+    );
+    this.unsubs.push(
+      this.transport.on('host-change', ({ id }) => {
+        this.cb.onOwnerChange?.(id);
+      }),
+    );
+    this.unsubs.push(
+      this.transport.on('status', (s) => {
+        if (s.state === 'connected') {
+          // The machine is back in the room. Say who it is again, so the owner
+          // puts it back in the roster, and ask the room what it is.
+          this.sayHello();
+          this.transport.requestAuthoritative();
+        }
+      }),
+    );
+    this.unsubs.push(
+      this.transport.on('self-change', () => {
+        // The machine is in the room under a new id. It has to say who it is
+        // again, under the new name, and be told what the room is.
+        this.sayHello();
+        this.transport.requestAuthoritative();
+      }),
+    );
+    this.unsubs.push(
+      this.transport.onUserValue(POSE_KEY, (id, value) => {
+        this.onPose(id, value);
+      }),
+    );
   }
+
+  /**
+   * The owner published the contract.
+   *
+   * A value that did not come from the room's owner is refused. The relay
+   * carries whatever anybody sends it, and a peer that answers a peer's write
+   * must not be able to take the contract away from the host.
+   */
+  private onPublishedState(value: unknown, from?: string): void {
+    if (!this.fromOwner(from)) return;
+    if (!value || typeof value !== 'object') return;
+    const published = value as MatchState & { seq?: number };
+    // An older contract is an older contract. The owner republishes while a
+    // machine is asking for the room, and the newer one is the truth.
+    if (typeof published.seq === 'number') {
+      if (published.seq <= this.appliedState) return;
+      this.appliedState = published.seq;
+    }
+    Object.assign(this.match, published);
+    // The journal arrives whole with the contract. The local record is rebuilt
+    // from it, so the next reading does not wipe the night's evidence.
+    const entries = Array.isArray(published.journal) ? published.journal : [];
+    this.journal.clear();
+    for (const entry of entries) this.journal.add(entry);
+    this.match.journal = this.journal.list();
+    this.cb.onState?.(this.match);
+    this.cb.onPlayersChanged?.(this.match.players);
+    // The contract carries the payout as well as the message does, so a machine
+    // that heard one and not the other is still paid exactly once.
+    if (this.match.payout) this.applyPayout(this.match.payout);
+  }
+
+  /**
+   * The owner published a frame of the world.
+   */
+  private onPublishedFrame(value: unknown, from?: string): void {
+    if (!this.fromOwner(from)) return;
+    if (!value || typeof value !== 'object') return;
+    const published = value as {
+      seq?: number;
+      tick?: number;
+      players?: PlayerState[];
+      ghost?: GhostSnapshot | null;
+      events?: WorldEvent[];
+    };
+    if (typeof published.seq === 'number') {
+      if (published.seq <= this.appliedSnapshot) return;
+      this.appliedSnapshot = published.seq;
+    }
+    const at = now();
+    const players = Array.isArray(published.players) ? published.players : [];
+    const ghost = published.ghost ?? null;
+    this.frames.push({ at, players, ghost });
+    while (this.frames.length > SNAP_BUFFER) this.frames.shift();
+    if (ghost) this.lastGhost = ghost;
+    for (const ev of published.events ?? []) this.outEvents.push(ev);
+    this.lastFrameAt = at;
+    if (this.transport.isHost) {
+      // The owner has the truth in front of it; there is nothing to smooth.
+      this.cb.onSnapshot?.(players, ghost, this.outEvents.splice(0));
+      return;
+    }
+    this.interpolate(at);
+  }
+
+  /**
+   * True when the value came from the room's owner.
+   *
+   * A transport that does not say who wrote a value is taken at its word: the
+   * peer-to-peer transport's shared state is signed by the room's admin and
+   * refuses everybody else, so it cannot be written by a stranger.
+   */
+  private fromOwner(from?: string): boolean {
+    if (!from) return true;
+    const owner = this.transport.ownerId ?? this.transport.selfId;
+    return from === owner || from === this.transport.selfId;
+  }
+
+  /**
+   * The world between two frames.
+   *
+   * The owner publishes the world at 15 Hz. On a good connection that is
+   * smooth enough; on a bad one the frames arrive late and unevenly, and a
+   * ghost that jumps from wall to wall is not a ghost. The two frames around
+   * the moment being drawn are read and the place between them is worked out,
+   * so the ghost moves at the speed it moves.
+   *
+   * When the frames stop arriving the ghost holds the last place it was seen:
+   * a ghost that has stopped is wrong, but a ghost that appears in the middle
+   * of the floor is worse.
+   */
+  private interpolate(at: number): void {
+    if (this.frames.length === 0) return;
+    const renderAt = at - CONFIG.net.interpDelayMs;
+    let older: WorldFrame | null = null;
+    let newer: WorldFrame | null = null;
+    for (const frame of this.frames) {
+      if (frame.at <= renderAt) older = frame;
+      else if (!newer) newer = frame;
+    }
+    let players: PlayerState[] = [];
+    let ghost: GhostSnapshot | null = null;
+    if (older && newer) {
+      const span = newer.at - older.at;
+      const t = span > 0 ? clamp01((renderAt - older.at) / span) : 0;
+      players = older.players;
+      ghost = blendGhost(older.ghost, newer.ghost, t);
+    } else if (older) {
+      players = older.players;
+      ghost = older.ghost;
+    } else if (newer) {
+      // The moment being drawn is before the first frame that arrived: show
+      // the first thing that is known rather than nothing.
+      players = newer.players;
+      ghost = newer.ghost;
+    }
+    if (!ghost) ghost = this.lastGhost;
+    this.cb.onSnapshot?.(players, ghost, this.outEvents.splice(0));
+  }
+
+  /* ------------------------------------------------------------ the world */
 
   /** Host: push the authoritative match state to everyone. */
   publishState(): void {
     if (!this.transport.isHost) return;
+    this.stateSeq += 1;
+    this.lastStateAt = now();
     this.transport.setAuthoritative(STATE_KEY, {
+      // The version. A machine that hears two states keeps the newer one, so
+      // the contract cannot go backwards.
+      seq: this.stateSeq,
       phase: this.match.phase,
       seed: this.match.seed,
       mapId: this.match.mapId,
@@ -141,7 +487,15 @@ export class GameSession {
   /** Host: publish one snapshot frame. */
   publishSnapshot(players: PlayerState[], ghost: GhostSnapshot | null): void {
     if (!this.transport.isHost) return;
+    if (this.transport.congested?.()) {
+      // The pipe is backed up. The world is the only traffic that may be
+      // dropped - the next frame carries everything this one did - so this
+      // frame goes and the chat, the evidence and the voice do not.
+      return;
+    }
+    this.snapSeq += 1;
     this.transport.setAuthoritative(SNAPSHOT_KEY, {
+      seq: this.snapSeq,
       tick: this.tick,
       players,
       ghost,
@@ -170,9 +524,18 @@ export class GameSession {
    * machine that sent it: without this echo the investigator who submitted
    * the ghost waited for a contract that had already been won on the other
    * machine, and in a game of one the act went nowhere at all.
+   *
+   * The act carries an id, so an act that arrives twice is applied once.
    */
   act(kind: ActKind, payload: unknown): void {
-    this.transport.send('all', { t: 'act', kind, payload });
+    this.actCounter += 1;
+    const id =
+      this.transport.selfId +
+      ':' +
+      this.actCounter +
+      ':' +
+      Math.floor(now()).toString(36);
+    this.transport.send('all', { t: 'act', kind, payload, id });
     this.cb.onAct?.(this.transport.selfId, kind, payload);
   }
 
@@ -182,6 +545,9 @@ export class GameSession {
    * A reading the tier made unreliable is marked as it is recorded, so the
    * board shows it and the deduction leaves it out: a reading that lies can
    * never rule the ghost that is in the building out of the contract.
+   *
+   * The journal keeps one reading per investigator per kind of evidence, so a
+   * broadcast that arrives twice is recorded once.
    */
   recordEvidence(
     id: EvidenceId,
@@ -212,6 +578,32 @@ export class GameSession {
     this.publishState();
   }
 
+  /* ------------------------------------------------------------- the payouts */
+
+  /**
+   * The contract paid.
+   *
+   * The same night is paid once, whatever order the messages arrive in. The
+   * contract id is the guard; the state carries the same payout as the
+   * message, so a machine that hears one and not the other is still paid
+   * exactly once.
+   */
+  private applyPayout(payout: PayoutPayload | undefined): void {
+    if (!payout) return;
+    const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
+    // A payout without a contract id cannot be told from another one by its
+    // id, so it is told by its shape: the same award with the same split is
+    // the same award.
+    const key = contractId
+      ? contractId
+      : 'unlabelled:' + payout.total + ':' + JSON.stringify(payout.shares ?? {});
+    if (this.paidContracts.has(key)) return;
+    this.paidContracts.add(key);
+    this.cb.onPayout?.(payout);
+  }
+
+  /* ------------------------------------------------------------- the messages */
+
   private async onMessage(from: string, msg: NetMessage): Promise<void> {
     switch (msg.t) {
       case 'hello': {
@@ -220,7 +612,9 @@ export class GameSession {
             id: from,
             name: msg.name,
             color: msg.color,
-            isHost: false,
+            // The machine that owns the room is the host, whoever says hello:
+            // a machine that took the contract over says hello too.
+            isHost: from === this.transport.ownerId,
             isBot: false,
             ready: false,
           };
@@ -230,7 +624,7 @@ export class GameSession {
         break;
       }
       case 'payout': {
-        this.cb.onPayout?.(msg.payout);
+        this.applyPayout(msg.payout);
         break;
       }
       case 'chat': {
@@ -244,6 +638,11 @@ export class GameSession {
         break;
       }
       case 'act': {
+        // The same act twice is the same act once.
+        if (msg.id) {
+          if (this.seenActIds.has(msg.id)) break;
+          this.rememberAct(msg.id);
+        }
         this.onAct(from, msg.kind, msg.payload);
         break;
       }
@@ -253,6 +652,16 @@ export class GameSession {
       }
       default:
         break;
+    }
+  }
+
+  /** Remember an act id, and forget the oldest ones. */
+  private rememberAct(id: string): void {
+    this.seenActIds.add(id);
+    this.seenActs.push(id);
+    while (this.seenActs.length > ACT_MEMORY) {
+      const old = this.seenActs.shift();
+      if (old !== undefined) this.seenActIds.delete(old);
     }
   }
 
@@ -268,31 +677,126 @@ export class GameSession {
     this.cb.onAct?.(from, kind, payload);
   }
 
+  /* ------------------------------------------------------------ the positions */
+
+  /**
+   * A remote investigator's position.
+   *
+   * The value is kept as it was heard. A position that is not a position - a
+   * broken number, a hole in the message - is thrown away rather than put
+   * into the world, because a ghost that chases a hole in the message runs
+   * after nothing at all.
+   */
+  private onPose(id: string, value: unknown): void {
+    if (id === this.transport.selfId) return;
+    if (!value || typeof value !== 'object') return;
+    const raw = value as Partial<RemotePose>;
+    const x = num(raw.x);
+    const y = num(raw.y);
+    const z = num(raw.z);
+    if (x === null || y === null || z === null) return;
+    this.poses.set(id, {
+      at: now(),
+      pose: {
+        x,
+        y,
+        z,
+        yaw: num(raw.yaw) ?? 0,
+        pitch: num(raw.pitch) ?? 0,
+        crouch: raw.crouch === true,
+        sprint: raw.sprint === true,
+        sanity: num(raw.sanity) ?? 100,
+        stamina: num(raw.stamina) ?? 100,
+        dead: raw.dead === true,
+        age: 0,
+      },
+    });
+  }
+
+  /**
+   * The remote investigators' positions, as last heard.
+   *
+   * The game should read the room through this and not through the
+   * transport's own values: a position that was never heard is not there,
+   * and one that is stale says how stale it is.
+   */
+  remotePoses(): Record<string, RemotePose> {
+    const at = now();
+    const out: Record<string, RemotePose> = {};
+    for (const [id, rec] of this.poses) {
+      out[id] = { ...rec.pose, age: at - rec.at };
+    }
+    return out;
+  }
+
+  /* --------------------------------------------------------------- the rejoin */
+
+  /**
+   * Come back into the room after the connection dropped.
+   *
+   * The transport rejoins under the same id, so the player is the same
+   * investigator: the room's order, the roster and the payout split still
+   * mean the same thing. The room answers with the whole contract, and this
+   * machine says who it is again so that the owner puts it back in the roster.
+   */
+  async reconnect(): Promise<void> {
+    await this.transport.reconnect();
+    this.sayHello();
+    this.transport.requestAuthoritative();
+  }
+
+  /** Say who this machine is, so the owner can put it in the roster. */
+  private sayHello(): void {
+    const me = this.match.players[this.transport.selfId];
+    const name = this.identity.name ?? me?.name ?? 'Investigator';
+    const color = this.identity.color ?? me?.color ?? '#8fa3b8';
+    this.transport.send('all', { t: 'hello', name, color });
+  }
+
+  /* ---------------------------------------------------------------- the clock */
+
   /** Host tick bookkeeping. */
   advance(dt: number): void {
-    this.tick++;
-    // The state goes out on a timer as well as on every change.
-    //
-    // It used to be published only when something changed, so a peer that
-    // joined after the last change never heard who was in the room: the
-    // lobby stayed empty and the player list was a row of nothing. A late
-    // joiner has to be able to ask.
-    this.stateAccum += dt;
-    if (this.stateAccum >= 0.5) {
-      this.stateAccum = 0;
-      if (this.transport.isHost) this.publishState();
+    void dt;
+    this.tick += 1;
+    this.pulse(now());
+  }
+
+  /** The work that is done by the clock rather than by the number of calls. */
+  private pulse(at: number): void {
+    // The owner republishes the contract on a timer, so a machine that joins
+    // late is told what the room is without having to ask for it twice.
+    if (this.transport.isHost && at - this.lastStateAt >= STATE_PERIOD_MS) {
+      this.publishState();
     }
-    this.snapAccum += dt;
-    const snapPeriod = 1 / CONFIG.net.snapshotHz;
-    while (this.snapAccum >= snapPeriod) {
-      this.snapAccum -= snapPeriod;
-    }
-    this.inputAccum += dt;
-    if (this.inputAccum >= 1 / CONFIG.net.inputHz) this.inputAccum = 0;
+    if (!this.transport.isHost) this.interpolate(at);
+    this.reportStatus(at);
+  }
+
+  /** True when the owner has stopped publishing the world. */
+  private ghostStale(at: number): boolean {
+    if (this.transport.isHost) return false;
+    if (this.lastFrameAt === 0) return false;
+    return at - this.lastFrameAt > STALE_MS;
+  }
+
+  /** Tell the game what the network is doing, when it changes. */
+  private reportStatus(at: number): void {
+    const stale = this.ghostStale(at);
+    const congested = this.transport.congested?.() ?? false;
+    const ownerId = this.transport.ownerId ?? null;
+    const signature = stale + '|' + congested + '|' + (ownerId ?? '');
+    if (signature === this.lastStatus) return;
+    this.lastStatus = signature;
+    this.cb.onNet?.({ stale, congested, ownerId });
   }
 
   dispose(): void {
     for (const u of this.unsubs) u();
     this.unsubs.length = 0;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 }

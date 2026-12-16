@@ -36,6 +36,12 @@ class Conn {
     this.roomId = null;
     this.id = null;
     this.alive = true;
+    /** When the relay last heard from this machine. */
+    this.lastSeen = Date.now();
+    /** When the relay asked whether it is still there, or 0. */
+    this.awaitingSince = 0;
+    /** True once the machine has been dropped from the room. */
+    this.left = false;
   }
 
   send(str) {
@@ -91,6 +97,9 @@ function handleUpgrade(req, socket) {
 }
 
 function onData(conn, chunk) {
+  // Anything from this machine means it is still there.
+  conn.lastSeen = Date.now();
+  conn.awaitingSince = 0;
   conn.buffer = Buffer.concat([conn.buffer, chunk]);
   for (;;) {
     if (conn.buffer.length < 2) return;
@@ -181,12 +190,57 @@ function handle(conn, msg) {
 }
 
 function leave(conn) {
+  // A machine can leave twice: the socket closes and the sweep notices it
+  // too. The room is told once.
+  if (conn.left) return;
+  conn.left = true;
   const set = rooms.get(conn.roomId);
   if (!set) return;
   set.delete(conn);
   for (const peer of set) peer.send(JSON.stringify({ t: 'peer-leave', id: conn.id }));
   if (set.size === 0) rooms.delete(conn.roomId);
 }
+
+/**
+ * How often the relay asks the room whether it is still there.
+ */
+const PING_MS = 20000;
+
+/**
+ * How long a machine has to answer before the relay drops it.
+ *
+ * It is generous on purpose: a browser tab in the background has its timers
+ * throttled, and a player who switches tabs must not be thrown out of a
+ * contract they are part of.
+ */
+const PONG_TIMEOUT_MS = 90000;
+
+/**
+ * The keep-alive.
+ *
+ * A quiet socket is not an open one: a laptop that sleeps leaves one open
+ * until the network says otherwise, and the room would keep counting a dead
+ * machine as one of its investigators. The relay asks every so often, and a
+ * machine that does not answer is dropped and the room is told, so the
+ * contract changes hands instead of waiting for the network.
+ */
+setInterval(() => {
+  const now = Date.now();
+  for (const set of rooms.values()) {
+    for (const conn of set) {
+      if (conn.awaitingSince && now - conn.awaitingSince > PONG_TIMEOUT_MS) {
+        console.log('[relay] dropping ' + conn.id + ': it went quiet');
+        conn.close();
+        leave(conn);
+        continue;
+      }
+      if (!conn.awaitingSince && now - conn.lastSeen > PING_MS) {
+        conn.awaitingSince = now;
+        conn.send(JSON.stringify({ t: 'ping' }));
+      }
+    }
+  }
+}, PING_MS);
 
 const server = createServer((req, res) => {
   if (req.url === '/health') {
