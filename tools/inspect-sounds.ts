@@ -50,7 +50,7 @@ for (const id of LOOP_IDS) {
 
 console.log('\nTHE SOUNDS THE GAME ASKS FOR');
 console.log('  distinct ids asked for: ' + asked.size);
-console.log('  procedural generators:  ' + asked.size - missing.length);
+console.log('  procedural generators:  ' + (asked.size - missing.length));
 console.log(
   '  recorded files:         ' + [...asked].filter((id) => recorded.has(id)).length,
 );

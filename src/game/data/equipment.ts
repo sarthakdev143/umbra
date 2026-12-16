@@ -118,7 +118,7 @@ const TOOL_LIST = [
     id: 'crucifix',
     name: 'Crucifix',
     description:
-      'Prevents the ghost from starting a hunt while it is inside the crucifix radius. Burns down near a ghost.',
+      'Holds a hunting ghost off while it is inside the crucifix radius, whether the hunt has begun or not. Burns down near a ghost.',
     price: 30,
     maxCarry: 2,
     glyph: 'CR',

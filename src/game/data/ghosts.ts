@@ -33,7 +33,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Accelerates faster with line of sight than any other ghost, topping out at 2.53 m/s after 8.7 seconds, and can hunt with no grace period. It cannot kill players inside official hiding spots.',
+      'Accelerates faster with line of sight than any other ghost, topping out at 2.53 m/s after 8.7 seconds, and can hunt with no grace period.',
     sound: {
       idle: 'ghost_aswang_idle',
       hunt: 'ghost_aswang_hunt',
@@ -179,7 +179,7 @@ const GHOST_LIST = [
       stealsSalt: true,
     },
     description:
-      'Moves faster the colder the room is, from 1.4 m/s in a warm room up to 2.7 m/s below 0 C. It breathes freezing air during a hunt when the fuse box is off and never turns the fuse box on. It takes the salt the investigators pour out and puts it down somewhere else.',
+      'Moves faster the colder the room is, from 1.4 m/s in a warm room up to 2.7 m/s below 0 C. It only reads the temperature while the power is off, and it never turns the fuse box on. It takes the salt the investigators pour out and puts it down somewhere else.',
     sound: {
       idle: 'ghost_hantu_idle',
       hunt: 'ghost_hantu_hunt',
@@ -384,7 +384,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Moves at a fixed 2.5 m/s near active electronics and hunts at 65 percent sanity when equipment is nearby. It disrupts electronics from 15 m instead of the usual 10 m, and it can never turn the fuse box off.',
+      'Moves at a fixed 2.5 m/s near active electronics and hunts at 65 percent sanity when equipment is nearby. It can never turn the fuse box off.',
     sound: {
       idle: 'ghost_raiju_idle',
       hunt: 'ghost_raiju_hunt',
@@ -537,7 +537,7 @@ const GHOST_LIST = [
     difficulty: 3,
     abilities: { drainsSanity: true },
     description:
-      'Drains the sanity of nearby players and slams doors on them. Smudging it traps it in its room for a while and slows down how often it wanders.',
+      'Drains the sanity of nearby players and slams doors on them. Smudging it puts it down for a while.',
     sound: {
       idle: 'ghost_yurei_idle',
       hunt: 'ghost_yurei_hunt',

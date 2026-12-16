@@ -1,7 +1,7 @@
 /**
  * What each objective is, and what finishes it.
  *
- * The lobby offers eight kinds of contract. They are not eight names for the
+ * The lobby offers seven kinds of contract. They are not seven names for the
  * same night: each one asks the team to do a different thing, each one is
  * finished in a different way, and each one is offered on the tiers where it
  * can actually be finished.
@@ -18,12 +18,12 @@
  *   'delivery'  an item is carried out of the building to the truck
  *
  * Every kind has its own route, and no two kinds share one: that is what
- * makes the eight feel like eight.
+ * makes the seven feel like seven.
  */
 
 import type { Difficulty } from '../../core/types.js';
 
-/** The eight kinds of contract the lobby offers. */
+/** The seven kinds of contract the lobby offers. */
 export type ObjectiveKind =
   'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic' | 'escape';
 
@@ -248,7 +248,7 @@ export function objectiveRulesAudit(): string[] {
     }
   }
 
-  // No two kinds are finished in the same way: that is what makes the eight
+  // No two kinds are finished in the same way: that is what makes the seven
   // feel like eight rather than eight names for one night.
   const routes = new Set<string>();
   for (const rule of OBJECTIVE_RULES) {

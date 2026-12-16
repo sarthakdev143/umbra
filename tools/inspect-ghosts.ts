@@ -1937,7 +1937,7 @@ console.log('\nThe states.');
   drive(yurei, rig, 0.5);
   const after = yurei.eventIntervalSeconds;
   check(
-    'smudging the Yurei leaves it in its room and it wanders less afterwards',
+    'smudging the Yurei puts it down for a while',
     after > before,
     `${before.toFixed(1)}s against ${after.toFixed(1)}s`,
   );
