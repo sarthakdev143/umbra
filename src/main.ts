@@ -781,12 +781,14 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
           reject(new Error(s.detail ?? 'the relay is unreachable'));
         }
       });
-      // A runner with a full load on it can take a while to answer. Six
-      // seconds was short enough to fail a join that was about to work.
+      // A runner with a full load on it can take a while to answer, and so
+      // can a player on a slow connection. Six seconds was short enough to
+      // fail a join that was about to work, and twenty was short enough to
+      // fail one that had already worked on a loaded machine.
       setTimeout(() => {
         off();
         reject(new Error('the relay did not answer in time'));
-      }, 20000);
+      }, 60000);
     }).catch((err: unknown) => {
       // A join that failed left its socket open, so the relay held a
       // connection for a room nobody was ever going to be in.
