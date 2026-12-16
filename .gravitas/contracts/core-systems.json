@@ -186,6 +186,14 @@
     {
       "id": "AC-046",
       "statement": "The interface and the page are one conversation: every element the interface reads is in the page, and every button in the page is bound to something."
+    },
+    {
+      "id": "AC-047",
+      "statement": "Every contract the game offers is proved before it is played: the building, the ghost, the tier, the objective and the money, with proofs that it can be finished, that it can be solved, that the ghost has a home there and that it is paid right."
+    },
+    {
+      "id": "AC-048",
+      "statement": "The frame budget is real: the draw calls, the triangles and the lights the game draws are inside it, and the game adapts when they are not."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -589,6 +597,18 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ui.ts"],
       "criterion_ids": ["AC-046"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-028",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-contracts.ts"],
+      "criterion_ids": ["AC-047"],
+      "timeout": 900
+    },
+    {
+      "id": "VAL-029",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-perf.ts"],
+      "criterion_ids": ["AC-048"],
+      "timeout": 900
     }
   ],
   "required_validators": [
@@ -618,7 +638,9 @@
     "VAL-024",
     "VAL-025",
     "VAL-026",
-    "VAL-027"
+    "VAL-027",
+    "VAL-028",
+    "VAL-029"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
