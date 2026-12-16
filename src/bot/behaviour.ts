@@ -100,6 +100,22 @@ const PANIC_SANITY = 40;
 const TOOL_RANGE = 9;
 /** Seconds between two tool uses. */
 const TOOL_COOLDOWN = 1.2;
+/**
+ * Distance (m) within which a ghost is close enough to be met with a smudge.
+ *
+ * The team shares its supplies, so a teammate burning a stick spends a stick.
+ * That is the right trade: the stick buys the team a room the ghost is not in.
+ */
+const DEFEND_RANGE = 8;
+/** Seconds between two defensive uses. */
+const DEFENCE_COOLDOWN = 12;
+/**
+ * Sanity at or below which the investigator takes a pill.
+ *
+ * An investigator who is losing their mind cannot read a thermometer, and a
+ * teammate that never looks after itself is not a teammate.
+ */
+const PILL_SANITY = 35;
 /** Seconds a ghost noise stays worth investigating. */
 const EVENT_MEMORY = 30;
 /** Distance (m) at which a destination counts as reached. */
@@ -133,6 +149,39 @@ const THINK_MAX = 1;
 
 /** Tools a bot falls back on when the host does not say what it carries. */
 const DEFAULT_TOOLS: readonly ToolId[] = ['emf', 'spiritbox', 'thermometer'];
+
+/**
+ * The tools that read something.
+ *
+ * The team shares the truck's kit, so the investigators reach for the tools
+ * that give a reading rather than for whatever happens to be in hand: a
+ * flashlight in your hand is no reading at all.
+ */
+const READING_TOOLS: readonly ToolId[] = [
+  'emf',
+  'spiritbox',
+  'thermometer',
+  'uv',
+  'dots',
+  'camera',
+  'book',
+];
+
+/**
+ * The tools that need the ghost itself.
+ *
+ * The EMF, the spirit box, the projector and the camera say nothing until the
+ * ghost is close, so they are only worth reaching for near it.
+ */
+const GHOST_TOOLS: readonly ToolId[] = ['emf', 'spiritbox', 'dots', 'camera'];
+
+/**
+ * The tools that read the room, wherever the investigator is standing.
+ *
+ * A thermometer and an ultraviolet light say something about the room they
+ * are in, so they are worth carrying the length of the house.
+ */
+const ROOM_TOOLS: readonly ToolId[] = ['thermometer', 'uv', 'book'];
 
 /** Shared empty room list, so the hot path never allocates. */
 const NO_ROOMS: PlacedRoom[] = [];
@@ -187,6 +236,8 @@ export class BotBehaviourEngine implements BotBehaviour {
   private thinkTimer = 0;
   /** Seconds until the tool may be used again. */
   private toolTimer = 0;
+  /** Seconds until this investigator may use the smoke again. */
+  private defenceTimer = 0;
   /** Seconds since the contract started. */
   private clock = 0;
   /** Rooms this bot has walked through. */
@@ -260,6 +311,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     }
 
     this.toolTimer -= dt;
+    this.defenceTimer -= dt;
     this.maybeUseTool(ctx, ghostDist);
 
     this.move(dt, ctx);
@@ -555,14 +607,41 @@ export class BotBehaviourEngine implements BotBehaviour {
     if (room) this.visited.add(room.id);
   }
 
-  /** Take a reading when the ghost is close enough to give one. */
+  /**
+   * Use a tool: to defend, to look after the investigator, or to read.
+   *
+   * A teammate that only reads while the ghost is eating the team is
+   * furniture. The order matters: a ghost that is coming for this
+   * investigator is met with the smoke, and an investigator who is losing
+   * their mind takes a pill before they read anything.
+   */
   private maybeUseTool(ctx: BotContext, ghostDist: number): void {
     if (this.mode === 'dead' || this.mode === 'extract') return;
     const use = ctx.useTool;
     if (!use) return;
-    if (ghostDist > TOOL_RANGE) return;
     if (this.toolTimer > 0) return;
-    const tool = this.pickTool(ctx);
+
+    // A ghost this close is met with the smoke, which drives it out of the
+    // room. The team shares its supplies, so the stick is the team's.
+    if (ghostDist <= DEFEND_RANGE && this.defenceTimer <= 0) {
+      if (ctx.tools?.includes('smudge')) {
+        use('smudge');
+        this.defenceTimer = DEFENCE_COOLDOWN;
+        this.toolTimer = TOOL_COOLDOWN;
+        this.speak(ctx, 'Smoke. Keep it out of this room.');
+        return;
+      }
+    }
+
+    // Nerve first: an investigator who cannot hold their nerve cannot read
+    // a thermometer.
+    if (this.sanity <= PILL_SANITY && ctx.tools?.includes('pills')) {
+      use('pills');
+      this.toolTimer = TOOL_COOLDOWN;
+      return;
+    }
+
+    const tool = this.pickTool(ctx, ghostDist);
     if (!tool) return;
     const took = use(tool);
     this.toolTimer = TOOL_COOLDOWN;
@@ -583,13 +662,22 @@ export class BotBehaviourEngine implements BotBehaviour {
     ctx.say?.(text);
   }
 
-  /** The tool the bot reaches for. It cycles so it gathers different evidence. */
-  private pickTool(ctx: BotContext): ToolId | null {
-    if (ctx.carrying) {
-      this.carrying = ctx.carrying;
-      return ctx.carrying;
-    }
-    const tools = ctx.tools && ctx.tools.length > 0 ? ctx.tools : DEFAULT_TOOLS;
+  /**
+   * The tool the investigator reaches for.
+   *
+   * It cycles through the tools that read something, so the team gathers
+   * different evidence instead of the same reading six times. The tool in the
+   * player's hand is the player's: an investigator reads with their own.
+   */
+  private pickTool(ctx: BotContext, ghostDist: number): ToolId | null {
+    const kit = ctx.tools && ctx.tools.length > 0 ? ctx.tools : DEFAULT_TOOLS;
+    const readers = kit.filter((t) => READING_TOOLS.includes(t));
+    const near = readers.filter((t) => GHOST_TOOLS.includes(t));
+    const far = readers.filter((t) => ROOM_TOOLS.includes(t));
+    // Near the ghost, the tools that read the ghost are worth reaching for.
+    // Away from it, only the tools that read the room say anything at all.
+    const pool = ghostDist <= TOOL_RANGE ? [...near, ...far] : far;
+    const tools = pool.length > 0 ? pool : DEFAULT_TOOLS;
     const tool = tools[this.toolIndex % tools.length];
     this.toolIndex = (this.toolIndex + 1) % tools.length;
     this.carrying = tool;

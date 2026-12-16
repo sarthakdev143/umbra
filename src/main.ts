@@ -2850,7 +2850,16 @@ function frame(now: number): void {
           useTool: (toolId: string) => {
             const eq = G.equipment;
             if (!eq) return false;
-            const reading = eq.use(toolId, equipmentContextAt(bot.state.pos));
+            const reading = eq.use(
+              toolId,
+              equipmentContextAt(bot.state.pos, (amount: number) => {
+                // A pill puts the investigator who took it back on their feet.
+                // The team shares its kit, but not its nerves.
+                if (bot.state.sanity >= 100) return false;
+                bot.state.sanity = Math.min(100, bot.state.sanity + amount);
+                return true;
+              }),
+            );
             if (!reading || reading.negative) return false;
             // Only a reading the journal knows about is evidence.
             if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
