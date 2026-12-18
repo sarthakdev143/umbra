@@ -187,5 +187,13 @@
   "hdri": [],
   "audio": [],
   "models": [],
-  "missing": []
+  "missing": [],
+  "playback": {
+    "recordedFilesPlayedByTheGame": false,
+    "why": "The engine resolves a sound id to a procedural generator first and to a recorded file only when there is no generator (src/audio/engine.ts, buildProcedural). Every sound the game asks for has a generator, so no recorded file in this manifest is heard.",
+    "bedsAreSynthesised": true,
+    "bedNote": "No recorded ambience track is engine-known or played. The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; the eight locations name the amb_* beds. The eight recorded tracks formerly listed in recordedBedIds were deleted in f2cb98d and are gone from this manifest.",
+    "recordedBedIds": [],
+    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
+  }
 }
