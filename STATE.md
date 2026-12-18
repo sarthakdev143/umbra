@@ -343,3 +343,35 @@ the room — `dayan` photo contracts were unprovable, Start refused),
 in flight at push time; VAL-005/006 verdict pending — do not claim green
 until it concludes. Adversarial reviewer subagent audit of the same diff
 was still running at push; fix forward any blockers it raises after CI.
+
+## Org round (2026-12-18 evening, owner directive: AAA needs a team)
+
+Hierarchy in `ORG.md`: director + 8 lanes (reviewer, gameplay, tools/CI,
+QA, art, design/economy, perf, net). Baseline 7 active, same-turn
+replacement, one writer per area, director sole committer/pusher. Note:
+investigator/test-adversary provisioned sessions are READ-ONLY (no
+edit/shell) — they deliver apply-ready patches; writer lanes must be
+`general`/`explore` types, which do hold edit tools.
+
+CI `50278336228` on `77b6cbf`: FAIL in 5m20s — verify died at
+`prove-inspect-isolation` BEFORE the gate (per-run bundle dir lives
+110–150 ms since `publicDir:false`; 100 ms poll missed it), shots failed
+only shot 07 (stricter sightline search, first room only). Both tool-side,
+both fixed (`38d001a`: fs.watch observation + all-room-pairs search).
+VAL-005/006 were never judged on that round.
+
+Landed since `77b6cbf`, pushed in `5eb07a2` (CI `50287288483` in flight):
+35d0329 gate order+guard, e3df82a perf yaw sweep, 011c222 Revenant,
+fe18dff pointer-lock shots, 544dcc0 economy grant-once/contractId,
+7f19586 coop-menu spec (+3c3c535 hidden-button fix — reviewer HIGH),
+3950c63 net placement/congestion, eada3f5 dead cue deletion, af4560e
+Yokai, 4a0b3c7 candle pool, d3158a2 e2e ports, 855514b lazy cull,
+d3d86c3 candle budgeting, 091b9be proofs S7/S8, ddb068c Goryo, 71ea306
+host validation, 5eb07a2 Gallu. Local commits ahead of that push:
+7bb1256 CI guard identity. In flight at write time: art textures+light
+rebalance, per-player payout S4 (+pin updates in contracts/tier),
+salt evidence model, session evidence/pose bounds, playwright outputDir
+env. Reviewer wave-2/3 PASS; open fix-forwards: smudge clamp tier-blind
+(176 honest vs 132 clamp), manifests missing[]/bedNote rot (fix in
+tools/asset-manifest.json after art regeneration lands), Goryo dead
+schema key, candle overlay budget display.
