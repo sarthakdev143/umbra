@@ -39,6 +39,8 @@ import { CONFIG } from '../core/config';
 import { Rng } from '../core/rng';
 import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
+import { EVIDENCE_DEFS } from './data/evidence.js';
+import { TOOL_DEFS } from './data/equipment.js';
 
 /**
  * The contract's payout, as the host published it.
@@ -176,6 +178,10 @@ function playerColor(value: unknown): string {
     : DEFAULT_PLAYER_COLOR;
 }
 
+/** Evidence ids and tools the registries know; anything else is not a reading. */
+const KNOWN_EVIDENCE = new Set(EVIDENCE_DEFS.map((d) => d.id));
+const KNOWN_TOOLS = new Set(TOOL_DEFS.map((d) => d.id));
+
 /** The shortest way round from one angle to another, in radians. */
 function shortestAngle(from: number, to: number): number {
   let delta = (to - from) % (Math.PI * 2);
@@ -264,6 +270,8 @@ export class GameSession {
   private lastFrameAt = 0;
   /** The remote investigators' positions, as last heard. */
   private poses = new Map<string, { pose: RemotePose; at: number }>();
+  /** First sighting of each sender claimed-dead pose, for onPose plausibility. */
+  private deadClaims = new Map<string, { x: number; z: number; at: number }>();
   /** When the contract was last published. */
   private lastStateAt = 0;
   /** The heartbeat: the owner republishes the contract, the world is interpolated. */
@@ -339,6 +347,7 @@ export class GameSession {
       this.transport.on('peer-leave', ({ id }) => {
         // The investigator is gone: their position is gone with them.
         this.poses.delete(id);
+        this.deadClaims.delete(id);
       }),
     );
     this.unsubs.push(
@@ -638,13 +647,36 @@ export class GameSession {
     playerId: PlayerId,
     unreliable?: boolean,
   ): void {
+    // Boundary check, the one choke point for local and wire readings
+    // alike: an evidence id or tool no registry knows is not a reading.
+    // Values are levels, temperatures, flags or short labels, so finite /
+    // length checks are the whole sane range available - EvidenceDef
+    // carries no per-evidence range to clamp to.
+    // The unreliable flag remains sender-chosen: the tier lie is rolled
+    // on the sender machine (equipment system), so the host cannot
+    // re-derive it; it is normalized to a plain boolean here.
+    const valueOk =
+      typeof value === 'number'
+        ? Number.isFinite(value)
+        : typeof value === 'string' && value.length > 0 && value.length <= 64;
+    if (!KNOWN_EVIDENCE.has(id) || !KNOWN_TOOLS.has(tool) || !valueOk) {
+      console.warn(
+        '[session] rejected evidence ' +
+          String(id) +
+          ' via ' +
+          String(tool) +
+          ' from ' +
+          playerId,
+      );
+      return;
+    }
     const entry: JournalEntry = {
       evidence: id,
       tool,
       value,
       tick: this.tick,
       playerId,
-      unreliable,
+      unreliable: unreliable === true ? true : undefined,
     };
     if (!this.journal.add(entry)) return;
     this.match.journal = this.journal.list();
@@ -771,6 +803,17 @@ export class GameSession {
   remoteInputs = new Map<PlayerId, NetMessage & { t: 'input' }>();
 
   private onRemoteInput(from: string, msg: NetMessage & { t: 'input' }): void {
+    // Stored for the next snapshot; keep only finite shapes so a forged
+    // input cannot poison later consumers with NaN or Infinity.
+    if (
+      !Number.isFinite(msg.mx) ||
+      !Number.isFinite(msg.mz) ||
+      !Number.isFinite(msg.yaw) ||
+      !Number.isFinite(msg.pitch) ||
+      !Number.isFinite(msg.seq)
+    ) {
+      return;
+    }
     this.remoteInputs.set(from, msg);
   }
 
@@ -797,8 +840,33 @@ export class GameSession {
     const y = num(raw.y);
     const z = num(raw.z);
     if (x === null || y === null || z === null) return;
+    // Sanity/stamina are clamped to their real maxima (CONFIG.sanity.max
+    // and CONFIG.stamina.max, src/core/config.ts:29,40): a claimed 9999
+    // sanity must not make the sender unhuntable to the ghost.
+    const clampMax = (v: number, max: number): number => Math.min(Math.max(v, 0), max);
+    // A dead claim is believed only once the sender has stayed put: it
+    // anchors at first claim, confirms after 500 ms within 0.75 m, and is
+    // revoked if a confirmed-dead pose starts moving again. A dead
+    // player controller applies no movement input, so an honest corpse
+    // stream is stationary; claiming dead while wandering never confirms.
+    // (Host-corroborated death is main-side state and remains the stronger
+    // source; this is the session-side plausibility bound.)
+    let dead = raw.dead === true;
+    const atMs = now();
+    if (dead) {
+      const claim = this.deadClaims.get(id);
+      const confirmed = this.poses.get(id)?.pose.dead === true;
+      if (!claim || Math.hypot(x - claim.x, z - claim.z) > 0.75) {
+        this.deadClaims.set(id, { x, z, at: atMs });
+        dead = false;
+      } else if (!confirmed && atMs - claim.at < 500) {
+        dead = false;
+      }
+    } else {
+      this.deadClaims.delete(id);
+    }
     this.poses.set(id, {
-      at: now(),
+      at: atMs,
       pose: {
         x,
         y,
@@ -807,9 +875,9 @@ export class GameSession {
         pitch: num(raw.pitch) ?? 0,
         crouch: raw.crouch === true,
         sprint: raw.sprint === true,
-        sanity: num(raw.sanity) ?? 100,
-        stamina: num(raw.stamina) ?? 100,
-        dead: raw.dead === true,
+        sanity: clampMax(num(raw.sanity) ?? CONFIG.sanity.max, CONFIG.sanity.max),
+        stamina: clampMax(num(raw.stamina) ?? CONFIG.stamina.max, CONFIG.stamina.max),
+        dead,
         age: 0,
       },
     });
