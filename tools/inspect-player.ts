@@ -1,0 +1,206 @@
+/**
+ * The local player controller, measured headlessly.
+ *
+ * Rapier runs in node (the compat build is plain JS + WASM inlined), so the
+ * real PlayerController can be driven against a real PhysicsWorld here: a
+ * thin floor, a fall, a corpse, a crouch. The render system and input
+ * manager are faked with the real THREE objects the controller touches —
+ * the controller only sets camera position/rotation and light properties.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-player.ts
+ */
+
+import * as THREE from 'three';
+
+import { CONFIG } from '../src/core/config.js';
+import type { InputManager, InputState } from '../src/game/input.js';
+import { PLAYER_FOOT_OFFSET, PlayerController } from '../src/game/player/controller.js';
+import { PhysicsWorld } from '../src/physics/world.js';
+import type { RenderSystem } from '../src/render/renderer.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failures.push(label);
+}
+
+const DT = 1 / 60;
+const FLOOR_TOP = 0;
+const FOOT_REST = FLOOR_TOP + PLAYER_FOOT_OFFSET;
+
+/** The render surface the controller writes to, with real THREE objects. */
+function fakeRender(): RenderSystem {
+  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 220);
+  const flashlight = new THREE.SpotLight(0xffffff, 1, 10, 0.5, 0.5, 1);
+  const torchSpill = new THREE.PointLight(0xffffff, 1, 5);
+  const torchBeam = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial(),
+  );
+  camera.add(flashlight, torchSpill, torchBeam);
+  return { camera, flashlight, torchSpill, torchBeam } as unknown as RenderSystem;
+}
+
+/** Mutable input state the rig drives directly. */
+const inputState: InputState = {
+  forward: 0,
+  right: 0,
+  sprint: false,
+  crouch: false,
+  jump: false,
+  interact: false,
+  yawDelta: 0,
+  pitchDelta: 0,
+};
+
+function fakeInput(): InputManager {
+  return {
+    takeLook: () => ({ yaw: 0, pitch: 0 }),
+    sample: () => ({ ...inputState }),
+  } as unknown as InputManager;
+}
+
+interface Rig {
+  physics: PhysicsWorld;
+  player: PlayerController;
+  camera: THREE.PerspectiveCamera;
+  /** Runs the real loop order: controller move, then physics step. */
+  drive(seconds: number, onFrame?: (player: PlayerController) => void): void;
+}
+
+/** A player above a thin floor slab whose top surface sits at y = 0. */
+async function makeRig(centreY: number): Promise<Rig> {
+  const physics = await PhysicsWorld.create();
+  // Thin floor: 10 cm slab, top at y = 0.
+  physics.addStaticBox({ x: 0, y: -0.05, z: 0 }, { x: 10, y: 0.05, z: 10 });
+  const render = fakeRender();
+  const player = new PlayerController(physics, render, fakeInput(), {
+    x: 0,
+    y: centreY,
+    z: 0,
+  });
+  const drive = (seconds: number, onFrame?: (p: PlayerController) => void) => {
+    const steps = Math.round(seconds / DT);
+    for (let i = 0; i < steps; i++) {
+      player.update(DT);
+      physics.stepWorld(DT);
+      onFrame?.(player);
+    }
+  };
+  return { physics, player, camera: render.camera, drive };
+}
+
+function capsuleHalfHeight(player: PlayerController): number {
+  return player.collider.halfHeight();
+}
+
+/* ------------------------------------------------------------ the fall */
+
+console.log('\nThe fall: vertical motion through the sweep.');
+
+// Spawned 5 m above a 10 cm floor, the investigator must land on it and
+// stay there: the fall goes through the same swept character-controller
+// move as walking, so no frame of the fall puts the feet under the slab.
+{
+  const rig = await makeRig(FOOT_REST + 5);
+  inputState.crouch = false;
+  let minY = Infinity;
+  rig.drive(4, (p) => {
+    minY = Math.min(minY, p.position.y);
+  });
+  const restY = rig.player.position.y;
+  check(
+    'a falling investigator lands on a thin floor and rests there',
+    Math.abs(restY - FOOT_REST) < 0.06 && minY >= FOOT_REST - 0.05,
+    `rest centre y ${restY.toFixed(3)} (floor rest ${FOOT_REST.toFixed(2)}), lowest ${minY.toFixed(3)}`,
+  );
+}
+
+/* ------------------------------------------------------------ the corpse */
+
+console.log('\nThe corpse: death stops the fall where it happens.');
+
+// A player who dies mid-air stops there: no sinking through the floor and
+// no fall-rescue teleport cycle repeating for the rest of the contract.
+{
+  const rig = await makeRig(FOOT_REST + 4);
+  rig.player.dead = true;
+  const startY = rig.player.position.y;
+  let maxDrift = 0;
+  rig.drive(5, (p) => {
+    maxDrift = Math.max(maxDrift, Math.abs(p.position.y - startY));
+  });
+  check(
+    'a dead investigator neither sinks nor teleports for five seconds',
+    maxDrift < 0.02,
+    `drifted ${maxDrift.toFixed(4)}m from the death position in 5s`,
+  );
+}
+
+/* ------------------------------------------------------------ the crouch */
+
+console.log('\nThe crouch: collider and eye height together.');
+
+// Crouching shrinks the capsule (doorways and low cover stop being lies)
+// and the eye eases down to match instead of snapping in one frame. The
+// feet stay planted on the floor through the whole motion.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  const standingHalf = capsuleHalfHeight(rig.player);
+  const standingEye = rig.camera.position.y;
+
+  inputState.crouch = true;
+  const eyePath: number[] = [rig.camera.position.y];
+  const centrePath: number[] = [rig.player.position.y];
+  rig.drive(1, (p) => {
+    eyePath.push(rig.camera.position.y);
+    centrePath.push(p.position.y);
+  });
+  inputState.crouch = false;
+
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+  let maxFrameJump = 0;
+  let maxRise = 0;
+  for (let i = 1; i < eyePath.length; i++) {
+    maxFrameJump = Math.max(maxFrameJump, Math.abs(eyePath[i]! - eyePath[i - 1]!));
+    maxRise = Math.max(maxRise, eyePath[i]! - eyePath[i - 1]!);
+  }
+  const crouchDrop = standingEye - (eyePath[eyePath.length - 1] ?? standingEye);
+  const worstRiseFrame = eyePath.findIndex(
+    (y, i) => i > 0 && y - eyePath[i - 1]! === maxRise,
+  );
+  const centreHead = centrePath
+    .slice(Math.max(0, worstRiseFrame - 2), worstRiseFrame + 3)
+    .map((y) => y.toFixed(3))
+    .join(',');
+  check(
+    'crouching shrinks the collider half-height',
+    crouchedHalf < standingHalf - 0.2,
+    `half-height ${standingHalf.toFixed(2)} standing, ${crouchedHalf.toFixed(2)} crouched`,
+  );
+  check(
+    'the eye eases down when crouching, with no snap frame',
+    crouchDrop > 0.4 && maxFrameJump < 0.16 && maxRise < 0.01,
+    `eye fell ${crouchDrop.toFixed(2)}m, largest frame ${maxFrameJump.toFixed(3)}m, largest rise ${maxRise.toFixed(3)}m at frame ${worstRiseFrame} (centre head ${centreHead})`,
+  );
+
+  // The feet stay on the floor through the resize: the body centre sits
+  // exactly one crouched capsule-height above the slab, no hover, no sink.
+  const crouchRest = FLOOR_TOP + crouchedHalf + CONFIG.world.playerRadius;
+  check(
+    'the feet stay planted through the crouch resize',
+    Math.abs(rig.player.position.y - crouchRest) < 0.06,
+    `centre y ${rig.player.position.y.toFixed(3)} against crouched rest ${crouchRest.toFixed(2)}`,
+  );
+}
+
+console.log('');
+if (failures.length) {
+  console.error(`${failures.length} check(s) failed:`);
+  for (const failure of failures) console.error('  - ' + failure);
+  process.exit(1);
+}
+console.log('Every player check passed.');
