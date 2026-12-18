@@ -142,6 +142,7 @@ export function updateEvidence(
   level: LevelData,
   dt: number,
   players: readonly PlayerState[] = [],
+  saltPiles: readonly { pos: Vec3; radius: number }[] = [],
 ): void {
   const signals = rt.signals;
   const dist = playerPos ? dist3D(ghostPos, playerPos) : Infinity;
@@ -273,12 +274,15 @@ export function updateEvidence(
     hasEvidence(def, 'candle') ? (rt.pulses.get('candle') ?? 0) : 0,
   );
 
-  // Salt: the pile is disturbed when the ghost walks over it. The piles
-  // belong to the investigators, so the signal says whether this ghost is one
-  // that disturbs them rather than how close it is to one. A ghost that walks
-  // over salt without disturbing it can never leave the evidence behind.
+  // Salt: the signal exists only while an unbroken pile the investigators
+  // poured lies within range of the ghost. No pile, no signal — a ghost
+  // that walks over salt without disturbing it can never leave the
+  // evidence behind, and neither can one that never meets a pile at all.
+  const pileNear = saltPiles.some(
+    (pile) => dist2D(ghostPos.x, ghostPos.z, pile.pos.x, pile.pos.z) <= RANGES.salt,
+  );
   const disturbsSalt = hasEvidence(def, 'salt') && ruleFor(def.id).saltImmune !== true;
-  signals.set('salt', disturbsSalt ? 1 : 0);
+  signals.set('salt', disturbsSalt && pileNear ? 1 : 0);
 
   // Voodoo doll: the doll reacts when the ghost grabs it.
   if (hasEvidence(def, 'doll')) {

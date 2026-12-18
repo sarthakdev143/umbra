@@ -600,6 +600,7 @@ interface EconomyModuleApi {
     total: number,
     players: { id: string; alive: boolean }[],
     contractId: string,
+    survivalComponent?: number,
   ): { total: number; shares: Record<string, number>; contractId: string };
   UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
   /** The nights the player has played, read back from storage. */
@@ -3226,7 +3227,14 @@ function ghostContext() {
       const index = G.remoteSalt.findIndex(
         (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
       );
-      if (index >= 0) G.remoteSalt.splice(index, 1);
+      if (index >= 0) {
+        G.remoteSalt.splice(index, 1);
+        // The pile is scattered on the host's say-so, so the host also
+        // records the disturbed-salt reading; nobody else can.
+        G.equipment?.noteSaltDisturbed?.({
+          signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+        });
+      }
       G.transport?.send('all', {
         t: 'act',
         kind: 'saltScatter',
@@ -4203,12 +4211,13 @@ function survivorsCount(): number {
 }
 
 /**
- * The award for a contract that was won, split between the investigators.
+ * The award for a contract that was won, paid per investigator: every
+ * living player receives the whole breakdown, and a dead player receives
+ * it without the survival component. Party size changes neither amount.
  *
- * The numbers are real: the ghost's own difficulty rating and the number of
- * investigators still standing. The results screen used to pay a rating of
- * three and four survivors whatever happened, so a hard ghost paid the same
- * as a shy one and a dead team was paid as if it were whole.
+ * The numbers are real: the ghost's own difficulty rating. The results
+ * screen used to pay a rating of three whatever happened, so a hard ghost
+ * paid the same as a shy one.
  */
 function buildPayout(
   outcome: 'win' | 'loss' | 'abort',
@@ -4237,10 +4246,13 @@ function buildPayout(
     return null;
   }
   const breakdown = reward.breakdown;
+  // Per investigator, not a pot: every living player takes the whole
+  // breakdown; a dead player loses only the survival component.
   const split = economy.publishPayout(
     breakdown.total,
     players.map((p) => ({ id: p.id, alive: p.alive })),
     contractId,
+    breakdown.survival,
   );
   return {
     total: split.total,
@@ -4470,10 +4482,21 @@ async function finishMatch(
     // night. The lore is shown only now: before the contract is over it
     // would tell the team which ghost is in the building.
     note: ghostLore || undefined,
+    // The breakdown rows above are one living investigator's award, so
+    // Total is their sum; Your share below is what this player actually
+    // took (a dead player took it without the survival component).
     total: payout
       ? {
           label: t('results.payout.total'),
-          value: t('results.fact.moneyValue', { amount: payout.total }),
+          value: t('results.fact.moneyValue', {
+            amount: parts
+              ? parts.base +
+                parts.difficulty +
+                parts.objective +
+                parts.ghost +
+                parts.survival
+              : payout.total,
+          }),
         }
       : undefined,
     share: payout

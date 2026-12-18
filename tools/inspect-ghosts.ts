@@ -1655,6 +1655,9 @@ console.log('\nThe states.');
   const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
   player.carrying = 'crucifix';
   const rig = makeRig(level, [player]);
+  // A poured pile on the floor near the ghost: without one there is no
+  // salt signal for the rage to suppress in the first place.
+  rig.ctx.saltPiles = [{ pos: { x: 3, y: 0, z: 0 }, radius: 1.5 }];
   const gallu = createGhostController(def('gallu'), rig.ctx);
   const base = def('gallu').huntSanityThreshold;
   drive(gallu, rig, 1);
@@ -2082,6 +2085,47 @@ console.log('\nThe states.');
     'a ghost with EMF 5 in its evidence leaves one when it touches somebody',
     jinnField < 5 && spiked.emfLevel === 5 && spiked.signals.get('emf5') === 1,
     'level ' + jinnField + ' against ' + spiked.emfLevel,
+  );
+}
+
+{
+  // Salt evidence needs salt. The signal is zero with no pile poured, zero
+  // while every pile is out of range, and zero for a ghost that never
+  // disturbs salt — however close the pile is.
+  const level = roomLevel('hallway', 20);
+  const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
+  const pileAt = (x: number) => [{ pos: { x, y: 0, z: 0 }, radius: 1.5 }];
+  const saltSignal = (
+    ghostId: string,
+    piles: readonly { pos: Vec3; radius: number }[],
+  ): number => {
+    const rt = createEvidenceRuntime();
+    updateEvidence(
+      rt,
+      def(ghostId),
+      { x: 0, y: 0, z: 0 },
+      player.pos,
+      level,
+      1 / 60,
+      [player],
+      piles,
+    );
+    return rt.signals.get('salt') ?? 0;
+  };
+  check(
+    'a salt-evidence ghost leaves no salt signal with no pile poured',
+    saltSignal('gallu', []) === 0,
+    'gallu calm, empty floor',
+  );
+  check(
+    'the salt signal lives only while a pile is within range',
+    saltSignal('gallu', pileAt(2)) === 1 && saltSignal('gallu', pileAt(10)) === 0,
+    'pile at 2m against pile at 10m',
+  );
+  check(
+    'the Wraith leaves no salt signal even standing in a pile',
+    saltSignal('wraith', pileAt(0)) === 0,
+    'salt-immune, pile underfoot',
   );
 }
 

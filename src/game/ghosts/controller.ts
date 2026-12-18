@@ -527,6 +527,7 @@ class GhostBrain implements GhostController {
       ctx.level,
       dt,
       ctx.players,
+      ctx.saltPiles ?? [],
     );
     // The Gallu only walks over salt without disturbing it while it is
     // raged. Calmed down, it leaves the salt evidence behind.

@@ -432,9 +432,13 @@ class EquipmentSystemImpl implements EquipmentSystem {
       }
     }
 
-    // Salt piles scatter when the ghost passes close.
+    // Salt piles scatter when the ghost passes close — but only a ghost
+    // that disturbs salt scatters them. A zero salt signal (salt-immune
+    // ghosts, an enraged Gallu) walks over the pile without touching it:
+    // no hits, no break, no reading.
     for (const pile of this.saltPiles) {
       if (pile.broken) continue;
+      if ((ctx.signals.get('salt') ?? 0) <= SIGNAL_THRESHOLD) continue;
       if (
         ctx.ghostPos &&
         Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) <

@@ -10,6 +10,8 @@
  * Run: node tools/run-inspect.mjs tools/inspect-equipment.ts
  */
 
+import { readFileSync } from 'node:fs';
+
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
 import { getDifficultyProfile } from '../src/game/rules/index.js';
@@ -202,6 +204,69 @@ console.log('\nTHE SALT');
   check(
     'the ghost scatters the pile it walks over',
     (eq.saltPilePositions ?? []).length === 0,
+  );
+
+  // The break loop asks the salt signal first. A ghost that never disturbs
+  // salt (a zero signal: the Wraith, an enraged Gallu) stands in the pile
+  // for five seconds and leaves it whole, reading and all. A ghost that
+  // does disturb it breaks the pile and the salt reading goes pending.
+  const poured = () => {
+    const fresh = kit('salt');
+    fresh.use('salt', makeContext({ deploySalt: () => true }));
+    return fresh;
+  };
+  const standingInPile = (saltSignalValue: number) =>
+    makeContext({
+      ghostPos: { x: 0, y: 0, z: 0 },
+      signals: new Map([['salt', saltSignalValue]]),
+    });
+  const driveOverPile = (
+    fresh: ReturnType<typeof createEquipmentSystem>,
+    ctx: EquipmentContext,
+  ) => {
+    for (let i = 0; i < 30 * 5; i++) fresh.tick(1 / 30, ctx);
+  };
+
+  const immune = poured();
+  driveOverPile(immune, standingInPile(0));
+  check(
+    'a ghost that does not disturb salt leaves the pile whole',
+    immune.saltPileStates[0]?.broken === false && immune.takeGhostReading() === null,
+    'five seconds standing in the pile, signal zero',
+  );
+
+  const calmed = poured();
+  driveOverPile(calmed, standingInPile(1));
+  const calmedReading = calmed.takeGhostReading();
+  check(
+    'a ghost that disturbs salt breaks the pile and leaves the reading',
+    calmed.saltPileStates[0]?.broken === true && calmedReading?.evidence === 'salt',
+    `broken ${calmed.saltPileStates[0]?.broken}, reading ${calmedReading?.evidence ?? 'none'}`,
+  );
+
+  // The remote-pile path: the host scatters another investigator's pile
+  // from the ghost's say-so, so the host records the reading itself. The
+  // wrapper in main.ts is the app entry and cannot be imported here, so
+  // this pins its two halves: the recording call exists in the wrapper,
+  // and recording with a live salt signal puts the reading pending.
+  const remote = poured();
+  remote.noteSaltDisturbed(standingInPile(1));
+  check(
+    'recording a scattered remote pile puts the salt reading pending',
+    remote.takeGhostReading()?.evidence === 'salt',
+    'noteSaltDisturbed with the signal live',
+  );
+
+  // Cwd-relative, like inspect-ghosts' sourceFiles('src'): the inspector
+  // runner bundles this file into a temp dir, so import.meta.url lies.
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const wrapperAt = mainSource.indexOf('scatterSalt:');
+  const wrapperRegion =
+    wrapperAt >= 0 ? mainSource.slice(wrapperAt, wrapperAt + 900) : '';
+  check(
+    'the host records the salt reading when it scatters a remote pile',
+    wrapperRegion.includes('noteSaltDisturbed'),
+    'main.ts scatterSalt wrapper',
   );
 }
 
