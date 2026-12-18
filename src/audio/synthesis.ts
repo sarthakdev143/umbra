@@ -2245,7 +2245,13 @@ export function truckRadio(
   return oneShot(b, 1.4);
 }
 
-/** The contract begins: the night starts and the van is behind you. */
+/**
+ * The contract begins: the night opens.
+ *
+ * It is only the opening. The van and the radio have their own moments, and
+ * this sound used to carry both of them inside it, so a player heard the
+ * van door three times over before the first door of the building opened.
+ */
 export function contractStart(
   ctx: AudioContext,
   opts: SynthOptions = {},
@@ -2265,29 +2271,32 @@ export function contractStart(
   swellEnv.gain.exponentialRampToValueAtTime(0.28 * g, at + 0.7);
   swellEnv.gain.exponentialRampToValueAtTime(0.0001, at + 1.8);
 
-  const door = vanDoor(ctx, { gain: 0.55 * g });
-  b.connect(door.output, b.output);
+  // The night takes a breath: a band of air that opens and closes.
+  const breath = b.noise('pink', 3);
+  const breathBp = b.filter('bandpass', 620, 0.8);
+  const breathEnv = b.gain(0.0001);
+  b.connect(breath, breathBp);
+  b.connect(breathBp, breathEnv);
+  b.connect(breathEnv, b.output);
+  breathBp.frequency.setValueAtTime(320, at);
+  breathBp.frequency.exponentialRampToValueAtTime(900, at + 1.1);
+  breathEnv.gain.setValueAtTime(0.0001, at);
+  breathEnv.gain.exponentialRampToValueAtTime(0.12 * g, at + 0.5);
+  breathEnv.gain.exponentialRampToValueAtTime(0.0001, at + 2.2);
 
-  const radio = truckRadio(ctx, { gain: 0.4 * g });
-  b.connect(radio.output, b.output);
+  // The ground tone under it: the building settling into the night.
+  const ground = b.osc('sine', 55);
+  const groundEnv = b.gain(0.0001);
+  b.connect(ground, groundEnv);
+  b.connect(groundEnv, b.output);
+  groundEnv.gain.setValueAtTime(0.0001, at + 0.2);
+  groundEnv.gain.exponentialRampToValueAtTime(0.1 * g, at + 1);
+  groundEnv.gain.exponentialRampToValueAtTime(0.0001, at + 2.6);
 
   b.start(swell, at);
-  // The van and the radio are started by their own voices; they are released
-  // with this one when it ends.
-  return {
-    output: b.output,
-    duration: 2.8,
-    stop: (when?: number) => {
-      b.stopAll(when);
-      door.stop(when);
-      radio.stop(when);
-    },
-    dispose: () => {
-      b.dispose();
-      door.dispose();
-      radio.dispose();
-    },
-  };
+  b.startNoise(breath, at);
+  b.start(ground, at);
+  return oneShot(b, 2.8);
 }
 
 /** The contract ends: the radio signs off and the night closes. */

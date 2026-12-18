@@ -18,6 +18,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 import {
   EVENT_TABLE,
   LOCAL_TABLE,
@@ -30,7 +31,11 @@ import {
   HUNT_DUCK,
   PRESENCE_DUCK,
 } from '../src/game/audio-director/mix.js';
-import { LOOP_IDS } from '../src/game/audio-director/loops.js';
+import { LOOP_IDS, normalizeToolId } from '../src/game/audio-director/loops.js';
+import type { AudioEngine, AudioHandle } from '../src/audio/index.js';
+import type { DirectorContext } from '../src/game/audio-director/index.js';
+import { createAudioDirector } from '../src/game/audio-director/index.js';
+import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import { getGenerator } from '../src/audio/synthesis.js';
 import { FootstepMachine, parseFootstepSurface } from '../src/audio/footsteps.js';
 import {
@@ -56,7 +61,7 @@ interface Manifest {
 }
 
 const manifest = JSON.parse(
-  readFileSync(new URL('../public/assets/manifest.json', import.meta.url), 'utf8'),
+  readFileSync(repoPath('public', 'assets', 'manifest.json'), 'utf8'),
 ) as Manifest;
 const recorded = new Set((manifest.audio ?? []).map((a) => a.id));
 
@@ -262,7 +267,7 @@ function soundExists(id: string): boolean {
  * drift away from the union it is checking.
  */
 function worldEventKinds(): string[] {
-  const source = readFileSync(new URL('../src/core/types.ts', import.meta.url), 'utf8');
+  const source = readFileSync(repoPath('src', 'core', 'types.ts'), 'utf8');
   const match = /export type WorldEventKind\s*=\s*([\s\S]*?);/.exec(source);
   if (!match) return [];
   const kinds: string[] = [];
@@ -759,6 +764,173 @@ const other = randomFor('pink:4.00');
 check(
   'the noise is seeded by what it is',
   seeded() === seededAgain() && seeded() !== other(),
+);
+
+/* ------------------------------------------------------------------ */
+/* 8. the tool in hand is heard                                         */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE TOOLS IN HAND');
+
+/*
+ * A tool in hand has a continuous voice: the EMF buzz, the spirit box's
+ * carrier, the UV lamp's hum and the D.O.T.S. projector.
+ *
+ * Two bugs lived in that path and neither one made a sound. The director
+ * normalises the id it is handed before it looks the tool up, and the
+ * normaliser stripped the letter s along with the separators, so
+ * 'spiritbox' arrived as 'piritbox' and 'dots' as 'dot'. The tool was in
+ * hand and its loop never started: silent, and invisible on any screen.
+ *
+ * The checks below fail on either half of that — an id that does not
+ * survive normalisation, and a loop that never reaches the engine — and
+ * on the loop not being released when the tool is put away.
+ */
+
+/** The loop each tool drives, and the engine sound behind it. */
+const TOOL_LOOP: Record<string, { loop: string; sound: string }> = {
+  emf: { loop: 'emf', sound: 'emfBuzz' },
+  spiritbox: { loop: 'spiritbox', sound: 'spiritBox' },
+  uv: { loop: 'uv', sound: 'uvHum' },
+  dots: { loop: 'dots', sound: 'dotsProjector' },
+};
+
+const unnormalised = TOOL_DEFS.filter(
+  (tool) => normalizeToolId(tool.id) !== tool.id,
+).map((tool) => tool.id);
+check(
+  "every tool id survives the director's normalisation unchanged",
+  unnormalised.length === 0,
+  unnormalised.length
+    ? unnormalised.join(', ') + ' (the id is not the id the director looks up)'
+    : TOOL_DEFS.length + ' ids',
+);
+
+/** An engine that writes down the layers it was asked for, and their release. */
+class LoopEngine implements AudioEngine {
+  /** Every spatial source the director started, in order. */
+  readonly started: string[] = [];
+  /** Every source it released, in order. */
+  readonly stopped: string[] = [];
+
+  readonly ready = true;
+  readonly context: AudioContext | null = null;
+
+  async init(): Promise<void> {
+    /* the engine is never really started */
+  }
+  async resume(): Promise<void> {
+    /* ignore */
+  }
+  playOneShot(): void {
+    /* ignore */
+  }
+  playSpatial(id: string): AudioHandle {
+    this.started.push(id);
+    return {
+      stop: () => this.stopped.push(id),
+      setGain: () => undefined,
+      setPosition: () => undefined,
+      setLevel: () => undefined,
+    };
+  }
+  setListener(): void {
+    /* ignore */
+  }
+  setBus(): void {
+    /* ignore */
+  }
+  setAmbience(): void {
+    /* ignore */
+  }
+  stopAll(): void {
+    /* ignore */
+  }
+  duck(): void {
+    /* ignore */
+  }
+  setMasterVolume(): void {
+    /* ignore */
+  }
+  setOcclusionProvider(): void {
+    /* ignore */
+  }
+}
+
+const unstarted: string[] = [];
+const extraLoops: string[] = [];
+const repeated: string[] = [];
+const heldOn: string[] = [];
+
+for (const [tool, map] of Object.entries(TOOL_LOOP)) {
+  const engine = new LoopEngine();
+  const director = createAudioDirector(engine as unknown as AudioEngine);
+  const player: DirectorContext['player'] = {
+    pos: { x: 0, y: 0, z: 0 },
+    carrying: tool,
+    flashlightOn: false,
+    sanity: 100,
+    moving: false,
+    sprinting: false,
+    surface: 'wood',
+  };
+  const frame = (): void => {
+    director.update({
+      player,
+      ghost: null,
+      active: true,
+      events: { events: [] },
+      dt: 1 / 60,
+    });
+  };
+
+  // Two frames: a layer is persistent, so the second must not make a second one.
+  frame();
+  frame();
+  if (!director.activeLoops.includes(map.loop)) unstarted.push(tool);
+  if (!engine.started.includes(map.sound)) {
+    unstarted.push(tool + ' asked for ' + (engine.started.join(',') || 'nothing'));
+  }
+  if (director.activeLoops.length !== 1) {
+    extraLoops.push(tool + ' runs ' + (director.activeLoops.join('+') || 'nothing'));
+  }
+  if (engine.started.filter((id) => id === map.sound).length !== 1) {
+    repeated.push(
+      tool + ' started ' + engine.started.filter((id) => id === map.sound).length,
+    );
+  }
+
+  // The tool is put away: the layer must go with it.
+  player.carrying = null;
+  frame();
+  if (director.activeLoops.length !== 0) {
+    extraLoops.push(
+      tool + ' left ' + (director.activeLoops.join('+') || 'nothing') + ' running',
+    );
+  }
+  if (!engine.stopped.includes(map.sound)) heldOn.push(tool);
+  director.dispose();
+}
+
+check(
+  'every tool in hand is heard: the EMF, the spirit box, the UV lamp, the D.O.T.S.',
+  unstarted.length === 0,
+  unstarted.length ? unstarted.join(', ') : Object.keys(TOOL_LOOP).length + ' tools',
+);
+check(
+  'the tool in hand is the only layer the player runs',
+  extraLoops.length === 0,
+  extraLoops.length ? extraLoops.join(', ') : 'one loop at a time',
+);
+check(
+  'a layer is started once and then modulated, not started again every frame',
+  repeated.length === 0,
+  repeated.length ? repeated.join(', ') : 'one source per layer',
+);
+check(
+  'putting the tool away releases its layer',
+  heldOn.length === 0,
+  heldOn.length ? heldOn.join(', ') + ' still running' : 'every handle stopped',
 );
 
 console.log('');

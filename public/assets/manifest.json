@@ -68,7 +68,8 @@
       "duration": "0:23",
       "provider": "mixkit",
       "license": "Mixkit Sound Effects Free License",
-      "use": "Player footstep on outdoor grass"
+      "use": "Player footstep on outdoor grass",
+      "played": false
     },
     {
       "id": "footsteps_gravel",
@@ -82,7 +83,8 @@
       "duration": "0:15",
       "provider": "mixkit",
       "license": "Mixkit Sound Effects Free License",
-      "use": "Player footstep on gravel (surfaces: gravel)"
+      "use": "Player footstep on gravel (surfaces: gravel)",
+      "played": false
     }
   ],
   "models": [],
@@ -175,5 +177,22 @@
       "proxy": "none",
       "fallback": "Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO."
     }
-  ]
+  ],
+  "playback": {
+    "recordedFilesPlayedByTheGame": false,
+    "why": "The engine resolves a sound id to a procedural generator first and to a recorded file only when there is no generator (src/audio/engine.ts, buildProcedural). Every sound the game asks for has a generator, so no recorded file in this manifest is heard.",
+    "bedsAreSynthesised": true,
+    "bedNote": "The eight recorded ambience tracks are bed ids the engine knows (src/audio/ambience.ts), but a bed is made from noise and tones, and the eight locations name the amb_* beds. These eight tracks are not in use.",
+    "recordedBedIds": [
+      "wind_ambience",
+      "floorboard_creak_haunted",
+      "horror_ambience",
+      "terror_night",
+      "scary_woods_night",
+      "rain_ambience",
+      "clock_tick",
+      "rain_heavy"
+    ],
+    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
+  }
 }

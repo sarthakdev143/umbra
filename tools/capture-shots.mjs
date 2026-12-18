@@ -22,9 +22,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({
   headless: true,
   args: [
-    '--use-gl=swiftshader',
+    // Chromium ignores '--use-gl=swiftshader'; the software GL path is ANGLE
+    // with the SwiftShader backend.
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader',
-    '--disable-gpu-sandbox',
+    // A container's /dev/shm is small and a renderer that fills it crashes.
+    '--disable-dev-shm-usage',
     '--no-sandbox',
   ],
 });
@@ -32,29 +36,58 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 
 const problems = [];
+let closing = false;
 // The problems are printed the moment they happen and are left where the
 // page can be asked about them: a capture that dies on a timeout has to say
 // what the page said before it died.
 const note = (text) => {
   problems.push(text);
   console.log('PAGE PROBLEM: ' + text);
-  try {
-    window.__problems = problems.slice();
-  } catch {
-    /* the page may not be ready yet */
-  }
+  // The page is asked for the problems when it is diagnosed, so the copy
+  // that is asked for is the copy that is kept.
+  page
+    .evaluate((list) => {
+      window.__problems = list;
+    }, problems.slice())
+    .catch(() => {
+      /* the page may not be ready yet */
+    });
 };
 page.on('pageerror', (e) => note('pageerror: ' + String(e).slice(0, 300)));
 page.on('console', (m) => {
   if (m.type() === 'error') note('console: ' + m.text().slice(0, 300));
 });
+page.on('crash', () => note('page crashed'));
+page.on('close', () => {
+  if (!closing) note('page closed');
+});
+browser.on('disconnected', () => {
+  if (!closing) note('browser disconnected');
+});
+
+const ask = async (label, fn, arg) => {
+  try {
+    return await page.evaluate(fn, arg);
+  } catch (err) {
+    note('could not ask the page for ' + label + ': ' + String(err).split('\n')[0]);
+    return null;
+  }
+};
+
+const press = async (key) => {
+  try {
+    await page.keyboard.press(key);
+  } catch (err) {
+    note('could not press ' + key + ': ' + String(err).split('\n')[0]);
+  }
+};
 
 /**
  * What the page looks like right now: which screens are open, and which of
  * the game's systems are there at all.
  */
 const diagnose = async (label) => {
-  const state = await page.evaluate(() => {
+  const state = await ask('diagnose ' + label, () => {
     const g = window.__umbra;
     const screens = [...document.querySelectorAll('.screen')].map(
       (el) => el.id + (el.classList.contains('active') ? '*' : ''),
@@ -73,21 +106,258 @@ const diagnose = async (label) => {
   return state;
 };
 
+/**
+ * What the page says about one of its screens.
+ *
+ * The boxes, the computed style of the panel, and what is under the pointer.
+ * The runner's log is the only place any of this can be seen - the
+ * development machine has no GPU and no browser may run there - so the
+ * capture prints what the page reports and never a number it was not told.
+ *
+ * @param {string} label what the print is about
+ * @param {string} screenId the screen to look at
+ * @param {string} buttonId the button to point at
+ * @returns {Promise<object>} what the page said
+ */
+const diagnoseScreen = async (label, screenId, buttonId) => {
+  const state = await ask(
+    'screen ' + label,
+    ({ screenId, buttonId }) => {
+      const screen = document.getElementById(screenId);
+      const panel = screen?.querySelector('.panel') ?? null;
+      const foot = panel?.querySelector('.panel-foot') ?? null;
+      const button = document.getElementById(buttonId);
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {
+          top: Math.round(r.top),
+          left: Math.round(r.left),
+          bottom: Math.round(r.bottom),
+          right: Math.round(r.right),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        };
+      };
+      // What is under the middle of an element, and whether it is the
+      // element itself: a button with something painted over it is a button
+      // the player cannot press.
+      const under = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          r.left + r.width / 2,
+          r.top + r.height / 2,
+        );
+        if (!hit) return { found: false, id: '', cls: '', tag: '', inside: false };
+        return {
+          found: true,
+          id: hit.id || '',
+          cls: typeof hit.className === 'string' ? hit.className : '',
+          tag: hit.tagName,
+          inside: el.contains(hit),
+        };
+      };
+      const style = panel ? window.getComputedStyle(panel) : null;
+      const panelBox = box(panel);
+      const insideViewportOf = (b) =>
+        b !== null && b.top >= 0 && b.bottom <= window.innerHeight;
+      const underButton = under(button);
+      const underFoot = under(foot);
+      const open = [...document.querySelectorAll('.screen')]
+        .filter((el) => el.classList.contains('active'))
+        .map((el) => el.id);
+
+      // Why this screen is not painting anything. A black frame has to be
+      // explainable from the log, and this is the explanation.
+      const reasons = [];
+      if (!screen) {
+        reasons.push('there is no #' + screenId + ' in the page');
+      } else if (!screen.classList.contains('active')) {
+        reasons.push(
+          '#' +
+            screenId +
+            ' is not the open screen (open: ' +
+            (open.join(', ') || 'none') +
+            ')',
+        );
+      }
+      if (!panel) {
+        reasons.push('there is no .panel in #' + screenId);
+      } else {
+        if (style?.display === 'none') reasons.push('the panel is display: none');
+        if (style?.opacity === '0') reasons.push('the panel is fully transparent');
+        if (style?.visibility === 'hidden') reasons.push('the panel is hidden');
+        if (panelBox && (panelBox.width === 0 || panelBox.height === 0)) {
+          reasons.push('the panel has no size');
+        }
+        if (panelBox && !insideViewportOf(panelBox)) {
+          reasons.push('the panel is outside the viewport');
+        }
+      }
+      if (button) {
+        if (!underButton?.found) {
+          reasons.push('nothing is at the centre of the button');
+        } else if (!underButton.inside) {
+          reasons.push(
+            'something else is over the button (' +
+              (underButton.id || underButton.cls || underButton.tag) +
+              ')',
+          );
+        }
+      } else {
+        reasons.push('there is no #' + buttonId + ' in the page');
+      }
+      return {
+        active: screen?.classList.contains('active') ?? false,
+        // Every screen that is open: two panels on top of each other is a
+        // panel nobody can read.
+        open: [...document.querySelectorAll('.screen')]
+          .filter((el) => el.classList.contains('active'))
+          .map((el) => el.id),
+        phase: window.__umbra?.G?.phase ?? null,
+        heading:
+          screen?.querySelector('h2')?.textContent?.trim() ??
+          screen?.querySelector('.panel-head h2')?.textContent?.trim() ??
+          '',
+        buttonLabel: button?.textContent?.trim() ?? '',
+        screenBox: box(screen),
+        panelBox,
+        footBox: box(foot),
+        buttonBox: box(button),
+        display: style?.display ?? '',
+        opacity: style?.opacity ?? '',
+        visibility: style?.visibility ?? '',
+        transform: style?.transform ?? '',
+        zIndex: style?.zIndex ?? '',
+        insideViewport:
+          panelBox !== null &&
+          panelBox.top >= 0 &&
+          panelBox.bottom <= window.innerHeight,
+        underButton: underButton
+          ? underButton.id || underButton.cls || underButton.tag
+          : null,
+        underFoot: underFoot ? underFoot.id || underFoot.cls || underFoot.tag : null,
+        buttonIsUnderneath: underButton ? underButton.inside : null,
+        reason:
+          reasons.length > 0 ? reasons.join('; ') : 'the screen is open and painted',
+      };
+    },
+    { screenId, buttonId },
+  );
+  console.log('screen ' + label + ' ' + JSON.stringify(state, null, 2));
+  return state;
+};
+
 await mkdir(OUT, { recursive: true });
 
 let n = 0;
+let shots = 0;
+/**
+ * Take the shot.
+ *
+ * The number is the shot's place in the list and never moves: a shot whose
+ * subject was not there is still taken, so the artifacts are the same
+ * twelve pictures whatever the game did, and the picture that shows nothing
+ * is the evidence of it.
+ *
+ * @param {string} name the name of the shot
+ * @returns {Promise<string>} the file it was written to
+ */
 const shot = async (name) => {
   const file = join(OUT, String(++n).padStart(2, '0') + '-' + name + '.png');
-  await page.screenshot({ path: file });
-  console.log('shot', file);
+  try {
+    await page.screenshot({ path: file });
+    shots += 1;
+    console.log('shot', file);
+  } catch (err) {
+    note('could not take ' + name + ': ' + String(err).split('\n')[0]);
+  }
+  return file;
 };
 
-const active = (sel) =>
-  page.waitForFunction(
-    (s) => document.querySelector(s)?.classList.contains('active'),
-    sel,
-    { timeout: 120_000 },
-  );
+/**
+ * Click something, and say when it could not be clicked.
+ *
+ * A click that times out is a reason the shot after it will be empty, so it
+ * is reported rather than thrown: the capture has to go on and photograph
+ * what the game is showing.
+ *
+ * @param {string} selector what to click
+ * @returns {Promise<boolean>} whether it was clicked
+ */
+const click = async (selector) => {
+  try {
+    await page.click(selector, { timeout: 30_000 });
+    return true;
+  } catch (err) {
+    note('could not click ' + selector + ': ' + String(err).split('\n')[0]);
+    return false;
+  }
+};
+
+/**
+ * The phase the game is in.
+ *
+ * @returns {Promise<string>} the phase, or 'unknown'
+ */
+const currentPhase = async () => {
+  try {
+    const phase = await page.evaluate(() => {
+      const g = window.__umbra;
+      return g?.G?.phase ?? g?.G?.session?.match?.phase ?? null;
+    });
+    return phase === null || phase === undefined ? 'unknown' : String(phase);
+  } catch {
+    return 'unknown';
+  }
+};
+
+/** The shots whose subject was not there when the picture was taken. */
+const missingSubjects = [];
+
+/**
+ * Wait for the thing a shot is photographing.
+ *
+ * The page function answers true when the thing is there, and a sentence
+ * when it is not - the sentence is the reason the shot would be empty, and
+ * it is what the log says. A capture that quietly photographs nothing is
+ * worse than no capture, so a shot that could not get its subject is
+ * reported with the phase the game was in and the reason it was not there.
+ *
+ * @param {string} label the number and the name of the shot
+ * @param {string} what the thing being photographed, in words
+ * @param {Function} fn the page function
+ * @param {number} timeout how long to wait for it, in milliseconds
+ * @returns {Promise<boolean>} whether it was there
+ */
+const subject = async (label, what, fn, timeout = 30_000) => {
+  const started = Date.now();
+  let reason = 'it never appeared';
+  while (Date.now() - started < timeout) {
+    let answer;
+    try {
+      answer = await page.evaluate(fn);
+    } catch (err) {
+      answer = 'the page could not be asked: ' + String(err).split('\n')[0];
+    }
+    if (answer === true) return true;
+    if (typeof answer === 'string') reason = answer;
+    await wait(250);
+  }
+  const phase = await currentPhase();
+  const said =
+    label +
+    ': ' +
+    what +
+    ' was not there (' +
+    reason +
+    '); the game was in phase ' +
+    phase;
+  missingSubjects.push(said);
+  note(said);
+  return false;
+};
 
 await page.goto(BASE + '/?relay=' + encodeURIComponent(RELAY), {
   waitUntil: 'domcontentloaded',
@@ -95,31 +365,130 @@ await page.goto(BASE + '/?relay=' + encodeURIComponent(RELAY), {
 });
 await page.waitForFunction(() => window.__umbra !== undefined, { timeout: 120_000 });
 await wait(4000);
+await subject(
+  '01-menu',
+  'the main menu',
+  () => {
+    const menu = document.getElementById('menu');
+    if (!menu) return 'the page has no #menu';
+    if (!menu.classList.contains('active')) return 'the menu is not the open screen';
+    const button = document.getElementById('btn-create');
+    if (!button) return 'the menu has no #btn-create';
+    if (!button.textContent || !button.textContent.trim()) {
+      return 'the create button has no label yet';
+    }
+    return true;
+  },
+  30_000,
+);
 await shot('menu');
 
-await page.click('#btn-create');
-await active('#lobby');
+await click('#btn-create');
+await subject(
+  '02-lobby',
+  'the lobby',
+  () => {
+    const lobby = document.getElementById('lobby');
+    if (!lobby) return 'the page has no #lobby';
+    if (!lobby.classList.contains('active')) return 'the lobby did not open';
+    const start = document.getElementById('btn-start');
+    if (!start) return 'the lobby has no #btn-start';
+    if (!start.textContent || !start.textContent.trim()) {
+      return 'the start button has no label yet';
+    }
+    return true;
+  },
+  30_000,
+);
 await wait(2500);
+await diagnoseScreen('lobby', 'lobby', 'btn-start');
 await shot('lobby');
 
 await diagnose('before the shop');
-await page.click('#btn-shop');
+await click('#btn-shop');
 await wait(1500);
 await diagnose('after the shop');
-await active('#shop');
+await subject(
+  '03-shop',
+  'the truck shop',
+  () => {
+    const shop = document.getElementById('shop');
+    if (!shop) return 'the page has no #shop';
+    if (!shop.classList.contains('active')) return 'the shop did not open';
+    const grid = document.getElementById('shop-grid');
+    if (!grid) return 'the shop has no #shop-grid';
+    if (grid.children.length === 0) return 'the shop has nothing in it';
+    return true;
+  },
+  30_000,
+);
 await wait(1500);
+await diagnoseScreen('shop', 'shop', 'btn-shop-close');
 await shot('shop');
-await page.click('#btn-shop-close');
+await click('#btn-shop-close');
 await wait(600);
 
 // A contract that has something to carry out of the building.
-await page.selectOption('#lobby-objective', 'bone');
+try {
+  await page.selectOption('#lobby-objective', 'bone', { timeout: 30_000 });
+} catch (err) {
+  note('could not choose the bone objective: ' + String(err).split('\n')[0]);
+}
 await wait(500);
 
-await page.click('#btn-start');
-await active('#hud');
+await click('#btn-start');
+await subject(
+  '04-hud',
+  'the night in play',
+  () => {
+    const g = window.__umbra;
+    if (!g) return 'the game is not there';
+    const hud = document.getElementById('hud');
+    if (!hud) return 'the page has no #hud';
+    if (!hud.classList.contains('active')) return 'the hud is not up';
+    if (!g.player) return 'there is no investigator';
+    const stats = g.G?.render?.stats?.();
+    if (!stats) return 'the renderer has no stats';
+    if (!stats.calls) return 'nothing has been drawn yet';
+    return true;
+  },
+  30_000,
+);
 await wait(7000);
 await shot('hud');
+
+/**
+ * The pause menu.
+ *
+ * It is taken here, while the night is still being played: the menu only
+ * opens during a contract, and a picture of a scene with no panel on it is
+ * not a picture of the pause menu. The capture waits for the menu and says
+ * so when it does not open, and the page is asked what it can see, so a
+ * menu that paints nothing is described rather than guessed at.
+ */
+await press('Escape');
+const paused = await subject(
+  '05-pause',
+  'the pause menu',
+  () => {
+    const pause = document.getElementById('pause');
+    if (!pause) return 'the page has no #pause';
+    if (!pause.classList.contains('active')) return 'the pause menu did not open';
+    const button = document.getElementById('btn-leave-contract');
+    if (!button) return 'the pause menu has no #btn-leave-contract';
+    return true;
+  },
+  30_000,
+);
+await diagnoseScreen('pause', 'pause', 'btn-leave-contract');
+await shot('pause');
+// The menu is closed again, but only while it is open: an Escape with no
+// menu on the screen closes the report instead, and the report is the
+// next picture.
+if (paused) {
+  await press('Escape');
+  await wait(1500);
+}
 
 /**
  * The objective: the thing the team has to carry out of the building.
@@ -127,7 +496,7 @@ await shot('hud');
  * The investigator stands a couple of metres from it and looks at it, so the
  * photograph is of the object and not of the room it is in.
  */
-const objective = await page.evaluate(() => {
+const objective = await ask('objective', () => {
   const g = window.__umbra;
   const item = g.G.objectives?.item;
   const player = g.player;
@@ -171,14 +540,24 @@ const objective = await page.evaluate(() => {
   player.pitch = -0.8;
   return { x: ox, y: oy, z: oz };
 });
+await subject(
+  '06-objective',
+  'the objective in the building',
+  () => {
+    const g = window.__umbra;
+    if (!g?.G?.objectives?.item?.pos) return 'there is no objective in the world';
+    return true;
+  },
+  30_000,
+);
+await wait(2500);
+await shot('objective');
 if (objective) {
-  await wait(2500);
-  await shot('objective');
   // Let the investigator go, then take the objective.
-  await page.evaluate(() => {
+  await ask('release the objective hold', () => {
     if (window.__objectiveHold) window.clearInterval(window.__objectiveHold);
   });
-  await page.keyboard.press('KeyE');
+  await press('KeyE');
   await wait(2000);
 }
 
@@ -189,7 +568,7 @@ if (objective) {
  * records how far the investigator can see before a wall stops them, and how
  * high the camera is standing.
  */
-const opening = await page.evaluate(() => {
+const opening = await ask('opening view', () => {
   const g = window.__umbra;
   const physics = g.G.physics;
   const camera = g.G.render?.camera;
@@ -223,7 +602,7 @@ console.log('opening', JSON.stringify(opening));
  * rate, and they do not depend on the machine. The frame time does, and the
  * runner renders in software, so it is only ever a lower bound.
  */
-const cost = await page.evaluate(async () => {
+const cost = await ask('render cost', async () => {
   const g = window.__umbra;
   const stats = g.G.render?.stats?.() ?? null;
   const frames = [];
@@ -254,7 +633,8 @@ console.log('render cost', JSON.stringify(cost));
  * the picture of the building was of the boards.
  */
 const face = async (tx, tz) => {
-  await page.evaluate(
+  await ask(
+    'face the view',
     ([x, z]) => {
       const g = window.__umbra;
       const p = g.player;
@@ -267,7 +647,7 @@ const face = async (tx, tz) => {
 };
 
 /** Stand in the middle of the building and look across it. */
-const view = await page.evaluate(() => {
+const view = await ask('view across the building', () => {
   const g = window.__umbra;
   const level = g.G.level;
   const player = g.player;
@@ -321,17 +701,38 @@ const view = await page.evaluate(() => {
   };
 });
 console.log('view', JSON.stringify(view));
+await subject(
+  '07-across-the-building',
+  'a view across the building',
+  () => {
+    const rooms = window.__umbra?.G?.level?.rooms ?? [];
+    if (rooms.length < 2) return 'the level has fewer than two rooms';
+    return true;
+  },
+  30_000,
+);
 if (view) {
   await face(view.x, view.z);
   await wait(4000);
-  await shot('across-the-building');
 }
+await shot('across-the-building');
 
 /** The torch off, so the difference the beam makes is visible. */
-await page.keyboard.press('KeyF');
+await press('KeyF');
+await subject(
+  '08-torch-off',
+  'the torch switched off',
+  () => {
+    const player = window.__umbra?.player;
+    if (!player) return 'there is no investigator';
+    if (player.flashlightOn !== false) return 'the torch is still on';
+    return true;
+  },
+  30_000,
+);
 await wait(4000);
 await shot('torch-off');
-await page.keyboard.press('KeyF');
+await press('KeyF');
 await wait(2000);
 
 /**
@@ -343,7 +744,7 @@ await wait(2000);
  * ghost, and the ghost is held where it is, because it roams fast enough to
  * walk out of frame while the picture is taken.
  */
-const ghost = await page.evaluate(() => {
+const ghost = await ask('ghost placement', () => {
   const g = window.__umbra;
   const ghost = g.G.ghost;
   const player = g.player;
@@ -424,7 +825,7 @@ const ghost = await page.evaluate(() => {
     gh.position.y = gy;
   };
   hold();
-  window.setInterval(hold, 16);
+  window.__ghostHold = window.setInterval(hold, 16);
 
   // The ghost is made to hunt.
   //
@@ -444,9 +845,30 @@ const ghost = await page.evaluate(() => {
   };
 });
 console.log('ghost', JSON.stringify(ghost));
+await subject(
+  '09-ghost',
+  'the ghost, manifested and in sight',
+  () => {
+    const ghost = window.__umbra?.G?.ghost;
+    if (!ghost) return 'there is no ghost';
+    if (!ghost.state?.visible) {
+      return (
+        'the ghost has not manifested (mode ' + (ghost.state?.mode ?? 'unknown') + ')'
+      );
+    }
+    return true;
+  },
+  30_000,
+);
 await wait(4000);
 await diagnose('at the ghost');
 await shot('ghost');
+if (ghost) {
+  // Let the ghost roam again, the way the objective hold is released.
+  await ask('release the ghost hold', () => {
+    if (window.__ghostHold) window.clearInterval(window.__ghostHold);
+  });
+}
 
 /**
  * What is actually in front of the camera.
@@ -456,7 +878,7 @@ await shot('ghost');
  * and the opacity. A picture of the game that shows a white rectangle where
  * the ghost should be has to be explainable.
  */
-const inFrame = await page.evaluate(() => {
+const inFrame = await ask('what is in front of the camera', () => {
   const g = window.__umbra;
   const render = g.G.render;
   const scene = render.scene;
@@ -484,7 +906,7 @@ const inFrame = await page.evaluate(() => {
 console.log('inframe', JSON.stringify(inFrame));
 
 /** The evidence board, with something on it. */
-await page.evaluate(() => {
+await ask('record evidence', () => {
   const g = window.__umbra;
   const session = g.G.session;
   if (!session) return;
@@ -494,26 +916,54 @@ await page.evaluate(() => {
   session.recordEvidence('writing', 'book', 1, g.G.selfId);
 });
 await wait(1500);
-await page.keyboard.press('Tab');
+await press('Tab');
+await subject(
+  '10-journal',
+  'the evidence board',
+  () => {
+    const journal = document.getElementById('journal');
+    if (!journal) return 'the page has no #journal';
+    if (!journal.classList.contains('active')) return 'the board did not open';
+    const grid = document.getElementById('journal-grid');
+    if (!grid) return 'the board has no #journal-grid';
+    if (grid.children.length === 0) return 'the board has no cards on it';
+    return true;
+  },
+  30_000,
+);
 await wait(2000);
+await diagnoseScreen('journal', 'journal', 'btn-journal-close');
 await shot('journal');
-await page.keyboard.press('Tab');
+await press('Tab');
 await wait(1500);
 
 /** The floor plan. */
-await page.keyboard.press('KeyM');
+await press('KeyM');
+await subject(
+  '11-floor-plan',
+  'the floor plan, drawn',
+  () => {
+    const map = document.getElementById('map');
+    if (!map) return 'the page has no #map';
+    if (!map.classList.contains('active')) return 'the plan did not open';
+    const canvas = document.getElementById('map-canvas');
+    if (!canvas) return 'the plan has no canvas';
+    if (!canvas.width || !canvas.height) return 'the canvas has no size';
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 'the canvas is not a 2d canvas';
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let drawn = 0;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) drawn += 1;
+    if (drawn === 0) return 'the canvas has nothing drawn on it';
+    return true;
+  },
+  30_000,
+);
 await wait(1500);
+await diagnoseScreen('floor-plan', 'map', 'btn-map-close');
 await shot('floor-plan');
-await page.keyboard.press('KeyM');
+await press('KeyM');
 await wait(600);
-
-/** The pause menu. */
-await page.keyboard.press('Escape');
-await wait(2000);
-await shot('pause');
-// The pause menu is over the results screen, so it is closed first.
-await page.keyboard.press('Escape');
-await wait(1500);
 
 /**
  * The end of the contract.
@@ -522,7 +972,7 @@ await wait(1500);
  * contract is won, so the photograph is of a won contract and not of an
  * abandoned one.
  */
-await page.evaluate(() => {
+await ask('stand on the objective', () => {
   const g = window.__umbra;
   const item = g.G.objectives?.item;
   const player = g.player;
@@ -531,7 +981,7 @@ await page.evaluate(() => {
   player.placeAt({ x: item.pos.x, y: player.position.y, z: item.pos.z });
 });
 await wait(2500);
-await page.evaluate(() => {
+await ask('carry it to the truck', () => {
   const g = window.__umbra;
   const player = g.player;
   const van = g.G.level?.vanSpawn;
@@ -540,13 +990,26 @@ await page.evaluate(() => {
   player.placeAt({ x: van.x, y: player.position.y, z: van.z });
 });
 // The contract ends when the objective reaches the truck.
-await page
-  .waitForFunction(
-    () => document.getElementById('results')?.classList.contains('active'),
-    { timeout: 30_000 },
-  )
-  .catch(() => undefined);
+await subject(
+  '12-results',
+  'the report on the screen',
+  () => {
+    const results = document.getElementById('results');
+    if (!results) return 'the page has no #results';
+    if (!results.classList.contains('active')) {
+      return 'the night ended without the report on the screen';
+    }
+    const body = document.getElementById('results-body');
+    if (!body) return 'the report has no body';
+    if (!body.textContent || !body.textContent.trim()) {
+      return 'the report has no text in it';
+    }
+    return true;
+  },
+  30_000,
+);
 await wait(1500);
+await diagnoseScreen('results', 'results', 'btn-results-close');
 await shot('results');
 
 if (problems.length) {
@@ -556,5 +1019,23 @@ if (problems.length) {
   console.log('no page errors');
 }
 
+console.log('');
+console.log('--- THE SHOTS ---');
+console.log('  taken: ' + shots);
+if (missingSubjects.length > 0) {
+  console.log('  without their subject: ' + missingSubjects.length);
+  for (const m of missingSubjects) console.log('    x ' + m);
+  console.log('');
+  console.log(
+    missingSubjects.length +
+      ' of the shots photographed nothing: the pictures above are the evidence.',
+  );
+  closing = true;
+  await browser.close();
+  process.exit(1);
+}
+console.log('  every shot photographed what it was waiting for');
+
+closing = true;
 await browser.close();
 console.log('done');

@@ -100,6 +100,31 @@ interface LayerRecord {
 /* the beds                                                                    */
 /* -------------------------------------------------------------------------- */
 
+/** One tone under the noise: the note a bed is built on. */
+export interface BedTone {
+  /** The pitch of the tone, in Hz. */
+  readonly freq: number;
+  /** How loud the tone is against the bed. */
+  readonly gain: number;
+  /** The shape of the tone. */
+  readonly type?: OscillatorType;
+}
+
+/**
+ * The space a bed sits in: the echo its own sound comes back through.
+ *
+ * A corridor is not a noise with a different filter. It is the same noise
+ * heard twice, the second time late and thin, and that is what a tail is.
+ */
+export interface BedTail {
+  /** How long the echo takes, in seconds. */
+  readonly time: number;
+  /** How much of the echo comes back, 0..1. */
+  readonly feedback: number;
+  /** How much of the bed is heard through the echo, 0..1. */
+  readonly wet: number;
+}
+
 /** The continuous part of a bed: a bed of filtered noise. */
 interface NoisePart {
   /** The colour of the noise. */
@@ -123,8 +148,10 @@ interface NoisePart {
     freq: number;
     gain: number;
   };
-  /** A tone under the noise, for the beds that have one. */
-  readonly tone?: { freq: number; gain: number; type?: OscillatorType };
+  /** The tones under the noise, for the beds that have one. */
+  readonly tones?: readonly BedTone[];
+  /** The reverberant space the bed sits in, for the beds in a big room. */
+  readonly tail?: BedTail;
 }
 
 /** The occasional part of a bed: a sound that happens now and then. */
@@ -144,6 +171,8 @@ interface EventPart {
 interface BedSpec {
   /** The loudest the bed plays by itself. */
   readonly gain: number;
+  /** What the bed is, in one line, for the reader. */
+  readonly note: string;
   /** The continuous part. */
   readonly noise?: NoisePart;
   /** The occasional part. */
@@ -156,6 +185,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   roomTone: {
     gain: 0.5,
+    note: 'the hum of an empty room',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
@@ -167,6 +197,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   wind: {
     gain: 0.6,
+    note: 'wind, with nothing under it',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
@@ -179,6 +210,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   rain: {
     gain: 0.6,
+    note: 'rain on a roof',
     noise: {
       noise: 'white',
       filter: 'highpass',
@@ -191,6 +223,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   creaks: {
     gain: 0.55,
+    note: 'a building creaking somewhere in the dark',
     events: {
       interval: [7, 22],
       make: (ctx, out, at, rand) => {
@@ -214,6 +247,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   thunder: {
     gain: 0.7,
+    note: 'thunder, a long way off',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
@@ -249,6 +283,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // The wind outside every building.
   amb_wind: {
     gain: 0.55,
+    note: 'the wind outside every building, far off',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
@@ -261,17 +296,19 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   // A house that is old: floorboards and a door frame settling.
   amb_house_settle: {
-    gain: 0.5,
+    gain: 0.42,
+    note: 'an old wooden frame settling, with a low hum under the floor',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 150,
-      q: 0.7,
+      freq: 215,
+      q: 1.25,
+      tones: [{ freq: 96, gain: 0.09, type: 'sine' }],
     },
     events: {
       interval: [9, 26],
       make: (ctx, out, at, rand) => {
-        const voice = doorCreak(ctx, { gain: 0.13, rate: 0.5 + rand() * 0.3 });
+        const voice = doorCreak(ctx, { gain: 0.15, rate: 0.35 + rand() * 0.25 });
         const panner = ctx.createStereoPanner();
         panner.pan.value = rand() * 1.4 - 0.7;
         voice.output.connect(panner);
@@ -291,11 +328,13 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // A summer night: crickets in the grass outside the window.
   amb_crickets: {
     gain: 0.45,
+    note: 'a summer field of insects, thin and bright, just outside the window',
     noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 130,
-      q: 0.6,
+      noise: 'white',
+      filter: 'bandpass',
+      freq: 4600,
+      q: 0.5,
+      gain: 0.035,
     },
     events: {
       interval: [0.5, 2.2],
@@ -322,13 +361,14 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // A dog somewhere down the road, barking at nothing.
   amb_distant_dog: {
     gain: 0.5,
+    note: 'a dog barking down the road, muffled by the distance',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
-      freq: 340,
+      freq: 640,
       q: 0.6,
       sweep: { rate: 0.05, depth: 140 },
-      swell: { rate: 0.08, depth: 0.22 },
+      swell: { rate: 0.07, depth: 0.2 },
     },
     events: {
       interval: [16, 48],
@@ -360,12 +400,14 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   // A long corridor that answers you.
   amb_corridor_echo: {
-    gain: 0.5,
+    gain: 0.45,
+    note: 'a long empty corridor: the sound comes back late and thin',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 320,
-      q: 0.7,
+      freq: 300,
+      q: 0.6,
+      tail: { time: 0.26, feedback: 0.55, wet: 0.55 },
     },
     events: {
       interval: [6, 15],
@@ -400,12 +442,13 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // Chain on a gate, in a yard nobody goes to.
   amb_chain_rattle: {
     gain: 0.45,
+    note: 'a yard gone quiet, with a chain rattling on the gate',
     noise: {
       noise: 'white',
       filter: 'highpass',
-      freq: 3000,
-      q: 0.6,
-      gain: 0.12,
+      freq: 3800,
+      q: 0.7,
+      gain: 0.08,
     },
     events: {
       interval: [11, 34],
@@ -437,12 +480,13 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // Animals in the dark, moving through the yard.
   amb_animals: {
     gain: 0.5,
+    note: 'animals moving through the yard, under the grass',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
-      freq: 480,
-      q: 0.5,
-      sweep: { rate: 0.07, depth: 260 },
+      freq: 950,
+      q: 0.35,
+      sweep: { rate: 0.06, depth: 300 },
       swell: { rate: 0.1, depth: 0.26 },
     },
     events: {
@@ -472,26 +516,28 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // The wood: wind in the branches and leaves that never stop moving.
   amb_forest: {
     gain: 0.55,
+    note: 'leaves and branches that never stop moving',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
-      freq: 700,
-      q: 0.45,
-      sweep: { rate: 0.045, depth: 320 },
-      swell: { rate: 0.13, depth: 0.3 },
-      hiss: { noise: 'white', filter: 'highpass', freq: 2600, gain: 0.08 },
+      freq: 1500,
+      q: 0.4,
+      sweep: { rate: 0.04, depth: 340 },
+      swell: { rate: 0.12, depth: 0.3 },
+      hiss: { noise: 'white', filter: 'highpass', freq: 3200, gain: 0.07 },
     },
   },
 
   // A fire that somebody left burning.
   amb_campfire: {
     gain: 0.5,
+    note: 'a small fire roaring, and a crackle every few heartbeats',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 900,
-      q: 0.6,
-      gain: 0.35,
+      freq: 600,
+      q: 0.9,
+      gain: 0.5,
     },
     events: {
       interval: [0.15, 0.9],
@@ -516,27 +562,30 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
     },
   },
 
-  // Rain on the roof.
+  // Rain on the canvas of the tents.
   amb_rain: {
     gain: 0.6,
+    note: 'rain coming down on the canvas and the leaves',
     noise: {
       noise: 'white',
       filter: 'highpass',
-      freq: 800,
-      q: 0.6,
-      hiss: { noise: 'white', filter: 'highpass', freq: 4200, gain: 0.3 },
-      swell: { rate: 0.05, depth: 0.14 },
+      freq: 1150,
+      q: 0.7,
+      hiss: { noise: 'white', filter: 'highpass', freq: 4600, gain: 0.28 },
+      swell: { rate: 0.05, depth: 0.13 },
     },
   },
 
   // A hospital at night: a gurney wheel that nobody pushes.
   amb_hospital_wheel: {
     gain: 0.45,
+    note: 'a dead tiled ward, and one caster wheel nobody is pushing',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 140,
-      q: 0.6,
+      freq: 120,
+      q: 0.45,
+      gain: 0.7,
     },
     events: {
       interval: [13, 38],
@@ -566,14 +615,15 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // The sea under a lighthouse.
   amb_sea: {
     gain: 0.6,
+    note: 'the sea under the tower, swelling and pulling back',
     noise: {
       noise: 'white',
       filter: 'lowpass',
-      freq: 1400,
-      q: 0.5,
-      gain: 0.5,
-      swell: { rate: 0.08, depth: 0.4 },
-      hiss: { noise: 'white', filter: 'highpass', freq: 3800, gain: 0.18 },
+      freq: 750,
+      q: 0.6,
+      gain: 0.55,
+      swell: { rate: 0.07, depth: 0.45 },
+      hiss: { noise: 'white', filter: 'highpass', freq: 3200, gain: 0.14 },
     },
     events: {
       interval: [4, 11],
@@ -603,13 +653,13 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // Gulls over the water.
   amb_gull: {
     gain: 0.5,
+    note: 'thin salt air, and gulls over the water',
     noise: {
       noise: 'white',
-      filter: 'lowpass',
-      freq: 1200,
-      q: 0.5,
-      gain: 0.4,
-      swell: { rate: 0.08, depth: 0.3 },
+      filter: 'bandpass',
+      freq: 2400,
+      q: 1.3,
+      gain: 0.18,
     },
     events: {
       interval: [12, 40],
@@ -644,6 +694,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   wind_ambience: {
     gain: 0.55,
+    note: 'the wind track the asset pipeline publishes',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
@@ -656,6 +707,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   floorboard_creak_haunted: {
     gain: 0.5,
+    note: 'the floorboard track the asset pipeline publishes',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
@@ -676,18 +728,20 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   horror_ambience: {
     gain: 0.5,
+    note: 'the horror track the asset pipeline publishes',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
       freq: 220,
       q: 0.8,
-      tone: { freq: 52, gain: 0.12, type: 'sine' },
+      tones: [{ freq: 52, gain: 0.12, type: 'sine' }],
       hiss: { noise: 'white', filter: 'highpass', freq: 4000, gain: 0.05 },
     },
   },
 
   terror_night: {
     gain: 0.5,
+    note: 'the night track the asset pipeline publishes',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
@@ -699,6 +753,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   scary_woods_night: {
     gain: 0.55,
+    note: 'the woods track the asset pipeline publishes',
     noise: {
       noise: 'pink',
       filter: 'bandpass',
@@ -712,6 +767,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   rain_ambience: {
     gain: 0.6,
+    note: 'the rain track the asset pipeline publishes',
     noise: {
       noise: 'white',
       filter: 'highpass',
@@ -724,6 +780,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   clock_tick: {
     gain: 0.4,
+    note: 'the clock track the asset pipeline publishes',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
@@ -755,6 +812,7 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
 
   rain_heavy: {
     gain: 0.6,
+    note: 'the heavy rain track the asset pipeline publishes',
     noise: {
       noise: 'white',
       filter: 'lowpass',
@@ -771,23 +829,25 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // The ghost is close: the room leans in.
   presence: {
     gain: 0.6,
+    note: 'the room leans in: a pressure under everything else',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 90,
-      q: 0.9,
-      tone: { freq: 42, gain: 0.18, type: 'sine' },
+      freq: 55,
+      q: 1,
+      tones: [{ freq: 34, gain: 0.16, type: 'sine' }],
     },
   },
 
   // The nerve is going: something thin and high at the edge of hearing.
   tension: {
     gain: 0.35,
+    note: 'the nerve going: a thin high note at the edge of hearing',
     noise: {
       noise: 'white',
       filter: 'bandpass',
-      freq: 2600,
-      q: 8,
+      freq: 3400,
+      q: 9,
       swell: { rate: 0.23, depth: 0.2 },
     },
   },
@@ -795,16 +855,151 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
   // The hunt: two notes that do not agree, under everything.
   hunt: {
     gain: 0.5,
+    note: 'the night going wrong: two notes that do not agree',
     noise: {
       noise: 'brown',
       filter: 'lowpass',
-      freq: 400,
+      freq: 160,
       q: 0.8,
-      tone: { freq: 73, gain: 0.16, type: 'sawtooth' },
+      tones: [
+        { freq: 73, gain: 0.16, type: 'sawtooth' },
+        { freq: 78, gain: 0.1, type: 'sine' },
+      ],
       swell: { rate: 0.17, depth: 0.26 },
     },
   },
 };
+
+/* -------------------------------------------------------------------------- */
+/* the material of a bed                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The thirteen beds the map table names, one per layer the eight locations
+ * use.
+ */
+export const MAP_BEDS = [
+  'amb_wind',
+  'amb_house_settle',
+  'amb_crickets',
+  'amb_distant_dog',
+  'amb_corridor_echo',
+  'amb_chain_rattle',
+  'amb_animals',
+  'amb_forest',
+  'amb_campfire',
+  'amb_rain',
+  'amb_hospital_wheel',
+  'amb_sea',
+  'amb_gull',
+] as const satisfies readonly AmbienceLayerId[];
+
+/** The three beds the investigator's own state drives. */
+export const STATE_BEDS = [
+  'presence',
+  'tension',
+  'hunt',
+] as const satisfies readonly AmbienceLayerId[];
+
+/**
+ * The material of one bed: the numbers that make it sound like itself.
+ *
+ * Two beds with the same material are the same sound with two names, which
+ * is the bug this exists to catch. Everything that can be heard is here:
+ * the colour of the noise, the filter it runs through, the notes it is
+ * built on, the hiss on top of it, the space it sits in, how often
+ * something happens in it and how loud it plays.
+ */
+export interface BedMaterial {
+  /** The bed's id. */
+  readonly id: AmbienceLayerId;
+  /** What the bed is, in one line. */
+  readonly note: string;
+  /** The loudest the bed plays by itself. */
+  readonly gain: number;
+  /** The colour of the noise under the bed. */
+  readonly noise: NoiseKind;
+  /** The filter the noise runs through. */
+  readonly filter: BiquadFilterType;
+  /** The filter's centre frequency, in Hz. */
+  readonly freq: number;
+  /** The filter's resonance. */
+  readonly q: number;
+  /** How loud the noise is inside the bed. */
+  readonly noiseGain: number;
+  /** The notes the bed is built on. */
+  readonly tones: readonly BedTone[];
+  /** The hiss on top of the noise, when the bed has one. */
+  readonly hiss: {
+    noise: NoiseKind;
+    filter: BiquadFilterType;
+    freq: number;
+    gain: number;
+  } | null;
+  /** The slow sweep of the filter, when the bed has one. */
+  readonly sweep: { rate: number; depth: number } | null;
+  /** The slow swell of the level, when the bed has one. */
+  readonly swell: { rate: number; depth: number } | null;
+  /** The space the bed sits in, when it has one. */
+  readonly tail: BedTail | null;
+  /** How often something happens in the bed, per second. */
+  readonly eventRate: number;
+}
+
+/**
+ * The material of a bed, or null when the engine knows no such bed.
+ *
+ * The card is read out of the bed table the engine plays from, so it cannot
+ * drift away from what is actually heard.
+ */
+export function bedMaterial(id: string): BedMaterial | null {
+  const key = id as AmbienceLayerId;
+  const spec = BEDS[key];
+  if (!spec) return null;
+  const noise = spec.noise;
+  const interval = spec.events?.interval;
+  const mean = interval ? (interval[0] + interval[1]) / 2 : 0;
+  return {
+    id: key,
+    note: spec.note,
+    gain: spec.gain,
+    noise: noise?.noise ?? 'white',
+    filter: noise?.filter ?? 'lowpass',
+    freq: noise?.freq ?? 0,
+    q: noise?.q ?? 0.7,
+    noiseGain: noise?.gain ?? 1,
+    tones: noise?.tones ? noise.tones.map((t) => ({ ...t })) : [],
+    hiss: noise?.hiss ? { ...noise.hiss } : null,
+    sweep: noise?.sweep ? { ...noise.sweep } : null,
+    swell: noise?.swell ? { ...noise.swell } : null,
+    tail: noise?.tail ? { ...noise.tail } : null,
+    eventRate: mean > 0 ? 1 / mean : 0,
+  };
+}
+
+/**
+ * A signature for a bed's material.
+ *
+ * Two beds with the same signature are the same sound with two names.
+ */
+export function bedSignature(id: string): string {
+  const m = bedMaterial(id);
+  if (!m) return '';
+  return [
+    m.noise,
+    m.filter,
+    m.freq.toFixed(1),
+    m.q.toFixed(2),
+    m.noiseGain.toFixed(3),
+    m.tones.map((t) => `${t.type ?? 'sine'}:${t.freq}:${t.gain}`).join('+'),
+    m.hiss ? `${m.hiss.noise}:${m.hiss.filter}:${m.hiss.freq}:${m.hiss.gain}` : '-',
+    m.sweep ? `${m.sweep.rate}:${m.sweep.depth}` : '-',
+    m.swell ? `${m.swell.rate}:${m.swell.depth}` : '-',
+    m.tail ? `${m.tail.time}:${m.tail.feedback}:${m.tail.wet}` : '-',
+    m.eventRate.toFixed(4),
+    m.gain.toFixed(3),
+  ].join('|');
+}
 
 /* -------------------------------------------------------------------------- */
 /* the mixer                                                                   */
@@ -816,6 +1011,10 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
  * A bed is built the first time it is asked for and kept until the mix is
  * torn down, so a bed that is switched on and off does not rebuild itself
  * every time.
+ *
+ * The gain a caller passes is a share of the bed's own loudness, so the
+ * director can move a bed inside the range it was designed for and no bed
+ * is ever louder than the level it was written at.
  */
 export class AmbienceMix {
   private readonly ctx: AudioContext;
@@ -847,7 +1046,10 @@ export class AmbienceMix {
     if (!layer) return; // unknown layer -> ignore silently
 
     if (gain !== undefined && Number.isFinite(gain)) {
-      layer.baseGain = Math.max(0, gain);
+      // The gain the caller asks for is how much of the bed's own loudness
+      // is used, so a bed is never louder than the level it was designed
+      // at: the director moves the beds inside their own range.
+      layer.baseGain = this.designGain(key) * Math.min(1, Math.max(0, gain));
     }
 
     if (active === layer.active && layer.runtime !== null) {
@@ -874,10 +1076,17 @@ export class AmbienceMix {
 
   /** Change a layer's gain without touching its on/off state. */
   setGain(id: string, gain: number): void {
-    const layer = this.layers.get(id as AmbienceLayerId);
+    const key = id as AmbienceLayerId;
+    const layer = this.layers.get(key);
     if (!layer) return;
-    layer.baseGain = Math.max(0, Number.isFinite(gain) ? gain : 0);
+    layer.baseGain =
+      this.designGain(key) * Math.min(1, Math.max(0, Number.isFinite(gain) ? gain : 0));
     this.applyGain(layer);
+  }
+
+  /** The loudness a bed was designed at. */
+  private designGain(id: AmbienceLayerId): number {
+    return BEDS[id]?.gain ?? 1;
   }
 
   /** Current state of a layer. */
@@ -953,6 +1162,9 @@ export class AmbienceMix {
  * A bed is a bed of filtered noise with something happening in it now and
  * then. Both halves are optional; the state beds are noise only, because
  * their gain is what the director moves.
+ *
+ * A bed may also carry the tones it is built on and the space it sits in,
+ * and both are part of what makes it that bed and not another one.
  */
 function buildBed(ctx: AudioContext, out: GainNode, spec: BedSpec): LayerRuntime {
   const gain = ctx.createGain();
@@ -1023,16 +1235,35 @@ function buildBed(ctx: AudioContext, out: GainNode, spec: BedSpec): LayerRuntime
       nodes.push(hf, hg);
     }
 
-    if (noise.tone) {
-      const tone = ctx.createOscillator();
-      tone.type = noise.tone.type ?? 'sine';
-      tone.frequency.value = noise.tone.freq;
-      const tg = ctx.createGain();
-      tg.gain.value = noise.tone.gain;
-      tone.connect(tg);
-      tg.connect(gain);
-      nodes.push(tg);
-      sources.push(tone);
+    if (noise.tones) {
+      for (const tone of noise.tones) {
+        const osc = ctx.createOscillator();
+        osc.type = tone.type ?? 'sine';
+        osc.frequency.value = tone.freq;
+        const tg = ctx.createGain();
+        tg.gain.value = tone.gain;
+        osc.connect(tg);
+        tg.connect(gain);
+        nodes.push(tg);
+        sources.push(osc);
+      }
+    }
+
+    // The space the bed sits in. The bed's own sound comes back late and
+    // thin, and that echo is what makes a corridor a corridor.
+    if (noise.tail) {
+      const delay = ctx.createDelay(2);
+      delay.delayTime.value = noise.tail.time;
+      const feedback = ctx.createGain();
+      feedback.gain.value = noise.tail.feedback;
+      const wet = ctx.createGain();
+      wet.gain.value = noise.tail.wet;
+      body.connect(delay);
+      delay.connect(feedback);
+      feedback.connect(delay);
+      delay.connect(wet);
+      wet.connect(gain);
+      nodes.push(delay, feedback, wet);
     }
   }
 

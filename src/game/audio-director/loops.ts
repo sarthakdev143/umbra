@@ -53,13 +53,13 @@ const EMF_MAX_DISTANCE = 3;
 const EMF_FAR_DISTANCE = 18;
 
 /** Sanity at which the heartbeat is at full urgency. */
-const SANITY_HEARTBEAT_URGENT = 40;
+export const SANITY_HEARTBEAT_URGENT = 40;
 
 /** Sanity below which breathing becomes audible. */
-const SANITY_BREATHING_ON = 45;
+export const SANITY_BREATHING_ON = 45;
 
 /** Sanity below which the sanity drone fades in. */
-const SANITY_DRONE_ON = 30;
+export const SANITY_DRONE_ON = 30;
 
 /** How far (m) the player may drift before a personal layer is re-placed. */
 const FOLLOW_EPSILON = 0.08;
@@ -117,7 +117,7 @@ export function normalizeToolId(id: string | null | undefined): string {
   return (id ?? '')
     .trim()
     .toLowerCase()
-    .replace(/[s_-]+/g, '');
+    .replace(/[\s_-]+/g, '');
 }
 
 /**

@@ -13,7 +13,8 @@
  *    when it comes, and the thing it does in the world;
  *  - the world event mapping — see events.ts;
  *  - the moments that bracket a contract: the van the investigators arrive
- *    in, and the radio in the truck.
+ *    in, the radio in the truck, the school's bell and the contract
+ *    beginning. The game raises those and the director plays them.
  *
  * Everything is defensive. A missing or unready engine turns every call into
  * a no-op, and no source is ever created per frame: the layers are persistent
@@ -32,7 +33,7 @@ import type { Vec3 } from '../../core/types.js';
 import { ruleFor } from '../ghosts/rules.js';
 import { eventPosition, resolveEventSounds, resolveLocalSounds } from './events.js';
 import { LoopManager } from './loops.js';
-import { StateBed } from './mix.js';
+import { LAYER_CEILINGS, StateBed } from './mix.js';
 import { voiceFor } from './voices.js';
 
 /** World events raised this frame. */
@@ -92,8 +93,13 @@ export interface AudioDirector {
   readonly activeLoops: readonly string[];
 }
 
-/** Distance (m) at which the ghost counts as "near" for its presence sound. */
-const PRESENCE_RANGE = 12;
+/**
+ * Distance (m) at which the ghost counts as "near" for its presence sound.
+ *
+ * It is the same twelve metres the heartbeat and the room's own presence
+ * bed use, so the night answers the ghost at one distance and not two.
+ */
+export const PRESENCE_RANGE = 12;
 
 /** Seconds before the first presence sound after the ghost comes close. */
 const PRESENCE_FIRST_DELAY = 4;
@@ -193,9 +199,6 @@ class AudioDirectorImpl implements AudioDirector {
 
   private disposed = false;
 
-  /** True once the investigators have arrived: the van is heard once. */
-  private arrived = false;
-
   /** True when the ghost's own voice has been heard this frame. */
   private ghostSpoke = false;
 
@@ -215,6 +218,15 @@ class AudioDirectorImpl implements AudioDirector {
     this.audio = audio;
     this.loops = new LoopManager(audio);
     this.bed = new StateBed(audio);
+    // The room plays at the mix's ceiling for the room. The ambience layer
+    // is the one layer that is a bus of its own, so this is where its
+    // ceiling is applied: the beds of the building sit under the ghost's
+    // voice and under the investigator's own hands, as the mix says.
+    try {
+      audio?.setBus('ambience', LAYER_CEILINGS.ambience);
+    } catch {
+      /* an engine that is not ready yet keeps its own level */
+    }
   }
 
   get activeLoops(): readonly string[] {
@@ -239,12 +251,15 @@ class AudioDirectorImpl implements AudioDirector {
       active: ctx.active,
     });
 
-    // The contract begins: the van door and the truck's radio. It is heard
-    // once, on the first frame of the night.
-    if (!this.arrived) {
-      this.arrived = true;
-      this.playOneShot('contractStart', { gain: 0.9 });
-    }
+    // The moments that bracket the night — the van the investigators arrive
+    // in, the radio in the truck, the school's bell and the contract
+    // beginning — are raised by the game and played here, one per frame,
+    // so they arrive in order and each is heard once.
+    //
+    // The director does not play them itself. A second copy of the
+    // contract-start sound on top of the first is a sound that belongs to
+    // nothing, and the contract-start sound used to carry the van and the
+    // radio inside it, so the van was heard three times over.
 
     // The world's events come first, so that the ghost's own voice has been
     // heard before the presence timer decides whether to add one of its own.

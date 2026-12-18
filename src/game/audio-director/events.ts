@@ -269,8 +269,14 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('saltPour', { space: 'local', gain: 0.6, duration: 1.1 })],
   },
 
-  /* The bell. Nothing in the game rings it yet, but when something does it
-     must not be silence. */
+  /* The bell.
+   *
+   * The game rings it: the school is the only building with a bell, so the
+   * night in Brownstone High School opens with one and no other night does.
+   * It is the first thing that tells a player which building they are in.
+   *
+   * The host raises it, over the school, with a position, so it is heard
+   * once and from the tower it was rung from. */
   bell: {
     sounds: [proc('bellStrike', { space: 'spatial', gain: 0.6, duration: 2 })],
   },
@@ -327,7 +333,10 @@ export const LOCAL_TABLE: Record<string, readonly EventSound[]> = {
   throw: [proc('throwWhoosh', { space: 'local', gain: 0.5, duration: 0.6 })],
   scream: [proc('scream_human', { space: 'local', gain: 0.8, duration: 1.5 })],
   flashlight: [proc('switchClick', { space: 'local', gain: 0.5, duration: 0.2 })],
-  bell: [proc('bellStrike', { space: 'local', gain: 0.6, duration: 2 })],
+  /* The bell is not here. It is a sound in the world and not in the
+     player's head: the host rings it over the school with a position, so it
+     is heard once, and from the tower it was rung from. A local bell would
+     be a second copy of the same ring. */
   van: [proc('vanDoor', { space: 'local', gain: 0.8, duration: 2.8 })],
   truck: [proc('truckRadio', { space: 'local', gain: 0.6, duration: 1.6 })],
   contractStart: [proc('contractStart', { space: 'local', gain: 0.9, duration: 3 })],
@@ -392,25 +401,29 @@ export function normalizeSurface(surface: string | undefined): string {
 /**
  * Resolve a world event into the sounds it makes.
  *
+ * `data.sound` names the sound outright and wins over everything else.
  * `data.variant` selects a variant for ghost events, `data.state` for
- * doors. Footsteps build their id from `data.surface`.
+ * doors. A footstep that names no sound builds its id from `data.surface`.
  */
 export function resolveEventSounds(
   kind: string,
   data?: Record<string, unknown>,
 ): readonly EventSound[] {
+  // An event that names its own sound makes that sound: the ghost carries the
+  // voice the roster gives it, and it travels in the event. The table is the
+  // fallback for the events that do not name one. This is read before the
+  // footstep surface below, or the ghost's own step would never be heard: it
+  // names `ghost_footstep` and a surface, and the surface won.
+  const own = typeof data?.sound === 'string' ? data.sound : null;
+  if (own) return [namedSound(own)];
+
+  // A footstep with no sound of its own is the surface's step.
   if (kind === 'footstep') {
     const surface = normalizeSurface(
       typeof data?.surface === 'string' ? data.surface : undefined,
     );
     return [proc(`footstep:${surface}`, { space: 'spatial', gain: 0.5, duration: 1 })];
   }
-
-  // An event that names its own sound makes that sound: the ghost carries the
-  // voice the roster gives it, and it travels in the event. The table is the
-  // fallback for the events that do not name one.
-  const own = typeof data?.sound === 'string' ? data.sound : null;
-  if (own) return [namedSound(own)];
 
   const canonical = EVENT_ALIASES[(kind ?? '').toLowerCase()] ?? kind;
   const rule = EVENT_TABLE[canonical];
@@ -498,7 +511,12 @@ export function resolveLocalSounds(kind: string): readonly EventSound[] {
     const tool = key.slice(5).replace(/[\s_-]+/g, '');
     return TOOL_TABLE[tool] ?? NO_SOUNDS;
   }
-  return LOCAL_TABLE[key] ?? NO_SOUNDS;
+  // The lookup is case-insensitive, so the table's camel-case keys are
+  // reached through the same aliases the world events use. Without this the
+  // contract beginning and the contract ending were named in the table and
+  // never heard: the night had no sound for the moment it started.
+  const canonical = EVENT_ALIASES[key] ?? key;
+  return LOCAL_TABLE[canonical] ?? LOCAL_TABLE[key] ?? NO_SOUNDS;
 }
 
 /** Position used for a spatial sound when the event carries none. */

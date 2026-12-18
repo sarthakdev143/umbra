@@ -100,8 +100,17 @@ export const PRESENCE_DUCK = 0.25;
 /** How far the room is pushed down while the ghost is hunting. */
 export const HUNT_DUCK = 0.85;
 
-/** The distance at which the ghost counts as close, in metres. */
-export const PRESENCE_DISTANCE = 14;
+/**
+ * The distance at which the ghost counts as close, in metres.
+ *
+ * It is the same twelve metres the heartbeat and the ghost's own presence
+ * voice use, so the room and the investigator react to the ghost at one
+ * distance and not two.
+ */
+export const PRESENCE_DISTANCE = 12;
+
+/** The sanity at which the room starts to tighten, and below it, tension. */
+export const TENSION_SANITY_ON = 55;
 
 /** The state the room reacts to. */
 export interface MixState {
@@ -147,7 +156,9 @@ export class StateBed {
       state.active && Number.isFinite(state.ghostDistance)
         ? clamp01(1 - state.ghostDistance / PRESENCE_DISTANCE)
         : 0;
-    const tension = state.active ? clamp01((55 - state.sanity) / 55) : 0;
+    const tension = state.active
+      ? clamp01((TENSION_SANITY_ON - state.sanity) / TENSION_SANITY_ON)
+      : 0;
     const hunt = state.active && state.hunting ? 1 : 0;
 
     this.setBed('presence', near);

@@ -248,7 +248,17 @@ export class AudioEngineImpl implements AudioEngine {
     volume.gain.value = 1;
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -18;
+    // The compressor is the safety net at the end of the chain: it catches
+    // what the layers stack up to and keeps the output inside the headroom.
+    //
+    // Its threshold has to sit above the level the room itself plays at, or
+    // it stops being a safety net and becomes a second volume control on the
+    // beds: the room would be squeezed all night, and the eight locations
+    // would not keep the relative loudness their beds were written at. The
+    // loudest room measured - the campsite, whose rain sits under four beds
+    // - plays at -13 dBFS on its own, so the threshold is set at -6 dB: above
+    // the room, and low enough to catch a hunt cry over the rain.
+    compressor.threshold.value = -6;
     compressor.knee.value = 12;
     compressor.ratio.value = 4;
     compressor.attack.value = 0.004;
@@ -264,10 +274,14 @@ export class AudioEngineImpl implements AudioEngine {
 
     for (const name of SUB_BUSES) {
       const gain = ctx.createGain();
-      gain.gain.value = 1;
+      // A bus level asked for before the graph existed is kept: the mix
+      // sets the room's level when the director is made, and the director
+      // can be made before the engine has been started.
+      const base = this.busBase.get(name) ?? 1;
+      gain.gain.value = base;
       gain.connect(master);
       this.busNodes.set(name, gain);
-      this.busBase.set(name, 1);
+      this.busBase.set(name, base);
     }
   }
 

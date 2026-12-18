@@ -80,7 +80,11 @@ export interface AudioEngine {
   setListener(pos: Vec3, forward: Vec3, up: Vec3): void;
   /** Set the gain of one bus. */
   setBus(bus: AudioBus, gain: number): void;
-  /** Switch an ambience layer on/off and optionally set its gain. */
+  /**
+   * Switch an ambience layer on/off and optionally set how much of the
+   * bed's own loudness is used: 0 is silent, 1 is the level the bed was
+   * designed at.
+   */
   setAmbience(id: string, active: boolean, gain?: number): void;
 
   /** Stop every playing sound. */

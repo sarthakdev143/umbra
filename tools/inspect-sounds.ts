@@ -11,6 +11,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 import { EVENT_TABLE } from '../src/game/audio-director/events.js';
 import { LOOP_IDS } from '../src/game/audio-director/loops.js';
 import { getGenerator } from '../src/audio/synthesis.js';
@@ -22,7 +23,7 @@ interface Manifest {
 }
 
 const manifest = JSON.parse(
-  readFileSync(new URL('../public/assets/manifest.json', import.meta.url), 'utf8'),
+  readFileSync(repoPath('public', 'assets', 'manifest.json'), 'utf8'),
 ) as Manifest;
 const recorded = new Set((manifest.audio ?? []).map((a) => a.id));
 
