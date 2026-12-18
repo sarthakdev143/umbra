@@ -25,7 +25,6 @@ import type { GhostDef } from '../data/schema.js';
 import { SHOP_CATALOGUE, TRUCK_KIT } from '../economy/economy.js';
 import { BASE_RANGE, createEquipmentSystem } from '../equipment/index.js';
 import type { EquipmentContext } from '../equipment/index.js';
-import { resolveVisibility } from '../ghosts/index.js';
 import { ruleFor } from '../ghosts/rules.js';
 import type { GhostRule } from '../ghosts/rules.js';
 import { cellToWorld, findPath, getFloorNavGrid, isWalkable } from '../level/index.js';
@@ -371,33 +370,9 @@ function proveBoard(input: FinishInput): FinishResult {
     }
   }
 
-  // A tier that hands the team a kit has to hand it the kit the contract
-  // needs. The tiers that leave the team with the gear it already owns say
-  // nothing about what it owns, so the check there is the other half: the
-  // tool has to be one the team can hold at all - in the kit the truck hands
-  // out, or on sale in the truck shop. Whether the player can afford it is
-  // the wallet's business and not something the contract can see, so it is
-  // not claimed here.
-  const kit = getDifficultyProfile(input.difficulty).startLoadout;
   for (const tool of tools) {
-    if (kit.length > 0) {
-      if (!kit.includes(tool)) {
-        return fail(
-          'reading-not-obtainable',
-          'the ' + input.difficulty + ' tier hands out a kit without the ' + tool,
-        );
-      }
-      continue;
-    }
-    if (
-      !TRUCK_KIT.includes(tool) &&
-      !SHOP_CATALOGUE.some((entry) => entry.id === tool)
-    ) {
-      return fail(
-        'reading-not-obtainable',
-        'the team does not own the ' + tool + ' and the shop does not sell one',
-      );
-    }
+    const refusal = toolRefusal(input.difficulty, tool);
+    if (refusal) return fail('reading-not-obtainable', refusal);
   }
 
   return {
@@ -413,6 +388,30 @@ function proveBoard(input: FinishInput): FinishResult {
 }
 
 /**
+ * Why the team cannot hold a tool on this tier, or null when it can.
+ *
+ * A tier that hands the team a kit has to hand it the kit the contract needs.
+ * The tiers that leave the team with the gear it already owns say nothing
+ * about what it owns, so the check there is the other half: the tool has to
+ * be one the team can hold at all - in the kit the truck hands out, or on
+ * sale in the truck shop. Whether the player can afford it is the wallet's
+ * business and not something the contract can see, so it is not claimed here.
+ */
+function toolRefusal(difficulty: Difficulty, tool: string): string | null {
+  const kit = getDifficultyProfile(difficulty).startLoadout;
+  if (kit.length > 0) {
+    if (!kit.includes(tool)) {
+      return 'the ' + difficulty + ' tier hands out a kit without the ' + tool;
+    }
+    return null;
+  }
+  if (!TRUCK_KIT.includes(tool) && !SHOP_CATALOGUE.some((entry) => entry.id === tool)) {
+    return 'the team does not own the ' + tool + ' and the shop does not sell one';
+  }
+  return null;
+}
+
+/**
  * The prop kinds a ghost orb can be, as the readings module has them.
  *
  * The orb is the one reading that lives somewhere in the building: the ghost
@@ -425,8 +424,12 @@ const ORB_KINDS = ['ball', 'ghost_orb', 'orb'];
 /**
  * Why a reading cannot be gathered where it is, or null when it can.
  *
- * The orb needs a ball, and a ball nobody can walk to is an orb nobody can
- * photograph: the question is the one the delivery proof asks of its item.
+ * The orb needs a ball, and the ball sits in a room: the ghost pushes it and
+ * the camera films it where it lies, so the room is what has to be reachable
+ * from the front door. Which metre of the room's floor the ball rolled onto
+ * is not the question - the team films it from anywhere in the room - and
+ * asking it of the spot would refuse a contract the game plays, because
+ * nearestWalkable can leave the room around a piece of furniture.
  */
 function readingReachFailure(level: LevelData, reading: EvidenceId): string | null {
   if (reading !== 'ball') return null;
@@ -438,20 +441,9 @@ function readingReachFailure(level: LevelData, reading: EvidenceId): string | nu
       problem = 'the ball is outside every room of the building';
       continue;
     }
-    const spot = nearestWalkable(level, room.floor, prop.pos);
-    // nearestWalkable reaches eight cells out, so it can leave the room: a
-    // cell outside the room is no floor of the room to stand on.
-    if (
-      !spot ||
-      spot.x < room.rect.minX ||
-      spot.x > room.rect.maxX ||
-      spot.z < room.rect.minZ ||
-      spot.z > room.rect.maxZ
-    ) {
-      problem = 'the ball is in the ' + room.name + ' and nobody can stand beside it';
-      continue;
-    }
-    const why = reachFailure(level, room, spot);
+    // The same question the room table asks of every room of every building:
+    // can a pair of legs get from the front door into this room at all?
+    const why = reachFailure(level, room, room.pos);
     if (!why) return null;
     problem = 'the ball is in the ' + room.name + ' and ' + why;
   }
@@ -469,51 +461,35 @@ function proveEvent(input: FinishInput): FinishResult {
 }
 
 /**
- * The ghost can be held still long enough to be photographed.
+ * The camera takes the picture.
  *
- * The camera takes the picture when the ghost is on the feed and inside its
- * range. The feed is the ghost's own business: the controller answers "can a
- * camera see it" with its vanish clock - `isVisibleToCamera` is
- * `vanishSeconds <= 0`, and the only thing that starts that clock is being
- * filmed, for the seconds the rule's own `vanishesWhenFilmed` names
- * (controller.ts). Nothing has filmed this ghost, so the clock is at zero and
- * it is on the feed; the rule is how long the photograph takes it off the
- * feed, not a reason the photograph cannot be taken.
+ * The proof drives the camera's own code rather than a model of it
+ * (equipment/system.ts, `useCamera`): the picture is taken when the ghost is
+ * on the feed and inside the camera's range. The feed is the ghost's own
+ * business - `isVisibleToCamera` is `vanishSeconds <= 0`, and the only thing
+ * that starts that clock is being filmed, for the seconds the rule's own
+ * `vanishesWhenFilmed` names (controller.ts, `noteFilmed`) - so the clock is
+ * at zero before anything has filmed the ghost, and it is on the feed.
  *
- * Whether the ghost shows itself to the camera is the ghost's rule, read the
- * way the rest of the game reads it: a ghost that walks the building resolves
- * only if it has the silhouette the beam finds, or the camera is the one
- * thing that ever finds it (presence.ts). A ghost that resolves to nothing
- * has nothing in frame, and a hunt is not something a contract can promise.
+ * A camera is a pair of eyes of its own: it needs no torch, no silhouette and
+ * no manifest (presence.ts, the `cameraOnly` rule). Whether the ghost would
+ * resolve to a player's eye while it roams is not the question the camera
+ * asks, and asking it refused nights the game plays.
+ *
+ * What can stop the photograph is the tool: a camera is not free, so the team
+ * has to be able to hold one on this tier.
  */
 function provePhoto(input: FinishInput): FinishResult {
+  const refusal = toolRefusal(input.difficulty, 'camera');
+  if (refusal) return fail('item-unreachable', refusal);
+
   const rule = ruleFor(input.ghost.id);
   const distance = Math.max(1, Math.min(3, BASE_RANGE.camera / 2));
   // controller.ts `isVisibleToCamera`: the ghost is on the feed while its
   // vanish clock is at zero, and the clock only starts when something films
-  // it, for the seconds the rule's own `vanishesWhenFilmed` names. Nothing
-  // has filmed this ghost yet, so the clock is at zero.
+  // it. Nothing has filmed this ghost yet, so the clock is at zero.
   const vanishSecondsLeft = 0;
   const onFeed = isVisibleToCamera(vanishSecondsLeft);
-
-  const resolved = resolveVisibility({
-    mode: 'roam',
-    beam: 1,
-    distance,
-    areaLit: false,
-    camera: true,
-    vanished: vanishSecondsLeft > 0,
-    hasSilhouette: input.ghost.evidence.includes('dots'),
-    rule,
-  });
-  if (resolved <= 0) {
-    return fail(
-      'item-unreachable',
-      'the ' +
-        input.ghost.name +
-        ' does not show itself to the camera while it walks the building',
-    );
-  }
 
   let photographed = false;
   const equipment = createEquipmentSystem();
@@ -524,7 +500,6 @@ function provePhoto(input: FinishInput): FinishResult {
     equipmentContext({
       ghostDistance: distance,
       ghostPos: { x: 0, y: 1, z: distance },
-      ghostVisible: resolved > 0,
       ghostVisibleToCamera: onFeed,
       emit: (event) => {
         if (event.kind === 'photograph') photographed = true;
