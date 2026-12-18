@@ -45,8 +45,6 @@ export interface ToolDef {
 export interface GhostAbilities {
   /** Spirit box never responds. */
   hideFromSpiritBox?: boolean;
-  /** Only moves while nobody is looking at it. */
-  onlyMovesWhenUnobserved?: boolean;
   /** Can pick up and relocate salt piles. */
   stealsSalt?: boolean;
   /** Mimics player voices through the spirit box. */

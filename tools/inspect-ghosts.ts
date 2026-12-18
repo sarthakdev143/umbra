@@ -423,22 +423,14 @@ console.log("\nThe ghost layer's own proof.");
 const abilityKeys = interfaceKeys(schemaSource, 'GhostAbilities');
 console.log(`\nability keys checked: ${abilityKeys.join(', ')}`);
 
-// Retired keys stay in the schema and the generic machinery that reads
-// them, but no ghost owns them any more. onlyMovesWhenUnobserved was the
-// Goryo's freeze-when-watched rule, which its roster and lore never
-// promised; the Goryo pin below proves it stays gone.
-const retiredAbilityKeys = new Set(['onlyMovesWhenUnobserved']);
-
 for (const key of abilityKeys) {
   const owners = GHOST_ROSTER.filter(
     (ghost) => (ghost.abilities as unknown as Record<string, unknown>)[key] === true,
   );
   check(
     `the ${key} ability belongs to a ghost`,
-    owners.length > 0 || retiredAbilityKeys.has(key),
-    owners.length > 0
-      ? owners.map((ghost) => ghost.id).join(', ')
-      : 'retired: owned by no ghost',
+    owners.length > 0,
+    owners.map((ghost) => ghost.id).join(', '),
   );
   const read = whereRead(key, files);
   check(

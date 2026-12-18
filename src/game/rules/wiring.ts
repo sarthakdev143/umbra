@@ -118,7 +118,12 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'huntThresholdBonus',
     effect: 'The ghost starts hunting while the team is still sane.',
-    hops: [{ file: 'src/main.ts', expression: 'profile?.huntThresholdBonus' }],
+    hops: [
+      {
+        file: 'src/game/ghosts/controller.ts',
+        expression: 'this.def.tier?.huntThresholdBonus',
+      },
+    ],
     status: 'wired',
   },
   {
