@@ -583,6 +583,60 @@ test.describe('the ghost rules', () => {
         g2.G.equipment?.equip('crucifix');
       });
       await b.keyboard.press('KeyE');
+      // Wave-19 diagnostic probe: snapshot the guest raise state right after
+      // the press, before the host poll below, so a failure prints why the
+      // act never landed in one shot: spend refused (uses already 0, or
+      // economy missing -> null), press never consumed (uses still 1,
+      // holder still null), or wire/host loss (holder set here). The
+      // crucifix world event itself carries pos only; holderPosition is
+      // the guest-side fact that the raise happened.
+      const raiseDiag = {
+        guest: await b.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __umbra: {
+                G: {
+                  equipment?: {
+                    holderPosition?: { x: number; y: number; z: number } | null;
+                    carrying?: string | null;
+                  } | null;
+                  economy?: { usesLeft?: (id: string) => number } | null;
+                };
+              };
+            }
+          ).__umbra;
+          return {
+            holderPosition: g.G.equipment?.holderPosition ?? null,
+            carrying: g.G.equipment?.carrying ?? null,
+            crucifixUsesLeft:
+              typeof g.G.economy?.usesLeft === 'function'
+                ? g.G.economy.usesLeft('crucifix')
+                : null,
+          };
+        }),
+        hostPoseKeys: await a.evaluate(() => {
+          const g2 = (window as unknown as { __umbra: Debug }).__umbra;
+          return Object.keys(g2.G.session?.remotePoses?.() ?? {});
+        }),
+      };
+      await expect
+        .poll(
+          async () =>
+            b.evaluate(() => {
+              const g = (
+                window as unknown as {
+                  __umbra: { G: { equipment?: { holderPosition?: unknown } | null } };
+                }
+              ).__umbra;
+              return g.G.equipment?.holderPosition != null;
+            }),
+          {
+            timeout: QUICK_TIMEOUT,
+            intervals: [500],
+            message: `guest crucifix raise never registered a held crucifix; diagnostics at KeyE: ${JSON.stringify(raiseDiag)}`,
+          },
+        )
+        .toBe(true);
       await expect
         .poll(
           async () =>

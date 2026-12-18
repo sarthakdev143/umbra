@@ -121,10 +121,33 @@ test.describe('joining through the menu', () => {
       await a.selectOption('#lobby-diff', 'insane');
       await a.selectOption('#lobby-objective', 'photo');
       await a.click('#btn-start');
-      await a.waitForFunction(
-        () => (window as unknown as { __umbra?: Umbra }).__umbra?.phase === 'in_game',
-        { timeout: LONG_TIMEOUT },
-      );
+      // Wave-19 diagnostic: sample phase plus the lobby error line and the
+      // toast on every poll, so a refused or never-started night prints
+      // why here instead of a bare timeout. #lobby-err persists
+      // (setLobbyError, ui.ts:1383); #toast fades after 2.4 s (ui.ts:2009),
+      // so it has to be sampled continuously. No contract pending/refusal
+      // field is exposed on the debug handle (startMatch keeps the refusal
+      // local and surfaces it only via setLobbyError/toast), so these two
+      // DOM lines are the whole observable surface.
+      let startDiag = { phase: null as string | null, lobbyErr: '', toast: '' };
+      const readStartDiag = async () => {
+        startDiag = await a.evaluate(() => ({
+          phase: (window as unknown as { __umbra?: Umbra }).__umbra?.phase ?? null,
+          lobbyErr: document.getElementById('lobby-err')?.textContent ?? '',
+          toast: document.getElementById('toast')?.textContent ?? '',
+        }));
+        return startDiag.phase;
+      };
+      try {
+        await expect
+          .poll(readStartDiag, { timeout: LONG_TIMEOUT, intervals: [500] })
+          .toBe('in_game');
+      } catch (err) {
+        throw new Error(
+          `host start timed out; diagnostics: ${JSON.stringify(startDiag)}`,
+          { cause: err },
+        );
+      }
       await b.waitForFunction(
         () => (window as unknown as { __umbra?: Umbra }).__umbra?.phase === 'in_game',
         { timeout: LONG_TIMEOUT },
