@@ -37,17 +37,23 @@ const team = [
   { id: 'c', alive: true },
   { id: 'd', alive: false },
 ];
-const split = publishPayout(1000, team, 'night-split');
+// 1000 is one living investigator's whole breakdown; 100 of it is the
+// survival component a dead player does not take.
+const split = publishPayout(1000, team, 'night-split', 100);
 const summed = Object.values(split.shares).reduce((a, b) => a + b, 0);
-check('the split adds up to the whole award', summed === 1000, summed + ' of 1000');
 check(
-  'a living investigator takes the full share',
-  split.shares.a === split.shares.b && split.shares.b > split.shares.d,
-  split.shares.a + ' against ' + split.shares.d + ' for the one who died',
+  'the published total is the sum of the shares',
+  split.total === summed && summed === 3900,
+  summed + ' paid out over the party',
 );
 check(
-  'a dead investigator takes half of a living one',
-  split.shares.d * 2 === split.shares.a,
+  'a living investigator takes the whole award, whatever the party',
+  split.shares.a === 1000 && split.shares.b === 1000,
+  split.shares.a + ' each',
+);
+check(
+  'a dead investigator loses only the survival component',
+  split.shares.d === split.shares.a - 100,
   split.shares.d + ' against ' + split.shares.a,
 );
 check(
@@ -64,9 +70,39 @@ const oneAlive = publishPayout(
     { id: 'd', alive: false },
   ],
   'night-one-alive',
+  100,
 );
 const oneSummed = Object.values(oneAlive.shares).reduce((a, b) => a + b, 0);
-check('a team of one still adds up', oneSummed === 1000, oneSummed + ' of 1000');
+check(
+  'one living investigator still takes the whole award',
+  oneAlive.shares.a === 1000 && oneSummed === 3700,
+  oneSummed + ' paid out over the party',
+);
+
+// Party-size invariance, the pin of the per-player rule: the same fixed
+// win pays a living player identically at 1p, 2p and 4p, and a dead
+// player identically too (award minus survival, party size aside).
+const partyShare = (size: number, alive: boolean): number => {
+  const party = Array.from({ length: size }, (_, i) => ({
+    id: 'p' + i,
+    alive: i === 0 ? alive : true,
+  }));
+  return publishPayout(1000, party, 'night-party-' + size + '-' + alive, 100).shares.p0;
+};
+check(
+  'a living player is paid the same at 1p, 2p and 4p',
+  partyShare(1, true) === 1000 &&
+    partyShare(2, true) === 1000 &&
+    partyShare(4, true) === 1000,
+  [1, 2, 4].map((n) => partyShare(n, true)).join(', '),
+);
+check(
+  'a dead player is paid award-minus-survival at any party size',
+  partyShare(1, false) === 900 &&
+    partyShare(2, false) === 900 &&
+    partyShare(4, false) === 900,
+  [1, 2, 4].map((n) => partyShare(n, false)).join(', '),
+);
 
 /* -------------------------------------------------------------- the wallet */
 
@@ -99,7 +135,7 @@ check(
   wallet.money + ' after a second payout of the same night',
 );
 const secondNight = wallet.applyPayout(
-  { total: 1000, shares: split.shares, contractId: 'night-2' },
+  { total: split.total, shares: split.shares, contractId: 'night-2' },
   'a',
 );
 check(
@@ -216,9 +252,9 @@ const bySurvivors = [4, 3, 2, 1, 0].map(
   (n) => contractReward('medium', 'identify', 3, true, n).total,
 );
 check(
-  'a team that came out whole is paid more',
-  bySurvivors.every((v, i) => i === 0 || v < bySurvivors[i - 1]),
-  bySurvivors.join(' > '),
+  'the per-investigator award does not scale with survivors standing',
+  bySurvivors.every((v) => v === bySurvivors[0]),
+  bySurvivors.join(' = '),
 );
 const lostReward = contractReward('medium', 'identify', 3, false, 0);
 check(

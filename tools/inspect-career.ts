@@ -232,9 +232,10 @@ check(
 );
 const deadTeam = contractOutcomeReward('win', 'medium', 'identify', 3, 0);
 check(
-  'a dead team is paid no survival bonus',
-  deadTeam.breakdown.survival === 0,
-  'survival $' + deadTeam.breakdown.survival,
+  'the breakdown is per investigator: survivor count does not scale it',
+  deadTeam.breakdown.survival === won.breakdown.survival &&
+    deadTeam.total === won.total,
+  'survival $' + deadTeam.breakdown.survival + ' at 0 survivors standing, as at ' + 4,
 );
 const shy = contractOutcomeReward('win', 'medium', 'identify', 1, 4);
 const nightmare = contractOutcomeReward('win', 'medium', 'identify', 5, 4);

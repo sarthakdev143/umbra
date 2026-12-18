@@ -275,7 +275,7 @@ export interface PayoutShare {
  * every machine takes the share that belongs to it.
  */
 export interface PublishedPayout {
-  /** The whole payout, before it was split. */
+  /** The whole night's payout: the sum of every player's share. */
   readonly total: number;
   /** Player id -> the dollars that player takes. */
   readonly shares: Readonly<Record<string, number>>;
@@ -292,62 +292,49 @@ export interface PublishedPayout {
 }
 
 /**
- * Split a contract payout between the investigators.
+ * Every investigator's amount from one contract payout.
  *
- * In the real game a dead player gets half the money of a living one. The
- * split has to add up to the whole award: a living investigator takes a
- * full share and a dead one half of it, so one share is worth
- * total / (2 * living + dead) half-dollars.
- *
- * The shares are whole dollars, so the split is made in half-shares - two
- * for a living investigator, one for a dead one - and the rounding is left
- * on the last living investigator's share. That is the one share that can
- * differ from the others by a dollar or two; every other share is exactly
- * the same, and the shares add up to the whole award.
+ * The award is PER PLAYER, not a pot to split: `total` is one living
+ * investigator's whole breakdown, and every living player receives that
+ * identical amount whatever the party size. A dead player receives the
+ * same breakdown WITHOUT the survival component (`total -
+ * survivalComponent`) - being caught loses the survival bonus, not the
+ * night's earnings. Bots are ordinary entries in `players` and take
+ * their own shares exactly like anyone else.
  */
 export function sharePayout(
   total: number,
   players: readonly PayoutShare[],
+  survivalComponent = 0,
 ): Record<string, number> {
-  const amount = Math.max(0, Math.round(total));
+  const living = Math.max(0, Math.round(total));
+  const dead = Math.max(0, living - Math.max(0, Math.round(survivalComponent)));
   const out: Record<string, number> = {};
-  if (players.length === 0) return out;
-  const alive = players.filter((player) => player.alive);
-  const dead = players.filter((player) => !player.alive);
-  if (alive.length === 0) {
-    // Nobody is standing: the award is split between the dead.
-    const each = Math.floor(amount / dead.length);
-    let rest = amount - each * dead.length;
-    for (const player of dead) {
-      out[player.id] = each + (rest > 0 ? 1 : 0);
-      if (rest > 0) rest--;
-    }
-    return out;
+  for (const player of players) {
+    out[player.id] = player.alive ? living : dead;
   }
-  const half = Math.round(amount / (alive.length * 2 + dead.length));
-  const living = half * 2;
-  for (const player of alive) out[player.id] = living;
-  for (const player of dead) out[player.id] = half;
-  // The rounding rests on the last living investigator's share, so the
-  // split adds up to the whole award.
-  const last = alive[alive.length - 1];
-  const sum = alive.length * living + dead.length * half;
-  out[last.id] = Math.max(0, living + (amount - sum));
   return out;
 }
 
 /**
- * Build the payout the host publishes: the whole contract reward and the
- * split every machine applies to its own wallet.
+ * Build the payout the host publishes.
+ *
+ * `total` is one living investigator's breakdown; `shares[id]` is that
+ * player's own amount (dead players lose only the survival component),
+ * and the published `total` is the sum of the shares - the whole night's
+ * payout across the party. Every machine applies its own share to its
+ * own wallet.
  */
 export function publishPayout(
   total: number,
   players: readonly PayoutShare[],
   contractId: string,
+  survivalComponent = 0,
 ): PublishedPayout {
+  const shares = sharePayout(total, players, survivalComponent);
   return {
-    total: Math.round(total),
-    shares: sharePayout(total, players),
+    total: Object.values(shares).reduce((sum, share) => sum + share, 0),
+    shares,
     contractId,
   };
 }

@@ -10,9 +10,11 @@
  *
  *   total = base + difficulty + objective + ghost + survival
  *
- * The survival part is the bonus for finishing a contract with the team intact.
- * It scales with how many players are still standing, so a half-wiped team
- * earns a part of the bonus.
+ * The award is PER INVESTIGATOR, identical for identical outcomes whatever
+ * the party size: a living player receives this whole breakdown. The
+ * survival part is paid in full to every living player; a dead player earns
+ * the same breakdown WITHOUT the survival part - being caught loses the
+ * survival bonus, not the night's earnings.
  *
  * ONE MODEL, THREE READERS. The host builds its payout from this file, the
  * results screen shows this file's breakdown, and the wallet is credited from
@@ -55,7 +57,7 @@ export interface RewardBreakdown {
   ghost: number;
   /** The bonus for surviving with the team intact. */
   survival: number;
-  /** The whole payout: base + difficulty + objective + ghost + survival. */
+  /** One living investigator's whole payout: base + difficulty + objective + ghost + survival. */
   total: number;
 }
 
@@ -67,16 +69,16 @@ export interface RewardBreakdown {
  *
  * WHY 240. The award has to pay for the night that earned it: the
  * consumables a night needs cost $50 at the shop's prices (a stick of
- * incense, a flame and a pill; the salt comes with the truck's kit), and the
- * award is split between the investigators, so the price of a night is the
- * price of a night for every one of them.
+ * incense, a flame and a pill; the salt comes with the truck's kit). The
+ * award is per investigator - each living player receives the whole
+ * breakdown - so the price of a night is the price of a night for every
+ * one of them, solo or in a full party alike.
  *
  * The base award is the only lever that can lift that floor. The tier's own
- * multiplier and the survival bonus are both fractions of the base, so at a
- * base of $120 no Easy multiplier reaches a $50 night without paying more
- * than Insane does - the floor is arithmetic, not taste. At $240 the
- * cheapest tier pays $52.25 an investigator for the commonest kind of
- * contract, and every tier pays for every kind.
+ * multiplier and the survival bonus are both fractions of the base. At $240
+ * the cheapest tier pays $209 to a living investigator for the commonest
+ * kind of contract (easy identify against a 3-rated ghost: 185 + 24
+ * survival), and every tier pays for every kind.
  *
  * The upgrade tracks are scaled with it (the track base cost rate in
  * src/game/economy/upgrades.ts), so the number of nights the progression
@@ -84,7 +86,11 @@ export interface RewardBreakdown {
  */
 export const BASE_REWARD = 240;
 
-/** How many players a full team has, used to scale the survival bonus. */
+/**
+ * How many players a full team has. Kept for callers that need a default
+ * survivor count; the award itself is per investigator and no longer
+ * scales with how many of the party are standing.
+ */
 export const TEAM_SIZE = 4;
 
 /**
@@ -111,11 +117,6 @@ function ghostTerm(ghostDifficulty: number): number {
   return 0.8 + rating * 0.1;
 }
 
-/** How much of the survival bonus the standing team has earned. */
-function aliveFraction(playersAlive: number): number {
-  return clamp(playersAlive / TEAM_SIZE, 0, 1);
-}
-
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   if (value < min) return min;
@@ -132,7 +133,11 @@ function clamp(value: number, min: number, max: number): number {
  * @param survived        True when the contract was won. A contract that was
  *                        not won is paid NOTHING, so every part of its
  *                        breakdown is zero.
- * @param playersAlive    How many players were still standing at the end.
+ * @param playersAlive    Kept for call-site compatibility. The award is per
+ *                        investigator: how many players are standing no
+ *                        longer scales any part of it (a dead player's own
+ *                        amount drops only the survival part, applied by
+ *                        the payout split in the economy layer).
  * @param base            The base award; defaults to BASE_REWARD.
  */
 export function contractReward(
@@ -171,9 +176,10 @@ export function contractReward(
   const difficultyPart = Math.round(scaled) - baseAward;
   const objectivePart = Math.round(withObjective) - Math.round(scaled);
   const ghostPart = Math.round(withGhost) - Math.round(withObjective);
-  const survivalPart = Math.round(
-    baseAward * SURVIVAL_RATE[difficulty] * aliveFraction(playersAlive),
-  );
+  // Paid at the full tier rate to every living investigator, whatever the
+  // party size: 1p alive and 4p alive receive the identical breakdown.
+  void playersAlive;
+  const survivalPart = Math.round(baseAward * SURVIVAL_RATE[difficulty]);
 
   return {
     base: baseAward,

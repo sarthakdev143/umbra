@@ -559,9 +559,11 @@ check(
  * calling it. Base 240; tier multipliers easy 0.7 / medium 1 / insane 1.6 /
  * challenge 2.1; objective multipliers identify 1 / photo 1.2; a ghost
  * rating of 3 contributes x1.1 (0.8 + 3*0.1); survival is 240 x the tier
- * rate (0.10 / 0.15 / 0.25 / 0.50) x survivors/4. Each step rounds as the
- * rules round their increments, so a total is round(240*tier*obj*1.1) +
- * round(240*rate*survivors/4). If these literals and the rules ever part
+ * rate (0.10 / 0.15 / 0.25 / 0.50) at the FULL rate regardless of how many
+ * players are standing - the award is per investigator, so survivors=1
+ * pays exactly what survivors=4 pays. Each step rounds as the rules round
+ * their increments, so a total is round(240*tier*obj*1.1) +
+ * round(240*rate). If these literals and the rules ever part
  * company, this table - not the rules - is the witness that says so.
  */
 const EXPECTED_PAYOUTS: readonly {
@@ -570,38 +572,38 @@ const EXPECTED_PAYOUTS: readonly {
   survivors: number;
   expected: number;
 }[] = [
-  // easy/identify/4: round(240*.7*1*1.1)=185, + round(240*.10*4/4)=24 -> 209
+  // easy/identify/4: round(240*.7*1*1.1)=185, + round(240*.10)=24 -> 209
   { tier: 'easy', objective: 'identify', survivors: 4, expected: 209 },
-  // easy/identify/1: 185 + round(240*.10*1/4)=6 -> 191
-  { tier: 'easy', objective: 'identify', survivors: 1, expected: 191 },
+  // easy/identify/1: 185 + 24 (survival at full rate, survivors aside) -> 209
+  { tier: 'easy', objective: 'identify', survivors: 1, expected: 209 },
   // easy/photo/4: round(240*.7*1.2*1.1)=222, + 24 -> 246
   { tier: 'easy', objective: 'photo', survivors: 4, expected: 246 },
-  // easy/photo/1: 222 + 6 -> 228
-  { tier: 'easy', objective: 'photo', survivors: 1, expected: 228 },
-  // medium/identify/4: round(240*1*1*1.1)=264, + round(240*.15*4/4)=36 -> 300
+  // easy/photo/1: 222 + 24 -> 246
+  { tier: 'easy', objective: 'photo', survivors: 1, expected: 246 },
+  // medium/identify/4: round(240*1*1*1.1)=264, + round(240*.15)=36 -> 300
   { tier: 'medium', objective: 'identify', survivors: 4, expected: 300 },
-  // medium/identify/1: 264 + round(240*.15*1/4)=9 -> 273
-  { tier: 'medium', objective: 'identify', survivors: 1, expected: 273 },
+  // medium/identify/1: 264 + 36 -> 300
+  { tier: 'medium', objective: 'identify', survivors: 1, expected: 300 },
   // medium/photo/4: round(240*1*1.2*1.1)=317, + 36 -> 353
   { tier: 'medium', objective: 'photo', survivors: 4, expected: 353 },
-  // medium/photo/1: 317 + 9 -> 326
-  { tier: 'medium', objective: 'photo', survivors: 1, expected: 326 },
-  // insane/identify/4: round(240*1.6*1*1.1)=422, + round(240*.25*4/4)=60 -> 482
+  // medium/photo/1: 317 + 36 -> 353
+  { tier: 'medium', objective: 'photo', survivors: 1, expected: 353 },
+  // insane/identify/4: round(240*1.6*1*1.1)=422, + round(240*.25)=60 -> 482
   { tier: 'insane', objective: 'identify', survivors: 4, expected: 482 },
-  // insane/identify/1: 422 + round(240*.25*1/4)=15 -> 437
-  { tier: 'insane', objective: 'identify', survivors: 1, expected: 437 },
+  // insane/identify/1: 422 + 60 -> 482
+  { tier: 'insane', objective: 'identify', survivors: 1, expected: 482 },
   // insane/photo/4: round(240*1.6*1.2*1.1)=507, + 60 -> 567
   { tier: 'insane', objective: 'photo', survivors: 4, expected: 567 },
-  // insane/photo/1: 507 + 15 -> 522
-  { tier: 'insane', objective: 'photo', survivors: 1, expected: 522 },
-  // challenge/identify/4: round(240*2.1*1*1.1)=554, + round(240*.50*4/4)=120 -> 674
+  // insane/photo/1: 507 + 60 -> 567
+  { tier: 'insane', objective: 'photo', survivors: 1, expected: 567 },
+  // challenge/identify/4: round(240*2.1*1*1.1)=554, + round(240*.50)=120 -> 674
   { tier: 'challenge', objective: 'identify', survivors: 4, expected: 674 },
-  // challenge/identify/1: 554 + round(240*.50*1/4)=30 -> 584
-  { tier: 'challenge', objective: 'identify', survivors: 1, expected: 584 },
+  // challenge/identify/1: 554 + 120 -> 674
+  { tier: 'challenge', objective: 'identify', survivors: 1, expected: 674 },
   // challenge/photo/4: round(240*2.1*1.2*1.1)=665, + 120 -> 785
   { tier: 'challenge', objective: 'photo', survivors: 4, expected: 785 },
-  // challenge/photo/1: 665 + 30 -> 695
-  { tier: 'challenge', objective: 'photo', survivors: 1, expected: 695 },
+  // challenge/photo/1: 665 + 120 -> 785
+  { tier: 'challenge', objective: 'photo', survivors: 1, expected: 785 },
 ];
 const payoutMismatches: string[] = [];
 for (const row of EXPECTED_PAYOUTS) {

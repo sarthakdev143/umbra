@@ -856,17 +856,23 @@ const team = [
   { id: 'c', alive: true },
   { id: 'd', alive: false },
 ];
-const split = publishPayout(1000, team, 'night-1');
+// 1000 is one living investigator's whole award; 100 of it is the
+// survival component a dead player does not take.
+const split = publishPayout(1000, team, 'night-1', 100);
 const summed = Object.values(split.shares).reduce((a, b) => a + b, 0);
-check('the split adds up to the whole award', summed === 1000, summed + ' of 1000');
 check(
-  'a living investigator takes the full share',
-  split.shares.a === split.shares.b && split.shares.b > split.shares.d,
-  split.shares.a + ' against ' + split.shares.d + ' for the one who died',
+  'the published total is the sum of the shares',
+  split.total === summed && summed === 3900,
+  summed + ' paid out over the party',
 );
 check(
-  'a dead investigator takes half of a living one',
-  split.shares.d * 2 === split.shares.a,
+  'a living investigator takes the whole award, whatever the party',
+  split.shares.a === 1000 && split.shares.b === 1000,
+  split.shares.a + ' each',
+);
+check(
+  'a dead investigator loses only the survival component',
+  split.shares.d === split.shares.a - 100,
   split.shares.d + ' against ' + split.shares.a,
 );
 check(
@@ -1117,7 +1123,7 @@ check(
 const challengeWhole = contractReward('challenge', 'identify', 3, true, 4);
 const challengeHalf = contractReward('challenge', 'identify', 3, true, 2);
 check(
-  'the challenge survival bonus is half the base award for a whole team',
+  'the challenge survival bonus is half the base award per investigator',
   challengeWhole.survival === Math.round(BASE_REWARD * CHALLENGE_RULES.survivalBonus),
   '$' + challengeWhole.survival + ' of a $' + BASE_REWARD + ' base award',
 );
@@ -1132,10 +1138,14 @@ check(
   '$' + challengeWhole.total + ' in all',
 );
 check(
-  'a team that came out of the building in part is paid part of the bonus',
-  challengeHalf.survival ===
-    Math.round((BASE_REWARD * CHALLENGE_RULES.survivalBonus) / 2),
-  '$' + challengeWhole.survival + ' whole against $' + challengeHalf.survival + ' half',
+  'the breakdown survival component does not scale with survivors standing',
+  challengeHalf.survival === challengeWhole.survival &&
+    challengeHalf.total === challengeWhole.total,
+  '$' +
+    challengeWhole.survival +
+    ' at 4 standing against $' +
+    challengeHalf.survival +
+    ' at 2',
 );
 
 // The host builds its payout from the outcome model, and it publishes
