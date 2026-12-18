@@ -155,6 +155,33 @@ check(
   gateWithoutPatience.join(', '),
 );
 
+// The same claim, spelled out: lore writes its numbers as words, so the
+// digit regex above cannot see it. The number words are the ones the lore
+// corpus actually uses for percents (seventy, sixty, forty, sixty-five,
+// thirty-five, seventy-five, fifteen, eighty - plus the rest of the
+// decades/half-decades a future line might quote). Sentence-bounded like
+// the digit shape, so a non-hunt percent in the same line is exempt:
+// the Demon's "fifty-five percent as long" is how long incense holds it,
+// not a sanity threshold, and no sanity/hunting word shares its sentence.
+const NUMBER_WORDS =
+  '(?:ten|fifteen|twenty|twenty-five|thirty|thirty-five|forty|fifty|fifty-five|sixty|sixty-five|seventy|seventy-five|eighty|ninety)';
+const LORE_HUNT_PERCENT_CLAIM = new RegExp(
+  '(sanity|hunts at|comes at)[^.]{0,60}?' +
+    NUMBER_WORDS +
+    '\\s*percent|' +
+    NUMBER_WORDS +
+    '\\s*percent[^.]{0,40}?sanity',
+  'i',
+);
+const loreGateWithoutPatience = Object.entries(GHOST_LORE)
+  .filter(([, line]) => LORE_HUNT_PERCENT_CLAIM.test(line) && !/patience/i.test(line))
+  .map(([id]) => id);
+check(
+  'no line of lore states a percent-sanity hunt without the patience clause',
+  loreGateWithoutPatience.length === 0,
+  loreGateWithoutPatience.join(', '),
+);
+
 /* ------------------------------------------------------------- the text layer */
 
 console.log('\nTHE TEXT LAYER');
