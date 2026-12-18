@@ -39,8 +39,14 @@ import { mkdirSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
-const PREVIEW = process.env.UMBRA_BASE ?? 'http://127.0.0.1:4173';
+// Ports are env-overridable so two harness processes can run side by side in
+// future parallel CI legs; the defaults are the historical 4173/8787.
+const PREVIEW_PORT =
+  process.env.UMBRA_PREVIEW_PORT ??
+  (process.env.UMBRA_BASE ? new URL(process.env.UMBRA_BASE).port || '4173' : '4173');
+const PREVIEW = process.env.UMBRA_BASE ?? 'http://127.0.0.1:' + PREVIEW_PORT;
 const RELAY_PORT = process.env.UMBRA_RELAY_PORT ?? '8787';
+const RELAY_WS = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:' + RELAY_PORT + '/relay';
 const ARTIFACTS = process.env.UMBRA_ARTIFACTS ?? 'e2e-artifacts';
 
 /**
@@ -185,7 +191,7 @@ start('preview', 'node', [
   'node_modules/vite/bin/vite.js',
   'preview',
   '--port',
-  '4173',
+  PREVIEW_PORT,
   '--host',
   '127.0.0.1',
 ]);
@@ -252,7 +258,12 @@ function failuresIn(text) {
 const playwright = spawn(
   'node',
   ['node_modules/@playwright/test/cli.js', 'test', ...args],
-  { stdio: ['ignore', 'pipe', 'pipe'], shell: false, detached: true },
+  {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: false,
+    detached: true,
+    env: { ...process.env, UMBRA_BASE: PREVIEW, UMBRA_RELAY: RELAY_WS },
+  },
 );
 // Tracked with the servers, so a stop reaches the browsers the suite started.
 children.push(playwright);
