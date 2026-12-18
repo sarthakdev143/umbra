@@ -446,30 +446,9 @@
     },
     {
       "id": "VAL-006",
-      "command": [
-        "node",
-        "tools/gravitas-e2e.mjs",
-        "e2e/core-systems.spec.ts",
-        "e2e/ghost-rules.spec.ts",
-        "e2e/deep.spec.ts"
-      ],
-      "criterion_ids": [
-        "AC-001",
-        "AC-002",
-        "AC-003",
-        "AC-004",
-        "AC-006",
-        "AC-007",
-        "AC-008",
-        "AC-013",
-        "AC-017",
-        "AC-027",
-        "AC-038",
-        "AC-039",
-        "AC-040",
-        "AC-043"
-      ],
-      "timeout": 18000
+      "command": ["node", "tools/gravitas-e2e.mjs", "e2e/core-systems.spec.ts"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-039"],
+      "timeout": 6000
     },
     {
       "id": "VAL-007",
@@ -700,6 +679,28 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-player.ts"],
       "criterion_ids": ["AC-009", "AC-010", "AC-011", "AC-012", "AC-015", "AC-016"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-044",
+      "command": [
+        "node",
+        "tools/gravitas-e2e.mjs",
+        "e2e/ghost-rules.spec.ts",
+        "e2e/deep.spec.ts"
+      ],
+      "criterion_ids": [
+        "AC-004",
+        "AC-006",
+        "AC-007",
+        "AC-008",
+        "AC-013",
+        "AC-017",
+        "AC-027",
+        "AC-038",
+        "AC-040",
+        "AC-043"
+      ],
+      "timeout": 12000
     }
   ],
   "required_validators": [
@@ -745,7 +746,8 @@
     "VAL-040",
     "VAL-041",
     "VAL-042",
-    "VAL-043"
+    "VAL-043",
+    "VAL-044"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
