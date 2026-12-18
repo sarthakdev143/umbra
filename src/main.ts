@@ -3202,6 +3202,10 @@ function spawnBots(): void {
   const wanted = Math.max(0, 3 - humans);
   // The bots must start on walkable ground inside the building, or they
   // cannot path anywhere and stand still for the whole contract.
+  // The same upgrade ranks the host applies to its own kit at loadout:
+  // purchases happen truck-side before the contract, so the ranks at
+  // spawn are the ranks for the whole night.
+  const botLevels = G.economy?.upgrades ?? {};
   const spots = walkableSpots(wanted + 1);
   for (let i = 0; i < wanted; i++) {
     const at = spots[i] ?? { x: 0, y: 1, z: 0 };
@@ -3216,6 +3220,9 @@ function spawnBots(): void {
     // own instance, so its tools never rewrite the player's state.
     const botEquipment = createEquipmentSystem();
     botEquipment.setLoadout(G.equipment?.inventory ?? []);
+    if (Object.keys(botLevels).length) {
+      botEquipment.setUpgrades(botLevels as Record<string, number>);
+    }
     // The factory is typed by the narrow interface; the ghost context
     // also reads the pile registry off the same instance.
     G.botEquipment.set(
@@ -4738,6 +4745,9 @@ function throwProp(ev: WorldEvent): void {
 /**
  * Play the sounds carried by world events and keep the ambience bed in sync.
  */
+/** Last sealed-relic toast, ms; KeyE mashing must not spam the refusal. */
+let sealedToastAt = 0;
+
 function handleWorldEvents(events: WorldEvent[]): void {
   // The audio director owns the sounds: it maps every world event to a sound
   // and plays it where it happened. This path used to play them as well, so
@@ -4753,6 +4763,20 @@ function handleWorldEvents(events: WorldEvent[]): void {
     ) {
       const door = G.level?.doors.find((d) => d.id === ev.id);
       if (door) swingDoor(door, ev.data.open);
+    } else if (ev.kind === 'objectiveSealed') {
+      // The relic refused a pickup: tell the player who tried, and only
+      // them. The event carries its attempter; one relayed or unstamped
+      // is treated as local (the objective system always stamps playerId,
+      // so unstamped means raised here). Bots never attempt pickups, so
+      // no bot refusal can toast on the host screen. Throttled to 4 s:
+      // ui.toast replaces its own text and resets its 2.4 s timer, so
+      // mashing KeyE would otherwise keep the refusal up forever.
+      const who = ev.data?.playerId;
+      const now = performance.now();
+      if ((who === undefined || who === G.selfId) && now - sealedToastAt > 4000) {
+        sealedToastAt = now;
+        G.ui?.toast(t('objective.relic.sealed'));
+      }
     }
   }
 }

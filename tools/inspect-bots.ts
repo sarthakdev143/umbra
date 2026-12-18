@@ -17,7 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { createEquipmentSystem } from '../src/game/equipment/index.ts';
+import { applyUpgrades, createEquipmentSystem } from '../src/game/equipment/index.ts';
 import { createBotBehaviour } from '../src/bot/behaviour.ts';
 import type { BotContext } from '../src/bot/behaviour.ts';
 import { createBot } from '../src/bot/index.ts';
@@ -384,6 +384,25 @@ section("The bot kit, wired like a player's.");
 }
 
 {
+  // Upgrades reach a bot's kit exactly as they reach the host player's:
+  // the same ranks through the same setUpgrades call move the same stat
+  // by the same amount the upgrade table promises.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['crucifix']);
+  const baseRadius = equipment.protectionRadius;
+  const levels = { crucifix: 2 };
+  equipment.setUpgrades(levels);
+  const expected = applyUpgrades(levels)['crucifix.protectionRadius'];
+  check(
+    'upgrades reach a bot kit exactly as they reach the player kit',
+    expected !== undefined &&
+      expected > baseRadius &&
+      equipment.protectionRadius === expected,
+    `crucifix radius ${baseRadius} -> ${equipment.protectionRadius} at rank 2`,
+  );
+}
+
+{
   // The host wiring itself: each bot ticks and uses tools through its own
   // equipment instance, and the bot context's callbacks reach the shared
   // host paths (wallet spend, session emit, ghost applySmudge) instead of
@@ -406,6 +425,13 @@ section("The bot kit, wired like a player's.");
       ctxRegion.includes("spend('smudge')") &&
       ctxRegion.includes('applySmudge'),
     'equipmentContextAt callbacks in main.ts',
+  );
+  const spawnAt = mainSource.indexOf('function spawnBots(');
+  const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 1600) : '';
+  check(
+    'spawnBots applies the wallet upgrade ranks to each bot kit',
+    spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
+    'spawnBots in main.ts',
   );
 }
 
