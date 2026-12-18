@@ -607,10 +607,12 @@ export class WsTransport implements Transport {
     // roster on the host. Trystero's state delivers them locally, so this
     // transport does the same and the two behave identically.
     this.emit('__auth__' as TransportEvent, { key, value, from: this.selfId } as never);
-    if (this.congested()) {
-      // The pipe is backed up. The world state is the only traffic that may be
-      // dropped - the next frame carries everything this one did - so the frame
-      // goes and the chat, the evidence and the voice do not.
+    // 'snapshot' is the world-frame key (SNAPSHOT_KEY in src/game/session.ts;
+    // the literal is duplicated here as this transport imports no such
+    // constant). Only that traffic may be dropped under congestion: the next
+    // frame carries everything this one did. Every other key (match state,
+    // payout, ...) still goes out behind the backlog.
+    if (key === 'snapshot' && this.congested()) {
       return;
     }
     this.rawSend({ t: 'to', payload: { kind: 'auth', key, value } });

@@ -569,6 +569,7 @@ class VoiceChatImpl implements VoiceChat {
   ): void {
     // A stream that lands after disable() belongs to nobody: drop it.
     if (!this.active) return;
+    if (this.departed.has(peerId)) return;
     const peer = this.peerState(peerId);
     peer.stream = stream;
     const track = stream.getAudioTracks()[0];

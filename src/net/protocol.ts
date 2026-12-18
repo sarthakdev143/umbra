@@ -64,8 +64,11 @@ export type ActKind =
  *     the ghost, the phase and the payout, so a machine that joins late gets
  *     the room whole in a single message. Roughly 1 kB, twice a second.
  *   - A player's own position, at 30 Hz (CONFIG.net.inputHz), in the peer's
- *     own signed slot: about 90 bytes, so roughly 2.7 kB/s per peer. It is
- *     the traffic the ghost hunts by, so it is never dropped.
+ *     own signed slot: about 90 bytes, so roughly 2.7 kB/s per peer. On the
+ *     relay transport a position queued behind a backed-up pipe is dropped
+ *     rather than delivered stale (see setUserValue in ws-transport.ts); the
+ *     next one carries the truth. On the P2P transport it is never dropped
+ *     (congested() always returns false there).
  *   - The acts, the evidence and the chat: small, rare and never dropped.
  *     An evidence reading that arrives twice is recorded once; a chat line
  *     that arrives late is still a chat line.

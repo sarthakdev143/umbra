@@ -533,6 +533,7 @@ interface EconomyLike {
     uses: Record<string, number>;
     upgrades: Record<string, number>;
     paidContracts: readonly string[];
+    granted?: readonly string[];
   };
 }
 /** The plain-JSON state of a player's economy, as it is stored between visits. */
@@ -554,6 +555,13 @@ interface EconomySnapshot {
    * again.
    */
   paidContracts?: string[];
+  /**
+   * The tool ids a kit grant has already handed this wallet, ever.
+   *
+   * Grant-once-ever: without them, a reload after selling a granted tool
+   * would let the next grant hand it straight back for free.
+   */
+  granted?: string[];
 }
 
 /** One night, as it goes on the career record. */
@@ -591,7 +599,8 @@ interface EconomyModuleApi {
   publishPayout(
     total: number,
     players: { id: string; alive: boolean }[],
-  ): { total: number; shares: Record<string, number> };
+    contractId: string,
+  ): { total: number; shares: Record<string, number>; contractId: string };
   UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
   /** The nights the player has played, read back from storage. */
   loadCareer(storage: CareerStorageLike): CareerLike;
@@ -1247,6 +1256,11 @@ function loadWallet(): EconomySnapshot {
       paidContracts: Array.isArray(parsed?.paidContracts)
         ? parsed.paidContracts.filter((id): id is string => typeof id === 'string')
         : [],
+      // Absent in wallets stored before grant-once existed: left undefined
+      // so the wallet's restore applies its owned->granted default.
+      granted: Array.isArray(parsed?.granted)
+        ? parsed.granted.filter((id): id is string => typeof id === 'string')
+        : undefined,
     };
   } catch {
     return { money: 250, owned: {}, uses: {}, upgrades: {}, paidContracts: [] };
@@ -1268,6 +1282,9 @@ function saveWallet(): void {
         // so a reload in the middle of a night cannot pay it twice. The
         // wallet is the one that knows which nights it has paid for.
         paidContracts: G.economy?.paidContractList() ?? [],
+        // The grant-once set comes back with the rest of the wallet, so a
+        // reload cannot resurrect a granted tool that was sold.
+        granted: G.economy?.snapshot().granted ?? [],
       }),
     );
   } catch {
@@ -2233,8 +2250,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   //
   // The placement is the host's: the contract the host proved says where the
   // item goes, and the room was told, so the bone stands in the same place on
-  // every machine. The contract is worked out again only when the room did
-  // not say, which is what a machine that plays a night of its own does.
+  // every machine. In multiplayer (a session exists) a missing placement is
+  // never regenerated locally: local inputs can diverge from the host's,
+  // so warn loudly and skip the item this pass - an absent item beats a
+  // wrong-place item. Regenerating via contractOf is solo-only (no session).
   const published = placementFor(mapId, seed);
   const kind = (published?.objective ?? G.objectiveKind) as ObjectiveKind;
   G.objectives = G.objectiveFactory ? G.objectiveFactory.createObjectiveSystem() : null;
@@ -2244,10 +2263,20 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   ) {
     // The contract says where the item goes: the generator put it in a room
     // the investigators can walk to, so the objective can be finished.
-    const place = published?.item?.pos ?? contractOf(mapId, seed)?.item?.pos;
-    const item = G.objectives.spawn(kind, G.level, seed, place);
-    const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
-    if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
+    const publishedPos = published?.item?.pos;
+    const place =
+      publishedPos ?? (!G.session ? contractOf(mapId, seed)?.item?.pos : undefined);
+    if (!place && G.session) {
+      console.warn(
+        '[main] host contract carried no objective-item placement for ' +
+          kind +
+          '; skipping item spawn rather than regenerating locally and diverging from the host',
+      );
+    } else {
+      const item = G.objectives.spawn(kind, G.level, seed, place);
+      const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
+      if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
+    }
   }
 
   // The plan follows the level: the same rooms the generator placed.
@@ -4060,6 +4089,7 @@ function buildPayout(
   const split = economy.publishPayout(
     breakdown.total,
     players.map((p) => ({ id: p.id, alive: p.alive })),
+    contractId,
   );
   return {
     total: split.total,
