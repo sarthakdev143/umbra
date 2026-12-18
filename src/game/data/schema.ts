@@ -194,6 +194,15 @@ export interface DoorDef {
   width: number;
   height: number;
   open: boolean;
+  /**
+   * How far the leaf swings when the door is opened, in radians.
+   *
+   * The leaf is built on a hinge at the door's edge and turned by this angle,
+   * so a door the ghost opens has a swing of its own. It is the angle the door
+   * is open by when `open` is true, and the angle it opens to when it is not.
+   * Left out by a door that was not built by the generator.
+   */
+  theta?: number;
 }
 
 export interface LightInstance {

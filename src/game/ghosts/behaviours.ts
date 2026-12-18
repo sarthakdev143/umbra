@@ -15,6 +15,7 @@ import type { EvidenceRuntime } from './evidence.js';
 import { pulseEvidence } from './evidence.js';
 import { hasEvidence } from './evidence.js';
 import { ruleFor } from './rules.js';
+import { swingDoor } from '../level/doors.js';
 import {
   dist2D,
   dist3D,
@@ -471,7 +472,7 @@ export function performEvent(
     case 'door': {
       const door = nearestDoor(level, pos, 18);
       if (!door) return null;
-      door.open = !door.open;
+      swingDoor(door, !door.open);
       ctx.emit({
         kind: 'door',
         pos: door.pos,
@@ -484,7 +485,7 @@ export function performEvent(
       // The door is thrown shut on the investigator it can reach.
       const door = nearestDoor(level, pos, 18);
       if (!door) return null;
-      door.open = false;
+      swingDoor(door, false);
       ctx.emit({
         kind: 'door',
         pos: door.pos,

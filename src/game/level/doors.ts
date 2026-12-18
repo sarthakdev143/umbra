@@ -11,7 +11,7 @@ import type { Vec3 } from '../../core/types';
 import type { Rng } from '../../core/rng';
 import type { DoorDef } from '../data/schema';
 import type { OpeningSpec, StairPlan } from './types';
-import { GeoBuilder, boxGeometry } from './props';
+import { GeoBuilder, boxGeometry, mergeWorldGeometries } from './props';
 import { CELL, FLOOR_HEIGHT, STAIR_STEPS, WALL_THICKNESS } from './rooms';
 
 export interface OpeningPlacement {
@@ -54,25 +54,91 @@ function localBox(
   return geo;
 }
 
+/** Width of a door jamb; the hinge sits just inside the left one. */
+const JAMB = 0.085;
+
+/**
+ * Hinge-local leaf geometries, one per leaf size.
+ *
+ * The leaf, its panels and its handle are one mesh built out from the hinge,
+ * so turning the hinge swings the whole door as one piece. The handle is
+ * painted with the leaf rather than carrying the metal material: a second
+ * material would be a second draw call on every door in the building.
+ */
+const leafShapes = new Map<string, THREE.BufferGeometry>();
+
+function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
+  const key = `${leafW.toFixed(3)}:${leafH.toFixed(3)}`;
+  const cached = leafShapes.get(key);
+  if (cached) return cached;
+
+  const slab = boxGeometry(leafW, leafH, 0.045);
+  slab.translate(leafW / 2, leafH / 2, 0);
+  const parts: { geo: THREE.BufferGeometry; color?: THREE.Color }[] = [{ geo: slab }];
+  const panelW = leafW - 0.16;
+  const panelH = leafH * 0.36;
+  for (const py of [leafH * 0.3, leafH * 0.68]) {
+    const panel = boxGeometry(panelW, panelH, 0.012);
+    panel.translate(leafW / 2, py, 0);
+    // The panels are a shade darker than the leaf, or the door reads as a
+    // flat slab of paint with no joinery on it.
+    parts.push({ geo: panel, color: new THREE.Color(0x8a8a8a) });
+  }
+  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
+  handle.rotateX(Math.PI / 2);
+  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
+  parts.push({ geo: handle });
+
+  const merged = mergeWorldGeometries(parts);
+  leafShapes.set(key, merged);
+  return merged;
+}
+
+/** A door's hinge transform in world space, at the door's open or closed angle. */
+function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
+  const hinge = -door.width / 2 + JAMB;
+  const cos = Math.cos(door.rotY);
+  const sin = Math.sin(door.rotY);
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(
+      door.pos.x + hinge * cos,
+      door.pos.y + 0.01,
+      door.pos.z - hinge * sin,
+    ),
+    new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, door.rotY + (open ? (door.theta ?? 0) : 0), 0),
+    ),
+    new THREE.Vector3(1, 1, 1),
+  );
+}
+
+/** One doorway as built: its data, its leaf shape and the leaf's start transform. */
+export interface BuiltDoor {
+  door: DoorDef;
+  /** Hinge-local leaf geometry, shared by every door of the same size. */
+  leaf: THREE.BufferGeometry;
+  /** World matrix of the leaf at its starting angle. */
+  leafMatrix: THREE.Matrix4;
+}
+
 /** Builds the door frame, the leaf and the DoorDef for one doorway. */
 export function buildDoor(
   geo: GeoBuilder,
   placement: OpeningPlacement,
   rng: Rng,
-): DoorDef {
+): BuiltDoor {
   const { centre, rotY, width, height, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.05;
-  const jamb = 0.085;
 
   // Frame.
   geo.add(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      -width / 2 + jamb / 2,
+      -width / 2 + JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -84,10 +150,10 @@ export function buildDoor(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      width / 2 - jamb / 2,
+      width / 2 - JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -97,56 +163,89 @@ export function buildDoor(
   );
   geo.add(
     'trim',
-    localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY),
+    localBox('trim', width, JAMB, frameT, 0, height - JAMB / 2, 0, rotY, centre, baseY),
   );
 
   // Leaf, hinged on the left jamb: an open door stands ajar, a closed one sits
   // in its frame.
-  const leafW = width - jamb * 2 - 0.01;
-  const leafH = height - jamb - 0.02;
+  const leafW = width - JAMB * 2 - 0.01;
+  const leafH = height - JAMB - 0.02;
   const open = rng.bool(0.55);
-  const theta = open ? rng.float(0.22, 1.15) : 0;
-  const hinge = -width / 2 + jamb;
-  const leaf = boxGeometry(leafW, leafH, 0.045);
-  leaf.translate(leafW / 2, leafH / 2, 0);
-  leaf.rotateY(theta);
-  leaf.rotateY(rotY);
-  const cos = Math.cos(rotY);
-  const sin = Math.sin(rotY);
-  leaf.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('door', leaf);
+  // The angle the leaf swings through when it is opened. Every door carries
+  // one, open or not, or a door the ghost opens would have nowhere to go.
+  const theta = rng.float(0.22, 1.15);
 
-  // Panelled detail so the leaf does not read as a slab.
-  const panelW = leafW - 0.16;
-  const panelH = leafH * 0.36;
-  for (const py of [leafH * 0.3, leafH * 0.68]) {
-    const panel = boxGeometry(panelW, panelH, 0.012);
-    panel.translate(leafW / 2, py, 0);
-    panel.rotateY(theta);
-    panel.rotateY(rotY);
-    panel.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-    // The panels are a shade darker than the leaf, or the door reads as a
-    // flat slab of paint with no joinery on it.
-    geo.add('door', panel, new THREE.Color(0x8a8a8a));
-  }
-
-  // Handle.
-  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
-  handle.rotateX(Math.PI / 2);
-  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
-  handle.rotateY(theta);
-  handle.rotateY(rotY);
-  handle.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('metal', handle);
-
-  return {
+  const state = { open };
+  const door: DoorDef = {
     id: placement.id,
     pos: { x: centre.x, y: baseY, z: centre.z },
     rotY,
     width,
     height,
-    open,
+    theta,
+    get open(): boolean {
+      return state.open;
+    },
+    // Anything that opens a door - the ghost, a net event - writes door.open,
+    // so the write turns the leaf instead of a separate call having to be
+    // remembered at every site.
+    set open(value: boolean) {
+      swingDoor(door, value);
+    },
   };
+  states.set(door, state);
+  return { door, leaf: leafShape(leafW, leafH), leafMatrix: leafMatrix(door, open) };
+}
+
+/** Where a door's leaf sits in the building's instanced leaf mesh. */
+interface LeafSeat {
+  mesh: THREE.InstancedMesh;
+  index: number;
+}
+
+const seats = new WeakMap<DoorDef, LeafSeat>();
+
+/** The open flag of every door the generator built, behind its `open` accessor. */
+const states = new WeakMap<DoorDef, { open: boolean }>();
+
+/**
+ * Doors mid-write in swingDoor(), so a door with no state does not re-enter
+ * itself forever through its own `open` setter.
+ */
+const swinging = new WeakSet<DoorDef>();
+
+/** Puts a door in the instanced leaf mesh so swingDoor() can turn it. */
+export function attachDoorLeaf(
+  door: DoorDef,
+  mesh: THREE.InstancedMesh,
+  index: number,
+): void {
+  seats.set(door, { mesh, index });
+}
+
+/**
+ * Opens or closes a door and turns its leaf to match.
+ *
+ * Every leaf is one instance of the same mesh, so the whole building's doors
+ * cost one draw call; swinging one rewrites only its own instance matrix.
+ */
+export function swingDoor(door: DoorDef, open: boolean): void {
+  const state = states.get(door);
+  if (state) {
+    if (state.open === open) return;
+    state.open = open;
+  } else if (!swinging.has(door)) {
+    // A door built elsewhere has no state, so the write re-enters this function.
+    swinging.add(door);
+    door.open = open;
+    swinging.delete(door);
+  }
+  const seat = seats.get(door);
+  if (!seat) return;
+  seat.mesh.setMatrixAt(seat.index, leafMatrix(door, open));
+  seat.mesh.instanceMatrix.needsUpdate = true;
+  // The mesh culls as one bounding sphere, so it has to cover where the leaf is now.
+  seat.mesh.computeBoundingSphere();
 }
 
 /**

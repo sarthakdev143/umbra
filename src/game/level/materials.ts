@@ -65,7 +65,7 @@ export interface SlotSpec {
 
 export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   wall: {
-    match: [['plaster'], ['wall'], ['drywall'], ['concrete']],
+    match: [['plaster'], ['wall'], ['drywall']],
     color: 0xbfb6a6,
     roughness: 0.94,
     metalness: 0,
@@ -113,7 +113,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.9,
   },
   floorConcrete: {
-    match: [['concrete'], ['cement'], ['stone']],
+    match: [['concrete'], ['cement']],
     color: 0x6d6a66,
     roughness: 0.9,
     metalness: 0,
@@ -171,7 +171,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.65,
   },
   ceramic: {
-    match: [['ceramic'], ['porcelain'], ['tile']],
+    match: [['ceramic'], ['porcelain']],
     color: 0xe6e6e2,
     roughness: 0.18,
     metalness: 0,
@@ -199,7 +199,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.4,
   },
   cardboard: {
-    match: [['cardboard'], ['box'], ['kraft'], ['paper']],
+    match: [['cardboard'], ['box'], ['kraft']],
     color: 0xa9825a,
     roughness: 0.95,
     metalness: 0,
@@ -215,7 +215,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.75,
   },
   paper: {
-    match: [['paper'], ['book'], ['cardboard']],
+    match: [['paper'], ['book']],
     color: 0xd8d2c4,
     roughness: 0.92,
     metalness: 0,
@@ -369,6 +369,8 @@ export class MaterialLibrary {
   manifest: AssetManifest | null = null;
   private readonly loaded = new Set<string>();
   private readonly warned = new Set<string>();
+  private inFlight: Promise<void> | null = null;
+  private disposed = false;
 
   private constructor(manifest: AssetManifest | null) {
     this.manifest = manifest;
@@ -392,15 +394,28 @@ export class MaterialLibrary {
    * Loads the manifest and upgrades every slot that has a matching texture.
    * Never rejects: a missing asset pipeline must not break level generation.
    */
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    // Coalesce concurrent callers; clearing on settle lets a later explicit
+    // load() retry a failed fetch.
+    if (this.inFlight) return this.inFlight;
+    if (this.disposed) return Promise.resolve();
+    const run = this.runLoad().finally(() => {
+      if (this.inFlight === run) this.inFlight = null;
+    });
+    this.inFlight = run;
+    return run;
+  }
+
+  private async runLoad(): Promise<void> {
     try {
       const fetched = await this.fetchManifest();
-      if (!fetched) return;
+      if (!fetched || this.disposed) return;
       const { url, manifest } = fetched;
       this.manifest = manifest;
       const textures = this.collectTextures(manifest);
       if (textures.length === 0) return;
       for (const slot of Object.keys(SLOT_SPECS) as MatSlot[]) {
+        if (this.disposed) return;
         const spec = SLOT_SPECS[slot];
         const tex = findManifestTexture(textures, spec);
         if (!tex) continue;
@@ -484,6 +499,7 @@ export class MaterialLibrary {
     tex: ManifestTexture,
     manifestUrl: string,
   ): Promise<void> {
+    if (this.disposed) return;
     const mat = this.get(slot);
     const tile = tex.tile ?? spec.tile;
     const loader = new THREE.TextureLoader();
@@ -535,6 +551,13 @@ export class MaterialLibrary {
       need(tex.ao, false),
     ]);
 
+    // dispose() ran while the textures were loading: release them rather than
+    // attaching them to materials the library no longer owns.
+    if (this.disposed) {
+      for (const tex of [color, normal, roughness, ao]) tex?.dispose();
+      return;
+    }
+
     if (color) mat.map = color;
     if (normal) {
       mat.normalMap = normal;
@@ -554,6 +577,7 @@ export class MaterialLibrary {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const mat of this.materials.values()) {
       for (const key of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) {
         const tex = mat[key];

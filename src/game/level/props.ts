@@ -3672,11 +3672,15 @@ export class GeoBuilder {
       group.position.copy(obj.position);
       group.rotation.y = obj.rotY;
       group.scale.setScalar(obj.scale);
+      const bySlot = new Map<MatSlot, GeoItem[]>();
       for (const part of obj.parts) {
-        const mesh = new THREE.Mesh(
-          mergeWorldGeometries([{ geo: part.geo, color: part.color }]),
-          lib.get(part.slot),
-        );
+        const item = { geo: part.geo, color: part.color };
+        const list = bySlot.get(part.slot);
+        if (list) list.push(item);
+        else bySlot.set(part.slot, [item]);
+      }
+      for (const [slot, items] of bySlot) {
+        const mesh = new THREE.Mesh(mergeWorldGeometries(items), lib.get(slot));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         group.add(mesh);

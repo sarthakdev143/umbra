@@ -40,6 +40,7 @@ import {
   planBuilding,
 } from './rooms';
 import {
+  attachDoorLeaf,
   buildDoor,
   buildStaircase,
   buildWindow,
@@ -406,6 +407,7 @@ function buildProps(
   geo: GeoBuilder,
   rng: Rng,
   spec: MapSpec,
+  seed: number,
   doorways: Array<{ floor: number; roomIndex: number; pos: Vec3 }>,
 ): {
   props: PropInstance[];
@@ -430,11 +432,14 @@ function buildProps(
       const roomDoors = doorways.filter(
         (d) => d.floor === floor.floor && d.roomIndex === r,
       );
-      // Every room gets its own stream of randomness, seeded from the map
-      // and the room. The same archetype in two places is therefore laid out
-      // differently, the two classrooms of a school are not the same room
-      // twice, and the same seed still builds the same building.
-      const roomRng = new Rng(hashSeed(`${spec.id}:${room.id}:${room.type}`));
+      // Every room gets its own stream of randomness, seeded from the map,
+      // the room and the night's seed. The same archetype in two places is
+      // therefore laid out differently, the two classrooms of a school are not
+      // the same room twice, the same map varies from seed to seed, and the
+      // same seed still builds the same building.
+      const roomRng = new Rng(
+        hashSeed(`${spec.id}:${room.id}:${room.type}:${seed >>> 0}`),
+      );
       const blueprints = archetype.layout({
         w: room.size.x,
         d: room.size.z,
@@ -1098,6 +1103,14 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
 
   // Doors and windows.
   const doors: DoorDef[] = [];
+  // Every leaf of a size goes into one instanced mesh. A mesh per door put
+  // bleasdale at 234 draw calls against a budget of 200: the walls do not
+  // occlude, so 41 doors sat inside the camera's frustum at once. Instances
+  // keep the building's doors at one draw call and still swing on their own.
+  const doorLeaves = new Map<
+    THREE.BufferGeometry,
+    { doors: DoorDef[]; matrices: THREE.Matrix4[] }
+  >();
   let doorIndex = 0;
   for (const run of plan.walls) {
     for (const opening of run.openings) {
@@ -1113,7 +1126,15 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
         buildWindow(geo, placement, mood.view, opening.outward ?? { x: 0, z: 1 });
         continue;
       }
-      doors.push(buildDoor(geo, placement, rng));
+      const built = buildDoor(geo, placement, rng);
+      doors.push(built.door);
+      let bucket = doorLeaves.get(built.leaf);
+      if (!bucket) {
+        bucket = { doors: [], matrices: [] };
+        doorLeaves.set(built.leaf, bucket);
+      }
+      bucket.doors.push(built.door);
+      bucket.matrices.push(built.leafMatrix);
       doorIndex++;
     }
   }
@@ -1145,7 +1166,14 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
 
   // Furniture.
-  const { props, blockers, drops } = buildProps(plan, geo, rng, spec, doorwayMarks);
+  const { props, blockers, drops } = buildProps(
+    plan,
+    geo,
+    rng,
+    spec,
+    seed,
+    doorwayMarks,
+  );
 
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
@@ -1163,6 +1191,25 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
 
   // Merge geometry into one mesh per material slot.
   geo.build(lib, group);
+
+  // Each leaf is an instance of its shape's mesh: the wall's doors are one
+  // draw call, and swingDoor() moves only the instance of the door it is on.
+  for (const [shape, bucket] of doorLeaves) {
+    const mesh = new THREE.InstancedMesh(
+      shape,
+      lib.get('door'),
+      bucket.matrices.length,
+    );
+    mesh.name = 'level:doorLeaves';
+    for (let i = 0; i < bucket.matrices.length; i++) {
+      mesh.setMatrixAt(i, bucket.matrices[i]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    bucket.doors.forEach((door, i) => attachDoorLeaf(door, mesh, i));
+  }
 
   // The van sits outside the front door: the room whose wall reaches
   // furthest towards the -Z edge, and the door that is cut in that wall.
