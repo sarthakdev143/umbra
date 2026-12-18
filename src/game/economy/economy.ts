@@ -350,31 +350,6 @@ export function payoutShare(payout: PublishedPayout, playerId: string): number {
   if (typeof share !== 'number' || !Number.isFinite(share)) return 0;
   return Math.round(share);
 }
-/**
- * The line the results screen shows about a contract's money.
- *
- * The screen and the wallet have to say the same thing, so the screen takes
- * the number from the payout the wallet was credited from rather than
- * working it out a second time.
- */
-export function payoutStatement(
-  payout: PublishedPayout | null,
-  playerId: string,
-): string {
-  if (!payout || payout.total <= 0) return 'The contract paid nothing.';
-  const share = payoutShare(payout, playerId);
-  if (share <= 0) return 'The contract paid $' + payout.total + '.';
-  if (share === payout.total) {
-    return 'The contract paid $' + payout.total + '.';
-  }
-  return (
-    'The contract paid $' +
-    payout.total +
-    '. Your share was $' +
-    share +
-    ', and the rest went to the team.'
-  );
-}
 
 /* -------------------------------------------------------------- the economy */
 

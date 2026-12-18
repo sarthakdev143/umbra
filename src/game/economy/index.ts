@@ -6,7 +6,6 @@ export {
   createEconomy,
   publishPayout,
   payoutShare,
-  payoutStatement,
   sharePayout,
   TRUCK_KIT,
   USES_PER_CONTAINER,

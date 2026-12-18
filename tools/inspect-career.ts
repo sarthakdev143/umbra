@@ -19,7 +19,6 @@ import {
   careerTotal,
   createCareer,
   loadCareer,
-  payoutStatement,
   saveCareer,
 } from '../src/game/economy/index.js';
 import type { CareerEntry, CareerStorage } from '../src/game/economy/index.js';
@@ -259,18 +258,23 @@ const team = [
   { id: 'c', alive: false },
   { id: 'd', alive: false },
 ];
-const payout = publishPayout(600, team, 'night-report');
+const reward = contractOutcomeReward('win', 'medium', 'identify', 4, 4);
+const payout = publishPayout(reward.total, [{ id: 'a', alive: true }], 'night-report');
 const wallet = createEconomy(0);
 const took = wallet.applyPayout(payout, 'a');
-const statement = payoutStatement(payout, 'a');
+const statement = reward.statement;
 check(
   'the report says the number the wallet took',
   statement.includes('$' + took),
   statement,
 );
+const nothing = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
 check(
   'the report says nothing was paid when nothing was paid',
-  payoutStatement(null, 'a') === 'The contract paid nothing.',
+  nothing.total === 0 &&
+    nothing.paid === false &&
+    nothing.statement.includes('paid nothing'),
+  nothing.statement,
 );
 const again = wallet.applyPayout(payout, 'a');
 check(
