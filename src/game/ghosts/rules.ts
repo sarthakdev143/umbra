@@ -138,12 +138,6 @@ export interface GhostRule {
    * game gives that to no other ghost.
    */
   vanishesWhenFilmed?: number;
-  /**
-   * The hunt threshold drops by this much while the team is using its tools.
-   *
-   * Some ghosts are angered by a crucifix, incense or salt.
-   */
-  enragedByTools?: number;
   /** It can only be seen through a camera. */
   cameraOnly?: boolean;
   /** Its hunt speed is multiplied while an investigator can see it. */
@@ -324,11 +318,12 @@ export interface GhostRule {
   /** It is more active the closer the investigators are. */
   moreActiveNearPlayers?: boolean;
   /**
-   * It rages while the team uses its tools and calms down after a hunt.
-   *
-   * While it is raged the Gallu walks over salt without disturbing it.
+   * It rages when the team brings a crucifix, incense or salt out after
+   * having had its tools away, and calms down after a hunt. One state with
+   * two faces: while it is raged the Gallu walks over salt without
+   * disturbing it, and it hunts at a threshold lowered by thresholdPush.
    */
-  ragesWithTools?: { saltImmune: boolean };
+  ragesWithTools?: { saltImmune: boolean; thresholdPush?: number };
   /** It only shows its silhouette when nobody is in its room. */
   dotsOnlyWhenRoomEmpty?: boolean;
   /**
@@ -390,8 +385,7 @@ export const GHOST_RULES: Readonly<Record<string, GhostRule>> = {
   // Rages when the team uses its tools and calms down after a hunt. While it
   // is raged it walks over salt without disturbing it.
   gallu: {
-    enragedByTools: 0.15,
-    ragesWithTools: { saltImmune: true },
+    ragesWithTools: { saltImmune: true, thresholdPush: 0.15 },
   },
   // Its silhouette can only be seen through a Video Camera, and it only shows
   // itself when nobody is in its room. It stays near the room it likes.

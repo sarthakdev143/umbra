@@ -1647,24 +1647,44 @@ console.log('\nThe states.');
 }
 
 {
-  // The Gallu rages while the team uses its tools and calms down after a
-  // hunt, and while it is raged it walks over salt without disturbing it.
+  // The Gallu has one mood, driven by one state machine. A crucifix held
+  // since the start enrages nobody: no salt immunity, no threshold push.
+  // Holster and draw again and the rage arrives whole — salt walked over
+  // undisturbed and the hunt threshold lowered — and a hunt spends it.
   const level = roomLevel('livingroom');
   const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
   player.carrying = 'crucifix';
   const rig = makeRig(level, [player]);
   const gallu = createGhostController(def('gallu'), rig.ctx);
+  const base = def('gallu').huntSanityThreshold;
   drive(gallu, rig, 1);
+  const continuousEnraged = gallu.enraged;
+  const continuousSalt = gallu.evidenceSignals.get('salt') ?? 0;
+  const continuousThreshold = gallu.huntThreshold;
+  check(
+    'a crucifix held continuously does not enrage the Gallu',
+    continuousEnraged === false &&
+      continuousSalt > 0 &&
+      Math.abs(continuousThreshold - base) < 0.001,
+    `enraged ${continuousEnraged}, salt ${continuousSalt}, threshold ${continuousThreshold.toFixed(2)} of ${base}`,
+  );
+
+  player.carrying = null;
+  drive(gallu, rig, 0.5);
+  player.carrying = 'crucifix';
+  drive(gallu, rig, 0.5);
   const raged = gallu.enraged;
   const saltWhileRaged = gallu.evidenceSignals.get('salt') ?? 0;
+  const thresholdWhileRaged = gallu.huntThreshold;
   gallu.forceHunt();
   drive(gallu, rig, 1);
   gallu.onPlayerDeath(player.id);
   drive(gallu, rig, 0.2);
   const calmed = gallu.enraged;
   const saltWhenCalmed = gallu.evidenceSignals.get('salt') ?? 0;
+  const thresholdWhenCalmed = gallu.huntThreshold;
   check(
-    'the Gallu rages while the team uses its tools and calms down after a hunt',
+    'the Gallu rages when the team brings its tools out again and calms down after a hunt',
     raged === true && calmed === false,
     `raged ${raged}, calmed ${calmed}`,
   );
@@ -1672,6 +1692,12 @@ console.log('\nThe states.');
     'an enraged Gallu walks over salt without disturbing it',
     saltWhileRaged === 0 && saltWhenCalmed > 0,
     `${saltWhileRaged} while raged, ${saltWhenCalmed} calmed`,
+  );
+  check(
+    'the enraged Gallu hunts sooner, and only while it is enraged',
+    Math.abs(thresholdWhileRaged - (base - 0.15)) < 0.001 &&
+      Math.abs(thresholdWhenCalmed - base) < 0.001,
+    `threshold ${thresholdWhileRaged.toFixed(2)} enraged, ${thresholdWhenCalmed.toFixed(2)} calmed`,
   );
 }
 

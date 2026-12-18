@@ -277,8 +277,12 @@ class GhostBrain implements GhostController {
   private walkTimer = 0;
   /** True while the ghost is on its way to a chosen investigator. */
   private walkingToPlayer = false;
-  /** True while the team has its tools away and the ghost is calm. */
-  private toolsIdle = true;
+  /**
+   * True once the team has been seen with its tools away; the next draw
+   * enrages the ghost. Starts false: a holster must be observed, not
+   * assumed, so tools held since the start enrage nobody.
+   */
+  private toolsIdle = false;
   /** True when the ghost has rolled the dice and may hunt at any sanity. */
   private anySanityHunt = false;
   /** When the ghost next rolls those dice. */
@@ -1601,19 +1605,15 @@ class GhostBrain implements GhostController {
   }
 
   /**
-   * The extra push the team's tools give some ghosts.
+   * The hunt-threshold push while this ghost is enraged.
    *
-   * A crucifix, incense or salt in the investigators' hands angers a few of
-   * them, and they hunt sooner for it.
+   * One state machine: the same enraged state that lets it walk over salt
+   * without disturbing it also brings the hunt sooner. No push while calm,
+   * whatever the team is carrying.
    */
-  private toolEnrage(ctx: GhostContext): number {
-    const push = this.rule.enragedByTools;
-    if (!push) return 0;
-    const carried = ctx.carrying ?? new Map<PlayerId, string>();
-    for (const tool of carried.values()) {
-      if (tool === 'crucifix' || tool === 'smudge' || tool === 'salt') return push;
-    }
-    return 0;
+  private ragePush(): number {
+    if (!this.enragedState) return 0;
+    return this.rule.ragesWithTools?.thresholdPush ?? 0;
   }
 
   /** The hunt speed every ghost shares, before its own rules change it. */
@@ -1631,7 +1631,7 @@ class GhostBrain implements GhostController {
       const base = this.calm
         ? this.rule.states.calm.threshold
         : this.rule.states.aggressive.threshold;
-      return Math.max(0, base - this.toolEnrage(ctx));
+      return Math.max(0, base - this.ragePush());
     }
     // The ghosts that age hunt at a lower sanity as they age.
     if (this.rule.ageing) {
@@ -1667,7 +1667,7 @@ class GhostBrain implements GhostController {
     // count is the flames the ghost itself blew out, not the deaths: the
     // deaths only make it blow the flames out more often.
     if (this.huntsAtAnySanity()) return 1;
-    return Math.max(0, this.def.huntSanityThreshold - this.toolEnrage(ctx));
+    return Math.max(0, this.def.huntSanityThreshold - this.ragePush());
   }
 
   /** What holds this ghost back from starting a hunt. */
