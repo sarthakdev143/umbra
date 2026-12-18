@@ -72,6 +72,9 @@ const FALLBACK_SIZE: [number, number] = [1280, 720];
  */
 const LIGHT_COUNT_CACHE_MS = 1000;
 
+/** Longest a level-load shader precompile may hold the loading screen. */
+const PRELOAD_COMPILE_BUDGET_MS = 2000;
+
 /* ------------------------------------------------------------------ the beam */
 
 /**
@@ -279,6 +282,8 @@ export class RenderSystem {
   private optionalPassesFailed = false;
   /** Bumped by every buildComposer so a late chunk load rebuilds only the current chain. */
   private composerEpoch = 0;
+  /** Whether a precompile timeout or failure has already warned (it warns once). */
+  private preloadWarned = false;
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private quality: QualityLevel = 'medium';
@@ -619,6 +624,57 @@ export class RenderSystem {
     void this.optionalPassesPromise.then(() => {
       if (epoch === this.composerEpoch) this.buildComposer();
     });
+  }
+
+  /**
+   * Pre-compiles the scene's shader programs during level load, behind the
+   * loading screen, so the first revealed frames do not hitch on them.
+   *
+   * Bounded: if the compile outlasts PRELOAD_COMPILE_BUDGET_MS the load
+   * proceeds anyway — three keeps compiling in the background — and warns
+   * once. A compile that throws warns once and never breaks the load:
+   * gameplay outranks hitch avoidance.
+   *
+   * What this does not cover, honestly: post-processing passes compile on
+   * their first rendered frame (this walks the scene, not the composer);
+   * materials spawned after the preload (player, ghost, props) compile at
+   * first draw; program variants keyed on a light count that changes
+   * later (the candle pool attaching) compile once, then; shadow depth
+   * programs compile with the shadow map at first use.
+   *
+   * @param scene the scene to precompile (default: this renderer's scene)
+   * @param camera the camera to compile for (default: this renderer's camera)
+   */
+  async preloadScene(
+    scene: THREE.Object3D = this.scene,
+    camera: THREE.Camera = this.camera,
+  ): Promise<void> {
+    if (!this.renderer) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timedOut = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), PRELOAD_COMPILE_BUDGET_MS);
+      });
+      const compiled = this.renderer
+        .compileAsync(scene, camera)
+        .then(() => 'done' as const);
+      // If the timeout wins, a later compile rejection must not float.
+      compiled.catch(() => undefined);
+      const outcome = await Promise.race([compiled, timedOut]);
+      if (outcome === 'timeout' && !this.preloadWarned) {
+        this.preloadWarned = true;
+        console.warn(
+          '[render] scene precompile exceeded its budget; remaining programs finish in the background',
+        );
+      }
+    } catch (err) {
+      if (!this.preloadWarned) {
+        this.preloadWarned = true;
+        console.warn('[render] scene precompile failed; continuing load', err);
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   /**
