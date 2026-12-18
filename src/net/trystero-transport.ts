@@ -153,6 +153,10 @@ export class TrysteroTransport implements Transport {
   /** The channel a request for the contract travels on. */
   private requestAction: MessageAction<AuthPayload> | null = null;
   private voiceAction: MessageAction<VoiceSignal> | null = null;
+  /** Voice-signal subscribers; they survive a reconnect (see voiceWire). */
+  private voiceSignalListeners = new Set<
+    (peerId: string, signal: VoiceSignal) => void
+  >();
   private userStates = new Map<string, UserState<unknown>>();
   /** The library's connection id for each peer, for a send that names one peer. */
   private peerIds = new Map<string, string>();
@@ -185,7 +189,12 @@ export class TrysteroTransport implements Transport {
       password: opts.password,
       maxUsers: opts.maxUsers ?? 4,
       use: [deps.roles({ selfAsAdmin: opts.host })],
-      identity: 'local' as const,
+      // 'none', not 'local': a persisted local identity is shared by every
+      // tab in this browser profile, so two tabs would collide as one peer.
+      // 'none' is the library ephemeral per-instance identity (@trystero-p2p/core
+      // identity resolution): each tab is its own peer. A reconnect therefore
+      // re-registers under a fresh id, which self-change already announces.
+      identity: 'none' as const,
       ...(opts.turnConfig?.length ? { turnConfig: opts.turnConfig } : {}),
     };
 
@@ -603,6 +612,10 @@ export class TrysteroTransport implements Transport {
     this.ledger = new RoomLedger(this.selfId);
     this.peers.clear();
     this.peerIds.clear();
+    // Remember which channels were open BEFORE clearing anything: these
+    // lists are read from the maps the clears below empty.
+    const valueKeys = [...this.valueActions.keys()];
+    const userKeys = [...this.userStates.keys()];
     this.userStates.clear();
     // The room that was joined is not the room that was left: what the old
     // owner said there is not the truth about this one, so it is dropped and
@@ -611,12 +624,9 @@ export class TrysteroTransport implements Transport {
     // The room is a new room, so every channel has to be opened again: a
     // machine that is deaf in the room it just came back to hears nothing,
     // and is told nothing.
-    const valueKeys = [...this.valueActions.keys()];
-    const userKeys = [...this.userStates.keys()];
     this.msgAction = null;
     this.valueActions.clear();
     this.requestAction = null;
-    this.userStates.clear();
     this.voiceAction = null;
     // The room's order is worked out again from the room that was joined: the
     // badge names the machine that opened it and this machine is last,
@@ -635,6 +645,9 @@ export class TrysteroTransport implements Transport {
     // listens for chat too, including the ones that never say a word.
     this.requestWire();
     this.msgWire();
+    // Voice signalling is opened here too, so a reconnect re-subscribes
+    // the surviving callbacks instead of going deaf.
+    this.voiceWire();
     room.onPeerJoin((ctx: { peerId: string; userId?: string }) => {
       const id = this.idOf(ctx);
       this.peers.set(id, { id });
@@ -705,12 +718,30 @@ export class TrysteroTransport implements Transport {
     });
   }
 
-  /** Dedicated action channel for peer-to-peer voice signalling. */
+  /**
+   * Dedicated action channel for peer-to-peer voice signalling.
+   *
+   * One subscription per room instance dispatches to every registered
+   * callback, so subscribers in voiceSignalListeners survive a reconnect:
+   * reconnect nulls voiceAction and bindRoom re-opens the channel, and the
+   * same callbacks hear again with no re-registration and no
+   * double-subscribe, because the dispatch attaches once per action.
+   */
   private voiceWire(): MessageAction<VoiceSignal> {
     let a = this.voiceAction;
     if (!a) {
       a = this.room.makeAction('umbra:voice') as unknown as MessageAction<VoiceSignal>;
       this.voiceAction = a;
+      a.onMessage((data, ctx) => {
+        const peerId = this.idOf(ctx);
+        for (const cb of [...this.voiceSignalListeners]) {
+          try {
+            cb(peerId, data);
+          } catch (err) {
+            console.error('[transport] voice signal', err);
+          }
+        }
+      });
     }
     return a;
   }
@@ -727,7 +758,11 @@ export class TrysteroTransport implements Transport {
   }
 
   onVoiceSignal(cb: (peerId: string, signal: VoiceSignal) => void): () => void {
-    return this.voiceWire().onMessage((data, ctx) => cb(this.idOf(ctx), data));
+    this.voiceSignalListeners.add(cb);
+    this.voiceWire();
+    return () => {
+      this.voiceSignalListeners.delete(cb);
+    };
   }
 
   close(): void {
