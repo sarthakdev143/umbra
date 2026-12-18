@@ -114,6 +114,8 @@ export interface LevelData {
   nav: NavGrid;
   /** The walkable navigation grid of every floor, ground floor first. */
   navFloors?: NavGrid[];
+  /** Stair flights joining the floors, for the floor plan. */
+  stairs?: PlanStair[];
   /** Where players spawn in the van. */
   spawnPoints: Vec3[];
   /** Van anchor position. */
@@ -222,6 +224,22 @@ export interface FloorPlan {
   rooms: PlacedRoom[];
   /** Space id assigned to each room (parallel to `rooms`). */
   roomSpace: number[];
+}
+
+/**
+ * A built stair flight as the floor plan needs it: the floors it joins
+ * and the landing centres on each, projected to the floor plane. Mapped
+ * honestly from StairPlan + StairGeometry at generation time.
+ */
+export interface PlanStair {
+  /** Floor the flight starts on. */
+  fromFloor: number;
+  /** Floor the flight arrives on. */
+  toFloor: number;
+  /** Lower landing centre, projected to the floor plane. */
+  bottom: { x: number; z: number };
+  /** Upper landing centre, projected to the floor plane. */
+  top: { x: number; z: number };
 }
 
 /** A reserved staircase shaft connecting two floors. */

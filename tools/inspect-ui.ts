@@ -19,6 +19,8 @@ import {
   GHOST_MARKER_RECENCY_MS,
   ghostSightingMarker,
 } from '../src/ui/map.js';
+import { MAP_SPECS } from '../src/game/data/maps.js';
+import { generateLevel } from '../src/game/level/index.js';
 
 const failures: string[] = [];
 
@@ -152,6 +154,28 @@ console.log('\nTHE FLOOR PLAN');
     'the ghost mark goes stale after the recency window',
     stale === null && ghostSightingMarker(null, 1000) === null,
     'past the window, and with no sighting at all',
+  );
+}
+
+// The stairs reach the plan data: every generated multi-floor building
+// carries at least one flight (single-floor buildings may carry none).
+{
+  const counts: string[] = [];
+  let ok = true;
+  for (const spec of MAP_SPECS) {
+    const level = generateLevel(spec, 20251214);
+    const floors = new Set(level.rooms.map((r) => r.floor));
+    const stairs = level.stairs ?? [];
+    counts.push(`${spec.id}: ${floors.size}f/${stairs.length}s`);
+    if (floors.size > 1 && stairs.length < 1) ok = false;
+    for (const stair of stairs) {
+      if (stair.toFloor <= stair.fromFloor) ok = false;
+    }
+  }
+  check(
+    'every multi-floor building carries its stairs for the plan',
+    ok,
+    counts.join('; '),
   );
 }
 

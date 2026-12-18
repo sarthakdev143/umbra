@@ -1259,6 +1259,14 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     colliders: geo.colliders,
     nav,
     navFloors,
+    // The flights as built, for the floor plan: floors from the shaft
+    // plan, landing centres projected to the floor plane.
+    stairs: stairData.map((s) => ({
+      fromFloor: s.plan.fromFloor,
+      toFloor: s.plan.toFloor,
+      bottom: { x: s.bottom.x, z: s.bottom.z },
+      top: { x: s.top.x, z: s.top.z },
+    })),
     spawnPoints,
     vanSpawn,
     props,

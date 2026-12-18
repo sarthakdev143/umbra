@@ -14,6 +14,7 @@
  */
 
 import type { Vec3 } from '../core/types';
+import type { PlanStair } from '../game/level/types.js';
 import { t } from '../game/text/index.js';
 
 /** A room, as the plan needs it. */
@@ -57,6 +58,8 @@ export interface PlanLevel {
   vanSpawn: Vec3;
   /** The walkable grid of each floor, ground floor first. */
   navs?: PlanNav[];
+  /** Stair flights joining the floors, drawn on both floors they join. */
+  stairs?: PlanStair[];
 }
 
 /** What a mark on the plan is. */
@@ -87,6 +90,7 @@ const INK = {
   corridor: '#161f28',
   corridorEdge: 'rgba(150, 195, 230, 0.22)',
   door: 'rgba(232, 205, 140, 0.85)',
+  stair: 'rgba(214, 178, 255, 0.85)',
   player: '#7fd4ff',
   ally: '#68d391',
   ghost: '#ff6b6b',
@@ -283,6 +287,40 @@ export class FloorPlanMap {
       ctx.moveTo(x - along, y - across);
       ctx.lineTo(x + along, y + across);
       ctx.stroke();
+    }
+
+    // The stairs, so a multi-floor building reads as one building: the
+    // flight's projection hatched between its two landings, drawn on
+    // both floors it joins.
+    for (const stair of level.stairs ?? []) {
+      if (stair.fromFloor !== state.floor && stair.toFloor !== state.floor) continue;
+      const x1 = X(stair.bottom.x);
+      const z1 = Z(stair.bottom.z);
+      const x2 = X(stair.top.x);
+      const z2 = Z(stair.top.z);
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      ctx.strokeStyle = INK.stair;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, z1);
+      ctx.lineTo(x2, z2);
+      ctx.stroke();
+      if (len > 1) {
+        const px = (-dz / len) * 5;
+        const pz = (dx / len) * 5;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 1; i <= 4; i++) {
+          const t = i / 5;
+          const hx = x1 + dx * t;
+          const hz = z1 + dz * t;
+          ctx.moveTo(hx - px, hz - pz);
+          ctx.lineTo(hx + px, hz + pz);
+        }
+        ctx.stroke();
+      }
     }
 
     // The marks. The truck is outside the building and is the way out, so it

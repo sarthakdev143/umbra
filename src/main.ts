@@ -91,6 +91,13 @@ interface LevelLike {
   nav: NavLike;
   /** The walkable navigation grid of every floor, ground floor first. */
   navFloors?: NavLike[];
+  /** Stair flights joining the floors, for the floor plan. */
+  stairs?: {
+    fromFloor: number;
+    toFloor: number;
+    bottom: { x: number; z: number };
+    top: { x: number; z: number };
+  }[];
   spawnPoints: Vec3[];
   props: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
@@ -2862,6 +2869,7 @@ function planLevel(level: LevelLike): PlanLevel {
       open: d.open,
     })),
     vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
+    stairs: level.stairs,
     navs: (level.navFloors ?? (level.nav ? [level.nav] : [])).map((nav) => ({
       cell: nav.cell,
       origin: nav.origin,
