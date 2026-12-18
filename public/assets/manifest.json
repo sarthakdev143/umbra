@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-18T11:52:30.582Z",
+  "generated": "2026-12-18T18:01:29.442Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -182,18 +182,62 @@
       "title": "wood wall panel",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
+    },
+    {
+      "id": "ceramic_tile",
+      "path": "textures/ceramic_tile",
+      "maps": {
+        "color": "textures/ceramic_tile/Color.png",
+        "normal": "textures/ceramic_tile/NormalGL.png",
+        "roughness": "textures/ceramic_tile/Roughness.png",
+        "ao": "textures/ceramic_tile/AmbientOcclusion.png",
+        "displacement": "textures/ceramic_tile/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 104762,
+        "normal": 28153,
+        "roughness": 55708,
+        "ao": 50933,
+        "displacement": 103828
+      },
+      "size": 343384,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "ceramic tile",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "plaster_accent",
+      "path": "textures/plaster_accent",
+      "maps": {
+        "color": "textures/plaster_accent/Color.png",
+        "normal": "textures/plaster_accent/NormalGL.png",
+        "roughness": "textures/plaster_accent/Roughness.png",
+        "ao": "textures/plaster_accent/AmbientOcclusion.png",
+        "displacement": "textures/plaster_accent/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 247015,
+        "normal": 378944,
+        "roughness": 99596,
+        "ao": 160057,
+        "displacement": 246756
+      },
+      "size": 1132368,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "plaster accent",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
     }
   ],
   "hdri": [],
   "audio": [],
   "models": [],
-  "missing": [],
-  "playback": {
-    "recordedFilesPlayedByTheGame": false,
-    "why": "The engine resolves a sound id to a procedural generator first and to a recorded file only when there is no generator (src/audio/engine.ts, buildProcedural). Every sound the game asks for has a generator, so no recorded file in this manifest is heard.",
-    "bedsAreSynthesised": true,
-    "bedNote": "No recorded ambience track is engine-known or played. The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; the eight locations name the amb_* beds. The eight recorded tracks formerly listed in recordedBedIds were deleted in f2cb98d and are gone from this manifest.",
-    "recordedBedIds": [],
-    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
-  }
+  "missing": []
 }

@@ -245,6 +245,16 @@ const PROFILES = {
     colorVariation: 0.12,
     aoStrength: 0.45,
   },
+  plaster_accent: {
+    base: [158, 148, 128],
+    tint: [128, 116, 96],
+    roughness: [0.78, 0.95],
+    octaves: 7,
+    freq: 9,
+    strength: 2.0,
+    colorVariation: 0.18,
+    aoStrength: 0.55,
+  },
   ceiling_plaster: {
     base: [190, 186, 178],
     tint: [166, 162, 154],
