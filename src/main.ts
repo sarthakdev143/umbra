@@ -1519,13 +1519,21 @@ function startSession(transport: Transport): void {
         return;
       }
       // Some objectives are completed by an act rather than by evidence.
-      // World events carry no origin id (a photograph pos is the GHOST
-      // position, equipment/system.ts:747; a smudge pos is where the stick
-      // was lit), so the corroborated actor is derived here as the nearest
-      // host-known player to the event position within the same sourced
-      // range the completion itself uses. The booleans stay for this
-      // machine's own objectiveComplete; the sets are what the host trusts
-      // from another machine in onAct.
+      // Producers stamp the actor on the event (WorldEvent.id: equipment
+      // ctx playerId for photograph, the recorded lighter for smudge
+      // expiry, the validated sender for a remote smudge act). A stamped
+      // id that names a known player corroborates THAT actor directly;
+      // the nearest-player derivation below remains only for unstamped
+      // legacy emits. The booleans stay for this machine's own
+      // objectiveComplete; the sets are what the host trusts from another
+      // machine in onAct.
+      const stampedActor = (): string | null => {
+        const id =
+          typeof event.id === 'string' && event.id.length > 0 ? event.id : null;
+        if (!id) return null;
+        if (id === G.selfId || G.bots.some((b) => b.id === id)) return id;
+        return G.session?.remotePoses()[id] ? id : null;
+      };
       const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
         let best: string | null = null;
         let bestDist = maxDist;
@@ -1549,7 +1557,7 @@ function startSession(transport: Transport): void {
         // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
         // the range the camera fired within (equipment/system.ts:746).
         if (event.pos) {
-          const actor = nearestActorTo(event.pos, 11);
+          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 11);
           if (actor) G.photographedBy.add(actor);
         }
         // The ghost was in front of the camera. A ghost that vanishes when
@@ -1563,7 +1571,7 @@ function startSession(transport: Transport): void {
           Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
         ) {
           G.objectiveSmudged = true;
-          const actor = nearestActorTo(event.pos, 6);
+          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 6);
           if (actor) G.smudgedBy.add(actor);
         }
       }
@@ -1891,7 +1899,7 @@ function startSession(transport: Transport): void {
           act.seconds === undefined ? 6 : clampNum(act.seconds, smudgeMaxSeconds),
         );
         // Everyone should see the smoke, not only the investigator who lit it.
-        G.session?.emit({ kind: 'smudge', pos: act.pos });
+        G.session?.emit({ kind: 'smudge', pos: act.pos, id: from });
       } else if (kind === 'salt') {
         const act = payload as { pos?: Vec3; radius?: number } | undefined;
         if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {

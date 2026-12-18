@@ -178,6 +178,8 @@ interface Smudge {
   t: number;
   /** Metres around the smudge the ghost is driven out of. */
   radius: number;
+  /** Who lit it (EquipmentContext.playerId at light time); stamped on expiry. */
+  by: string;
 }
 
 /** One candle burning on the floor. */
@@ -480,7 +482,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
     for (const s of this.smudges) {
       s.t -= dt;
       if (s.t <= 0) {
-        ctx.emit({ kind: 'smudge', pos: s.pos });
+        ctx.emit({ kind: 'smudge', pos: s.pos, id: s.by });
       }
     }
     this.smudges = this.smudges.filter((s) => s.t > 0);
@@ -744,7 +746,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
     // Every caller reads 'visible' as a distance check, and the camera's own
     // range is the tighter of the two, so the range decides.
     if (ctx.ghostDistance < range) {
-      ctx.emit({ kind: 'photograph', pos: ctx.ghostPos ?? ctx.position });
+      ctx.emit({
+        kind: 'photograph',
+        pos: ctx.ghostPos ?? ctx.position,
+        id: ctx.playerId,
+      });
       // The D.O.T.S. projector is the tool that puts a silhouette on the
       // board: a photograph is not board evidence, it is the photo
       // objective, and it travels as the photograph event. The one thing
@@ -802,6 +808,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
         pos: { ...ctx.position },
         t: burn,
         radius: this.stat('smudge', 'burnArea'),
+        by: ctx.playerId,
       });
       // Lighting the stick is not evidence. The reading belongs to the ghost
       // that the smoke actually blinded, and it is made when the ghost runs
