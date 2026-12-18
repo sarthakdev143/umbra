@@ -320,3 +320,26 @@ LOS, timeout budgets, equipment consumption, crucifix spent). The 25
 original R1 DB rows still read `idle_outcome=NULL` despite two interrupt
 passes (harness does not stamp already-idle rows) — inert corpses, not
 running sessions; liveness is judged by freshness, never by row count.
+
+## Resume session (2026-12-18 ~16:05 IST, main session lagged)
+
+Previous session lagged ~14:30 with a 49-file dirty round uncommitted.
+Recovered from this file + git + CI artifacts; verified the dirty tree
+before touching it: tsc 0, eslint 0 errors, prettier clean, check-data
+PASSED, 30/30 inspectors, vite build ✓. No local browser (policy).
+
+HEAD `111d2f3` CI run `50207788314`: only VAL-005 + VAL-006 FAIL.
+Per-test (e2e-artifacts): contract:314 photo contract, contract:587
+payout, multiplayer:221 payout — all "#hud never active after Start";
+contract:770 pause readings empty; deep:606 salt upgrade radius null;
+deep:952 camera negative=false. VAL-008 PASS at HEAD.
+
+Dirty round landed in 8 slices on `feat/studio-round`, pushed
+(`ls-remote` = `77b6cbf`): f482d75 text, f2cb98d audio cues/snapshot,
+da36000 doors, f729ede game/HUD-paused, 34e00da economy statement,
+eb47dc8 contracts proofs (photo proof asks the camera, ball proof asks
+the room — `dayan` photo contracts were unprovable, Start refused),
+03d8e7b e2e pin-after-lobby, 77b6cbf tools/docs. CI run `50278336228`
+in flight at push time; VAL-005/006 verdict pending — do not claim green
+until it concludes. Adversarial reviewer subagent audit of the same diff
+was still running at push; fix forward any blockers it raises after CI.
