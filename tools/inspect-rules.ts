@@ -8,7 +8,13 @@
  * Run it with: node tools/run-inspect.mjs tools/inspect-rules.ts
  */
 
-import { findPath, generateLevel } from '../src/game/level/index.js';
+import {
+  cellToWorld,
+  findPath,
+  generateLevel,
+  getFloorNavGrid,
+  isWalkable,
+} from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { getGhost } from '../src/game/data/ghosts.js';
 import { createGhostController } from '../src/game/ghosts/controller.js';
@@ -378,6 +384,47 @@ check(
 );
 
 /**
+ * Where the investigator stands for the salt test.
+ *
+ * The front room is the ground-floor room nearest the door, and the point is
+ * the walkable cell of it closest to the van, so the salt laid at the van
+ * reaches the investigator and the ghost has a route to them. The building is
+ * generated, so both are read from the level rather than written down.
+ */
+function frontRoomStand(): { x: number; z: number } {
+  let entrance: (typeof level.rooms)[number] | null = null;
+  for (const room of level.rooms) {
+    if (room.floor !== 0) continue;
+    if (!entrance || room.pos.z < entrance.pos.z) entrance = room;
+  }
+  if (!entrance) throw new Error('the building has no ground floor');
+  const nav = getFloorNavGrid(level.nav, entrance.floor);
+  let best: { x: number; z: number } | null = null;
+  let bestDistance = Infinity;
+  for (let cz = 0; cz < nav.depth; cz++) {
+    for (let cx = 0; cx < nav.width; cx++) {
+      if (!isWalkable(nav, cx, cz)) continue;
+      const at = cellToWorld(nav, cx, cz);
+      if (
+        at.x < entrance.rect.minX ||
+        at.x > entrance.rect.maxX ||
+        at.z < entrance.rect.minZ ||
+        at.z > entrance.rect.maxZ
+      ) {
+        continue;
+      }
+      const away = Math.hypot(at.x - level.vanSpawn.x, at.z - level.vanSpawn.z);
+      if (away < bestDistance) {
+        bestDistance = away;
+        best = { x: at.x, z: at.z };
+      }
+    }
+  }
+  if (!best) throw new Error('the front room has no floor to stand on');
+  return best;
+}
+
+/**
  * How far a ghost walks in twelve seconds.
  *
  * A salt pile holds a ghost down, so it covers less ground; the Wraith walks
@@ -387,9 +434,10 @@ function distanceWalked(ghostId: string, withSalt: boolean): number {
   const def = getGhost(ghostId);
   if (!def) throw new Error('no such ghost: ' + ghostId);
   const player = makePlayer();
-  // The investigator stands by the truck, so the ghost has a short walk and
-  // the salt pile is under its feet.
-  player.pos = { x: level.vanSpawn.x + 2, y: 0, z: level.vanSpawn.z + 2 };
+  // The investigator stands just inside the front room by the truck, where
+  // the ghost can actually reach them, and the salt pile reaches into the room.
+  const stand = frontRoomStand();
+  player.pos = { x: stand.x, y: 0, z: stand.z };
   const ctx: GhostContext = {
     players: [player],
     level,

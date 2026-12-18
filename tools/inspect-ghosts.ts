@@ -7,6 +7,9 @@
  * happens. This checks both against the source itself, and then plays the
  * ghosts the real game gives special treatment:
  *
+ *   - the tables, whose keys have to be ids the roster actually uses, and
+ *     the rooms a ghost prefers, which have to be rooms the maps build,
+ *   - the EMF reading a ghost leaves when it touches an investigator,
  *   - the Onryo, which hunts at any sanity once it has put out its third
  *     flame,
  *   - the Yokai, which hunts at 80 percent while its room is being talked in,
@@ -35,12 +38,26 @@ import {
   isVisibleToCamera,
 } from '../src/game/ghosts/controller.js';
 import { visibleFlag } from '../src/game/ghosts/presence.js';
-import { roomAt } from '../src/game/ghosts/util.js';
 import {
+  createEvidenceRuntime,
+  pulseEvidence,
+  updateEvidence,
+} from '../src/game/ghosts/evidence.js';
+import { normaliseRoomType, roomAt } from '../src/game/ghosts/util.js';
+import { buildingActivityRooms, mapForLevel } from '../src/game/ghosts/building.js';
+import {
+  ROOM_PREFERENCES,
   drainSanity,
   fillEventPool,
+  isPreferredRoom,
+  ownRoomTypes,
+  preferredRoomTypes,
   type GhostEventKind,
 } from '../src/game/ghosts/behaviours.js';
+import { generateContract } from '../src/game/contracts/index.js';
+import { generateLevel, MENU_LEVEL_SEED } from '../src/game/level/index.js';
+import { MAP_SPECS, getMap } from '../src/game/data/maps.js';
+import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
 import type { GhostContext, GhostController } from '../src/game/ghosts/types.js';
 import type {
   DoorDef,
@@ -351,7 +368,6 @@ function doorLevel(): LevelData {
       width: 1.1,
       height: 2.1,
       open: false,
-      locked: false,
     },
   ];
   return { ...makeLevel([makeRoom('room', 'hallway', 0, 0, 6)]), doors };
@@ -1896,6 +1912,64 @@ console.log('\nThe states.');
 }
 
 {
+  // The touch leaves a reading: the EMF needle jumps to 5 when the Jinn
+  // takes its bite. The needle reads the signal the ghost publishes, so
+  // the signal is the thing that has to jump - and the field alone only
+  // reaches the level the distance allows.
+  const level = roomLevel('attic', 20);
+  const player = makePlayer('p1', { x: 3.2, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const jinn = createGhostController(def('jinn'), rig.ctx);
+  let peak = 0;
+  drive(jinn, rig, 3, () => {
+    // The ghost is held on the mark, so the distance - and with it the
+    // field the needle would read on its own - is the same every frame.
+    jinn.position.x = 0;
+    jinn.position.y = 0;
+    jinn.position.z = 0;
+    peak = Math.max(peak, jinn.evidenceSignals.get('emf') ?? 0);
+  });
+  const field = 1 - 3.2 / 14;
+  check(
+    'the Jinn leaves an EMF 5 reading when it takes its bite',
+    peak > field + 0.01,
+    'the signal reached ' + peak.toFixed(2) + ' against a field of ' + field.toFixed(2),
+  );
+  check(
+    'the reading the Jinn leaves is the one the event announces',
+    rig.events.some((e) => e.kind === 'sanityDrain' && e.data?.emf === 5),
+  );
+}
+
+{
+  // A ghost that cannot leave EMF 5 must never leave one, or the board
+  // rules out the ghost that is really in the building.
+  const level = roomLevel('attic', 20);
+  const player = makePlayer('p1', { x: 10, y: 0, z: 0 });
+  const quiet = createEvidenceRuntime();
+  updateEvidence(quiet, def('aswang'), { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+  const quietField = quiet.emfLevel;
+  pulseEvidence(quiet, 'emf', 2);
+  updateEvidence(quiet, def('aswang'), { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+  check(
+    'a ghost that cannot leave EMF 5 never leaves one',
+    quiet.emfLevel === quietField && quiet.signals.get('emf5') === 0,
+    'level ' + quiet.emfLevel + ' against a field of ' + quietField,
+  );
+
+  const spiked = createEvidenceRuntime();
+  updateEvidence(spiked, def('jinn'), { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+  const jinnField = spiked.emfLevel;
+  pulseEvidence(spiked, 'emf', 2);
+  updateEvidence(spiked, def('jinn'), { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+  check(
+    'a ghost with EMF 5 in its evidence leaves one when it touches somebody',
+    jinnField < 5 && spiked.emfLevel === 5 && spiked.signals.get('emf5') === 1,
+    'level ' + jinnField + ' against ' + spiked.emfLevel,
+  );
+}
+
+{
   // The Wraith teleports to a random investigator and becomes active near
   // them.
   // The investigator stands far enough away that the ghost cannot see
@@ -1940,6 +2014,744 @@ console.log('\nThe states.');
     'smudging the Yurei puts it down for a while',
     after > before,
     `${before.toFixed(1)}s against ${after.toFixed(1)}s`,
+  );
+}
+
+/* ------------------------------------------------------------------ the body */
+
+console.log('\nThe body: the ghost is drawn moving.');
+
+/**
+ * The body of the ghost, and where it is being drawn.
+ *
+ * The ghost is simulated on the host, so the body is the only part of it a
+ * client owns: it is told where the ghost is and it draws the ghost
+ * moving there.
+ */
+function makeBody(): GhostAvatar {
+  return new GhostAvatar();
+}
+
+/** Where the body is being drawn right now. */
+function at(body: GhostAvatar): { x: number; y: number; z: number } {
+  return body.group.position;
+}
+
+/** The fastest the body is allowed to move, in metres a second. */
+const BODY_SPEED = 6;
+
+{
+  // A position that arrives all in one piece must not put the body in a new
+  // place in a single frame.
+  const body = makeBody();
+  body.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  const before = { x: at(body).x, z: at(body).z };
+  body.update({ x: 1.5, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  const step = Math.hypot(at(body).x - before.x, at(body).z - before.z);
+  check(
+    'the body closes the gap instead of jumping',
+    step > 0 && step <= BODY_SPEED * (1 / 60) + 1e-6,
+    step.toFixed(3) + 'm in one frame against a gap of 1.5m',
+  );
+}
+
+{
+  // The body ends up where the room said the ghost was.
+  const body = makeBody();
+  const told = { x: 2, y: 0, z: -1 };
+  body.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  for (let i = 0; i < 120; i++) body.update(told, 'roam', true, 1 / 60);
+  const short = Math.hypot(at(body).x - told.x, at(body).z - told.z);
+  check(
+    'the body arrives where the room said the ghost was',
+    short < 0.02,
+    short.toFixed(3) + 'm short of the mark',
+  );
+}
+
+{
+  // A position too far to be a correction is not walked across the building.
+  const body = makeBody();
+  body.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  body.update({ x: 12, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  const there = Math.abs(at(body).x - 12);
+  check(
+    'a position too far to be a correction is where the body is at once',
+    there < 0.001,
+    there.toFixed(3) + 'm away after one frame',
+  );
+}
+
+{
+  // The same walk, drawn at the network's rate and at the frame rate.
+  function drawWalk(hz: number): { length: number; longest: number; end: number } {
+    const body = makeBody();
+    const dt = 1 / hz;
+    let length = 0;
+    let longest = 0;
+    let lastX = 0;
+    let lastZ = 0;
+    const frames = Math.round(4 * hz);
+    for (let i = 0; i < frames; i++) {
+      const t = i * dt;
+      body.update({ x: t * 1.35, y: 0, z: 0 }, 'roam', true, dt);
+      const p = at(body);
+      const step = Math.hypot(p.x - lastX, p.z - lastZ);
+      if (step > longest) longest = step;
+      length += step;
+      lastX = p.x;
+      lastZ = p.z;
+    }
+    return { length, longest, end: lastX };
+  }
+  const slow = drawWalk(15);
+  const fast = drawWalk(60);
+  check(
+    'the body never moves faster than the pace it is allowed',
+    slow.longest <= BODY_SPEED * (1 / 15) + 1e-6 &&
+      fast.longest <= BODY_SPEED * (1 / 60) + 1e-6,
+    slow.longest.toFixed(3) +
+      'm at 15Hz against ' +
+      fast.longest.toFixed(3) +
+      'm at 60Hz',
+  );
+  check(
+    'the picture is the same whether the room speaks at 15Hz or at the frame rate',
+    Math.abs(slow.length - fast.length) < 0.3 && Math.abs(slow.end - fast.end) < 0.2,
+    slow.length.toFixed(2) +
+      'm at 15Hz against ' +
+      fast.length.toFixed(2) +
+      'm at 60Hz',
+  );
+}
+
+{
+  // The body holds the last place it was seen when the room goes quiet.
+  const body = makeBody();
+  body.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  body.update({ x: 1, y: 0, z: 0 }, 'roam', true, 1 / 60);
+  const heard = at(body).x;
+  const quiet = performance.now() - 5000;
+  body.update({ x: 1, y: 0, z: 0 }, 'roam', true, 1 / 60, undefined, quiet);
+  check(
+    'the body holds the last place it was seen when the room goes quiet',
+    at(body).x === heard,
+    heard.toFixed(3) + 'm, and still there',
+  );
+}
+
+{
+  // The body never writes to the position it was given, and never walks on
+  // its own: the ghost is simulated on the host and nowhere else.
+  const body = makeBody();
+  const told = { x: 4, y: 0, z: -1 };
+  const said = { ...told };
+  body.update(told, 'roam', true, 1 / 60);
+  const first = { x: at(body).x, z: at(body).z };
+  for (let i = 0; i < 30; i++) body.update(told, 'roam', true, 1 / 60);
+  const last = { x: at(body).x, z: at(body).z };
+  check(
+    'the body never writes to the position it was given',
+    told.x === said.x && told.y === said.y && told.z === said.z,
+    'the ghost is simulated on the host, not here',
+  );
+  check(
+    'the body does not walk on its own',
+    Math.abs(last.x - first.x) < 1e-9 && Math.abs(last.z - first.z) < 1e-9,
+    'it stays where the room said',
+  );
+}
+
+/* ----------------------------------------------------------------- the tells */
+
+console.log('\nThe tells: the ball, the candle and the doll.');
+
+/**
+ * A room with a ball in it: the ghost orb the ghost pushes across the floor.
+ */
+function ballRoom(): LevelData {
+  const props: PropInstance[] = [
+    {
+      id: 'ball-1',
+      kind: 'ball',
+      pos: { x: 0, y: 0.1, z: 0 },
+      rotY: 0,
+      scale: 1,
+      throwable: true,
+      movable: true,
+    },
+  ];
+  return makeLevel([makeRoom('room', 'hallway', 0, 0, 6)], [], props);
+}
+
+/**
+ * The tells a ghost performs over a stretch of game time.
+ *
+ * The ghost is held on the mark, the way the browser suite holds it: a tell
+ * needs its object within reach, and a ghost that walks out of the room
+ * before the warm-up is over never performs one.
+ */
+function tellsOf(id: string, level: LevelData, seconds = 20): string[] {
+  const player = makePlayer('p1', { x: 40, y: 0, z: 40 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def(id), rig.ctx);
+  drive(ghost, rig, seconds, () => {
+    ghost.position.x = 0;
+    ghost.position.z = 0;
+  });
+  const kinds = rig.events
+    .filter(
+      (e) =>
+        e.kind === 'ghostBall' || e.kind === 'ghostCandle' || e.kind === 'ghostDoll',
+    )
+    .map((e) => e.kind);
+  return [...new Set(kinds)];
+}
+
+{
+  // The Banshee leaves a ghost orb, so it pushes the ball across the floor.
+  const ballTells = tellsOf('banshee', ballRoom());
+  check(
+    'a ghost that can leave a ghost orb pushes the ball across the floor',
+    ballTells.includes('ghostBall'),
+    ballTells.join(', ') || 'nothing happened',
+  );
+}
+
+{
+  // The Onryo puts the flames out.
+  const candleTells = tellsOf('onryo', candleRoom());
+  check(
+    'the Onryo puts a candle out',
+    candleTells.includes('ghostCandle'),
+    candleTells.join(', ') || 'nothing happened',
+  );
+}
+
+{
+  // The Poltergeist manifests the voodoo doll in the room it is standing in.
+  const level = roomLevel('livingroom');
+  const dollTells = tellsOf('poltergeist', level, 35);
+  const doll = level.props.find((p) => p.kind === 'doll');
+  check(
+    'the Poltergeist manifests the voodoo doll',
+    dollTells.includes('ghostDoll'),
+    dollTells.join(', ') || 'nothing happened',
+  );
+  check(
+    'the voodoo doll is left in the room the ghost was standing in',
+    doll !== undefined,
+    doll
+      ? 'the doll is at ' + doll.pos.x.toFixed(1) + ',' + doll.pos.z.toFixed(1)
+      : 'no doll',
+  );
+}
+
+{
+  // A tell is the ghost's own evidence: a ghost whose roster does not name
+  // it never performs it. This is why the draw of a contract matters: the
+  // ghost that is in the building decides which tells the night can have.
+  const noBall = tellsOf('obambo', ballRoom());
+  check(
+    'a ghost whose evidence does not name a ghost orb never pushes one',
+    !noBall.includes('ghostBall'),
+    noBall.join(', ') || 'it performed no tell at all',
+  );
+  const noCandle = tellsOf('banshee', candleRoom());
+  check(
+    'a ghost whose evidence does not name a flame never puts one out',
+    !noCandle.includes('ghostCandle'),
+    noCandle.join(', ') || 'it performed no tell at all',
+  );
+  const noDoll = tellsOf('obambo', roomLevel('livingroom'), 35);
+  check(
+    'a ghost whose evidence does not name the doll never manifests one',
+    !noDoll.includes('ghostDoll'),
+    noDoll.join(', ') || 'it performed no tell at all',
+  );
+}
+
+{
+  // The draw: a contract draws its ghost from the roster, and the ghost it
+  // draws decides which tells the night can have. A draw that lands on a
+  // ghost with no tell in its evidence gives the night none - which is why
+  // a test that wants a tell has to pin the ghost, not the dice.
+  const index = Math.floor(0.5 * GHOST_ROSTER.length);
+  const drawn = GHOST_ROSTER[index];
+  const tells = GHOST_ROSTER.filter((ghost) =>
+    ghost.evidence.some((id) => id === 'ball' || id === 'candle' || id === 'doll'),
+  ).length;
+  console.log(
+    '  note: a draw of one half picks ' +
+      drawn.id +
+      ' (' +
+      drawn.evidence.join(', ') +
+      '), and ' +
+      tells +
+      ' of the ' +
+      GHOST_ROSTER.length +
+      ' ghosts can perform a tell at all.',
+  );
+}
+
+/* ---------------------------------------------------------------- the night */
+
+console.log('\nThe night: the building is the one the seed names.');
+
+/**
+ * What a building is, in a form two buildings can be compared with.
+ *
+ * The rooms it holds and where they stand, and the things in them: two
+ * buildings built from the same seed are the same building, and two built
+ * from different seeds are not.
+ */
+function signature(level: LevelData): string {
+  return JSON.stringify({
+    rooms: level.rooms.map((room) => [room.type, room.rect.minX, room.rect.maxZ]),
+    props: level.props.map((prop) => [
+      prop.kind,
+      prop.pos.x.toFixed(2),
+      prop.pos.z.toFixed(2),
+    ]),
+  });
+}
+
+{
+  // A level says which seed named it and which map it was made from.
+  const spec = MAP_SPECS[0];
+  const level = generateLevel(spec, 20251215);
+  check(
+    'a building says which seed named it',
+    level.seed === 20251215,
+    'seed ' + String(level.seed),
+  );
+  check(
+    'a building says which map it was made from',
+    level.mapId === spec.id,
+    String(level.mapId),
+  );
+}
+
+{
+  // The menu's building is a preview of a place. The night is played in the
+  // building the contract's own seed names, and that is not the menu's.
+  const spec = MAP_SPECS[0];
+  const menu = generateLevel(spec, MENU_LEVEL_SEED);
+  const contract = generateLevel(spec, 20251215);
+  check(
+    "the building a contract is played in is not the menu's building",
+    signature(contract) !== signature(menu) && contract.seed !== menu.seed,
+    'the menu is seed ' + menu.seed + ', the night is seed ' + contract.seed,
+  );
+}
+
+{
+  // Two contracts with different seeds are two different buildings.
+  const spec = MAP_SPECS[0];
+  const one = generateLevel(spec, 11);
+  const other = generateLevel(spec, 22);
+  check(
+    'two contracts with different seeds do not produce the same building',
+    signature(one) !== signature(other),
+    'seed 11 against seed 22',
+  );
+}
+
+{
+  // The contract is proved against a building, and that building is the one
+  // its own seed names.
+  const spec = MAP_SPECS[1];
+  const result = generateContract({
+    seed: 4242,
+    difficulty: 'medium',
+    mapId: spec.id,
+    survivors: 4,
+  });
+  if (!result.ok) {
+    check(
+      'the contract is built from the seed it names',
+      false,
+      'the contract was refused: ' + result.refusal.reason,
+    );
+  } else {
+    const contract = result.contract;
+    const proved = generateLevel(spec, contract.levelSeed);
+    check(
+      'the contract is built from the seed it names',
+      contract.levelSeed === contract.seed,
+      'level seed ' + contract.levelSeed + ', contract seed ' + contract.seed,
+    );
+    check(
+      'the building the contract was proved against is the building that is played',
+      proved.seed === contract.levelSeed &&
+        proved.mapId === spec.id &&
+        signature(proved) === signature(generateLevel(spec, contract.seed)),
+      'the proved building and the played building are the same one',
+    );
+  }
+}
+
+/* --------------------------------------------------------------- the tables */
+
+console.log('\nThe tables: every key is an id the roster uses.');
+
+{
+  // A table keyed by a ghost id is a table whose keys have to BE ghost ids.
+  // A key that is not an id is a lookup that never matches: the ghost it
+  // was written for falls through to the default rooms, haunts a place
+  // nobody wrote for it, and says nothing about it. The table is read from
+  // the source of truth rather than copied here, so this check cannot
+  // drift away from the code it polices.
+  const rosterIds = new Set<string>(GHOST_ROSTER.map((ghost) => ghost.id));
+
+  const deadKeys = ROOM_PREFERENCES.filter(([key]) => !rosterIds.has(key)).map(
+    ([key]) => key,
+  );
+  check(
+    'every room preference is keyed by a ghost the roster has',
+    deadKeys.length === 0,
+    deadKeys.length === 0
+      ? GHOST_ROSTER.length + ' ghosts'
+      : 'no such ghost: ' + deadKeys.join(', '),
+  );
+
+  // And the other way round: a ghost with no key at all falls through to
+  // the default rooms, which is the same bug the other way.
+  const missing = GHOST_ROSTER.filter(
+    (ghost) => !ROOM_PREFERENCES.some(([key]) => key === ghost.id),
+  ).map((ghost) => ghost.id);
+  check(
+    'every ghost the roster has says which rooms it prefers',
+    missing.length === 0,
+    missing.length === 0 ? 'all ' + GHOST_ROSTER.length : missing.join(', '),
+  );
+
+  // The rule table is keyed by the same ids.
+  const deadRules = Object.keys(GHOST_RULES).filter((key) => !rosterIds.has(key));
+  check(
+    'every rule is keyed by a ghost the roster has',
+    deadRules.length === 0,
+    deadRules.length === 0
+      ? Object.keys(GHOST_RULES).length + ' rules'
+      : deadRules.join(', '),
+  );
+
+  // The rooms a ghost prefers are room ids the maps build. A room no map
+  // builds is a ghost that haunts nowhere, and the contract generator
+  // compares these names with the room types exactly: a name that is only
+  // right after normalisation is a name that does not match.
+  const built = new Set<string>();
+  for (const spec of MAP_SPECS) {
+    for (const recipe of spec.rooms) built.add(recipe.type);
+  }
+  const unknownRooms: string[] = [];
+  for (const [key, rooms] of ROOM_PREFERENCES) {
+    for (const room of rooms) {
+      if (!built.has(room)) unknownRooms.push(key + ' prefers ' + room);
+    }
+  }
+  check(
+    'every room a ghost prefers is a room the eight buildings build',
+    unknownRooms.length === 0,
+    unknownRooms.length === 0 ? 'all eight maps' : unknownRooms.join('; '),
+  );
+
+  // And each ghost has somewhere to go in at least one of them.
+  const nowhere: string[] = [];
+  for (const ghost of GHOST_ROSTER) {
+    const preferred = ownRoomTypes(ghost);
+    const has = MAP_SPECS.some((spec) =>
+      preferred.some((room) => spec.rooms.some((recipe) => recipe.type === room)),
+    );
+    if (!has) nowhere.push(ghost.id);
+  }
+  check(
+    'every ghost has a room of its own in at least one of the eight buildings',
+    nowhere.length === 0,
+    nowhere.length === 0
+      ? 'all ' + GHOST_ROSTER.length + ' ghosts'
+      : nowhere.join(', '),
+  );
+
+  // The Myling: it was keyed by a word that is not its id, so the lookup
+  // never matched and it haunted the default rooms instead of the ones
+  // written for it.
+  const myling = ownRoomTypes(def('myling'));
+  check(
+    'the Myling haunts the rooms written for it',
+    myling.join(',') === 'hallway,attic,foyer',
+    myling.join(', '),
+  );
+
+  // The map table's alias: the lobby names a place by its building style,
+  // and the alias has to resolve to the map that has that style.
+  const wrongMap: string[] = [];
+  for (const spec of MAP_SPECS) {
+    const byStyle = getMap(spec.buildingStyle);
+    if (!byStyle || byStyle.id !== spec.id) {
+      wrongMap.push(spec.buildingStyle + ' -> ' + (byStyle ? byStyle.id : 'nothing'));
+    }
+    const byId = getMap(spec.id);
+    if (!byId || byId.id !== spec.id) {
+      wrongMap.push(spec.id + ' -> ' + (byId ? byId.id : 'nothing'));
+    }
+  }
+  check(
+    'every map is found by its own id and by its building style',
+    wrongMap.length === 0,
+    wrongMap.length === 0 ? 'all eight maps' : wrongMap.join(', '),
+  );
+}
+
+/* ----------------------------------------------------------------- the rooms */
+
+console.log('\nThe rooms: which rooms the ghost prefers.');
+
+{
+  // The building's own rooms win over the ghost's own.
+  const yokai = def('yokai');
+  const roster = preferredRoomTypes(yokai);
+  const building = ['classroom', 'gym', 'principal_office'];
+  const chosen = preferredRoomTypes(yokai, building);
+  check(
+    "the building's own rooms win over the ghost's own",
+    chosen.length === building.length &&
+      chosen.every((room) => building.includes(room)),
+    'the Yokai prefers ' + chosen.join(', ') + ' instead of ' + roster.join(', '),
+  );
+  check(
+    'the ghost falls back to its own rooms when the building says nothing',
+    preferredRoomTypes(yokai, []).join(',') === roster.join(','),
+    roster.join(', '),
+  );
+}
+
+{
+  // Every building says which rooms its ghost prefers, and every one of
+  // them is a room the building has.
+  const problems: string[] = [];
+  for (const spec of MAP_SPECS) {
+    const rooms = spec.rooms.map((recipe, index) =>
+      makeRoom(spec.id + '-' + index, recipe.type, index * 40, 0, 6),
+    );
+    const level = makeLevel(rooms);
+    const found = buildingActivityRooms(level);
+    if (found.mapId !== spec.id) {
+      problems.push(spec.id + ' was read as ' + String(found.mapId));
+    }
+    if (found.rooms.length === 0) {
+      problems.push(spec.id + ' says no room at all');
+    }
+    for (const room of found.rooms) {
+      if (!rooms.some((r) => normaliseRoomType(r.type) === normaliseRoomType(room))) {
+        problems.push(spec.id + ' prefers ' + room + ', which it does not have');
+      }
+    }
+    // A room a map names that the map does not build is a promise the
+    // building cannot keep, and the building says so by dropping it.
+    if (found.missing.length > 0) {
+      const built = [...new Set(spec.rooms.map((recipe) => recipe.type))].sort();
+      problems.push(
+        spec.id +
+          ' names ' +
+          found.missing.join(', ') +
+          ', which it does not build; it builds ' +
+          built.join(', '),
+      );
+    }
+  }
+  check(
+    'every building says which rooms its ghost prefers, and every one of them is a room it has',
+    problems.length === 0,
+    problems.length === 0 ? 'all eight buildings' : problems.join('; '),
+  );
+}
+
+{
+  // The map table itself: every room a map names is a room that map builds.
+  const problems: string[] = [];
+  for (const spec of MAP_SPECS) {
+    const built = new Set(spec.rooms.map((recipe) => recipe.type));
+    for (const room of spec.activityRooms) {
+      if (!built.has(room)) {
+        problems.push(spec.id + ' names ' + room + ', which it does not build');
+      }
+    }
+  }
+  check(
+    'every room a map names is a room that map builds',
+    problems.length === 0,
+    problems.length === 0 ? 'all eight maps' : problems.join('; '),
+  );
+}
+
+{
+  // The same question, asked of the buildings that are really built: a map
+  // that names a room its own building does not have is a promise the
+  // building cannot keep, and the building says so by dropping the room.
+  const problems: string[] = [];
+  for (const spec of MAP_SPECS) {
+    const level = generateLevel(spec, MENU_LEVEL_SEED);
+    const found = buildingActivityRooms(level);
+    if (found.mapId !== spec.id) {
+      problems.push(spec.id + ' was read as ' + String(found.mapId));
+    }
+    if (found.missing.length > 0) {
+      problems.push(
+        spec.id +
+          ' names ' +
+          found.missing.join(', ') +
+          ', which the building does not have',
+      );
+    }
+  }
+  check(
+    'every room a map names is a room the building that is built has',
+    problems.length === 0,
+    problems.length === 0 ? 'all eight buildings' : problems.join('; '),
+  );
+}
+
+{
+  // A building that is not one of the eight has nothing to say, so the ghost
+  // uses its own rooms.
+  const level = makeLevel([makeRoom('one', 'hallway', 0, 0, 6)]);
+  const found = buildingActivityRooms(level);
+  check(
+    'a building that is not one of the eight has nothing to say',
+    mapForLevel(level) === null && found.mapId === null && found.rooms.length === 0,
+    'so the ghost uses its own rooms',
+  );
+}
+
+{
+  // The rule that decides which rooms a ghost prefers is written once, and
+  // the ghost roster's own table is written once. Two copies of either is
+  // two rules that can disagree, and the ghost and the contract would then
+  // be talking about two different rooms.
+  const definedIn = (name: string): string[] => {
+    const found: string[] = [];
+    for (const [path, source] of files) {
+      const re = new RegExp('(export\\s+)?function\\s+' + name + '\\s*\\(');
+      if (re.test(source)) found.push(path.replace(/\\/g, '/'));
+    }
+    return found;
+  };
+  const rule = definedIn('preferredRoomTypes');
+  check(
+    'the rule that picks the rooms a ghost prefers is written once',
+    rule.length === 1 && rule[0] === 'src/game/ghosts/behaviours.ts',
+    rule.join(', ') || 'nowhere',
+  );
+  const roomTest = definedIn('isPreferredRoom');
+  check(
+    'the test for a room a ghost prefers is written once',
+    roomTest.length === 1 && roomTest[0] === 'src/game/ghosts/behaviours.ts',
+    roomTest.join(', ') || 'nowhere',
+  );
+  const own = definedIn('ownRoomTypes');
+  check(
+    "the ghost roster's own list of rooms is written once",
+    own.length === 1 && own[0] === 'src/game/ghosts/behaviours.ts',
+    own.join(', ') || 'nowhere',
+  );
+  const tables: string[] = [];
+  for (const [path, source] of files) {
+    if (/const\s+ROOM_PREFERENCES\b/.test(source)) {
+      tables.push(path.replace(/\\/g, '/'));
+    }
+  }
+  check(
+    "the ghost roster's table of rooms is not copied anywhere",
+    tables.length === 1 && tables[0] === 'src/game/ghosts/behaviours.ts',
+    tables.join(', ') || 'nowhere',
+  );
+}
+
+{
+  // The rule the game uses and the promise the contract makes are the same
+  // room: the contract names the building's haunted room, and the ghost
+  // haunts it.
+  const problems: string[] = [];
+  for (const spec of MAP_SPECS) {
+    let haunt: string | null = null;
+    let refused = '';
+    for (const seed of [20251214, 7, 99, 1234, 55555]) {
+      const result = generateContract({
+        seed,
+        difficulty: 'medium',
+        mapId: spec.id,
+        survivors: 4,
+      });
+      if (!result.ok) {
+        refused = result.refusal.reason;
+        continue;
+      }
+      haunt = result.contract.hauntRoom;
+      break;
+    }
+    if (haunt === null) {
+      problems.push(spec.id + ': no contract could be made (' + refused + ')');
+      continue;
+    }
+    if (!spec.activityRooms.includes(haunt)) {
+      problems.push(
+        spec.id +
+          ': the contract haunts the ' +
+          haunt +
+          ', which the building does not name',
+      );
+    }
+  }
+  check(
+    "the contract's room is the room the building names",
+    problems.length === 0,
+    problems.length === 0 ? 'all eight buildings' : problems.join('; '),
+  );
+}
+
+{
+  // A building that could be two of the eight is not a guess: the foyer, the
+  // hallway and the kitchen are three of the school and three of the house
+  // and three of the lighthouse, so a building with only those says nothing.
+  const level = makeLevel([
+    makeRoom('a', 'foyer', 0, 0, 6),
+    makeRoom('b', 'hallway', 20, 0, 6),
+    makeRoom('c', 'kitchen', 40, 0, 6),
+  ]);
+  const found = buildingActivityRooms(level);
+  check(
+    'a building that could be two of the eight says nothing',
+    mapForLevel(level) === null && found.rooms.length === 0,
+    'so the ghost uses its own rooms',
+  );
+}
+
+{
+  // The ghost walks to the room the building prefers.
+  const rooms = [
+    makeRoom('class', 'classroom', 0, 0, 8),
+    makeRoom('kitchen', 'kitchen', 40, 0, 8),
+  ];
+  const level = makeLevel(rooms);
+  const player = makePlayer('p1', { x: 200, y: 0, z: 200 });
+  // The investigator is down: a ghost that can see nobody roams.
+  player.dead = true;
+  const rig = makeRig(level, [player], undefined, () => 0.9);
+  rig.ctx.activityRooms = ['classroom'];
+  const yokai = createGhostController(def('yokai'), rig.ctx);
+  drive(yokai, rig, 60);
+  const room = roomAt(level, yokai.position);
+  check(
+    'the ghost walks to the room the building prefers',
+    room !== null && room.type === 'classroom',
+    room ? room.type : 'nowhere',
+  );
+  check(
+    'the ghost does not walk to a room the building does not prefer',
+    !isPreferredRoom(def('yokai'), 'kitchen', ['classroom']) &&
+      isPreferredRoom(def('yokai'), 'classroom', ['classroom']),
+    "the kitchen is the ghost's own room, and the building says otherwise",
   );
 }
 

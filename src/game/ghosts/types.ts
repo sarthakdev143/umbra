@@ -78,6 +78,16 @@ export interface GhostContext {
    * its room is a team it comes for.
    */
   speaking?: ReadonlySet<PlayerId>;
+  /**
+   * The rooms the building says its ghost prefers.
+   *
+   * The map table carries them (MapSpec.activityRooms), and a building that
+   * names its own rooms says so for every ghost in it. A host that knows
+   * which building it is hands them over here; a ghost that is left without
+   * them asks the building what it is, and falls back to its own rooms when
+   * the building cannot say.
+   */
+  activityRooms?: readonly string[];
 }
 
 export interface GhostController {

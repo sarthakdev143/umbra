@@ -29,19 +29,21 @@ import type { GhostContext, GhostController } from './types.js';
 import {
   createEvidenceRuntime,
   eraseFingerprints,
+  hasEvidence,
   pulseEvidence,
   updateEvidence,
   type EvidenceRuntime,
 } from './evidence.js';
+import { buildingActivityRooms, type BuildingRooms } from './building.js';
 import {
   drainSanity,
   evaluateEnvironment,
   fillEventPool,
   hasSilhouette,
   inViewCone,
+  isPreferredRoom,
   movementBlock,
   performEvent,
-  preferredRoomTypes,
   teleport,
   type GhostEnvironment,
   type GhostEventKind,
@@ -50,7 +52,6 @@ import {
   advancePath,
   dist3D,
   hasLineOfSight,
-  normaliseRoomType,
   roomAt,
   roomCentre,
   steerTo,
@@ -102,6 +103,13 @@ const EMPTY_PATH: readonly Vec3[] = [];
  * nothing about how much, so a modest cost is used.
  */
 const THROW_SANITY_COST = 8;
+/**
+ * How long the EMF needle stays at 5 after a ghost touches an investigator.
+ *
+ * The reading is the tell of the touch: the needle jumps to 5, and the
+ * field takes it back when the spike is over.
+ */
+const EMF_SPIKE_SECONDS = 2;
 /**
  * How often a ghost makes a paranormal sound, in seconds.
  *
@@ -183,6 +191,12 @@ class GhostBrain implements GhostController {
   private repathCountdown = 0;
   private readonly roamTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private roamTimer = 0;
+  /**
+   * The rooms the building says its ghost prefers, worked out once.
+   *
+   * The building is only asked when the host has not already said.
+   */
+  private buildingRooms: BuildingRooms | null = null;
 
   /** Mode timers. */
   private modeTimer = 0;
@@ -1164,7 +1178,8 @@ class GhostBrain implements GhostController {
    * The Jinn takes a quarter of a player's nerve in one go.
    *
    * It takes it from somebody in its room or within three metres of it, and
-   * the reading shows up at the fuse box.
+   * the touch leaves a reading: the EMF needle jumps to 5 for a moment,
+   * which is the tell of a ghost that has EMF 5 in its evidence.
    */
   private takeSanityHit(ctx: GhostContext, amount: number): void {
     let victim: PlayerState | null = null;
@@ -1180,11 +1195,16 @@ class GhostBrain implements GhostController {
     }
     if (victim === null) return;
     victim.sanity = clamp(victim.sanity - amount, 0, CONFIG.sanity.max);
+    // The touch leaves the reading the event announces. Only a ghost whose
+    // own evidence includes EMF 5 can leave one, or the board would rule
+    // out the ghost that is really in the building.
+    const spiked = hasEvidence(this.def, 'emf5');
+    if (spiked) pulseEvidence(this.evidence, 'emf', EMF_SPIKE_SECONDS);
     ctx.emit({
       kind: 'sanityDrain',
       pos: victim.pos,
       id: victim.id,
-      data: { amount, ghost: this.def.id, applied: true, emf: 5 },
+      data: { amount, ghost: this.def.id, applied: true, emf: spiked ? 5 : 0 },
     });
   }
 
@@ -1936,6 +1956,25 @@ class GhostBrain implements GhostController {
     });
   }
 
+  /**
+   * The rooms the building says its ghost prefers.
+   *
+   * A host that knows which building it is hands its own list over on the
+   * context, and that list is the answer. Otherwise the building is asked
+   * what it is: the level carries the rooms it was built from, and the map
+   * whose rooms they are says which rooms the ghost prefers there. A
+   * building that cannot be worked out has nothing to say, and the ghost's
+   * own rooms are the answer.
+   */
+  private roomsItPrefers(ctx: GhostContext): readonly string[] {
+    const given = ctx.activityRooms;
+    if (given !== undefined && given.length > 0) return given;
+    if (this.buildingRooms === null) {
+      this.buildingRooms = buildingActivityRooms(ctx.level);
+    }
+    return this.buildingRooms.rooms;
+  }
+
   /** Drifts to a room the players recently visited, or a room it likes. */
   private chooseRoamDestination(ctx: GhostContext): void {
     const level: LevelData = ctx.level;
@@ -1967,17 +2006,14 @@ class GhostBrain implements GhostController {
       }
     }
 
-    // Otherwise it hangs out in the kind of room it prefers.
-    const wanted = preferredRoomTypes(this.def);
+    // Otherwise it hangs out in the kind of room it prefers: the building's
+    // own rooms when the building says so, and the ghost's own rooms when
+    // it does not. One rule, so the ghost and the contract that promised it
+    // a room are talking about the same room.
+    const preferred = this.roomsItPrefers(ctx);
     const matches: string[] = [];
     for (const r of rooms) {
-      const type = normaliseRoomType(r.type);
-      for (const w of wanted) {
-        if (type === normaliseRoomType(w)) {
-          matches.push(r.id);
-          break;
-        }
-      }
+      if (isPreferredRoom(this.def, r.type, preferred)) matches.push(r.id);
     }
     if (matches.length > 0) {
       const pick =

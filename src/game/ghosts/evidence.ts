@@ -12,6 +12,8 @@
  *  - "emf" is the field strength the EMF needle reads and "emf5" is the journal
  *    evidence id for a level 5 reading. Both are published so the equipment
  *    module and the journal agree on the same field.
+ *  - A ghost that touches an investigator leaves a level 5 reading for a
+ *    moment: the needle jumps to 5 and falls back to the field afterwards.
  */
 
 import { clamp } from '../../core/math';
@@ -157,7 +159,16 @@ export function updateEvidence(
   // EMF: every ghost leaves a field. The needle reads 1..5 from the strength.
   // A ghost that does not have EMF evidence can never push the needle to 5.
   const emfCap = hasEvidence(def, 'emf5') ? 1 : 0.6;
-  const emf = Math.min(prox(RANGES.emf), emfCap);
+  const field = Math.min(prox(RANGES.emf), emfCap);
+  // The spike: a ghost that touches an investigator leaves a level 5 reading
+  // for a moment, and the needle shows it while it lasts. It is a pulse, so
+  // it fades on its own and the field takes over again.
+  //
+  // Only a ghost whose own evidence includes EMF 5 can leave one. A ghost
+  // that cannot leave EMF 5 must never show one, or the board rules out the
+  // ghost that is really in the building.
+  const spike = hasEvidence(def, 'emf5') && (rt.pulses.get('emf') ?? 0) > 0 ? 1 : 0;
+  const emf = Math.max(field, spike);
   signals.set('emf', emf);
   // The journal evidence for a level 5 reading belongs to the ghosts that can
   // leave one. The field is published for every ghost, the reading is not: a
@@ -169,6 +180,7 @@ export function updateEvidence(
   // Spirit box: only close by, and only when the ghost allows it.
   rt.mimicsVoice = def.abilities.mimicsVoice === true;
   rt.spiritboxActive =
+    hasEvidence(def, 'spiritbox') &&
     def.abilities.hideFromSpiritBox !== true &&
     playerPos !== null &&
     dist < RANGES.spiritbox;
@@ -305,7 +317,10 @@ export function updateEvidence(
   );
 }
 
-/** Raises a transient signal (a flicker, a doll grab, a smudge burn). */
+/**
+ * Raises a transient signal (a flicker, a doll grab, a smudge burn, an EMF
+ * spike after a ghost touches somebody).
+ */
 export function pulseEvidence(rt: EvidenceRuntime, id: string, seconds: number): void {
   rt.pulses.set(id, seconds);
 }

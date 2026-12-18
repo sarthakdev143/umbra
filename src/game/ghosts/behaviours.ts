@@ -142,41 +142,55 @@ export function movementBlock(def: GhostDef, env: GhostEnvironment): FreezeReaso
 }
 
 /**
- * Rooms a ghost prefers, keyed by a keyword of its id or name.
+ * Rooms a ghost prefers, keyed by the ghost's id.
  *
- * Every room named here is one the maps actually build: a ghost that
- * prefers a room no building has is a ghost with no preferred room at all,
- * and it roams where the roster says it haunts. The list is ordered, and
- * the ghost takes the first of them the building it is in actually has.
+ * This is the ghost's own list: what the ghost is like, before any
+ * building has a say. Every room named here is a room id the maps
+ * actually build - the ids in MapSpec.rooms - and a ghost that prefers a
+ * room no building has is a ghost with no preferred room at all, and it
+ * roams where the roster says it haunts. The list is ordered, and the
+ * ghost takes the first of them the building it is in actually has.
+ *
+ * The key is the ghost's id, written exactly as the roster writes it, and
+ * the lookup is exact. A key that is not an id is a lookup that never
+ * matches: the ghost falls through to the default rooms and haunts a
+ * place it was never written for, and nothing says so. That is the kind
+ * of bug that hides itself, so tools/inspect-ghosts.ts checks every key
+ * against the roster and every room against the maps.
+ *
+ * A building that names its own rooms (MapSpec.activityRooms) says so for
+ * every ghost in it, and the building's list is the one that is used. The
+ * rule that decides between them is preferredRoomTypes below, so there is
+ * only ever one of them.
  */
-const ROOM_PREFERENCES: ReadonlyArray<readonly [string, readonly string[]]> = [
+export const ROOM_PREFERENCES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['aswang', ['infirmary', 'attic', 'hallway']],
   ['banshee', ['hallway', 'attic', 'foyer']],
   ['dayan', ['kitchen', 'foyer', 'hallway']],
   ['deildegast', ['basement', 'utility_room', 'attic']],
   ['demon', ['kitchen', 'hallway', 'foyer']],
   ['deogen', ['hallway', 'attic', 'foyer']],
-  ['gallu', ['livingroom', 'bedroom', 'kitchen']],
+  ['gallu', ['living_room', 'bedroom', 'kitchen']],
   ['goryo', ['infirmary', 'bedroom', 'attic']],
   ['hantu', ['basement', 'utility_room', 'kitchen']],
   ['jinn', ['attic', 'utility_room', 'basement']],
   ['kormos', ['hallway', 'attic', 'basement']],
   ['mare', ['bedroom', 'day_room', 'hallway']],
   ['moroi', ['attic', 'infirmary', 'utility_room']],
-  ['muling', ['hallway', 'attic', 'foyer']],
+  ['myling', ['hallway', 'attic', 'foyer']],
   ['obake', ['infirmary', 'foyer', 'bedroom']],
-  ['obambo', ['livingroom', 'bedroom', 'hallway']],
+  ['obambo', ['living_room', 'bedroom', 'hallway']],
   ['oni', ['hallway', 'greenhouse', 'foyer']],
   ['onryo', ['bedroom', 'foyer', 'hallway']],
   ['phantom', ['hallway', 'study', 'foyer']],
-  ['poltergeist', ['kitchen', 'livingroom', 'bedroom']],
-  ['raiju', ['study', 'livingroom', 'hallway']],
+  ['poltergeist', ['kitchen', 'living_room', 'bedroom']],
+  ['raiju', ['study', 'living_room', 'hallway']],
   ['revenant', ['hallway', 'study', 'foyer']],
-  ['shade', ['bedroom', 'day_room', 'livingroom']],
+  ['shade', ['bedroom', 'day_room', 'living_room']],
   ['spirit', ['hallway', 'foyer', 'bedroom']],
-  ['thaye', ['livingroom', 'bedroom', 'hallway']],
-  ['mimic', ['foyer', 'hallway', 'kitchen']],
-  ['twins', ['bedroom', 'day_room', 'hallway']],
+  ['thaye', ['living_room', 'bedroom', 'hallway']],
+  ['the_mimic', ['foyer', 'hallway', 'kitchen']],
+  ['the_twins', ['bedroom', 'day_room', 'hallway']],
   ['wraith', ['hallway', 'attic', 'basement']],
   ['yokai', ['attic', 'utility_room', 'basement']],
   ['yurei', ['hallway', 'foyer', 'bedroom']],
@@ -184,19 +198,61 @@ const ROOM_PREFERENCES: ReadonlyArray<readonly [string, readonly string[]]> = [
 
 const DEFAULT_ROOMS = ['hallway', 'foyer', 'bedroom'];
 
-/** The room archetypes this ghost likes to hang out in. */
-export function preferredRoomTypes(def: GhostDef): readonly string[] {
+/**
+ * The rooms the ghost's own roster says it prefers.
+ *
+ * This is a fact about the ghost, not a rule: it says what the ghost is
+ * like, and it is the answer for a building that names no rooms of its
+ * own. It does not decide anything - {@link preferredRoomTypes} does.
+ *
+ * The key is matched exactly, so a key can never match the wrong ghost
+ * and a ghost whose key is wrong falls through to the default rooms
+ * instead of the rooms written for it. The inspector checks every key
+ * against the roster, so that fall-through cannot happen quietly.
+ */
+export function ownRoomTypes(def: GhostDef): readonly string[] {
   const id = def.id.toLowerCase();
-  const name = def.name.toLowerCase();
+  const name = def.name.toLowerCase().replace(/[\s_]+/g, '');
   for (const [key, rooms] of ROOM_PREFERENCES) {
-    if (id.includes(key) || name.includes(key)) return rooms;
+    if (id === key) return rooms;
+    if (name === key.replace(/[\s_]+/g, '')) return rooms;
   }
   return DEFAULT_ROOMS;
 }
 
-/** True when the room's archetype is one the ghost prefers. */
-export function isPreferredRoom(def: GhostDef, roomType: string): boolean {
-  const wanted = preferredRoomTypes(def).map(normaliseRoomType);
+/**
+ * The rooms this ghost prefers.
+ *
+ * One rule, and only one: the building's own list wins when the building
+ * has one, and the ghost's own list is the answer when the building does
+ * not. There is no second rule that can disagree with this one, so the
+ * ghost and the contract that promised it a room are always talking about
+ * the same room.
+ *
+ * @param mapRooms the rooms the building says its ghost prefers, from the
+ * map's own table. Left out, or empty, the ghost's own list is the answer.
+ */
+export function preferredRoomTypes(
+  def: GhostDef,
+  mapRooms?: readonly string[],
+): readonly string[] {
+  const fromMap = (mapRooms ?? []).filter((room) => room.trim() !== '');
+  if (fromMap.length > 0) return fromMap;
+  return ownRoomTypes(def);
+}
+
+/**
+ * True when the room's archetype is one the ghost prefers.
+ *
+ * @param mapRooms the rooms the building says its ghost prefers. Left out,
+ * the ghost's own list is the answer.
+ */
+export function isPreferredRoom(
+  def: GhostDef,
+  roomType: string,
+  mapRooms?: readonly string[],
+): boolean {
+  const wanted = preferredRoomTypes(def, mapRooms).map(normaliseRoomType);
   return wanted.includes(normaliseRoomType(roomType));
 }
 

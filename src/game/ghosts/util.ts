@@ -35,17 +35,22 @@ export function dist3D(a: Vec3, b: Vec3): number {
 /** Segment vs axis aligned box (Liang-Barsky). No allocation. */
 function segmentHitsAabb(
   ax: number,
+  ay: number,
   az: number,
   bx: number,
+  by: number,
   bz: number,
   minX: number,
+  minY: number,
   minZ: number,
   maxX: number,
+  maxY: number,
   maxZ: number,
 ): boolean {
   let tmin = 0;
   let tmax = 1;
   const dx = bx - ax;
+  const dy = by - ay;
   const dz = bz - az;
 
   if (dx === 0) {
@@ -53,6 +58,18 @@ function segmentHitsAabb(
   } else {
     const t1 = (minX - ax) / dx;
     const t2 = (maxX - ax) / dx;
+    const lo = t1 < t2 ? t1 : t2;
+    const hi = t1 < t2 ? t2 : t1;
+    if (lo > tmin) tmin = lo;
+    if (hi < tmax) tmax = hi;
+    if (tmin > tmax) return false;
+  }
+
+  if (dy === 0) {
+    if (ay < minY || ay > maxY) return false;
+  } else {
+    const t1 = (minY - ay) / dy;
+    const t2 = (maxY - ay) / dy;
     const lo = t1 < t2 ? t1 : t2;
     const hi = t1 < t2 ? t2 : t1;
     if (lo > tmin) tmin = lo;
@@ -78,12 +95,16 @@ function segmentHitsAabb(
 /** Segment vs a box that may be rotated around Y. */
 function segmentHitsBox(
   ax: number,
+  ay: number,
   az: number,
   bx: number,
+  by: number,
   bz: number,
   cx: number,
+  cy: number,
   cz: number,
   hx: number,
+  hy: number,
   hz: number,
   rotY: number,
 ): boolean {
@@ -93,12 +114,26 @@ function segmentHitsBox(
   const daz = az - cz;
   const dbx = bx - cx;
   const dbz = bz - cz;
-  // world -> box local (inverse Y rotation)
+  // world -> box local (inverse Y rotation); the box only turns about Y, so
+  // Y passes through untouched.
   const lax = dax * cos + daz * sin;
   const laz = -dax * sin + daz * cos;
   const lbx = dbx * cos + dbz * sin;
   const lbz = -dbx * sin + dbz * cos;
-  return segmentHitsAabb(lax, laz, lbx, lbz, -hx, -hz, hx, hz);
+  return segmentHitsAabb(
+    lax,
+    ay - cy,
+    laz,
+    lbx,
+    by - cy,
+    lbz,
+    -hx,
+    -hy,
+    -hz,
+    hx,
+    hy,
+    hz,
+  );
 }
 
 /** Cheap overlap test between the segment's bounding box and an axis aligned box. */
@@ -148,12 +183,16 @@ export function hasLineOfSight(level: LevelData, from: Vec3, to: Vec3): boolean 
     if (
       segmentHitsBox(
         from.x,
+        from.y,
         from.z,
         to.x,
+        to.y,
         to.z,
         c.pos.x,
+        c.pos.y,
         c.pos.z,
         c.half.x,
+        c.half.y,
         c.half.z,
         c.rotY,
       )
@@ -167,8 +206,23 @@ export function hasLineOfSight(level: LevelData, from: Vec3, to: Vec3): boolean 
     const d = doors[i];
     if (d.open) continue;
     const half = d.width * 0.5;
+    const halfH = d.height * 0.5;
     if (
-      segmentHitsBox(from.x, from.z, to.x, to.z, d.pos.x, d.pos.z, half, 0.12, d.rotY)
+      segmentHitsBox(
+        from.x,
+        from.y,
+        from.z,
+        to.x,
+        to.y,
+        to.z,
+        d.pos.x,
+        d.pos.y + halfH,
+        d.pos.z,
+        half,
+        halfH,
+        0.12,
+        d.rotY,
+      )
     ) {
       return false;
     }

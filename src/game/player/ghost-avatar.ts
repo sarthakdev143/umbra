@@ -26,6 +26,21 @@
  * 0.10 m above the floor and the body drifted another 0.05 m up and down, so
  * the figure hung in the air over the floorboards with a hard edge under it.
  *
+ * Why the silhouette was a scatter of shards
+ * -------------------------------------
+ * The figure was five meshes: the robe, the cowl, the brow and the two
+ * sleeves, each with its own cold rim around it, all of them translucent and
+ * all of them drawn over each other. What the player saw was therefore a set
+ * of bright-edged pieces lying on top of one another rather than a person,
+ * and a player photographed shards.
+ *
+ * The parts are one surface and one draw call now, so the rim belongs to the
+ * figure and not to its pieces. The robe is dark grey rather than black as
+ * well: the cold rim is an emissive edge, and on a body that is almost black
+ * it was the only thing there was to see, while the torch's light had
+ * nothing to land on and the robe was a hole in the picture. A body that
+ * reflects a little of the light is cloth, and cloth in a torch beam reads.
+ *
  * How the hem dissolves
  * ---------------------
  * The robe reaches a little below the floor and the fragment shader fades the
@@ -40,9 +55,26 @@
  * (room.baseY, and the navigation grid's waypoints) into the ghost's
  * position, so the group origin sits exactly on the floorboards and local
  * y = 0 is the floor. The hem is modelled to land there.
+ *
+ * How the body moves
+ * -----------------
+ * The ghost is simulated on the host and nowhere else, so a client never
+ * decides where the ghost is: it is told. What the client was doing was
+ * drawing that position as it arrived, so a position that came late or came
+ * in one piece put the body in a new place in a single frame and the ghost
+ * teleported across the room.
+ *
+ * The body is therefore given the last position it was told about and the
+ * time it was seen, and it draws itself moving there: the gap between the
+ * body and the position closes at a bounded pace, so the picture glides
+ * whether the room speaks fifteen times a second or sixty. A gap too large
+ * to be a correction is not walked at all - the body is simply there,
+ * because a body that slid across the building for three seconds is worse
+ * than one that blinks.
  */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** The robe: radius and height above the floor, hem first. */
 const ROBE_PROFILE: ReadonlyArray<readonly [number, number]> = [
@@ -116,6 +148,49 @@ const FAR_DISTANCE = 16;
 /** How much of itself a ghost keeps at the far end of that distance. */
 const FAR_OPACITY = 0.3;
 
+/**
+ * How long the body takes to close on the position it was told about.
+ *
+ * The gap between the body and the position decays like this, so the body
+ * is always a little behind the truth and always moving towards it. At the
+ * ghost's own walking pace that is a few centimetres, which nobody can see.
+ */
+const FOLLOW_TAU = 0.05;
+
+/**
+ * The fastest the body may move to close the gap, in metres a second.
+ *
+ * This is the cap that keeps the promise: a position that arrives late, or
+ * arrives all in one piece, is closed by a glide and never by a jump.
+ */
+const CATCH_UP_SPEED = 6;
+
+/**
+ * Inside this distance the body is put exactly on the mark.
+ *
+ * A body that never quite arrives chases its own tail for ever.
+ */
+const SNAP_DISTANCE = 0.01;
+
+/**
+ * How far the body may be behind the position it was told about before it
+ * stops gliding and simply goes there.
+ *
+ * The ghost walks at 1.35 m/s and hunts at 3.15 m/s, so a gap of a couple of
+ * metres is a correction the ghost could have made in the time the room was
+ * quiet. A gap much bigger than that is not a correction: it is a teleport,
+ * or a contract that changed hands, and the body has to be there at once.
+ */
+const TELEPORT_DISTANCE = 2.7;
+
+/**
+ * How long the room may go without saying where the ghost is before the body
+ * stops chasing it, in milliseconds.
+ *
+ * A ghost that has stopped being heard holds the last place it was seen.
+ */
+const STALE_MS = 1500;
+
 /** Height at which the robe has faded away completely. */
 const HEM_LOW = 0;
 
@@ -153,17 +228,34 @@ export class GhostAvatar {
   private material: THREE.MeshStandardMaterial;
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
+  /**
+   * The position the body was last told about.
+   *
+   * It is the authoritative one: the session says where the ghost IS, and
+   * the avatar's job is to draw it moving there.
+   */
+  private readonly target = { x: 0, y: 0, z: 0 };
+  /** Where the body is drawn. */
+  private readonly drawn = { x: 0, y: 0, z: 0 };
+  /** True once the body has been given a position to be at. */
+  private placed = false;
+  /** When the room last said where the ghost was, in milliseconds. */
+  private seenAt = 0;
 
   constructor(color = 0xd8e4f0) {
-    // The body: almost black, with a cold light in it so it is never a hole
-    // in the picture.
+    // The body: dark, but not black, with a cold light in it so it is never
+    // a hole in the picture.
+    //
+    // The colour matters: the torch's light has to land on something for the
+    // robe to be cloth, and a body that is black in the middle of a beam is
+    // a hole with a lit edge rather than a person standing in the light.
     this.material = new THREE.MeshStandardMaterial({
-      color: 0x070a10,
+      color: 0x141b24,
       emissive: 0x16222f,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.45,
       transparent: true,
       opacity: 0.9,
-      roughness: 0.9,
+      roughness: 0.95,
       metalness: 0,
       depthWrite: false,
       // The cowl has to be seen from the inside: the hollow under the hood is
@@ -243,31 +335,22 @@ export class GhostAvatar {
 
     // The robe: one lathe, so the silhouette curves all the way from the
     // shoulders to the floor instead of meeting it in a hard edge.
-    const robe = new THREE.Mesh(
-      new THREE.LatheGeometry(lathePoints(ROBE_PROFILE), 24),
-      this.material,
-    );
+    const robeGeo = new THREE.LatheGeometry(lathePoints(ROBE_PROFILE), 32);
 
     // The cowl: a shell that wraps the head with a gap at the front, and a
     // brow that closes that gap above the face. What is left between the two
     // is the hollow the eyes float in.
-    const hoodShell = new THREE.Mesh(
-      new THREE.LatheGeometry(
-        lathePoints(HOOD_PROFILE),
-        24,
-        Math.PI + FACE_GAP / 2,
-        Math.PI * 2 - FACE_GAP,
-      ),
-      this.material,
+    const hoodGeo = new THREE.LatheGeometry(
+      lathePoints(HOOD_PROFILE),
+      32,
+      Math.PI + FACE_GAP / 2,
+      Math.PI * 2 - FACE_GAP,
     );
-    const hoodBrow = new THREE.Mesh(
-      new THREE.LatheGeometry(
-        lathePoints(HOOD_PROFILE.slice(COWL_RIM)),
-        12,
-        Math.PI - FACE_GAP / 2,
-        FACE_GAP,
-      ),
-      this.material,
+    const browGeo = new THREE.LatheGeometry(
+      lathePoints(HOOD_PROFILE.slice(COWL_RIM)),
+      16,
+      Math.PI - FACE_GAP / 2,
+      FACE_GAP,
     );
 
     // The void in the hollow, set back inside the cowl so the opening keeps
@@ -279,27 +362,50 @@ export class GhostAvatar {
 
     // The sleeves: the arms under the robe. They are modelled at their true
     // height so the hem fade can never reach them.
-    const sleeveGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
-    sleeveGeo.translate(0, 1.09, 0);
-    const sleeveL = new THREE.Mesh(sleeveGeo, this.material);
-    sleeveL.position.set(0.23, 0, 0);
-    const sleeveR = new THREE.Mesh(sleeveGeo, this.material);
-    sleeveR.position.set(-0.23, 0, 0);
+    const sleeveLGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
+    sleeveLGeo.translate(0.23, 1.09, 0);
+    const sleeveRGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
+    sleeveRGeo.translate(-0.23, 1.09, 0);
 
-    // Two cold eyes in the hollow.
-    const eyeGeo = new THREE.SphereGeometry(0.022, 8, 6);
-    const eyeL = new THREE.Mesh(eyeGeo, this.eyeMaterial);
-    eyeL.position.set(0.045, 1.545, -0.105);
-    const eyeR = new THREE.Mesh(eyeGeo, this.eyeMaterial);
-    eyeR.position.set(-0.045, 1.545, -0.105);
+    // The figure is one surface and one draw call.
+    //
+    // The parts used to be five meshes drawn over each other, and each of
+    // them carried its own cold rim, so what the player saw was a set of
+    // bright-edged pieces lying on top of one another rather than a person.
+    // Merged, the rim belongs to the figure and not to its pieces.
+    const parts = [robeGeo, hoodGeo, browGeo, sleeveLGeo, sleeveRGeo];
+    const merged = mergeGeometries(parts, false);
+    const figure = new THREE.Mesh(merged ?? robeGeo, this.material);
+    if (merged) {
+      // The merge copied the parts into the body, so the parts themselves are
+      // not kept and nothing would ever dispose of them.
+      for (const part of parts) part.dispose();
+    } else {
+      // The merge failed, so the figure is drawn from its parts after all,
+      // which is what it was before, and the game still runs.
+      for (const part of parts.slice(1)) {
+        figure.add(new THREE.Mesh(part, this.material));
+      }
+    }
 
-    this.body.add(robe, hoodShell, hoodBrow, faceVoid, sleeveL, sleeveR, eyeL, eyeR);
+    // Two cold eyes in the hollow, in one mesh.
+    const eyeLGeo = new THREE.SphereGeometry(0.022, 8, 6);
+    eyeLGeo.translate(0.045, 1.545, -0.105);
+    const eyeRGeo = new THREE.SphereGeometry(0.022, 8, 6);
+    eyeRGeo.translate(-0.045, 1.545, -0.105);
+    const mergedEyes = mergeGeometries([eyeLGeo, eyeRGeo], false);
+    if (mergedEyes) {
+      eyeLGeo.dispose();
+      eyeRGeo.dispose();
+    }
+    const eyes = new THREE.Mesh(mergedEyes ?? eyeLGeo, this.eyeMaterial);
+
+    this.body.add(figure, faceVoid, eyes);
 
     // These are painted in a fixed order rather than left to the depth sort:
     // the hollow over the cowl, then the eyes over the hollow.
     faceVoid.renderOrder = 1;
-    eyeL.renderOrder = 2;
-    eyeR.renderOrder = 2;
+    eyes.renderOrder = 2;
 
     this.group.add(this.body);
     this.group.name = 'ghost';
@@ -307,8 +413,16 @@ export class GhostAvatar {
   }
 
   /**
-   * Move the ghost to its simulated position, turn it towards the viewer and
-   * fade it in or out.
+   * Move the ghost to where it is, turn it towards the viewer and fade it
+   * in or out.
+   *
+   * The position it is given is the authoritative one. The session says
+   * where the ghost IS; the avatar's job is to draw it MOVING there. The
+   * body closes the gap at a bounded pace, so a position that arrives late,
+   * or arrives all in one piece, is a glide and never a jump.
+   *
+   * @param seenAt when the position was true, in the same clock as
+   * performance.now(). Left out, the avatar times the sighting itself.
    */
   update(
     pos: { x: number; y: number; z: number },
@@ -316,22 +430,27 @@ export class GhostAvatar {
     visible: boolean,
     dt: number,
     viewer?: { x: number; y: number; z: number },
+    seenAt?: number,
   ): void {
-    this.group.position.set(pos.x, pos.y, pos.z);
+    this.follow(pos, dt, performance.now(), seenAt);
     const hunting = mode === 'hunt';
 
     // The fade is continuous: the ghost resolves as the beam catches it and
     // it dissolves again when the beam lets go, and it never jumps between
     // the two.
-    const target = visible ? 1 : 0;
+    const wanted = visible ? 1 : 0;
     const rate = visible ? RESOLVE_RATE : hunting ? HUNT_DISSOLVE_RATE : DISSOLVE_RATE;
-    this.resolution += (target - this.resolution) * Math.min(1, dt * rate);
+    this.resolution += (wanted - this.resolution) * Math.min(1, dt * rate);
 
     // A ghost that is far away is a shape rather than a body, so the picture
-    // holds it back as the distance grows.
+    // holds it back as the distance grows. The distance is measured from
+    // where the body is drawn, because that is where the player sees it.
     let falloff = 1;
     if (viewer !== undefined) {
-      const d = Math.hypot(viewer.x - pos.x, viewer.z - pos.z);
+      const d = Math.hypot(
+        viewer.x - this.group.position.x,
+        viewer.z - this.group.position.z,
+      );
       falloff =
         FAR_OPACITY +
         (1 - FAR_OPACITY) * (1 - smoothstep(NEAR_DISTANCE, FAR_DISTANCE, d));
@@ -349,10 +468,10 @@ export class GhostAvatar {
       const dz = viewer.z - this.group.position.z;
       if (Math.hypot(dx, dz) > 0.05) {
         // The face looks down -Z, the same way the camera does.
-        const wanted = Math.atan2(-dx, -dz);
+        const facing = Math.atan2(-dx, -dz);
         // It turns rather than snaps: a shape that spins round to face you
         // reads as a prop on a turntable.
-        let delta = wanted - this.body.rotation.y;
+        let delta = facing - this.body.rotation.y;
         while (delta > Math.PI) delta -= Math.PI * 2;
         while (delta < -Math.PI) delta += Math.PI * 2;
         this.body.rotation.y += delta * Math.min(1, dt * 6);
@@ -366,6 +485,85 @@ export class GhostAvatar {
     this.body.position.y = Math.sin(drift) * 0.025;
     this.body.rotation.z = Math.sin(drift * 0.63) * 0.018;
     this.body.rotation.x = Math.cos(drift * 0.47) * 0.012;
+  }
+
+  /**
+   * Moves the drawn body towards the position it was told about.
+   *
+   * The body is not the ghost: it is the picture of the ghost. The ghost
+   * lives on the host and is simulated there, so nothing here decides where
+   * the ghost is. This only decides how the body gets from where it was
+   * drawn to where the room last said the ghost was, and it does that at a
+   * pace that is bounded: the picture moves, and it never jumps.
+   *
+   * @param now the current time, in milliseconds.
+   * @param seenAt when the position was true, in the same clock. Left out,
+   * the avatar times the sighting itself.
+   */
+  private follow(
+    pos: { x: number; y: number; z: number },
+    dt: number,
+    now: number,
+    seenAt?: number,
+  ): void {
+    if (!this.placed) {
+      // The first position the body is given is the position it stands at.
+      // A ghost that flew in from the origin is worse than a ghost that
+      // appeared where it is.
+      this.placed = true;
+      this.target.x = pos.x;
+      this.target.y = pos.y;
+      this.target.z = pos.z;
+      this.drawn.x = pos.x;
+      this.drawn.y = pos.y;
+      this.drawn.z = pos.z;
+      this.seenAt = seenAt ?? now;
+    } else if (
+      this.target.x !== pos.x ||
+      this.target.y !== pos.y ||
+      this.target.z !== pos.z
+    ) {
+      // A new place: this is when the room last said where the ghost was.
+      this.target.x = pos.x;
+      this.target.y = pos.y;
+      this.target.z = pos.z;
+      this.seenAt = seenAt ?? now;
+    } else if (seenAt !== undefined) {
+      // The same place, but the room says when it said it. A host that
+      // knows how long ago it heard anything can say so, and a room that
+      // has gone quiet is a room the body stops chasing.
+      this.seenAt = seenAt;
+    }
+
+    const dx = this.target.x - this.drawn.x;
+    const dy = this.target.y - this.drawn.y;
+    const dz = this.target.z - this.drawn.z;
+    const gap = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    if (gap <= SNAP_DISTANCE) {
+      this.drawn.x = this.target.x;
+      this.drawn.y = this.target.y;
+      this.drawn.z = this.target.z;
+    } else if (gap > TELEPORT_DISTANCE) {
+      // Not a correction: the ghost is somewhere else. It is there at once,
+      // because a body that slid across the building for three seconds is
+      // worse than a body that blinks.
+      this.drawn.x = this.target.x;
+      this.drawn.y = this.target.y;
+      this.drawn.z = this.target.z;
+    } else if (now - this.seenAt <= STALE_MS) {
+      // A correction the ghost could have walked: the body closes it at a
+      // bounded pace, so the picture moves and never jumps.
+      const speed = Math.min(CATCH_UP_SPEED, gap / FOLLOW_TAU);
+      const step = dt > 0 ? Math.min(speed * dt, gap) : 0;
+      this.drawn.x += (dx / gap) * step;
+      this.drawn.y += (dy / gap) * step;
+      this.drawn.z += (dz / gap) * step;
+    }
+    // The room has gone quiet and the body holds the last place it was
+    // seen rather than sliding on towards a place nobody has confirmed.
+
+    this.group.position.set(this.drawn.x, this.drawn.y, this.drawn.z);
   }
 
   dispose(): void {
