@@ -20,6 +20,7 @@
  *    full room all say so in words a player can read, never in silence.
  */
 
+import { t } from '../game/text/index.js';
 import { RoomLedger } from './room';
 import type {
   NetMessage,
@@ -191,7 +192,10 @@ export class WsTransport implements Transport {
     });
     ws.addEventListener('error', () => {
       if (ws !== this.current) return;
-      this.emit('status', { state: 'failed', detail: 'the relay is unreachable' });
+      this.emit('status', {
+        state: 'failed',
+        detail: t('menu.join.error.relayUnreachable'),
+      });
     });
     return ws;
   }
@@ -222,7 +226,7 @@ export class WsTransport implements Transport {
       this.failJoin(new Error('the relay did not answer in time'));
       this.emit('status', {
         state: 'failed',
-        detail: 'the relay did not answer in time',
+        detail: t('menu.join.error.relayTimeout'),
       });
       // The socket is of no use now: the room never answered.
       this.closeSocket();
@@ -274,8 +278,9 @@ export class WsTransport implements Transport {
         if (limit > 0 && this.ledger.roster.length > limit) {
           this.emit('status', {
             state: 'failed',
-            detail:
-              'the room is full (' + this.ledger.roster.length + ' investigators)',
+            detail: t('menu.join.error.roomFull', {
+              count: this.ledger.roster.length,
+            }),
           });
           this.disposed = true;
           this.closeSocket();
@@ -301,7 +306,9 @@ export class WsTransport implements Transport {
         // is taken out of the room for good instead of being retried, and the
         // relay's own words go to the player rather than a guess of ours.
         const detail =
-          typeof msg.message === 'string' ? msg.message : 'the relay refused the join';
+          typeof msg.message === 'string'
+            ? msg.message
+            : t('menu.join.error.relayRefused');
         this.disposed = true;
         this.closeSocket();
         this.emit('status', { state: 'failed', detail });

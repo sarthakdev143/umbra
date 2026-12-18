@@ -781,7 +781,10 @@ export class RenderSystem {
    * and the shadow maps are drawn as part of the pass. The frame's own
    * totals include the post-processing chain, which draws the scene a second
    * time for the ambient occlusion and then draws its own full-screen quads,
-   * so the two are reported apart.
+   * so the two are reported apart. On high and ultra the ambient occlusion
+   * pass draws the scene and its shadow maps a second time, so the frame
+   * total carries that duplicate; the scene line excludes shadows because
+   * the budget was measured against the scene alone.
    *
    * @returns the report, or null when no frame has been drawn yet
    */

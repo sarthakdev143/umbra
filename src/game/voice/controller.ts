@@ -181,17 +181,23 @@ class VoiceControllerImpl implements VoiceController {
     }
     if (!this.enabling) {
       const gen = ++this.enableGen;
-      this.enabling = this.runEnable(gen).finally(() => {
-        this.enabling = null;
-      });
+      const run = this.runEnable(gen);
+      this.enabling = run;
+      // Identity-checked, so a stale run cannot clear a newer one.
+      const clear = (): void => {
+        if (this.enabling === run) this.enabling = null;
+      };
+      void run.then(clear, clear);
     }
     return this.enabling;
   }
 
   disable(): void {
     if (this.disposed) return;
-    // Cancels an enable() whose microphone request is still in flight.
+    // Cancels an enable() whose microphone request is still in flight, and
+    // releases the shared promise so the next enable() actually starts again.
     this.enableGen++;
+    this.enabling = null;
     this.voice.disable();
     this.releaseRemoteAudio();
     this.clearPeers();
@@ -374,17 +380,17 @@ class VoiceControllerImpl implements VoiceController {
 
   /** Start playback; a refusal is remembered until the next user gesture. */
   private tryPlay(el: HTMLAudioElement): void {
+    // A peer that left while play() was still settling took its element with
+    // it: re-adding that detached element would keep it alive for ever.
+    const refused = (): void => {
+      if (!this.disposed && el.isConnected) this.pendingPlayback.add(el);
+    };
     try {
-      void el.play().then(
-        () => {
-          if (!this.disposed) this.pendingPlayback.delete(el);
-        },
-        () => {
-          if (!this.disposed) this.pendingPlayback.add(el);
-        },
-      );
+      void el.play().then(() => {
+        if (!this.disposed) this.pendingPlayback.delete(el);
+      }, refused);
     } catch (err) {
-      if (!this.disposed) this.pendingPlayback.add(el);
+      refused();
       console.warn('[voice] playback refused:', err);
     }
   }

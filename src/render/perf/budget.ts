@@ -7,9 +7,11 @@
  * checks every map against it. A second copy of these numbers anywhere else
  * would be a second truth, and a truth that disagrees with the first.
  *
- * The draw call and triangle counts bound the scene's own submissions. The
- * post-processing chain draws its own full-screen quads on top of those, and
- * the chain is bounded by the pass count below.
+ * The draw call and triangle counts bound the scene's own submissions. On
+ * high and ultra the ambient occlusion pass draws the scene, and its shadow
+ * maps, a second time, so the frame's totals are not bounded by those
+ * numbers; the chain itself is bounded by the pass count below, not by the
+ * frame's draw calls.
  */
 
 import type { QualityLevel } from '../../core/types';

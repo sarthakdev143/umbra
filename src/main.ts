@@ -5,9 +5,12 @@ import {
   FrameMeter,
   QUALITY_ORDER,
   applyAction,
+  collectLevelLights,
+  cullLevelLights,
   formatPerf,
+  ruleFor,
 } from './render/perf/index';
-import type { QualityAction } from './render/perf/index';
+import type { LevelLight, QualityAction } from './render/perf/index';
 import { CONFIG } from './core/config';
 import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
@@ -41,16 +44,17 @@ import {
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
-import { applyUpgrades } from './game/equipment/index.js';
+import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
+import { swingDoor } from './game/level/doors.js';
 import type {
+  GhostAudioView,
   GhostMode,
   JournalEntry,
   Phase,
   PlayerState,
   Vec3,
   WorldEvent,
-  QualityLevel,
   Difficulty,
 } from './core/types';
 
@@ -105,7 +109,15 @@ interface LevelLike {
     /** The height of the room's floor, for the floor plan. */
     baseY?: number;
   }[];
-  doors: { id: string; pos: Vec3; rotY: number; width: number; open: boolean }[];
+  doors: {
+    id: string;
+    pos: Vec3;
+    rotY: number;
+    width: number;
+    height: number;
+    open: boolean;
+    theta?: number;
+  }[];
   /** Where the truck is parked. */
   vanSpawn?: Vec3;
 }
@@ -114,6 +126,7 @@ interface LevelApi {
   findPath(nav: unknown, from: Vec3, to: Vec3): Vec3[] | null;
   /** Apply the level's own fog and background to the scene. */
   applyLevelAtmosphere?: (scene: unknown, level: never) => void;
+  MENU_LEVEL_SEED: number;
 }
 interface AudioApi {
   init(): Promise<void>;
@@ -195,9 +208,6 @@ interface EquipmentLike {
   readonly carrying: string | null;
   readonly inventory: string[];
   readout(): { label: string; value: string; level?: number } | null;
-}
-interface EquipmentApi {
-  createEquipmentSystem(): EquipmentLike;
 }
 /**
  * A ghost as the roster writes it.
@@ -725,7 +735,6 @@ const G = {
   ghostFactory: null as GhostApi | null,
   ghostAvatar: null as GhostAvatar | null,
   equipment: null as EquipmentLike | null,
-  equipmentFactory: null as EquipmentApi | null,
   botFactory: null as {
     createBot(o: unknown): BotController;
     botName(i: number): string;
@@ -740,6 +749,8 @@ const G = {
     createObjectiveSystem(): ObjectiveSystemLike;
   } | null,
   rulesModule: null as RulesModuleApi | null,
+  /** The data namespace as loaded at boot, so later readers need not import it again. */
+  dataModule: null as DataApi | null,
   /** The contract generator, loaded at runtime like the other sub-systems. */
   contractFactory: null as ContractModuleApi | null,
   /** The contract of the night being played, if it was proved. */
@@ -762,6 +773,10 @@ const G = {
     visible: boolean;
     /** True when a camera can see the ghost right now. */
     cameraVisible?: boolean;
+    /** The evidence this ghost can leave, published by the host. */
+    evidence?: readonly string[];
+    /** What the ghost sounds like, with no roster id in it. */
+    audio?: GhostAudioView;
   } | null,
   lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
@@ -798,7 +813,7 @@ const G = {
   menuMapId: '',
   menuCam: { x: 0, y: 1.7, z: 0 },
   menuTime: 0,
-  levelLights: [] as { light: { visible: boolean }; pos: Vec3 }[],
+  levelLights: [] as LevelLight[],
   propFactories: null as Record<string, () => SpawnableProp> | null,
   liveProps: [] as {
     prop: SpawnableProp;
@@ -1057,7 +1072,7 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
           resolve();
         } else if (s.state === 'failed') {
           off();
-          reject(new Error(s.detail ?? 'the relay is unreachable'));
+          reject(new Error(s.detail ?? t('menu.join.error.relayUnreachable')));
         }
       });
       // A runner with a full load on it can take a while to answer, and so
@@ -1066,7 +1081,7 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
       // fail one that had already worked on a loaded machine.
       setTimeout(() => {
         off();
-        reject(new Error('the relay did not answer in time'));
+        reject(new Error(t('menu.join.error.relayTimeout')));
       }, 60000);
     }).catch((err: unknown) => {
       // A join that failed left its socket open, so the relay held a
@@ -1089,12 +1104,6 @@ async function loadOptionalModules(): Promise<void> {
     G.levelGen = (await import('./game/level/index.js')) as unknown as LevelApi;
   } catch (e: unknown) {
     console.warn('[main] no level module', e);
-  }
-  try {
-    G.equipmentFactory =
-      (await import('./game/equipment/index.js')) as unknown as EquipmentApi;
-  } catch (e: unknown) {
-    console.warn('[main] no equipment module', e);
   }
   try {
     G.economyModule =
@@ -1167,6 +1176,7 @@ async function loadOptionalModules(): Promise<void> {
   }
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    G.dataModule = data;
     G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({
       id: e.id,
       name: e.name,
@@ -1532,8 +1542,12 @@ function startSession(transport: Transport): void {
       const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
       const canLeave =
         !witnessed ||
-        !tellGhost ||
-        G.ghostRoster.some((g) => g.id === tellGhost && g.evidence.includes(witnessed));
+        (G.ghostState?.evidence
+          ? G.ghostState.evidence.includes(witnessed)
+          : !tellGhost ||
+            G.ghostRoster.some(
+              (g) => g.id === tellGhost && g.evidence.includes(witnessed),
+            ));
       if (witnessed && canLeave) {
         spawnWitnessProp(event.kind, event.pos);
         const pos = event.pos ?? G.ghostState?.pos;
@@ -1614,14 +1628,7 @@ function startSession(transport: Transport): void {
         // whole award. The host decides, and everybody reads the outcome off
         // the state it publishes.
         const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
-        console.info(
-          '[umbra] identify act',
-          ghostId,
-          'phase',
-          G.phase,
-          'in the house',
-          G.session?.match.ghostId,
-        );
+        console.info('[umbra] identify act', ghostId, 'phase', G.phase);
         if (!G.transport?.isHost) return;
         if (typeof ghostId !== 'string') return;
         if (G.phase !== 'in_game') return;
@@ -1932,7 +1939,8 @@ function applyDifficultyProfile(): void {
 async function buildMenuScene(): Promise<void> {
   if (!G.levelGen || !G.render) return;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       MAP_SPECS: { id: string; name: string; subtitle: string; spec?: unknown }[];
     };
     const first = data.MAP_SPECS[0];
@@ -1941,8 +1949,7 @@ async function buildMenuScene(): Promise<void> {
     // The menu's building is a preview of a place, not the night. It is
     // built from the seed the level layer names, so the menu and the
     // contract cannot call the same seed by different names.
-    const levelModule = await import('./game/level/index.js');
-    const level = G.levelGen.generateLevel(spec, levelModule.MENU_LEVEL_SEED);
+    const level = G.levelGen.generateLevel(spec, G.levelGen.MENU_LEVEL_SEED);
     if (G.menuLevel) {
       G.render.scene.remove(G.menuLevel.group);
       G.menuLevel.materials?.dispose();
@@ -2105,7 +2112,8 @@ async function startMatch(): Promise<void> {
   // proved before the night starts.
   let def: ReturnType<typeof ghostDef> | null = null;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       GHOST_ROSTER: {
         id: string;
         name: string;
@@ -2258,7 +2266,7 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   applyDifficultyProfile();
 
   // Equipment loadout.
-  G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
+  G.equipment = createEquipmentSystem();
   // A new contract is a new investigator: no crucifix is raised yet.
   crucifixUp = false;
   // The truck hands out the kit: the nine tools the investigator starts
@@ -2437,14 +2445,15 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
       flickerRate: 0.3,
     },
     propDensity: 0.8,
-    ambience: ['wind'],
+    ambience: ['amb_wind'],
     palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
     activityRooms: [],
   };
   // Prefer the authored map recipe when the data module provides one.
   let resolved: unknown = spec;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       MAP_SPECS: { id: string; spec?: unknown; recipe?: unknown }[];
     };
     const match = data.MAP_SPECS.find((m) => m.id === mapId);
@@ -2470,20 +2479,7 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     console.warn('[main] the building is not the night', level.seed, seed);
   }
   // Collect the room lights so distant ones can be culled.
-  G.levelLights = [];
-  level.group.traverse((obj) => {
-    const light = obj as unknown as {
-      isPointLight?: boolean;
-      visible: boolean;
-      position: { x: number; y: number; z: number };
-    };
-    if (light.isPointLight) {
-      G.levelLights.push({
-        light,
-        pos: { x: light.position.x, y: light.position.y, z: light.position.z },
-      });
-    }
-  });
+  G.levelLights = collectLevelLights(level.group);
   // Only the torch casts shadows. Furniture casting them doubles the shadow cost
   // for no visible gain.
   level.group.traverse((obj) => {
@@ -3163,35 +3159,15 @@ let poseAccum = 0;
  * Keep only the nearest room lights switched on.
  *
  * The count of visible lights is held constant so three.js never has to recompile
- * the shaders while the player walks around.
+ * the shaders while the player walks around. Swapping which lights are visible is
+ * safe: WebGLPrograms keys the program on the light counts, not on the lights.
  */
-const MAX_LIGHTS: Record<QualityLevel, number> = {
-  low: 3,
-  medium: 6,
-  high: 10,
-  ultra: 16,
-};
-
 function cullLights(): void {
   const lights = G.levelLights;
   if (!lights.length) return;
   const cam = G.render?.camera.position;
   if (!cam) return;
-  const max = MAX_LIGHTS[G.render?.getQuality() ?? 'medium'];
-  if (lights.length <= max) {
-    for (const l of lights) l.light.visible = true;
-    return;
-  }
-  const order = lights
-    .map((l, i) => ({
-      i,
-      d: (l.pos.x - cam.x) ** 2 + (l.pos.y - cam.y) ** 2 + (l.pos.z - cam.z) ** 2,
-    }))
-    .sort((a, b) => a.d - b.d);
-  const keep = new Set(order.slice(0, max).map((o) => o.i));
-  for (let i = 0; i < lights.length; i++) {
-    lights[i].light.visible = keep.has(i);
-  }
+  cullLevelLights(lights, cam, ruleFor(G.render?.getQuality() ?? 'medium'));
 }
 
 /**
@@ -3369,11 +3345,12 @@ function updateFloorPlan(): void {
 
   const label = document.getElementById('map-summary');
   if (label) {
+    const rooms = G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0;
+    const floorLabel = floorName(floor);
     label.textContent =
-      floorName(floor) +
-      ' \u2014 ' +
-      (G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0) +
-      ' rooms';
+      rooms === 1
+        ? t('map.summary.rooms.one', { floor: floorLabel })
+        : t('map.summary.rooms', { floor: floorLabel, rooms });
   }
 }
 function frame(now: number): void {
@@ -3565,6 +3542,7 @@ function frame(now: number): void {
             // ghost's own voice carries. The Myling is only heard within
             // twelve metres.
             id: G.ghostState.id,
+            audio: G.ghostState.audio,
             pos: G.ghostState.pos,
             mode: G.ghostState.mode,
             distance: p
@@ -3676,7 +3654,10 @@ function frame(now: number): void {
             // A pill puts the investigator who took it back on their feet. The
             // team shares its kit, but not its nerves.
             const restore = (amount: number) => bot.restoreSanity(amount);
-            const reading = eq.use(toolId, equipmentContextAt(bot.state.pos, restore));
+            const reading = eq.use(
+              toolId,
+              equipmentContextAt(bot.state.pos, restore, bot.id),
+            );
             if (!reading || reading.negative) return false;
             // Only a reading the journal knows about is evidence.
             if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
@@ -3713,9 +3694,13 @@ function frame(now: number): void {
         G.player?.position,
       );
     }
-
-    updateHud();
   }
+
+  // The HUD is a readout of the game, not part of it, so it is written while
+  // the game is paused too: the pause screen names the belt from the same
+  // model, and a menu that opens before the first frame of the contract had
+  // nothing on it until the player resumed.
+  if (G.phase === 'in_game') updateHud();
 
   G.render?.render();
   // The frame is over: the meter reads the renderer, which has just counted
@@ -3867,6 +3852,7 @@ function objectiveWonText(): string {
  * that reaches further than the published field needs to know.
  */
 function currentGhostEvidence(): readonly string[] | undefined {
+  if (G.ghostState?.evidence) return G.ghostState.evidence;
   const id = G.session?.match.ghostId;
   if (!id) return undefined;
   return G.ghostRoster.find((g) => g.id === id)?.evidence;
@@ -4251,9 +4237,18 @@ async function finishMatch(
         value: OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective,
       },
       { label: t('results.fact.difficulty'), value: tier },
-      { label: t('results.fact.time'), value: minutes + 'm ' + seconds + 's' },
-      { label: t('results.fact.survivors'), value: survivors + ' of ' + teamSize },
-      { label: t('results.fact.wallet'), value: '$' + money },
+      {
+        label: t('results.fact.time'),
+        value: t('results.fact.timeValue', { minutes, seconds }),
+      },
+      {
+        label: t('results.fact.survivors'),
+        value: t('results.fact.survivorsValue', { survivors, team: teamSize }),
+      },
+      {
+        label: t('results.fact.wallet'),
+        value: t('results.fact.moneyValue', { amount: money }),
+      },
       // A night that paid nothing says so, rather than leaving the player to
       // wonder whether the contract was worth anything.
       ...(payout
@@ -4262,16 +4257,32 @@ async function finishMatch(
     ],
     payout: parts
       ? [
-          { label: t('results.payout.baseAward'), value: '$' + parts.base },
-          { label: t('results.fact.difficulty'), value: '$' + parts.difficulty },
-          { label: t('results.fact.objective'), value: '$' + parts.objective },
+          {
+            label: t('results.payout.baseAward'),
+            value: t('results.fact.moneyValue', { amount: parts.base }),
+          },
+          {
+            label: t('results.payout.difficultyAward'),
+            // A difficulty the night makes harder can owe money back.
+            value:
+              parts.difficulty < 0
+                ? t('results.fact.moneyNegative', { amount: -parts.difficulty })
+                : t('results.fact.moneyValue', { amount: parts.difficulty }),
+          },
+          {
+            label: t('results.payout.objectiveAward'),
+            value: t('results.fact.moneyValue', { amount: parts.objective }),
+          },
           {
             label:
               t('results.payout.ghostRating') +
               (ghostRating ? ' (' + ghostRating + '/5)' : ''),
-            value: '$' + parts.ghost,
+            value: t('results.fact.moneyValue', { amount: parts.ghost }),
           },
-          { label: t('results.fact.survivors'), value: '$' + parts.survival },
+          {
+            label: t('results.payout.survivorAward'),
+            value: t('results.fact.moneyValue', { amount: parts.survival }),
+          },
         ]
       : undefined,
     // What the ghost was, in a line the player reads at the end of the
@@ -4279,12 +4290,17 @@ async function finishMatch(
     // would tell the team which ghost is in the building.
     note: ghostLore || undefined,
     total: payout
-      ? { label: t('results.payout.total'), value: '$' + payout.total }
+      ? {
+          label: t('results.payout.total'),
+          value: t('results.fact.moneyValue', { amount: payout.total }),
+        }
       : undefined,
     share: payout
       ? {
           label: t('results.payout.yourShare'),
-          value: '$' + (payout.shares[G.selfId] ?? 0),
+          value: t('results.fact.moneyValue', {
+            amount: payout.shares[G.selfId] ?? 0,
+          }),
         }
       : null,
     evidence: readings,
@@ -4392,7 +4408,7 @@ function handleWorldEvents(events: WorldEvent[]): void {
       typeof ev.data?.open === 'boolean'
     ) {
       const door = G.level?.doors.find((d) => d.id === ev.id);
-      if (door) door.open = ev.data.open;
+      if (door) swingDoor(door, ev.data.open);
     }
   }
 }
@@ -4479,7 +4495,11 @@ function handleActions(dt: number): void {
 }
 
 /** The equipment context for a position other than the player's own. */
-function equipmentContextAt(pos: Vec3, restoreSanity?: (amount: number) => boolean) {
+function equipmentContextAt(
+  pos: Vec3,
+  restoreSanity?: (amount: number) => boolean,
+  playerId?: string,
+) {
   const cam = G.render?.camera;
   const fwd = cam
     ? {
@@ -4493,7 +4513,7 @@ function equipmentContextAt(pos: Vec3, restoreSanity?: (amount: number) => boole
     ? Math.hypot(ghostPos.x - pos.x, ghostPos.z - pos.z)
     : Infinity;
   return {
-    playerId: G.selfId,
+    playerId: playerId ?? G.selfId,
     position: pos,
     forward: fwd,
     dt: 1 / 60,

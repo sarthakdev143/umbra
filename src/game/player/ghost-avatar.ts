@@ -3,19 +3,22 @@
  *
  * The silhouette
  * -------------
- * A shrouded, hooded figure, 1.94 m from the floorboards to the peak of the
+ * A shrouded, hooded figure, 1.99 m from the floorboards to the peak of the
  * cowl:
  *
- *   - a robe, lathed from one continuous profile, that narrows to 0.44 m
- *     across at the waist and flares out to a hem 0.60 m across at the floor;
- *   - shoulders 0.50 m across at 1.38 m, where the cowl rises out of them and
- *     peaks at 1.94 m;
+ *   - a robe, lathed from one continuous profile, that narrows to 0.42 m
+ *     across at the waist, flares to a hem 0.67 m across, and carries
+ *     shoulders 0.57 m wide at 1.35 m;
+ *   - a cowl that rises out of those shoulders narrower than them (0.41 m
+ *     across) and came to a soft point at 1.99 m, so the head reads as a
+ *     hood over a body rather than the top of an egg;
  *   - a 60 degree gap cut into the front of the cowl, closed above the face
  *     by a brow, so what is left between them is a hollow;
- *   - a dark ellipsoid inside that hollow, so the face is a void and never a
+ *   - a dark ellipsoid filling that hollow, so the face is a void and never a
  *     pale ball on a stick;
  *   - two cold eyes floating in the void, the only bright things on it;
- *   - two sleeves hanging at the sides, so the shape reads as a person.
+ *   - two sleeves hanging at the sides, proud of the robe, so the shape reads
+ *     as a person.
  *
  * Why the old body failed
  * -----------------------
@@ -71,6 +74,17 @@
  * to be a correction is not walked at all - the body is simply there,
  * because a body that slid across the building for three seconds is worse
  * than one that blinks.
+ *
+ * Why the rim is front-only
+ * -------------------------
+ * Every lathed part has an inside as well as an outside, and the rim glow
+ * used to be added to both. The inside of the cowl and the far wall of the
+ * robe therefore lit up pale blue as well, and what the player saw was a
+ * washed-out glowing shell rather than a dark figure with a lit outline. The
+ * rim is now added only where the surface faces the viewer and only with a
+ * tight falloff, so the body stays dark and the outline is what catches the
+ * light. Inside the cowl the hollow is filled by a larger void so no lit
+ * inner cloth shows through around the eyes.
  */
 
 import * as THREE from 'three';
@@ -79,36 +93,45 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 /** The robe: radius and height above the floor, hem first. */
 const ROBE_PROFILE: ReadonlyArray<readonly [number, number]> = [
   [0.0, -0.03],
-  [0.13, -0.02],
-  [0.215, 0.005],
-  [0.275, 0.07],
-  [0.3, 0.18],
-  [0.298, 0.29],
-  [0.283, 0.43],
-  [0.258, 0.59],
-  [0.236, 0.76],
-  [0.222, 0.92],
-  [0.218, 1.07],
-  [0.228, 1.2],
-  [0.246, 1.31],
-  [0.252, 1.38],
-  [0.238, 1.44],
-  [0.17, 1.49],
-  [0.13, 1.51],
+  [0.14, -0.02],
+  [0.24, 0.005],
+  [0.305, 0.06],
+  [0.335, 0.16],
+  [0.33, 0.27],
+  [0.305, 0.42],
+  [0.272, 0.6],
+  [0.243, 0.78],
+  [0.222, 0.94],
+  [0.21, 1.06],
+  [0.222, 1.17],
+  [0.252, 1.27],
+  [0.285, 1.35],
+  [0.282, 1.39],
+  [0.25, 1.43],
+  [0.195, 1.46],
+  [0.15, 1.475],
 ];
 
 /** The cowl: radius and height above the floor, shoulders first. */
 const HOOD_PROFILE: ReadonlyArray<readonly [number, number]> = [
-  [0.215, 1.38],
-  [0.222, 1.47],
-  [0.22, 1.56],
-  [0.206, 1.64],
-  [0.182, 1.72],
-  [0.15, 1.8],
-  [0.108, 1.87],
-  [0.055, 1.92],
-  [0.0, 1.94],
+  [0.19, 1.4],
+  [0.202, 1.48],
+  [0.208, 1.56],
+  [0.198, 1.64],
+  [0.178, 1.73],
+  [0.14, 1.82],
+  [0.088, 1.9],
+  [0.032, 1.965],
+  [0.0, 1.99],
 ];
+
+/**
+ * The cowl leans forward a little over the face, like cloth with a weight on
+ * the brow. The base of the cowl stays on the shoulders and the peak comes
+ * forward, which breaks the symmetrical dome.
+ */
+const HOOD_TILT = -0.06;
+const HOOD_PIVOT_Y = 1.4;
 
 /** Index of the cowl profile point that is the rim of the face opening. */
 const COWL_RIM = 3;
@@ -137,16 +160,23 @@ const DISSOLVE_RATE = 1.6;
 const HUNT_DISSOLVE_RATE = 0.9;
 
 /** How opaque a ghost is that is only walking the building. */
-const ROAM_OPACITY = 0.85;
+const ROAM_OPACITY = 0.9;
 /** How opaque a ghost is that is hunting. */
-const HUNT_OPACITY = 0.98;
+const HUNT_OPACITY = 1;
 
 /** Within this many metres a ghost is as solid as it ever is. */
-const NEAR_DISTANCE = 3;
+const NEAR_DISTANCE = 3.5;
 /** Beyond this many metres a ghost is a shape rather than a body. */
 const FAR_DISTANCE = 16;
 /** How much of itself a ghost keeps at the far end of that distance. */
-const FAR_OPACITY = 0.3;
+const FAR_OPACITY = 0.35;
+
+/**
+ * Above this opacity the figure writes depth, so its near side hides its far
+ * side the way a solid body does instead of every folded surface blending
+ * through every other. Further out it stays see-through and reads as a shape.
+ */
+const SOLID_OPACITY = 0.75;
 
 /**
  * How long the body takes to close on the position it was told about.
@@ -250,9 +280,9 @@ export class GhostAvatar {
     // robe to be cloth, and a body that is black in the middle of a beam is
     // a hole with a lit edge rather than a person standing in the light.
     this.material = new THREE.MeshStandardMaterial({
-      color: 0x141b24,
-      emissive: 0x16222f,
-      emissiveIntensity: 0.45,
+      color: 0x121922,
+      emissive: 0x101b28,
+      emissiveIntensity: 0.3,
       transparent: true,
       opacity: 0.9,
       roughness: 0.95,
@@ -298,8 +328,13 @@ export class GhostAvatar {
           '#include <emissivemap_fragment>',
           [
             '#include <emissivemap_fragment>',
-            'float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);',
-            'totalEmissiveRadiance += uRim * rim * 1.7;',
+            // `normal` is view-space and already flipped for back faces, and
+            // the rim is cut off on back faces: the inside of the cowl must
+            // stay dark, not glow like the outside. The power keeps the glow
+            // to a narrow band at the outline instead of washing the body.
+            'float rim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 4.0);',
+            'rim *= gl_FrontFacing ? 1.0 : 0.0;',
+            'totalEmissiveRadiance += uRim * rim * 1.4;',
           ].join('\n'),
         )
         .replace(
@@ -314,9 +349,9 @@ export class GhostAvatar {
     // The hollow under the hood. It does not rim and it barely glows: the
     // face is a hole in the figure, not a mask painted on it.
     this.voidMaterial = new THREE.MeshStandardMaterial({
-      color: 0x02040a,
-      emissive: 0x060a12,
-      emissiveIntensity: 0.35,
+      color: 0x010309,
+      emissive: 0x02050c,
+      emissiveIntensity: 0.12,
       transparent: true,
       opacity: 0.9,
       roughness: 1,
@@ -324,12 +359,15 @@ export class GhostAvatar {
       depthWrite: false,
     });
 
-    // Two cold eyes. They only burn when the ghost is hunting.
+    // Two cold eyes. They only burn when the ghost is hunting. They are not
+    // tone mapped, so the additive dots stay at full brightness against the
+    // black hollow instead of being compressed down with the room.
     this.eyeMaterial = new THREE.MeshBasicMaterial({
-      color,
+      color: new THREE.Color(color).multiplyScalar(1.5),
       transparent: true,
       opacity: 0,
       depthWrite: false,
+      toneMapped: false,
       blending: THREE.AdditiveBlending,
     });
 
@@ -352,20 +390,30 @@ export class GhostAvatar {
       Math.PI - FACE_GAP / 2,
       FACE_GAP,
     );
+    // Lean the cowl and its brow forward over the face together, so the
+    // opening stays one piece and the hood stops reading as a round dome.
+    for (const geo of [hoodGeo, browGeo]) {
+      geo.translate(0, -HOOD_PIVOT_Y, 0);
+      geo.rotateX(HOOD_TILT);
+      geo.translate(0, HOOD_PIVOT_Y, 0);
+    }
 
     // The void in the hollow, set back inside the cowl so the opening keeps
-    // its depth.
+    // its depth. It is big enough to fill the opening from side to side, so
+    // no lit inner cloth shows around the eyes.
     const voidGeo = new THREE.SphereGeometry(1, 16, 12);
-    voidGeo.scale(0.115, 0.15, 0.11);
+    voidGeo.scale(0.155, 0.14, 0.13);
     const faceVoid = new THREE.Mesh(voidGeo, this.voidMaterial);
-    faceVoid.position.set(0, 1.5, 0);
+    faceVoid.position.set(0, 1.55, 0);
 
-    // The sleeves: the arms under the robe. They are modelled at their true
-    // height so the hem fade can never reach them.
-    const sleeveLGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
-    sleeveLGeo.translate(0.23, 1.09, 0);
-    const sleeveRGeo = new THREE.CapsuleGeometry(0.045, 0.4, 4, 10);
-    sleeveRGeo.translate(-0.23, 1.09, 0);
+    // The sleeves: the arms under the robe. They sit proud of the waist so
+    // they break the outline into shoulders, arms and robe rather than one
+    // smooth column. They are modelled at their true height so the hem fade
+    // can never reach them.
+    const sleeveLGeo = new THREE.CapsuleGeometry(0.052, 0.42, 4, 10);
+    sleeveLGeo.translate(0.262, 1.1, 0);
+    const sleeveRGeo = new THREE.CapsuleGeometry(0.052, 0.42, 4, 10);
+    sleeveRGeo.translate(-0.262, 1.1, 0);
 
     // The figure is one surface and one draw call.
     //
@@ -388,11 +436,12 @@ export class GhostAvatar {
       }
     }
 
-    // Two cold eyes in the hollow, in one mesh.
-    const eyeLGeo = new THREE.SphereGeometry(0.022, 8, 6);
-    eyeLGeo.translate(0.045, 1.545, -0.105);
-    const eyeRGeo = new THREE.SphereGeometry(0.022, 8, 6);
-    eyeRGeo.translate(-0.045, 1.545, -0.105);
+    // Two cold eyes in the hollow, in one mesh. They are larger than they
+    // were and sit in front of the void so the dark hollow frames them.
+    const eyeLGeo = new THREE.SphereGeometry(0.031, 12, 8);
+    eyeLGeo.translate(0.05, 1.56, -0.13);
+    const eyeRGeo = new THREE.SphereGeometry(0.031, 12, 8);
+    eyeRGeo.translate(-0.05, 1.56, -0.13);
     const mergedEyes = mergeGeometries([eyeLGeo, eyeRGeo], false);
     if (mergedEyes) {
       eyeLGeo.dispose();
@@ -459,7 +508,11 @@ export class GhostAvatar {
     const next = this.resolution * falloff * (hunting ? HUNT_OPACITY : ROAM_OPACITY);
     this.material.opacity = next;
     this.voidMaterial.opacity = next;
-    this.eyeMaterial.opacity = next * (hunting ? 0.95 : 0.12);
+    this.eyeMaterial.opacity = next * (hunting ? 1 : 0.25);
+    // Close enough to be a body, the figure hides its own far side; far out
+    // it thins into a shape again.
+    const solid = next > SOLID_OPACITY;
+    if (this.material.depthWrite !== solid) this.material.depthWrite = solid;
     this.group.visible = next > 0.02;
 
     // It turns to face whoever is looking at it.

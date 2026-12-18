@@ -140,6 +140,8 @@ class VoiceChatImpl implements VoiceChat {
 
   private readonly peers = new Map<string, PeerState>();
   private readonly links = new Map<string, PeerLink>();
+  /** Peers that left the room; late signals from them must not revive state. */
+  private readonly departed = new Set<string>();
 
   private readonly talkingCbs = new Set<(peerId: string, talking: boolean) => void>();
   private readonly streamCbs = new Set<(peerId: string, stream: MediaStream) => void>();
@@ -343,6 +345,7 @@ class VoiceChatImpl implements VoiceChat {
     this.leaveCbs.clear();
     this.levelCbs.clear();
     this.peers.clear();
+    this.departed.clear();
   }
 
   /* --- transport wiring ---------------------------------------------------- */
@@ -367,6 +370,7 @@ class VoiceChatImpl implements VoiceChat {
 
   private onPeerJoin(peerId: string): void {
     if (this.disposed || peerId === this.transport.selfId) return;
+    this.departed.delete(peerId);
     if (this.mode === 'relay') {
       if (this.localStream) this.ensureLink(peerId);
     } else if (this.mode === 'media' && this.localStream) {
@@ -378,6 +382,7 @@ class VoiceChatImpl implements VoiceChat {
   }
 
   private dropPeer(peerId: string): void {
+    this.departed.add(peerId);
     const peer = this.peers.get(peerId);
     if (peer?.talking) {
       peer.talking = false;
@@ -599,6 +604,8 @@ class VoiceChatImpl implements VoiceChat {
   /* --- signalling ---------------------------------------------------------- */
 
   private handleSignal(peerId: string, signal: VoiceSignal): void {
+    // Signalling travels through the relay and can outrun the leave notice.
+    if (this.departed.has(peerId)) return;
     switch (signal.kind) {
       case 'state': {
         const peer = this.peerState(peerId);
@@ -626,6 +633,7 @@ class VoiceChatImpl implements VoiceChat {
 
   private ensureLink(peerId: string): PeerLink | null {
     if (this.mode !== 'relay' || this.disposed) return null;
+    if (this.departed.has(peerId) || !this.transport.peers.has(peerId)) return null;
     const existing = this.links.get(peerId);
     if (existing) return existing;
 
