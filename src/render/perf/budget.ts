@@ -52,7 +52,9 @@ export interface FrameBudget {
  * all of them for every pixel, so the light count is the cost of the light.
  * The building's lights are the ones the culling rule controls; the carried
  * ones are the torch, the torch's spill and the fill, which the renderer
- * always draws; the always ones are the moon and the fill of the place.
+ * always draws; the always ones are the moon and the fill of the place; and
+ * CANDLE_POOL_POINTS reserves the candle pool's permanent point lights on
+ * top of all of them (see below).
  */
 export interface LightBudget {
   /** The point lights the building may keep lit. */
@@ -82,6 +84,29 @@ export const LIGHT_BUDGET: Record<QualityLevel, LightBudget> = {
 };
 
 /**
+ * Point lights the candle pool may add to the shader, at every quality.
+ *
+ * The candle prop (src/game/props/candle.ts) borrows its light from a
+ * pool that, once a candle has spawned in a scene, sits in that scene
+ * permanently — intensity 0 when unused, because the light count must
+ * not move or every material recompiles. three.js evaluates every
+ * visible light per fragment regardless of intensity, so the pool is a
+ * real shader cost and the budget reserves for it explicitly:
+ * lightsAllowed() includes these points at every preset.
+ *
+ * Low preset arithmetic: 3 culled points + 8 pool = 11 point lights in
+ * the shader (17 lights total, carried and always included). That is
+ * accepted, not hidden: the pool only enters a scene after the ghost's
+ * candle tell, so most scenes never pay it, and the alternative —
+ * reserving by cutting the cull — would leave low with no lit room
+ * lights once a candle spawned (3 - 8 < 0). No GPU measurement backs
+ * this number; the performance inspector bounds it by asserting drawn
+ * stays inside the pool-aware allowance with a lit candle in the scene,
+ * at every preset. This must equal CANDLE_POOL_SIZE in candle.ts.
+ */
+export const CANDLE_POOL_POINTS = 8;
+
+/**
  * How many lights one frame may submit, at a quality level.
  *
  * @param quality the quality the renderer is running at
@@ -89,7 +114,7 @@ export const LIGHT_BUDGET: Record<QualityLevel, LightBudget> = {
  */
 export function lightsAllowed(quality: QualityLevel): number {
   const light = LIGHT_BUDGET[quality];
-  return light.points + light.spots + light.carried + light.always;
+  return light.points + light.spots + light.carried + light.always + CANDLE_POOL_POINTS;
 }
 
 /**

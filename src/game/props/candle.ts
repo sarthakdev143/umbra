@@ -43,8 +43,13 @@ const FLAME_LIGHT_INTENSITY = 0.85;
  * difficulty) and a witnessed candle lives about 14 s, so two or three burn
  * at once in practice; 8 is headroom over that. Past the pool a candle burns
  * flame-only, with no light — the pool is never grown at runtime.
+ *
+ * Must equal CANDLE_POOL_POINTS in src/render/perf/budget.ts: the pool
+ * lights live in the scene permanently once attached, and three.js
+ * evaluates every visible light per fragment, so the budget reserves for
+ * them explicitly. The performance inspector asserts the two agree.
  */
-const CANDLE_LIGHT_POOL_SIZE = 8;
+export const CANDLE_POOL_SIZE = 8;
 
 /** Where the light sits inside the candle group: at the flame tip. */
 const FLAME_LIGHT_OFFSET = new THREE.Vector3(0, 0.186, 0);
@@ -73,7 +78,7 @@ const scratchWorld = new THREE.Vector3();
  */
 function pooledLights(): PooledLight[] {
   if (lightPool === null) {
-    lightPool = Array.from({ length: CANDLE_LIGHT_POOL_SIZE }, () => {
+    lightPool = Array.from({ length: CANDLE_POOL_SIZE }, () => {
       const light = new THREE.PointLight(0xffb469, 0, 3.4, 2);
       light.castShadow = false;
       light.name = 'prop:candleLight';

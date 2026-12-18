@@ -36,10 +36,13 @@ import {
   ruleFor,
 } from '../src/render/perf/lights.js';
 import {
+  CANDLE_POOL_POINTS,
   FRAME_BUDGET,
   QUALITY_ORDER,
   lightsAllowed,
 } from '../src/render/perf/budget.js';
+import { PROP_FACTORIES } from '../src/game/props/index.js';
+import { CANDLE_POOL_SIZE } from '../src/game/props/candle.js';
 import { AdaptiveQuality } from '../src/render/perf/adapt.js';
 import { FrameMeter } from '../src/render/perf/measure.js';
 import { formatPerf } from '../src/render/perf/overlay.js';
@@ -280,6 +283,122 @@ check(
   anyDropped,
   'at least one map has lights beyond the rule',
 );
+
+/* --------------------------------------------------------- the candle pool */
+
+/**
+ * The candle light pool is inside the budget, not beside it.
+ *
+ * src/game/props/candle.ts borrows each candle's light from a shared pool
+ * that stays in the scene permanently once attached (intensity 0 when
+ * unused, so the shader's point-light count never moves mid-game). Those
+ * lights are invisible to collectLevelLights and to the cull, so without
+ * this section they would sit in the shader unbudgeted and unmeasured:
+ * this spawns real candles into a measured scene and holds the total —
+ * culled level lights plus the pool — against the pool-aware budget at
+ * every preset, then proves the stability the pool exists for: the scene
+ * point-light count does not move across a second spawn, a release or a
+ * snuff, and a released candle's light goes dark instead of leaving.
+ */
+{
+  const candleSystem = new RenderSystem();
+  candleSystem.setQuality('high');
+  const candleLevel = generateLevel(MAP_SPECS[0], seed);
+  candleSystem.scene.add(candleLevel.group);
+  const candleLevelLights = collectLevelLights(candleLevel.group);
+  const candleSpawn = candleLevel.spawnPoints[0] ?? { x: 0, y: 0, z: 0 };
+  const candleCam = new THREE.Vector3(
+    candleSpawn.x,
+    candleSpawn.y + EYE,
+    candleSpawn.z,
+  );
+
+  const pointsInScene = (): number => {
+    let n = 0;
+    candleSystem.scene.traverse((obj) => {
+      if ((obj as THREE.PointLight).isPointLight === true) n++;
+    });
+    return n;
+  };
+  const poolLights = (): THREE.PointLight[] => {
+    const found: THREE.PointLight[] = [];
+    candleSystem.scene.traverse((obj) => {
+      if (obj.name === 'prop:candleLight') found.push(obj as THREE.PointLight);
+    });
+    return found;
+  };
+  const litPoolLights = (): number =>
+    poolLights().filter((light) => light.intensity > 0.01).length;
+
+  check(
+    'the candle pool size and the budget reserve agree',
+    CANDLE_POOL_SIZE === CANDLE_POOL_POINTS,
+    `${CANDLE_POOL_SIZE} pooled lights, ${CANDLE_POOL_POINTS} reserved`,
+  );
+
+  const basePoints = pointsInScene();
+  check(
+    'no candle pool lights sit in the scene before the first candle',
+    poolLights().length === 0,
+    `${basePoints} point lights in the scene`,
+  );
+
+  const makeCandle = PROP_FACTORIES['candle'];
+  check('the candle prop factory exists', typeof makeCandle === 'function');
+  if (typeof makeCandle === 'function') {
+    const spawnCandle = (dx: number) => {
+      const prop = makeCandle();
+      prop.setPosition({ x: candleSpawn.x + dx, y: candleSpawn.y, z: candleSpawn.z });
+      candleSystem.scene.add(prop.group);
+      const candle = prop as typeof prop & { setLit?: (v: number) => void };
+      candle.setLit?.(1);
+      return candle;
+    };
+
+    const first = spawnCandle(0);
+    check(
+      'the first lit candle attaches the whole pool at once',
+      poolLights().length === CANDLE_POOL_SIZE &&
+        pointsInScene() === basePoints + CANDLE_POOL_SIZE,
+      `${poolLights().length} pool lights, ${pointsInScene()} point lights in the scene`,
+    );
+
+    const second = spawnCandle(2);
+    check(
+      'a second lit candle adds no lights',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE && litPoolLights() === 2,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+
+    for (const quality of QUALITY_ORDER) {
+      cullLevelLights(candleLevelLights, candleCam, ruleFor(quality));
+      candleSystem.camera.position.copy(candleCam);
+      const drawn = measureScene(candleSystem.scene, candleSystem.camera).lightsDrawn;
+      check(
+        `with lit candles, the lights drawn at ${quality} are inside the pool-aware budget`,
+        drawn <= lightsAllowed(quality),
+        `${drawn} of ${lightsAllowed(quality)}`,
+      );
+    }
+
+    first.dispose();
+    check(
+      'releasing a candle removes no lights and darkens its light',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE &&
+        poolLights().length === CANDLE_POOL_SIZE &&
+        litPoolLights() === 1,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+
+    second.setLit?.(0);
+    check(
+      'dousing the last candle keeps the count and leaves every pool light dark',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE && litPoolLights() === 0,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+    second.dispose();
+  }
+}
 
 /* ------------------------------------------------ the post-processing chain */
 
