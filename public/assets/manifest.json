@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-13T22:59:55.985Z",
+  "generated": "2026-12-18T11:52:30.582Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -26,27 +26,166 @@
       "title": "Wood Floor 040",
       "license": "CC0 1.0 Universal",
       "use": "Interior floor of the haunted house (primary walkable surface)"
+    },
+    {
+      "id": "plaster_wall",
+      "path": "textures/plaster_wall",
+      "maps": {
+        "color": "textures/plaster_wall/Color.png",
+        "normal": "textures/plaster_wall/NormalGL.png",
+        "roughness": "textures/plaster_wall/Roughness.png",
+        "ao": "textures/plaster_wall/AmbientOcclusion.png",
+        "displacement": "textures/plaster_wall/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 249974,
+        "normal": 301644,
+        "roughness": 91837,
+        "ao": 121697,
+        "displacement": 218775
+      },
+      "size": 983927,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "plaster wall",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "ceiling_plaster",
+      "path": "textures/ceiling_plaster",
+      "maps": {
+        "color": "textures/ceiling_plaster/Color.png",
+        "normal": "textures/ceiling_plaster/NormalGL.png",
+        "roughness": "textures/ceiling_plaster/Roughness.png",
+        "ao": "textures/ceiling_plaster/AmbientOcclusion.png",
+        "displacement": "textures/ceiling_plaster/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 256481,
+        "normal": 314505,
+        "roughness": 103132,
+        "ao": 127553,
+        "displacement": 233036
+      },
+      "size": 1034707,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "ceiling plaster",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "concrete",
+      "path": "textures/concrete",
+      "maps": {
+        "color": "textures/concrete/Color.png",
+        "normal": "textures/concrete/NormalGL.png",
+        "roughness": "textures/concrete/Roughness.png",
+        "ao": "textures/concrete/AmbientOcclusion.png",
+        "displacement": "textures/concrete/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 166414,
+        "normal": 321086,
+        "roughness": 99772,
+        "ao": 131663,
+        "displacement": 211332
+      },
+      "size": 930267,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "concrete",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "carpet",
+      "path": "textures/carpet",
+      "maps": {
+        "color": "textures/carpet/Color.png",
+        "normal": "textures/carpet/NormalGL.png",
+        "roughness": "textures/carpet/Roughness.png",
+        "ao": "textures/carpet/AmbientOcclusion.png",
+        "displacement": "textures/carpet/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 139075,
+        "normal": 519913,
+        "roughness": 94630,
+        "ao": 181147,
+        "displacement": 261254
+      },
+      "size": 1196019,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "carpet",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "brick",
+      "path": "textures/brick",
+      "maps": {
+        "color": "textures/brick/Color.png",
+        "normal": "textures/brick/NormalGL.png",
+        "roughness": "textures/brick/Roughness.png",
+        "ao": "textures/brick/AmbientOcclusion.png",
+        "displacement": "textures/brick/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 91632,
+        "normal": 118674,
+        "roughness": 80241,
+        "ao": 90464,
+        "displacement": 148754
+      },
+      "size": 529765,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "brick",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "wood_wall_panel",
+      "path": "textures/wood_wall_panel",
+      "maps": {
+        "color": "textures/wood_wall_panel/Color.png",
+        "normal": "textures/wood_wall_panel/NormalGL.png",
+        "roughness": "textures/wood_wall_panel/Roughness.png",
+        "ao": "textures/wood_wall_panel/AmbientOcclusion.png",
+        "displacement": "textures/wood_wall_panel/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 43181,
+        "normal": 57465,
+        "roughness": 66860,
+        "ao": 59090,
+        "displacement": 120446
+      },
+      "size": 347042,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "wood wall panel",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
     }
   ],
   "hdri": [],
   "audio": [],
   "models": [],
-  "missing": [],
-  "playback": {
-    "recordedFilesPlayedByTheGame": false,
-    "why": "The engine resolves a sound id to a procedural generator first and to a recorded file only when there is no generator (src/audio/engine.ts, buildProcedural). Every sound the game asks for has a generator, so no recorded file in this manifest is heard.",
-    "bedsAreSynthesised": true,
-    "bedNote": "The eight recorded ambience tracks are bed ids the engine knows (src/audio/ambience.ts), but a bed is made from noise and tones, and the eight locations name the amb_* beds. These eight tracks are not in use.",
-    "recordedBedIds": [
-      "wind_ambience",
-      "floorboard_creak_haunted",
-      "horror_ambience",
-      "terror_night",
-      "scary_woods_night",
-      "rain_ambience",
-      "clock_tick",
-      "rain_heavy"
-    ],
-    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
-  }
+  "missing": []
 }

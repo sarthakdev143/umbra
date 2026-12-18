@@ -6,7 +6,13 @@ scratch-*.mjs
 src/**/*.js
 tools/_scratch*
 tools/scratch-*
-public/assets/textures
+public/assets/textures/*
+!public/assets/textures/plaster_wall/
+!public/assets/textures/ceiling_plaster/
+!public/assets/textures/concrete/
+!public/assets/textures/carpet/
+!public/assets/textures/brick/
+!public/assets/textures/wood_wall_panel/
 public/assets/hdri
 public/assets/audio
 public/assets/models
