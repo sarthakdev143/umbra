@@ -87,8 +87,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     # A hosted runner cancels a job at 360 minutes and does not honour more,
-    # while the validator ceilings in the contract add up to 1065 minutes
-    # (VAL-005 alone allows 350). 360 is therefore the largest ceiling there
+    # while the validator ceilings in the contract add up to 1235 minutes
+    # (VAL-005 alone allows 400). 360 is therefore the largest ceiling there
     # is; it is written out rather than left implicit, so the job's real bound
     # is visible here. What bounds one validator is the timeout the gate passes
     # to the runner, not this line.

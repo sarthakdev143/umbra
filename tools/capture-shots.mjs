@@ -30,10 +30,13 @@ const browser = await chromium.launch({
     // A container's /dev/shm is small and a renderer that fills it crashes.
     '--disable-dev-shm-usage',
     '--no-sandbox',
+    // Fake devices so the microphone path can be exercised headlessly.
+    '--use-fake-device-for-media-stream',
+    '--use-fake-ui-for-media-stream',
   ],
 });
 
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 
 const problems = [];
 let closing = false;
@@ -648,11 +651,12 @@ const face = async (tx, tz) => {
 
 /** Stand in the middle of the building and look across it. */
 const view = await ask('view across the building', () => {
+  window.__viewSpot = null;
   const g = window.__umbra;
   const level = g.G.level;
   const player = g.player;
   const physics = g.G.physics;
-  if (!level || !player) return null;
+  if (!level || !player || !physics) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
   const here = rooms[0];
@@ -680,17 +684,16 @@ const view = await ask('view across the building', () => {
     const x = here.pos.x + Math.sin(a) * 1.6;
     const z = here.pos.z + Math.cos(a) * 1.6;
     if (!walkable(x, z)) continue;
-    if (physics) {
-      const gap = Math.hypot(far.pos.x - x, far.pos.z - z);
-      const reach = physics.firstHitDistance(
-        { x, y: 1.6, z },
-        { x: far.pos.x, y: 1.6, z: far.pos.z },
-      );
-      if (reach < gap - 0.4) continue;
-    }
+    const gap = Math.hypot(far.pos.x - x, far.pos.z - z);
+    const reach = physics.firstHitDistance(
+      { x, y: 1.6, z },
+      { x: far.pos.x, y: 1.6, z: far.pos.z },
+    );
+    if (reach < gap - 0.4) continue;
     spot = { x, z };
   }
-  if (!spot) spot = { x: here.pos.x, z: here.pos.z };
+  if (!spot) return null;
+  window.__viewSpot = { x: spot.x, z: spot.z };
   player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
   return {
     from: here.type,
@@ -707,6 +710,9 @@ await subject(
   () => {
     const rooms = window.__umbra?.G?.level?.rooms ?? [];
     if (rooms.length < 2) return 'the level has fewer than two rooms';
+    if (!window.__viewSpot) {
+      return 'no walkable spot with a clear line across the building';
+    }
     return true;
   },
   30_000,
@@ -745,6 +751,7 @@ await wait(2000);
  * walk out of frame while the picture is taken.
  */
 const ghost = await ask('ghost placement', () => {
+  window.__ghostSpotError = null;
   const g = window.__umbra;
   const ghost = g.G.ghost;
   const player = g.player;
@@ -755,6 +762,10 @@ const ghost = await ask('ghost placement', () => {
   // floor they are standing on.
   const eyeY = camera ? camera.position.y : 1.6;
   if (!ghost || !player || !level) return null;
+  if (!physics) {
+    window.__ghostSpotError = 'no walkable spot with a clear line to the ghost';
+    return null;
+  }
   const px = player.position.x;
   const py = player.position.y;
   const pz = player.position.z;
@@ -784,18 +795,19 @@ const ghost = await ask('ghost placement', () => {
       if (!walkable(x, z)) continue;
       // The ghost has to be in sight from the investigator, or the picture is
       // of a wall.
-      if (physics) {
-        const reach = physics.firstHitDistance(
-          { x: px, y: eyeY, z: pz },
-          { x, y: floorY + 1.15, z },
-        );
-        if (reach < r - 0.3) continue;
-      }
+      const reach = physics.firstHitDistance(
+        { x: px, y: eyeY, z: pz },
+        { x, y: floorY + 1.15, z },
+      );
+      if (reach < r - 0.3) continue;
       spot = { x, z, r };
     }
     if (spot) break;
   }
-  if (!spot) spot = { x: px, z: pz, r: 2 };
+  if (!spot) {
+    window.__ghostSpotError = 'no walkable spot with a clear line to the ghost';
+    return null;
+  }
   const gx = spot.x;
   const gy = floorY;
   const gz = spot.z;
@@ -849,13 +861,29 @@ await subject(
   '09-ghost',
   'the ghost, manifested and in sight',
   () => {
-    const ghost = window.__umbra?.G?.ghost;
+    const g = window.__umbra;
+    const ghost = g?.G?.ghost;
     if (!ghost) return 'there is no ghost';
+    if (window.__ghostSpotError) return window.__ghostSpotError;
     if (!ghost.state?.visible) {
       return (
         'the ghost has not manifested (mode ' + (ghost.state?.mode ?? 'unknown') + ')'
       );
     }
+    const camera = g.G.render?.camera;
+    const body = g.G.ghostAvatar?.group;
+    if (!camera || !body) return 'the ghost has no body in front of the camera';
+    if (!body.visible) return 'the ghost body is not being drawn';
+    camera.updateMatrixWorld();
+    let inFrame = false;
+    body.traverse((o) => {
+      if (!o.isMesh) return;
+      const p = o.getWorldPosition(o.position.clone());
+      if (p.distanceTo(camera.position) > 4) return;
+      const v = p.clone().project(camera);
+      if (Math.abs(v.x) <= 0.35 && Math.abs(v.y) <= 0.35) inFrame = true;
+    });
+    if (!inFrame) return 'the ghost is not in the middle of the frame';
     return true;
   },
   30_000,
@@ -869,41 +897,6 @@ if (ghost) {
     if (window.__ghostHold) window.clearInterval(window.__ghostHold);
   });
 }
-
-/**
- * What is actually in front of the camera.
- *
- * The ghost is the one thing in the game the player looks for, so the capture
- * says what is in the middle of the frame: the name, the geometry, the colour
- * and the opacity. A picture of the game that shows a white rectangle where
- * the ghost should be has to be explainable.
- */
-const inFrame = await ask('what is in front of the camera', () => {
-  const g = window.__umbra;
-  const render = g.G.render;
-  const scene = render.scene;
-  const camera = render.camera;
-  const out = [];
-  scene.traverse((o) => {
-    if (!o.isMesh) return;
-    const p = o.getWorldPosition(o.position.clone());
-    const d = p.distanceTo(camera.position);
-    if (d > 4) return;
-    const v = p.clone().project(camera);
-    if (Math.abs(v.x) > 0.35 || Math.abs(v.y) > 0.35) return;
-    out.push({
-      name: o.name || o.type,
-      parent: o.parent?.name || '',
-      d: Math.round(d * 10) / 10,
-      geo: o.geometry?.type || '',
-      color: o.material?.color?.getHexString?.() || '',
-      opacity: o.material?.opacity,
-      blending: o.material?.blending,
-    });
-  });
-  return out;
-});
-console.log('inframe', JSON.stringify(inFrame));
 
 /** The evidence board, with something on it. */
 await ask('record evidence', () => {

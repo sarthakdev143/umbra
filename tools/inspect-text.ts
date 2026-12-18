@@ -530,14 +530,16 @@ check(
  * The keys the whole game asks for.
  *
  * The files outside the interface raise their own words - the toasts, for
- * one - and they are read out of the sources the same way, so a key that
- * is asked for in the game but is not in the table is a failure here too.
+ * one - and the map names its floors, and they are read out of the
+ * sources the same way, so a key that is asked for in the game but is
+ * not in the table is a failure here too.
  */
 const gameSources = [
   'src/main.ts',
   'src/game/economy/career.ts',
   'src/game/rules/reward.ts',
   'src/game/match.ts',
+  'src/ui/map.ts',
 ];
 const askedEverywhere = new Set<string>(askedKeys);
 for (const file of gameSources) {

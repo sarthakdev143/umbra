@@ -25,8 +25,14 @@ const REPO = resolve(HERE, '..');
 /** The runner that bundles and runs a single inspector. */
 const RUNNER = join(HERE, 'run-inspect.mjs');
 
-/** How long one inspector is given before it is killed. */
-const TIMEOUT_MS = 10 * 60 * 1000;
+/**
+ * How long one inspector is given before it is killed.
+ *
+ * The slowest inspectors build a level and a ghost graph in a few seconds, so
+ * three minutes is a hung process, not a slow one. It matches the cap
+ * tools/prove-inspect-isolation.mjs gives the same inspectors.
+ */
+const TIMEOUT_MS = 180 * 1000;
 
 /**
  * The colour codes an inspector's output may carry.
@@ -50,7 +56,7 @@ const findInspectors = () =>
  * Run one inspector and collect what it said.
  *
  * @param {string} name the inspector file name
- * @returns {Promise<{code: number, out: string, err: string}>}
+ * @returns {Promise<{code: number, out: string, err: string, timedOut: boolean}>}
  */
 const runOne = (name) =>
   new Promise((done) => {
@@ -61,6 +67,7 @@ const runOne = (name) =>
     });
     let out = '';
     let err = '';
+    let timedOut = false;
     child.stdout.on('data', (chunk) => {
       out += chunk;
     });
@@ -68,15 +75,16 @@ const runOne = (name) =>
       err += chunk;
     });
     const timer = setTimeout(() => {
+      timedOut = true;
       child.kill('SIGKILL');
     }, TIMEOUT_MS);
     child.on('error', (error) => {
       clearTimeout(timer);
-      done({ code: 1, out, err: err + error.message });
+      done({ code: 1, out, err: err + error.message, timedOut });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      done({ code: code ?? 1, out, err });
+      done({ code: code ?? 1, out, err, timedOut });
     });
   });
 
@@ -111,8 +119,14 @@ for (const name of names) {
       'ok    ' + name.padEnd(28) + 'exit 0  ' + lastLine(result.out || result.err),
     );
   } else {
-    failed.push({ name, code: result.code });
-    console.log('FAIL  ' + name.padEnd(28) + 'exit ' + result.code);
+    failed.push({ name, code: result.code, timedOut: result.timedOut });
+    console.log(
+      'FAIL  ' +
+        name.padEnd(28) +
+        (result.timedOut
+          ? 'timeout ' + TIMEOUT_MS / 1000 + 's, killed'
+          : 'exit ' + result.code),
+    );
     const said = (result.out + result.err).trim();
     if (said) {
       console.log(
@@ -136,6 +150,10 @@ console.log(
     ' of ' +
     names.length +
     ' inspector(s) failed: ' +
-    failed.map((f) => f.name + ' (exit ' + f.code + ')').join(', '),
+    failed
+      .map((f) =>
+        f.timedOut ? f.name + ' (timeout)' : f.name + ' (exit ' + f.code + ')',
+      )
+      .join(', '),
 );
 process.exit(1);

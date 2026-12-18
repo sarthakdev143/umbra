@@ -9,7 +9,7 @@ Browser co-op Phasmophobia-clone: Three.js render, Rapier physics, Trystero
 (WebRTC/Nostr) + dependency-free WS relay fallback, host-authoritative ghost.
 Spec: `docs/superpowers/specs/2026-12-14-phasmophobia-web-clone-design.md`.
 Authoritative acceptance contract: `.gravitas/contracts/core-systems.json`
-(48 ACs, 29 validators, all required). Live: https://sarthakdev143.github.io/umbra/
+(50 ACs, 41 validators, all required). Live: https://sarthakdev143.github.io/umbra/
 Handbook: `docs/HANDOFF.md`. Working agreement: `AGENTS.md`.
 
 Core loop (Phasmophobia bar): menu → create/join room (≤4) → lobby picks
@@ -33,8 +33,8 @@ Challenge tier (permadeath, no medicine), AI investigators, PTT voice.
 
 ## Evidence — HEAD `3829ed6` (what shipped to CI)
 
-CI run `49894438081` (PR trigger, 2026-12-16): lint ✓, assets ✓, build ✓,
-shots ✓, **verify ✗ (59m57s)**. Gravitas gate: 26/29 validators PASS;
+CI run `49894438081` (PR trigger, 2026-12-16): lint ✓, assets ✓, build ✓.
+Historical: shots ✓, **verify ✗ (59m57s)**. Gravitas gate: 26/29 validators PASS;
 VAL-005, VAL-006, VAL-008 FAIL. Per-test failures are NOT in the gate log
 (gate prints only verdict JSON) — recovered from the `e2e-artifacts` artifact:
 
@@ -44,7 +44,7 @@ VAL-005, VAL-006, VAL-008 FAIL. Per-test failures are NOT in the gate log
 | VAL-005   | `e2e/features.spec.ts:38` objective item placement | two clients disagree (y 1.21 vs 1.09; retry x 18 vs 20)                              |
 | VAL-005   | `e2e/contract.spec.ts:725` pause menu              | `.panel-foot` intercepts `#btn-leave-contract` clicks (flaky pass on retry₁ at HEAD) |
 | VAL-006   | `e2e/core-systems.spec.ts:205` Challenge kit       | inventory has flashlight, wallet `owned=0`                                           |
-| VAL-006   | `e2e/deep.spec.ts:187` witnessed tell              | never reaches journal (300s timeout)                                                 |
+| VAL-006   | `e2e/deep.spec.ts:187` witnessed tell              | Historical: never reaches journal (300s timeout)                                     |
 | VAL-006   | `e2e/ghost-rules.spec.ts:446` remote crucifix      | host never registers it (0 after 90s)                                                |
 | VAL-008   | `e2e/perf.spec.ts:31` perf overlay                 | text `3 fps 295.8 ms` lacks `/frame` and `JS x ms` fields                            |
 
@@ -58,13 +58,22 @@ resolution toast appears over the menu.
 
 - `tsc --noEmit` → exit 0
 - `eslint .` → exit 0 (15 warnings, 0 errors; unused vars in level/tools)
-- `prettier --check .` → **exit 1, only `tools/inspect-beds.ts`**
-- `node tools/run-all-inspect.mjs` → **28/28 inspectors pass, exit 0**
+- `prettier --check .` → **exit 0, repo-wide**
+- Historical: `node tools/run-all-inspect.mjs` → **28/28 inspectors pass, exit 0**
   (globbed set incl. new beds/governor/lore/placement/relay inspectors)
 
 Not yet verified for the dirty tree: production build on CI, any browser
 flow (VAL-005/006/007/008/011/012), screenshot quality after the round,
 two-client co-op flows.
+
+Current gate shape (re-read from tree, 2026-12-18): 30 inspectors on disk
+(`tools/inspect-*.ts`), 30/30 pass exit 0 (verifier sweep 12:24); contract has
+50 ACs / 41 validators, 0 unbound; `tools/gravitas-e2e.mjs` harness cap 7 h
+(`UMBRA_E2E_TIMEOUT_MS` default `7 * 60 * 60 * 1000`), detached spawn, SIGTERM
+flush of the failure list + process-tree kill landed; contract e2e timeouts
+VAL-005 24000 s, VAL-006 18000 s, VAL-007 5400 s, VAL-011 2100 s, VAL-012
+2100 s; witnessed-tell test timeout 2100 s (`e2e/deep.spec.ts:220`); text
+layer 456 keys in 17 modules.
 
 ## Works / broken / missing / fake (recon inventory)
 
@@ -102,8 +111,8 @@ set; everything browser/full-suite happens on GitHub Actions.
    diff review per subsystem, commit in logical slices on `feat/studio-round`,
    push → CI must re-prove VAL-005/006/008 (now `retries: 0` — flakes are red).
 2. **Fix residuals** the CI re-run exposes (tests-first, mutation-check key lines).
-3. **Bind new inspectors into the contract** if unbound (28 inspectors vs
-   29 validators — check for coverage gaps).
+3. **Bind new inspectors into the contract** — done: 30 inspectors on disk,
+   41 validators covering 50 ACs, 0 unbound criteria.
 4. **Atmosphere pass**: judged from fresh CI shots only — room dressing,
    texture fallbacks, fog/flashlight falloff.
 5. **Two-client co-op playtests** via CI legs: lobby/ready/join, crucifix
@@ -182,13 +191,13 @@ Confirmed root causes for HEAD CI failures + new defects found:
   mid-stair re-path null, no light culling (20-40 live point lights).
 - Core: events.ts 100% dead; audio/rng duplicates core rng byte-identical;
   ToolId/GhostId are bare string; baseReward dead config vs reward.ts 240.
-- Text: 317 keys not 313; ~30 hardcoded strings in main.ts bypass layer;
+- Historical: Text: 317 keys not 313; ~30 hardcoded strings in main.ts bypass layer;
   howto torch/dark sentence contradicts code (torch drains MORE).
-- Validators/timeouts: VAL-005 2100s < declared per-test allowances
+- Historical: Validators/timeouts: VAL-005 2100s < declared per-test allowances
   (multiplayer 960s×5); harness cap == VAL-006 7200 race; SIGTERM loses
   failure list; 10 inspectors unbound to contract (beds/governor/lore/
   placement/relay/hunt/equipment/sanity/text/level).
-- Docs drift: 28 inspectors not 27 (AGENTS/HANDOFF stale), 84 sounds not 83.
+- Historical: Docs drift: 28 inspectors not 27 (AGENTS/HANDOFF stale), 84 sounds not 83.
 
 **Adversarial slice plan (commit order, main.ts all in slice 5)** 0. Fix-first (no commit): prettier inspect-beds.ts; AGENTS inspector count.
 
@@ -219,7 +228,7 @@ Confirmed root causes for HEAD CI failures + new defects found:
   set), Goryo freeze-on-observed invented rule contradicts its description,
   Yokai hunt self-aborts when target >8m, salt evidence constant, evidence
   measured from nearest player not tool holder, Gallu dual rage mechanisms.
-- **Timeout budgets:** VAL-005 needs 21000s (declared 2100), VAL-006 18000
+- Historical: **Timeout budgets:** VAL-005 needs 21000s (declared 2100), VAL-006 18000
   (7200), VAL-007 5400 (2400); harness spawn needs detached:true, SIGTERM
   must flush in-memory log + stop playwright tree; formula documented.
 - **Economy:** grantKit refill `per`→`count*per` (destroys paid uses today);
@@ -238,7 +247,7 @@ Confirmed root causes for HEAD CI failures + new defects found:
     isolated bot equipment system + restoreSanity on BotController.
 - **Text:** full key-assignment table ready; howto+pause torch sentence
   false in 3 places (torch drains MORE than dark); shop/contract wording.
-- **Docs counts:** 28 inspectors, 317 keys, 84 sounds (HANDOFF/AGENTS stale).
+- **Docs counts:** 30 inspectors, 456 keys, 81 sounds (was 28 / 317 / 84 in the docs).
 - **Match pool:** works; duplicated OBJECTIVE_ORDER drift risk only.
 - **Floor plan:** works; markers not floor-filtered, no stairs drawn,
   ghost marker is host-global-truth not per-client seen.
@@ -273,8 +282,8 @@ helpers bypass ownership guard (guard scoped to wallet-present contexts).
 
 ## Army status
 
-Coordinator-only at recon start (counted: 0 active lanes). Owner directive
-2026-12-18: 25 active lanes is the baseline. **25/25 DB-verified active**
+Coordinator-only at recon start (counted: 0 active lanes). Historical:
+owner directive 2026-12-18 set 25 active lanes as the then-baseline (superseded by E1 below). **25/25 DB-verified active**
 2026-12-18 (`session_v2`: children of `ses_d7a8edcfaffeST1xufhB6hNwB2` with
 `time_busy` set, no `idle_outcome`, all updated <3 min): 3 broad lanes
 (e2e/CI failures, `src/**`, `tools/**`) + 22 subsystem lanes (core, ghost
@@ -289,15 +298,15 @@ Ghost sweep (same DB query, global): 0 stale busy sessions (>60 min
 untouched). One other parent (`ses_d93badb16ffebuxJbHPhB0LSvV`) has 2 busy
 children updated <1 min ago — a live session, not a ghost; do not interrupt.
 
-**R2 relaunch (owner-caught stall):** the first 25 lanes froze with
+**Historical — R2 relaunch (owner-caught stall, superseded by E1 below):** the first 25 lanes froze with
 `time_updated` 26–29 min stale (busy flag set, no outcome, no progress —
 consistent with the DeepSeek free-tier usage limit hit at launch; "usage
 is back" arrived mid-flight). All 25 were interrupted via
 `session.interrupt` and replaced same-turn with 25 fresh R2 lanes
 (tighter prompts: first tool call immediately, ~12–15 tool-call budget).
 Verified fresh: 25 children updated 0–20 s before the check. Note:
-interrupted rows keep `idle_outcome = NULL` in `session_v2`, so the raw
-busy-flag count reads 50 — **freshness (`time_updated` < 5 min) is the
+Historical (R2 check): interrupted rows keep `idle_outcome = NULL` in `session_v2`, so the raw
+busy-flag count read 50 at the R2 check — **freshness (`time_updated` < 5 min) is the
 real liveness discriminator**; check it every turn and interrupt+replace
 any lane frozen >5 min.
 

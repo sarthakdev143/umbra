@@ -14,14 +14,17 @@
  *
  * THE OUTPUT DIRECTORY
  *
- * The bundler empties the directory it writes into, and it copies the public
- * tree into it as well. Two runs that share one directory therefore wipe each
- * other's bundle, and an inspector imported after the wipe dies with ENOENT
- * on a file that was there a moment ago - a failure with nothing to do with
- * the game, and one that turns a green gate red at random. So every run
- * bundles into a directory of its own, named after the process: two runs can
- * never write to the same file, and the directory is removed when the run
- * ends.
+ * The bundler empties the directory it writes into. Two runs that share one
+ * directory therefore wipe each other's bundle, and an inspector imported
+ * after the wipe dies with ENOENT on a file that was there a moment ago - a
+ * failure with nothing to do with the game, and one that turns a green gate
+ * red at random. So every run bundles into a directory of its own, named after
+ * the process: two runs can never write to the same file, and the directory is
+ * removed when the run ends.
+ *
+ * The public tree is not copied into that directory (publicDir is off): no
+ * inspector reads a file out of the bundle, they read the repository through
+ * tools/repo-root.ts, so the copy was time spent for nothing.
  *
  * The bundle therefore sits one directory deeper than it used to, which is
  * why the inspectors read the repository through tools/repo-root.ts and not
@@ -72,6 +75,8 @@ function cleanupOutDir(dir) {
 export async function buildInspector(entry, outDir = runOutDir()) {
   await build({
     configFile: false,
+    // Nothing reads the copied public tree; skipping it saves the copy per run.
+    publicDir: false,
     logLevel: 'warn',
     build: {
       ssr: true,

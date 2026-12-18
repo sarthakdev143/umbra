@@ -91,9 +91,9 @@ required and every criterion bound to one that proves it. Alongside it the
 repository carries **30 inspectors** under `tools/`, each one runnable in node
 with `node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
 `node tools/run-all-inspect.mjs` runs all of them. The runner finds them by
-glob, so a new inspector is registered by being written, and the count on
-its screen is the count in the repository. An inspector is how a system proves
-itself without a browser.
+scanning `tools/` for `inspect-*.ts` files, so a new inspector is registered by
+being written, and the count on its screen is the count in the repository. An
+inspector is how a system proves itself without a browser.
 
 ## Branches and commits
 

@@ -90,7 +90,7 @@ restrictive networks.
   256 kB the world stream is dropped rather than queued: a position that arrives late is not a
   position.
 - **The words come from one place.** Every string the interface shows is a key in the text
-  layer (`src/game/text/`), sixteen modules and 374 keys, and a key that is not in the table
+  layer (`src/game/text/`), seventeen modules and 456 keys, and a key that is not in the table
   is a build error rather than a blank.
 - **Objective items** — the bone, the urn, the relic and the house keys are found, carried,
   dropped and delivered to the van. The ghost can break the bone and the urn while they lie on
@@ -183,10 +183,12 @@ These are open, and each one is written down rather than glossed over:
 - The upgrade catalogue is written twice, once for the shop and once for the tools. The two are
   checked against each other now (`catalogueMismatches()`), and the inspector fails if they
   drift, so a tool whose upgrade is in one and not the other cannot be sold.
-- The catalogue names 83 recorded sounds and the full pull publishes them, but the repository
-  itself holds two of them, because the pull runs in CI. A missing file is a silent no-op, so
-  the ghost announced its hunt, its footfall and the things it threw in silence until they
-  were synthesised. The synthesised sounds are what a build without the assets plays.
+- The catalogue names 81 recorded sounds and the full pull publishes them, but the shipped
+  manifest publishes no audio and the repository itself holds two of them, because the pull
+  runs in CI. A missing file is a silent no-op, so the ghost announced its hunt, its footfall
+  and the things it threw in silence until they were synthesised. The engine is
+  procedural-first (the manifest's `playback.recordedFilesPlayedByTheGame` is false), so the
+  synthesised sounds are what the game plays.
 - The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
   calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
   preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
@@ -203,7 +205,7 @@ These are open, and each one is written down rather than glossed over:
 | Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                           |
 | Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                    |
 | Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets and the pull publishes them; the repository itself holds a plank floor and a procedural puddle, so every other surface falls back to a flat colour and a hand-tuned roughness                                                                                           |
-| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                                                                            |
+| Audio     | Web Audio engine — procedural synthesis first (EMF, spirit box, heartbeat, breathing, drone); the shipped manifest publishes no recorded audio (`recordedFilesPlayedByTheGame: false`), HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                            |
 | Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                       |
 | Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                      |
 | Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. An earlier build drew in 35 calls and 56 thousand triangles on the runner, and ran at 40 fps and 25 ms a frame on real hardware, on the low preset |

@@ -689,25 +689,21 @@ check(
   sameBed || '8 distinct beds',
 );
 
-// The tracks the asset pipeline publishes, and the names the game sends.
-const TRACKS = [
-  'wind_ambience',
-  'floorboard_creak_haunted',
-  'horror_ambience',
-  'terror_night',
-  'scary_woods_night',
-  'rain_ambience',
-  'clock_tick',
-  'rain_heavy',
-];
-const unknownTracks = TRACKS.filter((t) => !known.has(t));
+// A bed nothing asks for is a bed nobody hears: every bed the engine knows is
+// either named by a location or driven by the director.
+const STATE_NAMES = ['presence', 'tension', 'hunt'];
+const unasked = AMBIENCE_LAYERS.filter(
+  (id) =>
+    !STATE_NAMES.includes(id) &&
+    ![...mapBeds.values()].some((beds) => beds.includes(id)),
+);
 check(
-  'every recorded ambience track is a bed the engine knows',
-  unknownTracks.length === 0,
-  unknownTracks.length ? unknownTracks.join(', ') : TRACKS.length + ' tracks',
+  'every bed the engine knows is a bed something plays',
+  unasked.length === 0,
+  unasked.length ? unasked.join(', ') : AMBIENCE_LAYERS.length + ' beds in use',
 );
 
-const stateBeds = ['presence', 'tension', 'hunt'].filter((b) => !known.has(b));
+const stateBeds = STATE_NAMES.filter((b) => !known.has(b));
 check(
   'the room can react to the state of the night',
   stateBeds.length === 0,

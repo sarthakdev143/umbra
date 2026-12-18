@@ -384,10 +384,49 @@ check(
  * drawn over each other. What the player saw was therefore a set of
  * bright-edged pieces lying on top of one another rather than a person.
  *
- * Two things are measured here, and neither of them is a picture: the figure
- * is one surface and one draw call, and the body is dark enough to be a ghost
- * and light enough for the torch's light to land on it.
+ * Nothing here is a picture. What is measured is what a picture would show:
+ * the figure is one surface and one draw call; it is the size and the shape of
+ * a person, with a hem that flares, a waist that narrows and shoulders that
+ * widen again; its eyes sit in the hollow where a face is; and the game's own
+ * `update` makes it a solid body when it is near and a shape when it is far.
  */
+
+/** What the figure's own vertices say about its size and its shape. */
+interface FigureShape {
+  minY: number;
+  maxY: number;
+  /** The widest the figure is at the hem, the waist and the shoulders. */
+  hem: number;
+  waist: number;
+  shoulders: number;
+}
+
+/**
+ * Measures the figure from the vertices it is drawn from.
+ *
+ * @param positions the body's position attribute
+ * @returns the size of the figure and its width at three heights
+ */
+function measureFigure(positions: THREE.BufferAttribute): FigureShape {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let hem = 0;
+  let waist = 0;
+  let shoulders = 0;
+  for (let i = 0; i < positions.count; i += 1) {
+    const radius = Math.hypot(positions.getX(i), positions.getZ(i));
+    const y = positions.getY(i);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    // The widest the figure is in each band, sleeves and all. The capsule
+    // sleeves carry vertices only in their caps, so the waist band holds the
+    // robe alone.
+    if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
+    if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
+    if (y >= 1.3 && y <= 1.4) shoulders = Math.max(shoulders, radius);
+  }
+  return { minY, maxY, hem, waist, shoulders };
+}
 
 // The figure the game draws.
 const avatar = new GhostAvatar();
@@ -433,6 +472,109 @@ check(
     luminance.toFixed(4) +
     ' of the light, a body in black reflects 0.0030',
 );
+// The figure has to be the size and the shape of a person. The numbers are
+// read off the vertices the body is drawn from, so a profile edit that turns
+// the figure into a column or a traffic cone fails here, not in a picture.
+const shape = bodyPositions ? measureFigure(bodyPositions) : null;
+
+check(
+  'the figure is as tall as a person and its hem reaches below the floor',
+  shape !== null && shape.maxY > 1.95 && shape.maxY < 2.01 && shape.minY <= -0.02,
+  shape
+    ? `the peak of the cowl is at ${shape.maxY.toFixed(3)} m and the hem at ` +
+        `${shape.minY.toFixed(3)} m, ${(shape.maxY - shape.minY).toFixed(2)} m tall`
+    : 'the body has no vertices',
+);
+
+check(
+  'the hem is wide enough to read as a robe standing on the floor',
+  shape !== null && shape.hem * 2 > 0.62,
+  shape ? `${(shape.hem * 2).toFixed(2)} m across` : 'the body has no vertices',
+);
+
+// A figure that is as wide at the waist as at the hem is a column, and one
+// that is wider at the waist than at the shoulders is a barrel.
+check(
+  'the waist is narrower than the hem and the shoulders',
+  shape !== null &&
+    shape.hem >= 0.3 &&
+    shape.hem <= 0.36 &&
+    shape.waist <= 0.26 &&
+    shape.shoulders >= 0.26,
+  shape
+    ? `${(shape.hem * 2).toFixed(2)} m across the hem, ` +
+        `${(shape.waist * 2).toFixed(2)} at the waist and ` +
+        `${(shape.shoulders * 2).toFixed(2)} at the shoulders`
+    : 'the body has no vertices',
+);
+
+// The eyes are the only bright thing on the figure, so they have to be where a
+// face is: level with the hollow, set back inside it, one either side of the
+// middle.
+const eyes = ghostMeshes.find(
+  (mesh) => (mesh.material as THREE.Material).type === 'MeshBasicMaterial',
+);
+const hollow = ghostMeshes.find((mesh) => mesh !== body && mesh !== eyes);
+eyes?.geometry.computeBoundingBox();
+const eyesBox = eyes?.geometry.boundingBox ?? null;
+check(
+  'the eyes sit in the hollow where a face is, one either side of the middle',
+  eyesBox !== null &&
+    eyesBox.min.y >= 1.52 &&
+    eyesBox.max.y <= 1.6 &&
+    eyesBox.max.z < -0.09 &&
+    Math.abs(eyesBox.min.x + eyesBox.max.x) < 1e-6,
+  eyesBox
+    ? `y ${eyesBox.min.y.toFixed(3)}..${eyesBox.max.y.toFixed(3)}, ` +
+        `z ${eyesBox.min.z.toFixed(3)}..${eyesBox.max.z.toFixed(3)}, ` +
+        `x ${eyesBox.min.x.toFixed(3)}..${eyesBox.max.x.toFixed(3)}`
+    : 'the eyes have no bounds',
+);
+
+check(
+  'the figure is painted first, then the hollow, then the eyes',
+  body !== undefined &&
+    hollow !== undefined &&
+    eyes !== undefined &&
+    body.renderOrder < hollow.renderOrder &&
+    hollow.renderOrder < eyes.renderOrder,
+  `render order ${body?.renderOrder}, ${hollow?.renderOrder}, ${eyes?.renderOrder}`,
+);
+
+// The game's own `update` decides how solid the figure is. Close and hunting
+// it is a body: nearly opaque, and it writes depth so its near side hides its
+// far side. Far away it is a shape: see-through, and it blends with what is
+// behind it instead of cutting a hole in it.
+const HERE = { x: 0, y: 0, z: 0 };
+// One long frame, so the fade has settled before it is read.
+avatar.update(HERE, 'hunt', true, 1, { x: 0, y: 0, z: 1 });
+check(
+  'a ghost that is hunting and close to the player is a solid body',
+  bodyMaterial !== undefined && bodyMaterial.opacity > 0.75 && bodyMaterial.depthWrite,
+  bodyMaterial
+    ? `opacity ${bodyMaterial.opacity.toFixed(2)}, depthWrite ${bodyMaterial.depthWrite}`
+    : 'the body has no material',
+);
+
+avatar.update(HERE, 'roam', true, 1, { x: 0, y: 0, z: 40 });
+check(
+  'a ghost that is far away is a shape and not a body',
+  bodyMaterial !== undefined && bodyMaterial.opacity < 0.75 && !bodyMaterial.depthWrite,
+  bodyMaterial
+    ? `opacity ${bodyMaterial.opacity.toFixed(2)}, depthWrite ${bodyMaterial.depthWrite}`
+    : 'the body has no material',
+);
+
+check(
+  'the hollow and the eyes never write depth, near or far',
+  hollow !== undefined &&
+    eyes !== undefined &&
+    (hollow.material as THREE.Material).depthWrite === false &&
+    (eyes.material as THREE.Material).depthWrite === false,
+  `hollow ${(hollow?.material as THREE.Material | undefined)?.depthWrite}, ` +
+    `eyes ${(eyes?.material as THREE.Material | undefined)?.depthWrite}`,
+);
+
 avatar.dispose();
 
 /* ------------------------------------------------- the adaptive quality */
