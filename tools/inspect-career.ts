@@ -292,14 +292,14 @@ check(
   afterReload === 0 && restored.money === took,
   restored.money + ' after the reload',
 );
-const noId = publishPayout(600, team);
+const noId = { ...publishPayout(600, team, 'night-guarded'), contractId: '' };
 const guardless = createEconomy(0);
-guardless.applyPayout(noId, 'a');
+const guardlessFirst = guardless.applyPayout(noId, 'a');
 const guardlessAgain = guardless.applyPayout(noId, 'a');
 check(
-  'a payout with no contract id is not blocked by the guard forever',
-  guardlessAgain > 0,
-  guardlessAgain + ' on the second payment',
+  'a payout with no contract id is refused, both times',
+  guardlessFirst === 0 && guardlessAgain === 0 && guardless.money === 0,
+  guardless.money + ' after two id-less payments',
 );
 
 console.log('');

@@ -37,7 +37,7 @@ const team = [
   { id: 'c', alive: true },
   { id: 'd', alive: false },
 ];
-const split = publishPayout(1000, team);
+const split = publishPayout(1000, team, 'night-split');
 const summed = Object.values(split.shares).reduce((a, b) => a + b, 0);
 check('the split adds up to the whole award', summed === 1000, summed + ' of 1000');
 check(
@@ -55,12 +55,16 @@ check(
   payoutShare(split, 'nobody') === 0,
 );
 
-const oneAlive = publishPayout(1000, [
-  { id: 'a', alive: true },
-  { id: 'b', alive: false },
-  { id: 'c', alive: false },
-  { id: 'd', alive: false },
-]);
+const oneAlive = publishPayout(
+  1000,
+  [
+    { id: 'a', alive: true },
+    { id: 'b', alive: false },
+    { id: 'c', alive: false },
+    { id: 'd', alive: false },
+  ],
+  'night-one-alive',
+);
 const oneSummed = Object.values(oneAlive.shares).reduce((a, b) => a + b, 0);
 check('a team of one still adds up', oneSummed === 1000, oneSummed + ' of 1000');
 
@@ -102,6 +106,77 @@ check(
   'the next night is paid',
   wallet.money === before + mine && secondNight === mine,
   wallet.money + ' after the second night',
+);
+
+/* ------------------------------------------- id-less payouts pay nothing */
+
+console.log('\nNO ID, NO MONEY');
+const idless = { ...split, contractId: '' };
+const idlessWallet = createEconomy(0);
+const idlessFirst = idlessWallet.applyPayout(idless, 'a');
+const idlessSecond = idlessWallet.applyPayout(idless, 'a');
+check(
+  'a payout with an empty contract id is refused, twice',
+  idlessFirst === 0 && idlessSecond === 0 && idlessWallet.money === 0,
+  idlessFirst + ' then ' + idlessSecond + ', wallet at ' + idlessWallet.money,
+);
+const idlessRestored = createEconomy(idlessWallet.snapshot());
+const idlessAfterReload = idlessRestored.applyPayout(idless, 'a');
+check(
+  'an id-less payout is still refused after a snapshot/restore cycle',
+  idlessAfterReload === 0 && idlessRestored.money === 0,
+  idlessAfterReload + ' after the reload, wallet at ' + idlessRestored.money,
+);
+
+/* --------------------------- grant once, never refill, never resurrect ---- */
+
+console.log('\nTHE KIT IS GRANTED ONCE');
+const kitWallet = createEconomy(500);
+kitWallet.grantKit(['crucifix', 'salt']);
+check(
+  'the first grant puts the kit in the wallet',
+  (kitWallet.owned['crucifix'] ?? 0) === 1 && kitWallet.usesLeft('salt') === 2,
+  kitWallet.usesLeft('salt') + ' uses of salt',
+);
+while (kitWallet.spend('salt')) {
+  // throw every granted use away
+}
+const afterThrow = kitWallet.usesLeft('salt');
+kitWallet.grantKit(['crucifix', 'salt']);
+check(
+  'a second grant does not refill thrown uses',
+  kitWallet.usesLeft('salt') === afterThrow,
+  kitWallet.usesLeft('salt') + ' uses after the second grant',
+);
+check(
+  'a second grant does not add a second container',
+  (kitWallet.owned['salt'] ?? 0) === 1 && (kitWallet.owned['crucifix'] ?? 0) === 1,
+  'salt ' +
+    (kitWallet.owned['salt'] ?? 0) +
+    ', crucifix ' +
+    (kitWallet.owned['crucifix'] ?? 0),
+);
+const cashBeforeSell = kitWallet.money;
+kitWallet.sell('crucifix');
+const cashAfterSell = kitWallet.money;
+check('selling the granted crucifix pays the refund', cashAfterSell > cashBeforeSell);
+kitWallet.grantKit(['crucifix']);
+check(
+  'selling a granted item is not undone by the next grant',
+  (kitWallet.owned['crucifix'] ?? 0) === 0 && kitWallet.money === cashAfterSell,
+  'crucifix owned ' + (kitWallet.owned['crucifix'] ?? 0) + ', cash ' + kitWallet.money,
+);
+const kitRestored = createEconomy(kitWallet.snapshot());
+kitRestored.grantKit(['crucifix']);
+check(
+  'the granted-set survives a snapshot/restore cycle',
+  (kitRestored.owned['crucifix'] ?? 0) === 0 && kitRestored.money === cashAfterSell,
+  'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after the reload',
+);
+check(
+  'repurchase after selling a granted item still works',
+  kitRestored.buy('crucifix') === true && (kitRestored.owned['crucifix'] ?? 0) === 1,
+  'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after buying it back',
 );
 
 /* ------------------------------------------------------------ the breakdown */

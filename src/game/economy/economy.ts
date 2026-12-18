@@ -160,6 +160,16 @@ export interface EconomySnapshot {
    * paid for a night they have already been paid for.
    */
   paidContracts?: string[];
+  /**
+   * The tool ids a kit grant has already handed this wallet, ever.
+   *
+   * A grant happens once per id: selling a granted item does not make the
+   * next grant hand it back, and thrown consumable uses are never refilled
+   * by a grant. Absent in snapshots written before the grant-once rule;
+   * `restore` then treats everything the wallet owned at that point as
+   * already granted, so an old wallet cannot re-enter the free loop.
+   */
+  granted?: string[];
 }
 
 /* ----------------------------------------------------------------- the API */
@@ -220,9 +230,10 @@ export interface Economy {
    *
    * The challenge tier hands the team the whole kit at the start of the
    * contract, so the tools have to be in the wallet as well as in the hand.
-   * The grant is free, it never breaks the carry limit, and it only fills a
-   * gap: a tool the player already owns is left as it is, so granting the
-   * kit again does not pile the stock up.
+   * The grant is free, it never breaks the carry limit, and it happens
+   * once per tool id, ever: a tool the player already owns is recorded as
+   * granted without adding stock or uses, thrown consumable uses are not
+   * refilled, and a granted item that was sold must be bought back.
    *
    * Returns the ids the grant could not take. A tool is refused only when it
    * is not a tool at all, or when the shop's carry limit for it is already
@@ -275,7 +286,7 @@ export interface PublishedPayout {
    * payout that arrives twice, or one left over from an earlier contract,
    * must not pay again.
    */
-  readonly contractId?: string;
+  readonly contractId: string;
   /** How the award was made up, when the host published one. */
   readonly breakdown?: Readonly<Record<string, number>>;
 }
@@ -332,7 +343,7 @@ export function sharePayout(
 export function publishPayout(
   total: number,
   players: readonly PayoutShare[],
-  contractId?: string,
+  contractId: string,
 ): PublishedPayout {
   return {
     total: Math.round(total),
@@ -373,6 +384,14 @@ class EconomyImpl implements Economy {
    * paid twice, however many times the message arrives.
    */
   private readonly paidContracts = new Set<string>();
+  /**
+   * The tool ids a kit grant has already handed this wallet, ever.
+   *
+   * Grant-once-ever: a grant adds an id here on success and never grants
+   * it again, so selling a granted item requires repurchase and thrown
+   * consumable uses stay thrown until the player buys more.
+   */
+  private readonly granted = new Set<string>();
 
   get money(): number {
     return this.cash;
@@ -482,14 +501,14 @@ class EconomyImpl implements Economy {
   }
 
   applyPayout(payout: PublishedPayout, playerId: string): number {
-    // A payout without a contract id cannot be guarded, so it is not
-    // guarded: the empty string is not a contract, and treating it as one
-    // stopped every later payment dead.
+    // The contract id is required: a payout without one cannot be guarded
+    // against paying the same night twice, so it is refused outright.
     const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
-    if (contractId && this.paidContracts.has(contractId)) return 0;
+    if (!contractId) return 0;
+    if (this.paidContracts.has(contractId)) return 0;
     const share = payoutShare(payout, playerId);
     if (share <= 0) return 0;
-    if (contractId) this.paidContracts.add(contractId);
+    this.paidContracts.add(contractId);
     this.award(share);
     return share;
   }
@@ -503,36 +522,37 @@ class EconomyImpl implements Economy {
         refused.push(id);
         continue;
       }
-      const item = this.itemFor(id);
-      // A consumable in the kit is a container and the uses in it. The
-      // truck hands the team a full one, so a team that threw its salt
-      // away is given the truck's salt back: the counter the investigator
-      // throws from is the wallet's, and the truck is what refills it.
-      const per = usesPerContainer(id);
-      if (per > 0) {
-        if (this.countOf(id) === 0) {
-          if (!this.applyPurchase(id)) {
-            refused.push(id);
-            continue;
-          }
-        } else if (this.usesLeft(id) < this.countOf(id) * per) {
-          this.left[id] = this.countOf(id) * per;
-        }
+      // Grant-once-ever: an id a grant has already handed out is never
+      // granted again. Selling a granted item therefore requires
+      // repurchase at shop price, and a sold item cannot be farmed by
+      // selling it back every contract. Bought items are unaffected:
+      // `buy` does not touch this set.
+      if (this.granted.has(id)) continue;
+      // A tool the player already owns (bought, or otherwise held) has
+      // its kit promise fulfilled without adding stock or uses: the
+      // grant is recorded so it cannot add a free container later, and
+      // thrown consumable uses are NOT refilled — consumables are
+      // containers the player buys, uses deplete until repurchase.
+      if (this.countOf(id) > 0) {
+        this.granted.add(id);
         continue;
       }
-      // The kit is the roster, so a tool the player already owns is left
-      // as it is; the grant fills the gaps and never breaks the carry
-      // limit.
-      if (this.countOf(id) > 0) continue;
+      const item = this.itemFor(id);
       // A tool the shop sells is taken the way every other tool is: free,
-      // and never past the carry limit.
+      // the uses its container promises included, and never past the
+      // carry limit.
       if (item) {
-        if (!this.applyPurchase(id)) refused.push(id);
+        if (!this.applyPurchase(id)) {
+          refused.push(id);
+          continue;
+        }
+        this.granted.add(id);
         continue;
       }
       // A tool a tier hands out but the shop does not sell is still granted:
       // the tier table decides what the team has.
       this.stock[id] = this.countOf(id) + 1;
+      this.granted.add(id);
     }
     return refused;
   }
@@ -548,6 +568,7 @@ class EconomyImpl implements Economy {
       uses: copyUses(this.left),
       upgrades: copyCounts(this.ranks),
       paidContracts: [...this.paidContracts],
+      granted: [...this.granted],
     };
   }
 
@@ -617,6 +638,20 @@ class EconomyImpl implements Economy {
       if (typeof id !== 'string' || !id) continue;
       this.paidContracts.add(id);
     }
+    // The grant-once set comes back too, so a reload cannot resurrect a
+    // sold starter item. A snapshot written before the set existed has
+    // no `granted`: everything the wallet owned when it was written
+    // counts as already granted (backward-compatible default), so an
+    // upgraded wallet cannot re-enter the sell-and-regrant loop.
+    this.granted.clear();
+    if (Array.isArray(snapshot.granted)) {
+      for (const id of snapshot.granted) {
+        if (typeof id !== 'string' || !id || !KNOWN_TOOLS.has(id)) continue;
+        this.granted.add(id);
+      }
+    } else {
+      for (const id of Object.keys(this.stock)) this.granted.add(id);
+    }
   }
 
   private itemFor(toolId: string): ShopItem | undefined {
@@ -654,6 +689,7 @@ export function toSnapshot(economy: Economy): EconomySnapshot {
     uses: copyUses(economy.uses),
     upgrades: copyCounts(economy.upgrades),
     paidContracts: [...economy.paidContractList()],
+    granted: [...(economy.snapshot().granted ?? [])],
   };
 }
 

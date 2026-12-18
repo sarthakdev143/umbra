@@ -961,12 +961,24 @@ check(
   truckWallet.usesLeft('salt') + ' uses of salt',
 );
 check(
-  'a team that threw its salt away is given the truck salt back',
+  'salt the truck handed out can be thrown away',
   (truckWallet.spend('salt') === true &&
     truckWallet.spend('salt') === true &&
     truckWallet.spend('salt') === false) ||
     false,
   truckWallet.usesLeft('salt') + ' uses left',
+);
+truckWallet.grantKit(TRUCK_KIT);
+check(
+  'a second truck grant does not refill thrown salt',
+  truckWallet.usesLeft('salt') === 0 &&
+    (truckWallet.owned['salt'] ?? 0) === 1 &&
+    (truckWallet.owned['crucifix'] ?? 0) === 1,
+  truckWallet.usesLeft('salt') +
+    ' uses, salt ' +
+    (truckWallet.owned['salt'] ?? 0) +
+    ', crucifix ' +
+    (truckWallet.owned['crucifix'] ?? 0),
 );
 const truckReloaded = saveAndRestore(truckWallet);
 check(
