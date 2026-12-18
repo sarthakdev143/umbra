@@ -1362,20 +1362,41 @@ console.log('\nThe paces.');
 }
 
 {
-  // The Revenant is slow until it has found somebody.
+  // The Revenant is slow until it has detected somebody — detection, not
+  // the hunt target assigned when the hunt starts. The player begins 18 m
+  // away, beyond the 12 m stalk range, so a real hunt starts blind.
   const level = roomLevel('hallway', 20);
   const player = makePlayer('p1', { x: 18, y: 0, z: 0 });
   const rig = makeRig(level, [player]);
   const ghost = createGhostController(def('revenant'), rig.ctx);
-  drive(ghost, rig, 2);
+  ghost.forceHunt();
+  drive(ghost, rig, 1);
   const blind = ghost.huntSpeedNow;
-  ghost.setTarget(player.id);
+  const blindInHunt = ghost.state.mode === 'hunt';
+  // Bring the player inside detection range, 2 m ahead of the ghost. A
+  // crucifix spot holds the ghost off so the drive cannot end in a kill
+  // before the speed is read.
+  player.pos.x = ghost.position.x + 2;
+  player.pos.z = ghost.position.z;
+  rig.ctx.protectedSpots = [{ pos: { ...player.pos }, radius: 2 }];
   drive(ghost, rig, 0.5);
   const found = ghost.huntSpeedNow;
   check(
-    'the Revenant is slow until it has found somebody',
-    Math.abs(blind - 1) < 0.05 && Math.abs(found - 3) < 0.05,
-    `${blind.toFixed(2)} m/s blind, ${found.toFixed(2)} m/s with a target`,
+    'the Revenant is slow until it has detected somebody',
+    blindInHunt && Math.abs(blind - 1) < 0.05 && Math.abs(found - 3) < 0.05,
+    `${blind.toFixed(2)} m/s blind in a hunt, ${found.toFixed(2)} m/s detected`,
+  );
+
+  // Roaming undetected it keeps the same slow pace.
+  const roamPlayer = makePlayer('p1', { x: 18, y: 0, z: 0 });
+  const roamRig = makeRig(level, [roamPlayer]);
+  const roamer = createGhostController(def('revenant'), roamRig.ctx);
+  drive(roamer, roamRig, 2);
+  const roamBlind = roamer.roamSpeedNow;
+  check(
+    'the Revenant roams at its slow pace until it detects somebody',
+    Math.abs(roamBlind - 1) < 0.05,
+    `${roamBlind.toFixed(2)} m/s roaming undetected`,
   );
 }
 

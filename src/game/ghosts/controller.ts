@@ -159,6 +159,8 @@ class GhostBrain implements GhostController {
   private readonly pos: Vec3 = { x: 0, y: 0, z: 0 };
   private yaw = 0;
   private targetId: PlayerId | null = null;
+  /** Who the ghost has actually detected this frame, as opposed to an assigned hunt target. */
+  private detectedId: PlayerId | null = null;
 
   private readonly snapshot: GhostSnapshot = {
     id: '',
@@ -374,6 +376,9 @@ class GhostBrain implements GhostController {
 
     this.trackVisits(ctx);
     evaluateEnvironment(ctx, this.pos, this.env);
+    // Detection is recomputed from sense range every frame: a hunt target
+    // assigned when the hunt starts is not the same as having detected somebody.
+    this.detectedId = this.noticedPlayer(ctx)?.id ?? null;
 
     // The ghosts that keep two states swap between them.
     if (this.rule.states) {
@@ -752,7 +757,11 @@ class GhostBrain implements GhostController {
       this.moveToHidePoint(dt, ctx, target);
     } else if (d > STALK_HOLD) {
       this.repathIfNeeded(dt, ctx, target.pos, 0.7);
-      this.moveAlongPath(dt, ctx, this.def.speed * 0.8 * this.slow);
+      const pace =
+        this.rule.huntSpeed === 'target' && this.detectedId === null
+          ? (this.rule.farSpeed ?? this.def.speed)
+          : this.def.speed * 0.8;
+      this.moveAlongPath(dt, ctx, pace * this.slow);
     }
     this.tickAmbientEvent(dt, ctx);
   }
@@ -1434,6 +1443,10 @@ class GhostBrain implements GhostController {
       topSpeed: this.def.speed * LOS_SPEED_BOOST,
       seconds: LOS_SPEED_RAMP_SECONDS,
     };
+    // Undetected, a 'target' ghost keeps its far pace whatever the ramp says.
+    if (this.rule.huntSpeed === 'target' && this.detectedId === null) {
+      return this.rule.farSpeed ?? this.def.speed;
+    }
     if (!this.env.observed) return this.def.speed;
     const share = Math.min(1, this.seenSeconds / ramp.seconds);
     return this.def.speed + (ramp.topSpeed - this.def.speed) * share;
@@ -1482,7 +1495,7 @@ class GhostBrain implements GhostController {
     if (rule.huntSpeed === 'target') {
       // It is slow until it has found somebody, and then it is the fastest
       // thing in the building.
-      return this.targetId !== null
+      return this.detectedId !== null
         ? (rule.nearSpeed ?? general)
         : (rule.farSpeed ?? general);
     }
