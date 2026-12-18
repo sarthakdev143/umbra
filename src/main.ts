@@ -238,6 +238,8 @@ interface GhostLike {
   update(dt: number, ctx: unknown): void;
   /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
   readonly evidenceSignals: ReadonlyMap<string, number>;
+  /** Evidence signals measured from one investigator: what their tools read. */
+  evidenceSignalsFor?: (playerId: string) => ReadonlyMap<string, number>;
   /**
    * Notes that the ghost was photographed or filmed.
    *
@@ -1829,12 +1831,24 @@ function startSession(transport: Transport): void {
         }
         // Seconds ceiling, sourced: base 60 s (SMUDGE_BASE_BURN,
         // equipment/upgrades.ts:182) plus the full track at level 5:
-        // 12 s x 4 plus (12 + 12 finale merged) = 72 s, i.e. 132 s
-        // (economy/upgrades.ts:196-197; mergeEffects sums, :245-259).
+        // 12 s x 4 plus (12 + 12 finale merged) = 72 s, i.e. a 132 s stat
+        // maximum (economy/upgrades.ts:196-197; mergeEffects sums, :245-259).
+        // The wire value is consumableLifetime(stat) = stat / itemDecay
+        // (src/game/rules/difficulty.ts:460-461), so the ceiling is
+        // tier-aware: 132 / max(0.05, decay) at the host difficulty
+        // (G.difficulty via currentTier()). Easy guests (decay 0.75,
+        // difficulty.ts:139) legitimately send up to 176 s; with no tier
+        // loaded, 176 (132 / 0.75) is the hard ceiling.
+        const smudgeMaxSeconds = ((): number => {
+          const decay = currentTier()?.itemDecay;
+          return decay !== undefined && Number.isFinite(decay) && decay > 0
+            ? 132 / Math.max(0.05, decay)
+            : 176;
+        })();
         G.ghostFactory?.applySmudge?.(
           G.ghost as never,
           act.pos,
-          act.seconds === undefined ? 6 : clampNum(act.seconds, 132),
+          act.seconds === undefined ? 6 : clampNum(act.seconds, smudgeMaxSeconds),
         );
         // Everyone should see the smoke, not only the investigator who lit it.
         G.session?.emit({ kind: 'smudge', pos: act.pos });
@@ -4732,7 +4746,12 @@ function equipmentContextAt(
     // such evidence".
     ghostEvidence: currentGhostEvidence(),
     flashlightOn: G.player?.flashlightOn ?? false,
-    signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+    // Measured from this investigator, not from whoever stands nearest
+    // the ghost: a bot's tools read the bot's own map.
+    signals:
+      G.ghost?.evidenceSignalsFor?.(playerId ?? G.selfId) ??
+      G.ghost?.evidenceSignals ??
+      new Map<string, number>(),
     sanity: G.player?.sanity ?? 100,
     // The tier the contract is played on.
     tier: currentTier(),
@@ -4759,7 +4778,11 @@ function equipmentContext() {
     z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
   };
   const ghostPos = G.ghostState ? G.ghostState.pos : null;
-  const signals = G.ghost?.evidenceSignals ?? new Map<string, number>();
+  // Measured from the player holding the tool, not from the nearest one.
+  const signals =
+    G.ghost?.evidenceSignalsFor?.(G.selfId) ??
+    G.ghost?.evidenceSignals ??
+    new Map<string, number>();
   const gdist = ghostPos
     ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
     : Infinity;

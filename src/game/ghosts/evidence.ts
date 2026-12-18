@@ -80,7 +80,13 @@ export interface EvidenceRuntime {
   /** Live signal strengths, one entry per published evidence id. */
   readonly signals: Map<string, number>;
   /** Transient boosts (a flicker, a doll grab) that fade over a couple of seconds. */
-  readonly pulses: Map<string, number>;
+  pulses: Map<string, number>;
+  /**
+   * True when this runtime shares another runtime's pulse map (the
+   * per-player evidence runtimes share the ghost's): the owner decays the
+   * pulses once, sharers only read them.
+   */
+  sharedPulses?: boolean;
   /** EMF needle level, 0..5. */
   emfLevel: number;
   /** True while the spirit box is close enough to answer. */
@@ -147,11 +153,14 @@ export function updateEvidence(
   const signals = rt.signals;
   const dist = playerPos ? dist3D(ghostPos, playerPos) : Infinity;
 
-  // Decay the transient boosts first.
-  for (const [id, left] of rt.pulses) {
-    const next = left - dt;
-    if (next <= 0) rt.pulses.delete(id);
-    else rt.pulses.set(id, next);
+  // Decay the transient boosts first. A runtime sharing another's pulse
+  // map skips this: the owner decays once per frame for all of them.
+  if (!rt.sharedPulses) {
+    for (const [id, left] of rt.pulses) {
+      const next = left - dt;
+      if (next <= 0) rt.pulses.delete(id);
+      else rt.pulses.set(id, next);
+    }
   }
 
   const prox = (range: number): number =>

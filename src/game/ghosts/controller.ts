@@ -173,6 +173,13 @@ class GhostBrain implements GhostController {
   };
 
   private readonly evidence: EvidenceRuntime = createEvidenceRuntime();
+  /**
+   * Per-player evidence runtimes for tool readings: each investigator's
+   * signals are measured from their own position, not from whoever stands
+   * nearest the ghost. The ghost's own runtime above stays as it was —
+   * nearest-measured — for ghost-side behaviour and the published map.
+   */
+  private readonly playerEvidence = new Map<PlayerId, EvidenceRuntime>();
   /** Cooldown state for the three witnessed tells. */
   private readonly tells: TellRuntime = createTellRuntime();
   /** The context of the current frame; it carries what the player can see. */
@@ -529,6 +536,29 @@ class GhostBrain implements GhostController {
       ctx.players,
       ctx.saltPiles ?? [],
     );
+    // Per-player maps for tool readings: every living investigator's
+    // signals measured from their own position. Pulse boosts are ghost
+    // events and stay shared (decayed once, in the ghost runtime above);
+    // salt is pile-relative, so it comes out identical in every map.
+    const present = new Set<PlayerId>();
+    for (const p of ctx.players) {
+      present.add(p.id);
+      if (p.dead) continue;
+      updateEvidence(
+        this.playerRuntime(p.id),
+        this.def,
+        this.pos,
+        p.pos,
+        ctx.level,
+        dt,
+        ctx.players,
+        ctx.saltPiles ?? [],
+      );
+    }
+    for (const id of [...this.playerEvidence.keys()]) {
+      if (!present.has(id)) this.playerEvidence.delete(id);
+    }
+
     // The Gallu only walks over salt without disturbing it while it is
     // raged. Calmed down, it leaves the salt evidence behind.
     if (
@@ -537,6 +567,7 @@ class GhostBrain implements GhostController {
       this.rule.saltImmune !== true
     ) {
       this.evidence.signals.set('salt', 0);
+      for (const rt of this.playerEvidence.values()) rt.signals.set('salt', 0);
     }
 
     this.snapshot.mode = this.mode;
@@ -562,6 +593,28 @@ class GhostBrain implements GhostController {
 
   get evidenceSignals(): ReadonlyMap<string, number> {
     return this.evidence.signals;
+  }
+
+  /**
+   * The evidence map measured from one investigator: what their tools read.
+   * Falls back to the ghost's own map for anyone with no runtime yet.
+   */
+  evidenceSignalsFor(playerId: PlayerId): ReadonlyMap<string, number> {
+    return this.playerEvidence.get(playerId)?.signals ?? this.evidence.signals;
+  }
+
+  /** The evidence runtime for one investigator, created on first sight. */
+  private playerRuntime(id: PlayerId): EvidenceRuntime {
+    let rt = this.playerEvidence.get(id);
+    if (!rt) {
+      rt = createEvidenceRuntime();
+      // Pulses are ghost events (a tell fires, a touch spikes the EMF):
+      // shared with the ghost runtime and decayed once, there.
+      rt.pulses = this.evidence.pulses;
+      rt.sharedPulses = true;
+      this.playerEvidence.set(id, rt);
+    }
+    return rt;
   }
 
   setTarget(id: PlayerId | null): void {
@@ -2159,6 +2212,9 @@ class GhostBrain implements GhostController {
     const prints = this.rule.fingerprints;
     if (acted !== null && prints !== undefined) {
       eraseFingerprints(this.evidence, prints.eraseSeconds);
+      for (const rt of this.playerEvidence.values()) {
+        eraseFingerprints(rt, prints.eraseSeconds);
+      }
     }
 
     if (acted !== null && this.mode !== 'hunt') {

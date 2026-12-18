@@ -2130,6 +2130,55 @@ console.log('\nThe states.');
 }
 
 {
+  // Tool readings are measured from the investigator holding the tool. A
+  // second investigator standing on the ghost does not put a freezing
+  // reading in the thermometer of the one ten metres away — and when that
+  // one walks up close, their own map warms up like anyone's.
+  type PerPlayerGhost = GhostController & {
+    evidenceSignalsFor(id: string): ReadonlyMap<string, number>;
+  };
+  const level = roomLevel('hallway', 20);
+  const nearPlayer = makePlayer('near', { x: 1, y: 0, z: 0 });
+  const holder = makePlayer('holder', { x: 10, y: 0, z: 0 });
+  const rig = makeRig(level, [nearPlayer, holder]);
+  const ghost = createGhostController(def('revenant'), rig.ctx) as PerPlayerGhost;
+  drive(ghost, rig, 0.5);
+  const holderFar = ghost.evidenceSignalsFor('holder').get('freezing') ?? 0;
+  const nearWarm = ghost.evidenceSignalsFor('near').get('freezing') ?? 0;
+  check(
+    'tool readings are measured from the holder, not the nearest player',
+    holderFar === 0 && nearWarm > 0,
+    `holder at 10m reads ${holderFar}, neighbour at 1m reads ${nearWarm.toFixed(2)}`,
+  );
+
+  holder.pos.x = ghost.position.x + 1;
+  holder.pos.z = ghost.position.z;
+  drive(ghost, rig, 0.5);
+  const holderNear = ghost.evidenceSignalsFor('holder').get('freezing') ?? 0;
+  check(
+    'the holder reads the cold once they stand next to the ghost',
+    holderNear > 0,
+    `holder adjacent reads ${holderNear.toFixed(2)}`,
+  );
+
+  // Solo, the per-player map is the old nearest-player map: one
+  // investigator, one measurement, identical numbers.
+  const solo = makePlayer('solo', { x: 3, y: 0, z: 0 });
+  const soloRig = makeRig(level, [solo]);
+  const soloGhost = createGhostController(
+    def('revenant'),
+    soloRig.ctx,
+  ) as PerPlayerGhost;
+  drive(soloGhost, soloRig, 0.5);
+  check(
+    'a lone investigator reads exactly what the shared map reads',
+    soloGhost.evidenceSignalsFor('solo').get('freezing') ===
+      soloGhost.evidenceSignals.get('freezing'),
+    `per-player ${soloGhost.evidenceSignalsFor('solo').get('freezing')?.toFixed(2)} against shared ${soloGhost.evidenceSignals.get('freezing')?.toFixed(2)}`,
+  );
+}
+
+{
   // The Wraith teleports to a random investigator and becomes active near
   // them.
   // The investigator stands far enough away that the ghost cannot see
