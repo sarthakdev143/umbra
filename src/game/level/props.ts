@@ -2575,12 +2575,15 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   // The big buildings get fewer scatterings a room: every scattered thing
   // is its own draw call, and the largest maps were already near the budget.
   const SCATTER_BY_MAP: Record<string, number> = {
-    brownstone: 2,
+    brownstone: 4,
     sunny_meadows: 3,
-    prison: 3,
-    bleasdale: 3,
+    prison: 4,
+    bleasdale: 4,
+    tanglewood: 7,
+    grafton: 7,
+    point_hope: 7,
   };
-  const target = Math.max(1, (SCATTER_BY_MAP[ctx.mapId] ?? 5) + rng.int(-1, 1));
+  const target = Math.max(1, (SCATTER_BY_MAP[ctx.mapId] ?? 6) + rng.int(-1, 1));
   let scattered = 0;
   for (let attempt = 0; attempt < target * 4 && scattered < target; attempt++) {
     if (hosts.length > 0 && rng.float() < 0.6) {
