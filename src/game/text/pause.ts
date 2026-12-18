@@ -22,7 +22,7 @@ export const PAUSE = {
   'pause.rules.title': 'The nerve',
   /** The rules on the pause screen. */
   'pause.rules.body':
-    'Light is safe. Stand under a lamp and your nerve comes back. Your own torch shows you the room, and the room takes something back \u2014 the dark takes more. The ghost hunts when the team breaks, and it has a patience of its own, so it comes even when everyone is holding on.',
+    'Light is safe. Stand under a lamp and your nerve comes back. Your own torch shows you the room, and it costs more nerve than the dark does. The ghost hunts when the team breaks, and it has a patience of its own, so it comes even when everyone is holding on.',
 
   /** The mark between two keys on the pause screen. */
   'pause.hint.separator': ' \u00b7 ',

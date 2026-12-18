@@ -35,4 +35,73 @@ export const RESULTS = {
   'results.action.backToTruck': 'Return to the truck',
   /** The button that leaves the room for good. */
   'results.action.leave': 'Leave',
+
+  /** The heading of a night whose contract was paid. */
+  'results.title.win': 'Contract complete',
+  /** The heading of a night the team walked out of. */
+  'results.title.abort': 'Contract abandoned',
+  /** The heading of a night the team did not survive. */
+  'results.title.loss': 'Contract failed',
+  /** The small line above the heading of a night that was won. */
+  'results.eyebrow.win': 'The night is over',
+  /** The small line above the heading of a night that was lost or abandoned. */
+  'results.eyebrow.loss': 'The night ended',
+
+  /** The verdict of a night that was won. */
+  'results.verdict.win': 'You got out alive.',
+  /** The verdict of a night the team walked out of. */
+  'results.verdict.abort': 'You left the building.',
+  /** The verdict of a night the team did not survive. */
+  'results.verdict.loss': 'The team did not make it out.',
+
+  /** Why the night ended, when the team walked out on the contract. */
+  'results.reason.abandoned': 'You left the contract',
+  /** Why the night ended, when the outcome did not carry a reason. */
+  'results.reason.over': 'The contract is over',
+  /** Why the night ended, when the ghost destroyed the objective. */
+  'results.reason.objectiveLost': 'The ghost destroyed the objective',
+  /** Why the night ended, when permadeath caught the last investigator. */
+  'results.reason.caughtLast': 'The ghost caught the last investigator',
+  /** Why the night ended, when the team carried the objective out to the van. */
+  'results.reason.carried': 'You got the objective out of the building',
+  /** Why the night ended, when the team photographed the ghost. */
+  'results.reason.photographed': 'You photographed the ghost',
+  /** Why the night ended, when the team drove the ghost out with a smudge. */
+  'results.reason.smudged': 'You drove the ghost out with a smudge',
+  /** Why the night ended, when the team got out of the building. */
+  'results.reason.escaped': 'You got out of the building',
+  /** Why the night ended, when the team named the ghost on the board. */
+  'results.reason.identified': 'You identified {name}',
+  /** Why the night ended, when the ghost that was named has no known name. */
+  'results.reason.identifiedUnknown': 'You identified the ghost',
+
+  /** The label over the ghost of the night on the report. */
+  'results.fact.ghost': 'Ghost',
+  /** The label over the objective of the night on the report. */
+  'results.fact.objective': 'Objective',
+  /** The label over the difficulty of the night on the report. */
+  'results.fact.difficulty': 'Difficulty',
+  /** The label over how long the night took on the report. */
+  'results.fact.time': 'Time',
+  /** The label over how many investigators were left on the report. */
+  'results.fact.survivors': 'Survivors',
+  /** The label over what the investigator's wallet holds on the report. */
+  'results.fact.wallet': 'Wallet',
+  /** The label over what the contract paid, when it paid nothing. */
+  'results.fact.payout': 'Payout',
+  /** The ghost of the night, when the report does not know its name. */
+  'results.fact.unknownGhost': 'Unknown',
+  /** The name of a reading's finder, when the report does not know it. */
+  'results.fact.team': 'the team',
+
+  /** The label over the part of the payout every contract starts with. */
+  'results.payout.baseAward': 'Base award',
+  /** The label over the part of the payout the ghost's rating sets. */
+  'results.payout.ghostRating': 'Ghost rating',
+  /** The label over the whole payout of the night. */
+  'results.payout.total': 'Total',
+  /** The label over this investigator's share of the payout. */
+  'results.payout.yourShare': 'Your share',
+  /** What a night that paid nothing says it paid. */
+  'results.payout.nothing': 'Nothing',
 } as const;

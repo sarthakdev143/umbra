@@ -82,6 +82,17 @@ export class WsTransport implements Transport {
   selfId = '';
   roomId: string;
   readonly peers = new Map<string, PeerInfo>();
+  /**
+   * The relay's signature over this machine's place in the room.
+   *
+   * The id is the player's identity, and the relay only hands an id back to the
+   * machine it gave it to. The signature is therefore what makes a rejoin a
+   * rejoin instead of a claim on somebody else's place, and it travels with the
+   * id: it is kept while the socket is down so the machine comes back as itself,
+   * and it goes when the machine takes a new id or a new room, because a
+   * signature belongs to one place in one room.
+   */
+  relayToken = '';
 
   private readonly opts: WsTransportOptions;
   /** The room's order and its owner. The one place the answer comes from. */
@@ -132,6 +143,9 @@ export class WsTransport implements Transport {
   /** The relay assigns the id; the caller must await 'peer-join'-style readiness. */
   setSelf(id: string): void {
     this.selfId = id;
+    // The id was set here, not handed out by the relay: this machine holds no
+    // signature for it.
+    this.relayToken = '';
     const ledger = new RoomLedger(id);
     for (const peer of this.peers.keys()) ledger.admit(peer);
     this.ledger = ledger;
@@ -160,6 +174,9 @@ export class WsTransport implements Transport {
           // it, so the room's order, the roster and the payout split still mean
           // the same thing. The relay only names a machine that has no id.
           id: this.selfId || undefined,
+          // The relay's signature over that id: without it the id is only a
+          // claim, and the relay names this machine something of its own.
+          token: this.relayToken || undefined,
           name: this.opts.name,
         }),
       );
@@ -186,6 +203,12 @@ export class WsTransport implements Transport {
     // rejoin says otherwise, and a machine that is not in the room does not
     // own it.
     this.ledger.reset([]);
+    // Nor does it remember what the room's owner said: a value cached from a
+    // connection that has died is a value served to the game as the room's
+    // truth, when the room has said nothing since.
+    this.forgetAuth();
+    // The id and its signature stay: the player is the same player, and the
+    // rejoin is the machine asking for its own place back.
     this.failJoin(new Error('the relay closed the connection'));
     this.emit('status', { state: 'closed' });
   }
@@ -230,6 +253,10 @@ export class WsTransport implements Transport {
         const peers = (msg.peers as string[]) ?? [];
         const previous = this.selfId;
         this.selfId = String(msg.id);
+        // The signature that goes with the place the relay gave us. It is what
+        // this machine presents when it comes back, so a rejoin is the same
+        // player rather than a claim on that player's place.
+        this.relayToken = typeof msg.token === 'string' ? msg.token : '';
         if (previous && previous !== this.selfId) {
           // This machine is in the room under a new name. The game has to know:
           // the old id belongs to a connection the relay has dropped.
@@ -267,6 +294,20 @@ export class WsTransport implements Transport {
         joining?.resolve();
         break;
       }
+      case 'error': {
+        // The relay refused the place - the room is full, or the relay is -
+        // and ends the socket behind the frame. A refusal is not a dropped
+        // connection: the next attempt is told the same thing, so this machine
+        // is taken out of the room for good instead of being retried, and the
+        // relay's own words go to the player rather than a guess of ours.
+        const detail =
+          typeof msg.message === 'string' ? msg.message : 'the relay refused the join';
+        this.disposed = true;
+        this.closeSocket();
+        this.emit('status', { state: 'failed', detail });
+        this.failJoin(new Error(detail));
+        break;
+      }
       case 'peer-join': {
         const id = String(msg.id);
         this.peers.set(id, { id });
@@ -283,6 +324,11 @@ export class WsTransport implements Transport {
           // The room changed hands. Whoever holds it now is the peer that has
           // been in the room longest, and every machine works that out the same
           // way.
+          //
+          // What the machine that left wrote goes with it: it cannot write any
+          // more, so its values are the last thing the room heard from a peer
+          // that is no longer in it, and a late joiner must not be told them.
+          this.forgetAuthFrom(id);
           this.emit('host-change', { id: this.ledger.owner ?? id });
         }
         if (id === this.selfId && this.connected) {
@@ -366,9 +412,17 @@ export class WsTransport implements Transport {
    */
   private comeBackUnderNewId(): void {
     this.selfId = '';
+    // The signature was for the id the relay has counted as gone, and a
+    // signature belongs to one place in one room: the new incarnation is given
+    // a new one.
+    this.relayToken = '';
     this.ledger = new RoomLedger('');
     this.ledger.reset([]);
     this.peers.clear();
+    // A new incarnation is a new investigator in the room: the values the old
+    // one was told were addressed to a connection the relay has dropped, and
+    // the room answers the new one itself.
+    this.forgetAuth();
     const old = this.current;
     this.current = null;
     if (old) {
@@ -596,6 +650,36 @@ export class WsTransport implements Transport {
       out.push([key, value]);
     }
     return out;
+  }
+
+  /**
+   * Forget the whole contract.
+   *
+   * The cache is this machine's memory of what the room's owner said. A machine
+   * that is out of the room, or back in it under a new id, has heard nothing
+   * that is still the room's truth: the values go, and the room answers the
+   * next request for them. The game keeps its own state, so the night is not
+   * lost - only the transport's copy of it.
+   */
+  private forgetAuth(): void {
+    this.authValues.clear();
+    this.authFrom.clear();
+  }
+
+  /**
+   * Forget the values one peer wrote, and only those.
+   *
+   * The room changed hands: the values the old owner wrote are the last thing
+   * the room heard from a peer that has left, so they are dropped rather than
+   * handed to a machine that asks what the room is. What this machine wrote
+   * itself stays, because the room's new owner is the one writing now.
+   */
+  private forgetAuthFrom(id: string): void {
+    for (const [key, from] of this.authFrom) {
+      if (from !== id) continue;
+      this.authValues.delete(key);
+      this.authFrom.delete(key);
+    }
   }
 
   /* --------------------------------------------------------------- the rejoin */

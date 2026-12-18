@@ -11,6 +11,11 @@
  */
 
 export const CAREER = {
+  /** The small line above the heading of the record. */
+  'career.eyebrow': 'Night by night',
+  /** The heading of the career record screen. */
+  'career.title': 'Career record',
+
   /** The line the record opens with, when there is nothing on it yet. */
   'career.headline.empty':
     'Nothing on the record yet. The first night is the one that sets the tone.',

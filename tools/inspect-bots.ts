@@ -18,6 +18,7 @@
 import { createEquipmentSystem } from '../src/game/equipment/index.ts';
 import { createBotBehaviour } from '../src/bot/behaviour.ts';
 import type { BotContext } from '../src/bot/behaviour.ts';
+import { createBot } from '../src/bot/index.ts';
 import type { EquipmentContext } from '../src/game/equipment/types.ts';
 import type { LevelData } from '../src/game/level/types.ts';
 import type { ToolId } from '../src/core/types.ts';
@@ -234,6 +235,69 @@ section('The investigators.');
     'an investigator with no nerve left takes a pill',
     rig.used.includes('pills'),
     rig.used.join(', ') || 'nothing used',
+  );
+}
+
+{
+  // A ghost noise heard in the room pulls the investigator to investigate it.
+  const rig = makeRig(null, []);
+  rig.ctx.lastGhostPos = { x: 2, y: 0, z: 0 };
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a ghost event sends the investigator to investigate',
+    bot.mode === 'investigate',
+    bot.mode,
+  );
+}
+
+{
+  // A teammate further than GROUP_RADIUS pulls the bot back to the team.
+  const rig = makeRig(null, []);
+  rig.ctx.teammatePositions = [{ x: 10, y: 0, z: 0 }];
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a teammate beyond the group radius makes the bot regroup',
+    bot.mode === 'regroup',
+    bot.mode,
+  );
+}
+
+{
+  // The host's list includes the bot itself, so its own position is the
+  // nearest "teammate" and the distant teammate never triggers a regroup.
+  const rig = makeRig(null, []);
+  rig.ctx.teammatePositions = [
+    { x: 0, y: 0, z: 0 },
+    { x: 10, y: 0, z: 0 },
+  ];
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a teammate list that includes the bot itself does not regroup',
+    bot.mode !== 'regroup',
+    bot.mode,
+  );
+}
+
+{
+  // A pill restores the behaviour's sanity and the next tick publishes it.
+  const rig = makeRig(null, []);
+  const bot = createBot({
+    id: 'b1',
+    name: 'Riley',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+  });
+  (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  const restored = bot.restoreSanity(30);
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a pill restores the controller sanity on the next tick',
+    restored && bot.state.sanity > 20,
+    bot.state.sanity + ' after the pill',
   );
 }
 

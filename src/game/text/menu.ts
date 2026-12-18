@@ -24,6 +24,8 @@ export const MENU = {
   'menu.action.solo': 'Play alone',
   /** The button that opens the how-to-play panel. */
   'menu.action.howTo': 'How to play',
+  /** The button that opens the career record. */
+  'menu.action.career': 'Career record',
   /** The button that opens the settings panel. */
   'menu.action.settings': 'Settings',
   /** The button that opens the credits panel. */
@@ -41,6 +43,8 @@ export const MENU = {
   'menu.join.back': 'Back',
   /** The line the join panel shows when the box is empty. */
   'menu.join.error.empty': 'Enter an invite code.',
+  /** The line the join panel shows when the room cannot be reached. */
+  'menu.join.error.unreachable': 'Could not reach that room. Check the code.',
 
   /** The small line above the heading of the settings panel. */
   'menu.settings.eyebrow': 'Settings',
@@ -49,6 +53,14 @@ export const MENU = {
   'menu.settings.title': 'How it looks and sounds',
   /** The label over the quality picker. */
   'menu.settings.quality': 'Graphics quality',
+  /** The quality the game starts on, when the machine is weak. */
+  'menu.settings.quality.low': 'Low',
+  /** The middle quality: the one most machines can hold. */
+  'menu.settings.quality.medium': 'Medium',
+  /** The quality for a machine with a graphics card to spare. */
+  'menu.settings.quality.high': 'High',
+  /** The highest quality, for the machine that can draw all of it. */
+  'menu.settings.quality.ultra': 'Ultra',
   /** The label over the volume slider. */
   'menu.settings.volume': 'Master volume',
   /** The label over the sensitivity slider. */

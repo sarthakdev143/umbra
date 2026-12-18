@@ -13,6 +13,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 
 const failures: string[] = [];
 
@@ -25,8 +26,8 @@ function row(label: string, value: string): void {
   console.log('  ' + label.padEnd(42, '.') + ' ' + value);
 }
 
-const ui = readFileSync(new URL('../src/ui/ui.ts', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const ui = readFileSync(repoPath('src', 'ui', 'ui.ts'), 'utf8');
+const html = readFileSync(repoPath('index.html'), 'utf8');
 
 /** Every id the page declares. */
 const pageIds = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((m) => m[1]));

@@ -44,6 +44,8 @@ export const LOBBY = {
 
   /** The line the lobby shows when the room is lost. */
   'lobby.error.connectionLost': 'The connection to the room was lost.',
+  /** The line the lobby shows when the contract it was offered cannot be played. */
+  'lobby.error.contractRefused': 'This contract cannot be played.',
   /** The small line above the heading of the lobby. */
   'lobby.eyebrow': 'Contract room',
   /** The small line above the invite code. */

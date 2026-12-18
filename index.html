@@ -140,9 +140,22 @@
         max-height: calc(100vh - 2 * clamp(14px, 3vh, 40px));
         display: flex;
         flex-direction: column;
+        /* A panel is a frame, not a scroller: a panel that scrolls beside
+           its own body scrolls the head and foot out of reach, and squeezes
+           its contents until the control under the pointer is not the one
+           that is pressed. A panel with no scroll body of its own still
+           scrolls, by the fallback below. */
+        overflow-y: hidden;
         box-shadow:
           0 24px 80px rgba(0, 0, 0, 0.6),
           0 0 0 1px rgba(0, 0, 0, 0.4);
+      }
+      /* Nothing in a panel is squeezed to make room.
+         A row that is squeezed spills its buttons out of the row and over
+         the foot that follows it, and the foot - painted later - takes the
+         click the player aimed at the button. The panel scrolls instead. */
+      .panel > *:not(.panel-scroll) {
+        flex: none;
       }
       .panel-wide {
         width: min(880px, 94vw);
@@ -196,6 +209,26 @@
       .panel-foot .hint {
         margin: 0;
       }
+      /* The foot of the pause menu: the controls on one line and the keys
+         under them. The controls are in the foot on purpose. The foot is
+         the last thing in the panel and it never shrinks, so the body
+         above it is clipped instead of spilling over the controls, and
+         the controls are always on the screen. */
+      .panel-foot-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--s3);
+      }
+
+      /* The buttons of the pause menu have to be the things you click.
+         They sit in the foot, over the rule that separates the foot from
+         the body, so they are raised above it: what answers a click meant
+         for a button is always the button, never the panel around it.
+         The same rule the board's buttons follow. */
+      #pause .btn {
+        position: relative;
+        z-index: 2;
+      }
 
       /* The scroll body of a panel that can grow. */
       .panel-scroll {
@@ -205,13 +238,17 @@
         padding-right: 6px;
       }
       .panel-scroll::-webkit-scrollbar {
-        width: 6px;
+        width: 8px;
       }
       .panel-scroll::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.14);
+        background: rgba(255, 180, 84, 0.45);
       }
       .panel-scroll::-webkit-scrollbar-track {
-        background: transparent;
+        background: rgba(255, 255, 255, 0.04);
+      }
+      /* A panel with no scroll body of its own scrolls as a whole. */
+      .panel:not(:has(.panel-scroll)):not(:has(#journal-body)) {
+        overflow-y: auto;
       }
 
       /* The small label that sits over a block of the panel. */
@@ -222,11 +259,6 @@
         text-transform: uppercase;
         color: var(--dim);
         font-weight: 400;
-      }
-      .rule {
-        height: 1px;
-        background: var(--line);
-        margin: var(--s4) 0;
       }
 
       /* ---------- brand ---------- */
@@ -325,9 +357,6 @@
       }
       .btn-lg {
         min-width: 240px;
-      }
-      .btn-block {
-        width: 100%;
       }
       .btn-sub {
         padding: 9px 18px;
@@ -509,17 +538,19 @@
       }
       .meter-row {
         display: grid;
-        grid-template-columns: 52px 1fr 34px;
-        /* The state word has the whole second row to itself. It used to
-           share that row with the bar, and the two of them were drawn on top
-           of one another: the word ran straight across the bar under the
-           number. */
+        grid-template-columns: 60px 1fr 34px;
+        /* The word that says what the meter is doing sits on the row above
+           its own bar, and the bar runs the whole width of the meter, so
+           the word and the bar it belongs to are read together. The word
+           used to share the bar's row, and the two of them were drawn on
+           top of one another: the word ran straight across the bar under
+           the number. */
         grid-template-areas:
-          'name bar val'
-          'state state state';
+          'name state val'
+          'bar bar bar';
         align-items: center;
         column-gap: 8px;
-        row-gap: 2px;
+        row-gap: 3px;
         font-family: var(--mono);
       }
       .meter-row .mr-name {
@@ -535,6 +566,7 @@
         letter-spacing: 0.2em;
         color: var(--dim);
         text-transform: uppercase;
+        white-space: nowrap;
       }
       .meter-row .mr-val {
         grid-area: val;
@@ -547,8 +579,8 @@
         grid-area: bar;
         position: relative;
         display: block;
-        height: 5px;
-        background: rgba(255, 255, 255, 0.08);
+        height: 6px;
+        background: rgba(255, 255, 255, 0.11);
         border: 1px solid var(--line);
         overflow: hidden;
       }
@@ -575,6 +607,15 @@
       }
       .meter-row.crit .mr-name {
         color: var(--red);
+      }
+      /* The bar says it too. A meter that is nearly empty is not the same
+         meter as one that is nearly full, and the edge of the bar is the
+         fastest way to say so from across the room. */
+      .meter-row.warn .mr-bar {
+        border-color: var(--amber-dim);
+      }
+      .meter-row.crit .mr-bar {
+        border-color: var(--red-dim);
       }
 
       /* The one line that says what is about to go wrong. */
@@ -634,7 +675,10 @@
         font-size: var(--t-eyebrow);
         letter-spacing: 0.08em;
         line-height: 1.7;
-        color: var(--dim);
+        /* The readings the team has not got are the ones the player is
+           looking for, so they are written in the readable grey and the
+           ones it has are the ones in amber. */
+        color: var(--muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -653,6 +697,16 @@
         border-color: var(--amber);
         background: var(--amber);
         box-shadow: 0 0 6px rgba(255, 180, 84, 0.5);
+      }
+      /* The readings the board says to go after. The line under the list
+         names them and the list says which of these they are: a line of
+         names under a list of names tells the player nothing. */
+      .ep-item.next {
+        color: var(--text);
+      }
+      .ep-item.next .mark {
+        border-color: var(--amber);
+        box-shadow: 0 0 6px rgba(255, 180, 84, 0.35);
       }
       .ep-next {
         margin-top: 10px;
@@ -685,10 +739,10 @@
       }
       .slot {
         position: relative;
-        width: 54px;
-        padding: 6px 2px 5px;
+        width: 62px;
+        padding: 7px 3px 6px;
         border: 1px solid var(--line);
-        background: rgba(10, 10, 14, 0.72);
+        background: rgba(10, 10, 14, 0.86);
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -697,23 +751,23 @@
       }
       .slot .slot-key {
         position: absolute;
-        top: 2px;
-        left: 4px;
-        font-size: 8px;
-        letter-spacing: 0.06em;
-        color: var(--dim);
-      }
-      .slot .slot-glyph {
-        font-size: 15px;
+        top: 3px;
+        left: 5px;
+        font-size: 9px;
         letter-spacing: 0.06em;
         color: var(--muted);
+      }
+      .slot .slot-glyph {
+        font-size: 17px;
+        letter-spacing: 0.06em;
+        color: var(--text);
         line-height: 1.1;
       }
       .slot .slot-name {
-        font-size: 8px;
+        font-size: 9px;
         letter-spacing: 0.1em;
         text-transform: uppercase;
-        color: var(--dim);
+        color: var(--muted);
         line-height: 1.2;
         max-width: 100%;
         overflow: hidden;
@@ -771,18 +825,22 @@
       #prompt {
         position: absolute;
         left: 50%;
-        top: calc(50% + 44px);
+        /* The prompt is the one line the player has to act on, so it sits
+           with the belt at the bottom of the frame. In the middle of the
+           frame it was printed over the world, in the one place the
+           player is looking, and it fought the crosshair for it. */
+        bottom: 72px;
         transform: translateX(-50%);
         font-family: var(--mono);
-        font-size: var(--t-small);
+        font-size: var(--t-body);
         letter-spacing: 0.2em;
         color: var(--text);
         text-shadow: 0 2px 10px #000;
         text-align: center;
         display: none;
-        background: rgba(6, 6, 10, 0.55);
-        padding: 5px 12px;
-        border: 1px solid var(--line);
+        background: rgba(6, 6, 10, 0.82);
+        padding: 6px 14px;
+        border: 1px solid var(--line-strong);
       }
       #prompt kbd {
         margin: 0 4px 0 0;
@@ -1080,6 +1138,12 @@
         font-family: var(--mono);
         font-size: var(--t-body);
         color: var(--text);
+        /* The night's readings, in two columns. The list was one long
+           column and it ran off the bottom of the panel, so the panel
+           scrolled and the evidence was the part that was cut off. */
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: var(--s5);
       }
       .result-readings li {
         padding: 5px 0;
@@ -1170,6 +1234,24 @@
       .result-verdict.lose {
         border-left-color: var(--red);
         color: var(--red);
+      }
+      /* The career record reuses the report's blocks: the headline, the
+         journal, the ghosts and the total share its type and rules. A
+         journal line is a sentence rather than a reading, so the list is
+         one column; the ghosts arrive as the career's own sentence. */
+      #career .result-readings ul {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #career .result-readings #career-ghosts p {
+        margin: 8px 0 0;
+        font-family: var(--mono);
+        font-size: var(--t-body);
+        color: var(--muted);
+        line-height: 1.7;
+      }
+      #career .result-readings #career-ghosts b {
+        color: var(--amber);
+        font-weight: 500;
       }
 
       #toast {
@@ -1375,10 +1457,13 @@
         padding-right: 6px;
       }
       #journal-body::-webkit-scrollbar {
-        width: 6px;
+        width: 8px;
       }
       #journal-body::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.14);
+        background: rgba(255, 180, 84, 0.45);
+      }
+      #journal-body::-webkit-scrollbar-track {
+        background: rgba(255, 255, 255, 0.04);
       }
       /* The board's buttons have to be the things you click.
          The row they sit in was taking the click instead of the button, so
@@ -1628,6 +1713,9 @@
         .result-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
+        .result-readings ul {
+          grid-template-columns: minmax(0, 1fr);
+        }
       }
     </style>
   </head>
@@ -1658,6 +1746,7 @@
       </div>
       <div class="row" style="margin-top: var(--s2)">
         <button class="btn btn-sub" id="btn-howto"></button>
+        <button class="btn btn-sub" id="btn-career"></button>
         <button class="btn btn-sub" id="btn-settings"></button>
         <button class="btn btn-sub" id="btn-credits"></button>
       </div>
@@ -1696,10 +1785,10 @@
         <div class="field">
           <label for="set-quality"></label>
           <select id="set-quality">
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="ultra">Ultra</option>
+            <option value="low"></option>
+            <option value="medium"></option>
+            <option value="high"></option>
+            <option value="ultra"></option>
           </select>
         </div>
         <div class="field">
@@ -1795,12 +1884,7 @@
               </div>
               <div class="field">
                 <label for="lobby-diff"></label>
-                <select id="lobby-diff">
-                  <option value="easy">Easy</option>
-                  <option value="medium" selected>Medium</option>
-                  <option value="insane">Insane</option>
-                  <option value="challenge">Challenge</option>
-                </select>
+                <select id="lobby-diff"></select>
               </div>
               <div class="field">
                 <label for="lobby-objective"></label>
@@ -1823,29 +1907,36 @@
     </div>
 
     <!-- ============ PAUSE ============ -->
+    <!-- The menu is the shape every other panel is: a head that never
+         moves, a body that scrolls when the panel is short, and a foot
+         that never moves. The controls live in the foot, so the body is
+         clipped above them and can never be painted over them, and the
+         foot cannot scroll them out of the player's reach. -->
     <div class="screen dimmed" id="pause">
       <div class="panel panel-mid">
         <div class="panel-head">
           <div class="eyebrow"></div>
           <h2></h2>
         </div>
-        <div class="row" style="flex-direction: column; align-items: stretch">
-          <button class="btn primary btn-block" id="btn-resume"></button>
-          <button class="btn btn-block" id="btn-pause-settings"></button>
-          <button class="btn danger btn-block" id="btn-leave-contract"></button>
+        <div class="panel-scroll">
+          <div
+            class="eyebrow"
+            id="pause-belt-eyebrow"
+            style="margin-bottom: var(--s2)"
+          ></div>
+          <div id="tool-legend"></div>
+
+          <div class="rules">
+            <div class="title"></div>
+            <p></p>
+          </div>
         </div>
-
-        <div class="rule"></div>
-
-        <div class="eyebrow" style="margin-bottom: var(--s2)"></div>
-        <div id="tool-legend"></div>
-
-        <div class="rules">
-          <div class="title"></div>
-          <p></p>
-        </div>
-
-        <div class="panel-foot">
+        <div class="panel-foot panel-foot-actions">
+          <div class="row row-start">
+            <button class="btn primary" id="btn-resume"></button>
+            <button class="btn" id="btn-pause-settings"></button>
+            <button class="btn danger" id="btn-leave-contract"></button>
+          </div>
           <span class="hint"></span>
         </div>
       </div>
@@ -2009,6 +2100,40 @@
           <button class="btn" id="btn-results-close"></button>
           <span class="spacer"></span>
           <span class="hint"><kbd>Esc</kbd> returns to the truck</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ CAREER ============ -->
+    <!-- The record of every night the player has played: what the nights
+         add up to, one sentence per night, and the ghosts they named. -->
+    <div class="screen dimmed" id="career">
+      <div class="panel panel-mid">
+        <div class="panel-head">
+          <div class="eyebrow" id="career-eyebrow"></div>
+          <h2 id="career-title"></h2>
+        </div>
+        <div class="panel-scroll">
+          <div class="result-lead" id="career-headline"></div>
+          <div class="result-readings">
+            <span class="title">The nights</span>
+            <ul id="career-journal"></ul>
+          </div>
+          <div class="result-readings">
+            <span class="title">Ghosts named</span>
+            <div id="career-ghosts"></div>
+          </div>
+          <div class="result-grid">
+            <div>
+              <span>Money earned</span>
+              <b id="career-total"></b>
+            </div>
+          </div>
+        </div>
+        <div class="panel-foot">
+          <button class="btn primary" id="btn-career-close"></button>
+          <span class="spacer"></span>
+          <span class="hint"><kbd>Esc</kbd> closes the record</span>
         </div>
       </div>
     </div>

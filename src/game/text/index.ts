@@ -17,6 +17,7 @@
  */
 
 import { COMMON } from './common.js';
+import { LOADING } from './loading.js';
 import { MENU } from './menu.js';
 import { PAUSE } from './pause.js';
 import { MAP } from './map.js';
@@ -39,6 +40,7 @@ import { REWARD } from './reward.js';
  */
 export const TEXT = {
   ...COMMON,
+  ...LOADING,
   ...MENU,
   ...PAUSE,
   ...MAP,

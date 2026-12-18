@@ -4,6 +4,10 @@
  * The panel a player reads before their first night. It is the longest
  * piece of writing in the game, so it is kept whole here: every sentence
  * the panel shows is a key, and the panel is drawn from those keys.
+ *
+ * The sentences are short on purpose. A new player has to learn four
+ * things - what the torch is, what the board is, what the ghost wants and
+ * what the job is - and a page of long sentences is a page nobody reads.
  */
 
 export const HOWTO = {
@@ -15,53 +19,73 @@ export const HOWTO = {
   'howto.lead':
     'You are paid to go into a house where something died and has not stopped walking.',
 
-  /** The heading of the first section. */
+  /* ---------------------------------------------------------- the contract */
+  /** The heading of the contract section. */
   'howto.contract.title': 'The contract',
   /** The contract section, first paragraph. */
   'howto.contract.p1':
-    'A night is a contract, and it is paid. There are two ways to end one.',
+    'A night is a contract, and it is paid. Every contract ends one of three ways.',
   /** The first way to end a night. */
   'howto.contract.bullet1.lead': 'Name it.',
   /** The first way to end a night, said out loud. */
-  'howto.contract.bullet1.rest': 'Gather evidence and name the ghost on the board.',
+  'howto.contract.bullet1.rest': 'Gather the evidence and name the ghost on the board.',
   /** The second way to end a night. */
   'howto.contract.bullet2.lead': 'Carry it out.',
   /** The second way to end a night, said out loud. */
   'howto.contract.bullet2.rest':
-    'Some nights hide an object. Find it and get it to the van.',
+    'Some nights hide an object: the bone, the urn, the relic, the keys. Find it and get it to the van.',
   /** The contract section, second paragraph. */
-  'howto.contract.p2': 'The team that breaks is the team the ghost comes for.',
+  'howto.contract.p2':
+    'Other nights end with the tools: a photograph of the ghost, or a smudge burned to drive it out of its room. The team that breaks is the team the ghost comes for.',
 
-  /** The heading of the nerve section. */
-  'howto.nerve.title': 'The nerve',
-  /** The nerve section, first paragraph. */
-  'howto.nerve.p1':
-    'Light is safe. Stand under a lamp and your nerve comes back. Your own torch shows you the room, and the room takes something back \u2014 the dark takes more than the torch does.',
-  /** The nerve section, second paragraph. */
-  'howto.nerve.p2':
-    'The ghost hunts when the team breaks, and it has a patience of its own, so it comes even when everyone is holding on.',
+  /* -------------------------------------------------------------- the torch */
+  /** The heading of the torch section. */
+  'howto.torch.title': 'The torch',
+  /** The torch section, first paragraph. */
+  'howto.torch.p1': 'Your torch shows you the room. It runs down while you use it.',
+  /** The torch section, second paragraph. */
+  'howto.torch.p2':
+    'Light is safe. Stand under a lamp and your nerve comes back. Your own torch costs more nerve than the dark does.',
 
+  /* -------------------------------------------------------------- the ghost */
+  /** The heading of the ghost section. */
+  'howto.ghost.title': 'The ghost',
+  /** The ghost section, the only paragraph. */
+  'howto.ghost.p1':
+    'It hunts when the team breaks, and it has a patience of its own, so it comes even when everyone is holding on.',
+
+  /* -------------------------------------------------------------- the board */
+  /** The heading of the board section. */
+  'howto.board.title': 'The board',
+  /** The board section, first paragraph. */
+  'howto.board.p1':
+    'Tab opens the board. Every kind of evidence is on it: the ones the team has are marked, the ones it has not are still out there.',
+  /** The board section, second paragraph. */
+  'howto.board.p2':
+    'The board says which reading would rule out the most ghosts. When one ghost is left, name it.',
+
+  /* --------------------------------------------------------------- the plan */
+  /** The heading of the plan section. */
+  'howto.plan.title': 'The plan',
+  /** The plan section, the only paragraph. */
+  'howto.plan.p1':
+    'M opens the plan. It follows the floor you are on: the truck, the rooms, your team, and where the ghost was last seen.',
+
+  /* --------------------------------------------------------------- the belt */
   /** The heading of the belt section. */
   'howto.belt.title': 'The belt',
   /** The belt section, the line under the tools. */
   'howto.belt.p1':
-    'The shop sells the rest: candles, a crucifix, smudge sticks and sanity pills.',
+    'The shop also sells a candle, a crucifix, smudge sticks and sanity pills.',
 
-  /** The heading of the board section. */
-  'howto.board.title': 'The board and the plan',
-  /** The board section, first paragraph. */
-  'howto.board.p1':
-    'Tab opens the board. Every kind of evidence is on it; the ones the team has are marked, the ones it has not are still out there. The candidates below narrow with every reading, and the board says which reading would rule out the most ghosts. When one ghost is left, name it.',
-  /** The board section, second paragraph. */
-  'howto.board.p2':
-    'M opens the plan. It follows the floor you are on: the truck, the rooms, your team, and where the ghost was last seen.',
-
+  /* ---------------------------------------------------------------- the pay */
   /** The heading of the pay section. */
   'howto.pay.title': 'The pay',
   /** The pay section, the only paragraph. */
   'howto.pay.p1':
-    'The night pays on the contract: the base award, the difficulty, the objective, the ghost\u2019s own rating, and what is left of the team. Every investigator is paid their share of it, and the report after the night shows where every coin came from.',
+    'The night pays on the contract. The report after the night shows where every coin came from.',
 
+  /* --------------------------------------------------------------- the keys */
   /** The heading of the keys section. */
   'howto.keys.title': 'The keys',
 

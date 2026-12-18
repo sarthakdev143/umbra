@@ -58,6 +58,8 @@ export interface VoiceChat {
   onPeerTalking(cb: (peerId: string, talking: boolean) => void): () => void;
   /** A remote audio stream arrived. The caller attaches it to an <audio> element. */
   onPeerStream(cb: (peerId: string, stream: MediaStream) => void): () => void;
+  /** A peer left the voice channel; its stream and state are gone. */
+  onPeerLeave(cb: (peerId: string) => void): () => void;
   /** Local input level in 0..1, for the speaking indicator. */
   onLevel(cb: (level: number) => void): () => void;
   dispose(): void;
@@ -74,6 +76,8 @@ const LEVEL_GAIN = 3.2;
 const LEVEL_EPSILON = 0.01;
 /** How often a pending offer is repeated until the peer answers. */
 const OFFER_RETRY_MS = 4000;
+/** Re-offers after which the peer is left alone; its link stays open for a late answer. */
+const MAX_OFFER_RETRIES = 10;
 
 /** STUN for the relay path; host candidates still work on a LAN. */
 const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
@@ -99,6 +103,8 @@ interface PeerLink {
   answered: boolean;
   offerSdp: string;
   retry: ReturnType<typeof setTimeout> | null;
+  /** Offers re-sent so far, capped by MAX_OFFER_RETRIES. */
+  retries: number;
 }
 
 function describeError(err: unknown): string {
@@ -128,12 +134,16 @@ class VoiceChatImpl implements VoiceChat {
   private masterMuted = false;
   private active = false;
   private disposed = false;
+  /** Bumped by enable(), disable() and dispose(); a stale enable() aborts. */
+  private generation = 0;
+  private pendingEnable: Promise<void> | null = null;
 
   private readonly peers = new Map<string, PeerState>();
   private readonly links = new Map<string, PeerLink>();
 
   private readonly talkingCbs = new Set<(peerId: string, talking: boolean) => void>();
   private readonly streamCbs = new Set<(peerId: string, stream: MediaStream) => void>();
+  private readonly leaveCbs = new Set<(peerId: string) => void>();
   private readonly levelCbs = new Set<(level: number) => void>();
   private readonly unsubs: Array<() => void> = [];
 
@@ -188,6 +198,19 @@ class VoiceChatImpl implements VoiceChat {
       );
     }
 
+    // Concurrent callers share one microphone request.
+    if (this.pendingEnable) return this.pendingEnable;
+    const gen = ++this.generation;
+    const run = this.acquire(gen);
+    this.pendingEnable = run;
+    try {
+      await run;
+    } finally {
+      if (this.pendingEnable === run) this.pendingEnable = null;
+    }
+  }
+
+  private async acquire(gen: number): Promise<void> {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -208,6 +231,13 @@ class VoiceChatImpl implements VoiceChat {
       throw new Error('Microphone unavailable: the browser returned no audio track');
     }
 
+    // disable() or dispose() ran while the permission prompt was open: the
+    // microphone is not wanted any more, so hand it straight back.
+    if (gen !== this.generation || this.disposed) {
+      for (const t of stream.getTracks()) t.stop();
+      return;
+    }
+
     this.localStream = stream;
     this.localTrack = track;
     // Muted until the player pushes to talk.
@@ -226,6 +256,9 @@ class VoiceChatImpl implements VoiceChat {
   }
 
   disable(): void {
+    // Cancels an enable() that is still waiting for the microphone.
+    this.generation++;
+    this.pendingEnable = null;
     const wasActive = this.active;
     this.active = false;
     this.pushToTalk = false;
@@ -285,6 +318,13 @@ class VoiceChatImpl implements VoiceChat {
     };
   }
 
+  onPeerLeave(cb: (peerId: string) => void): () => void {
+    this.leaveCbs.add(cb);
+    return () => {
+      this.leaveCbs.delete(cb);
+    };
+  }
+
   onLevel(cb: (level: number) => void): () => void {
     this.levelCbs.add(cb);
     return () => {
@@ -300,6 +340,7 @@ class VoiceChatImpl implements VoiceChat {
     this.unsubs.length = 0;
     this.talkingCbs.clear();
     this.streamCbs.clear();
+    this.leaveCbs.clear();
     this.levelCbs.clear();
     this.peers.clear();
   }
@@ -342,6 +383,8 @@ class VoiceChatImpl implements VoiceChat {
       peer.talking = false;
       this.emitTalking(peerId, false);
     }
+    // Told before the state goes, so the listener can still see the entry.
+    this.emitLeave(peerId);
     this.peers.delete(peerId);
     const link = this.links.get(peerId);
     if (link) {
@@ -504,11 +547,23 @@ class VoiceChatImpl implements VoiceChat {
     }
   }
 
+  private emitLeave(peerId: string): void {
+    for (const cb of [...this.leaveCbs]) {
+      try {
+        cb(peerId);
+      } catch (err) {
+        console.error('[voice] onPeerLeave:', err);
+      }
+    }
+  }
+
   private handleRemoteStream(
     peerId: string,
     stream: MediaStream,
     metadata?: VoiceStreamMeta,
   ): void {
+    // A stream that lands after disable() belongs to nobody: drop it.
+    if (!this.active) return;
     const peer = this.peerState(peerId);
     peer.stream = stream;
     const track = stream.getAudioTracks()[0];
@@ -582,6 +637,7 @@ class VoiceChatImpl implements VoiceChat {
       answered: false,
       offerSdp: '',
       retry: null,
+      retries: 0,
     };
     this.links.set(peerId, link);
 
@@ -624,16 +680,24 @@ class VoiceChatImpl implements VoiceChat {
 
   private scheduleOfferRetry(peerId: string, link: PeerLink): void {
     if (link.retry) clearTimeout(link.retry);
+    if (link.retries >= MAX_OFFER_RETRIES) {
+      link.retry = null;
+      return;
+    }
     link.retry = setTimeout(() => {
       link.retry = null;
       if (this.disposed || link.answered || !this.links.has(peerId)) return;
-      if (link.offerSdp) {
-        this.signal(peerId, {
-          kind: 'offer',
-          sdp: { type: 'offer', sdp: link.offerSdp },
-        });
-        this.scheduleOfferRetry(peerId, link);
-      }
+      if (!link.offerSdp) return;
+      // A peer that already failed will not answer a tenth offer either. The
+      // connection stays open so a late answer still lands.
+      if (link.pc.connectionState === 'failed') return;
+      if (link.retries >= MAX_OFFER_RETRIES) return;
+      link.retries++;
+      this.signal(peerId, {
+        kind: 'offer',
+        sdp: { type: 'offer', sdp: link.offerSdp },
+      });
+      this.scheduleOfferRetry(peerId, link);
     }, OFFER_RETRY_MS);
   }
 

@@ -146,7 +146,8 @@ export class TrysteroTransport implements Transport {
   private authValues = new Map<string, unknown>();
   /** Who wrote each cached value, so a cached value is not credited to the wrong peer. */
   private authFrom = new Map<string, string>();
-  private actions = new Map<string, MessageAction<unknown>>();
+  /** The channel a message to the room travels on. */
+  private msgAction: MessageAction<NetMessage> | null = null;
   /** The channel each authoritative value travels on. */
   private valueActions = new Map<string, MessageAction<AuthPayload>>();
   /** The channel a request for the contract travels on. */
@@ -242,12 +243,20 @@ export class TrysteroTransport implements Transport {
     };
   }
 
-  /** Broadcast channel for non-authoritative traffic (inputs, chat, world events). */
-  private action(key: string): MessageAction<unknown> {
-    let a = this.actions.get(key);
+  /**
+   * The channel for non-authoritative traffic (inputs, chat, world events).
+   *
+   * A line that arrives is handed on with the writer named the same way every
+   * other channel names it: by its user id, read off the connection.
+   */
+  private msgWire(): MessageAction<NetMessage> {
+    let a = this.msgAction;
     if (!a) {
-      a = this.room.makeAction(key) as unknown as MessageAction<unknown>;
-      this.actions.set(key, a);
+      a = this.room.makeAction('umbra:msg') as unknown as MessageAction<NetMessage>;
+      this.msgAction = a;
+      a.onMessage((data, ctx) => {
+        this.emit('message', { from: this.idOf(ctx), msg: data });
+      });
     }
     return a;
   }
@@ -320,11 +329,12 @@ export class TrysteroTransport implements Transport {
   }
 
   /**
-   * The room's order, as this machine works it out.
+   * The room's order, as every machine works it out.
    *
    * The badge in the room's name says which machine opened the room, and that
-   * machine is first: it was there before anybody else. The peers that were
-   * already there follow, and this machine is last because it just joined.
+   * machine is first while it is still in the room. Every other peer id,
+   * this machine included, is sorted by code unit - the same order on every
+   * machine, whatever order the local peer list happened to arrive in.
    *
    * The badge is only used while the machine it names is still in the room. A
    * room whose owner has left must not go on electing it: the room would have
@@ -333,16 +343,12 @@ export class TrysteroTransport implements Transport {
    */
   private roomOrder(peerIds: readonly string[]): string[] {
     const badge = hostUserId(this.roomId);
-    const others = peerIds.filter((id) => id !== this.selfId);
-    const ordered: string[] = [];
-    if (badge && badge !== this.selfId && others.includes(badge)) {
-      ordered.push(badge);
+    const ids = [...new Set([...peerIds, this.selfId])].filter(Boolean);
+    ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (badge && ids.includes(badge)) {
+      return [badge, ...ids.filter((id) => id !== badge)];
     }
-    for (const id of others) {
-      if (id !== badge) ordered.push(id);
-    }
-    if (badge === this.selfId) ordered.unshift(badge);
-    return [...ordered, this.selfId];
+    return ids;
   }
 
   /**
@@ -396,7 +402,7 @@ export class TrysteroTransport implements Transport {
 
   send(target: string | 'all', msg: NetMessage): void {
     if (this.closed) return;
-    const wire = this.action('umbra:msg');
+    const wire = this.msgWire();
     if (target === 'all') {
       void wire.send(msg);
       return;
@@ -477,6 +483,36 @@ export class TrysteroTransport implements Transport {
       out.push([key, value]);
     }
     return out;
+  }
+
+  /**
+   * Forget the whole contract.
+   *
+   * The cache is this machine's memory of what the room's owner said. A machine
+   * that has left the room and joined again has heard nothing that is still the
+   * room's truth: the values go, and the room answers the next request for
+   * them. The game keeps its own state, so the night is not lost - only the
+   * transport's copy of it.
+   */
+  private forgetAuth(): void {
+    this.authValues.clear();
+    this.authFrom.clear();
+  }
+
+  /**
+   * Forget the values one peer wrote, and only those.
+   *
+   * The room changed hands: the values the old owner wrote are the last thing
+   * the room heard from a peer that has left, so they are dropped rather than
+   * handed to a machine that asks what the room is. What this machine wrote
+   * itself stays, because the room's new owner is the one writing now.
+   */
+  private forgetAuthFrom(id: string): void {
+    for (const [key, from] of this.authFrom) {
+      if (from !== id) continue;
+      this.authValues.delete(key);
+      this.authFrom.delete(key);
+    }
   }
 
   /**
@@ -568,12 +604,16 @@ export class TrysteroTransport implements Transport {
     this.peers.clear();
     this.peerIds.clear();
     this.userStates.clear();
+    // The room that was joined is not the room that was left: what the old
+    // owner said there is not the truth about this one, so it is dropped and
+    // the room is asked again.
+    this.forgetAuth();
     // The room is a new room, so every channel has to be opened again: a
     // machine that is deaf in the room it just came back to hears nothing,
     // and is told nothing.
     const valueKeys = [...this.valueActions.keys()];
     const userKeys = [...this.userStates.keys()];
-    this.actions.clear();
+    this.msgAction = null;
     this.valueActions.clear();
     this.requestAction = null;
     this.userStates.clear();
@@ -591,13 +631,17 @@ export class TrysteroTransport implements Transport {
   /** Wire the room's events to this transport. */
   private bindRoom(room: TrysteroRoomLike): void {
     // Every machine listens for a request for the contract, not only the ones
-    // that ask for it: the owner is the one that has to answer.
+    // that ask for it: the owner is the one that has to answer. Every machine
+    // listens for chat too, including the ones that never say a word.
     this.requestWire();
+    this.msgWire();
     room.onPeerJoin((ctx: { peerId: string; userId?: string }) => {
       const id = this.idOf(ctx);
       this.peers.set(id, { id });
       this.peerIds.set(id, ctx.peerId);
-      this.ledger.admit(id);
+      // The order is worked out again from the whole room, not appended in
+      // the order this machine heard about the peers.
+      this.ledger.reset(this.roomOrder([...this.peers.keys()]));
       this.emit('peer-join', { id });
     });
     room.onPeerLeave((ctx: { peerId: string; userId?: string }) => {
@@ -606,7 +650,13 @@ export class TrysteroTransport implements Transport {
       this.peers.delete(id);
       this.peerIds.delete(id);
       this.ledger.depart(id);
-      if (wasOwner) this.emit('host-change', { id: this.ledger.owner ?? id });
+      if (wasOwner) {
+        // The room changed hands. What the machine that left wrote goes with
+        // it: it cannot write any more, so its values must not be served to a
+        // machine that asks what the room is.
+        this.forgetAuthFrom(id);
+        this.emit('host-change', { id: this.ledger.owner ?? id });
+      }
       this.emit('peer-leave', { id });
     });
     room.onError((err: { code?: string; message?: string }) => {

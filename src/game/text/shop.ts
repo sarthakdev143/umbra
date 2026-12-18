@@ -27,4 +27,10 @@ export const SHOP = {
 
   /** The label over the level of a tool. */
   'shop.upgrade.level': 'Upgrade level',
+
+  /** The copy on a row of medicine, on a tier that forbids medicine. */
+  'shop.copy.noMedication':
+    '{description} On this tier the medicine does nothing at all, so a pill bought here is a pill for another night.',
+  /** The line the shop shows when the wallet cannot be opened. */
+  'shop.error.noWallet': 'The wallet could not be opened. Reload the page.',
 } as const;

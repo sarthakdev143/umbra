@@ -53,6 +53,16 @@ export const HUD = {
   /** The line under the readout when the torch is running down. */
   'hud.readout.torchSeconds': 'Torch \u2014 {seconds} s left',
 
+  /* ----------------------------------------------------------- the objective */
+  /** The line under the objective while an investigator carries it. */
+  'hud.objective.carrying': 'Carrying the objective \u2014 get it to the van',
+  /** The line under the objective while the thing to find is still hidden. */
+  'hud.objective.hidden': 'Something is hidden in this building',
+  /** The line under the objective when the team has to name the ghost. */
+  'hud.objective.identify': 'Gather evidence to identify the ghost',
+  /** The objective, before the room has named the one it is playing. */
+  'hud.objective.default': 'Investigate the building',
+
   /* ------------------------------------------------------------- the voice */
   /** The voice chip while this player is transmitting. */
   'hud.voice.transmitting': 'TRANSMITTING',
@@ -60,6 +70,14 @@ export const HUD = {
   'hud.voice.off': 'MIC OFF',
   /** The placeholder on the chat line. */
   'hud.chat.placeholder': 'Press T to say something',
+
+  /* ------------------------------------------------------------- the prompt */
+  /** The prompt under the crosshair while the torch is lit. */
+  'hud.prompt.torchAway': 'put the torch away',
+  /** The prompt under the crosshair while the torch is dark. */
+  'hud.prompt.torchOn': 'turn on the torch',
+  /** The prompt under the crosshair while a tool is in hand. */
+  'hud.prompt.use': 'use {name}',
 
   /* ------------------------------------------------------------ the reading */
   /** The title of the evidence panel. */

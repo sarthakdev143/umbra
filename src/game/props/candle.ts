@@ -15,6 +15,11 @@
  *   presence 0   light intensity 0, emissive 0, the prop hidden
  *   in between   a smooth fade, so the wick can gutter out over half a second
  *
+ * A candle that is snuffed, rather than removed, calls setLit() instead: the
+ * flame, its core and the light die, and the wax, the dish and the wick stay in
+ * the room, because a candle that vanishes when it goes out is a hole in the
+ * floor, not a snuffed wick.
+ *
  * The light is deliberately weak. The candle is meant to be a small pool of
  * light in a dark room, not a second flashlight.
  */
@@ -79,8 +84,10 @@ export function createCandleMesh(): THREE.Group {
     emissiveIntensity: 0.1,
   });
   // The flame: dark in the diffuse term, bright in the emissive term. This is
-  // the material that dies when the candle is snuffed.
+  // the material that dies when the candle is snuffed, and its name is what
+  // marks it as lit when the presence controller is attached.
   const flame = new THREE.MeshStandardMaterial({
+    name: 'candle:flame',
     color: 0x120b04,
     roughness: 0.9,
     metalness: 0,
@@ -89,6 +96,7 @@ export function createCandleMesh(): THREE.Group {
   });
   // The bright core inside the flame.
   const core = new THREE.MeshStandardMaterial({
+    name: 'candle:flameCore',
     color: 0x1a1208,
     roughness: 0.9,
     metalness: 0,
@@ -141,12 +149,28 @@ export function createCandleMesh(): THREE.Group {
 }
 
 /**
+ * A candle: a spawnable prop whose flame can be put out while its body stays.
+ */
+export interface CandleProp extends SpawnableProp {
+  /**
+   * 0..1 — fades the flame, its core and the light, and nothing else. The wax,
+   * the dish and the wick stay where they are, so a snuffed candle is still a
+   * candle and not a hole in the room.
+   */
+  setLit(v: number): void;
+}
+
+/**
  * Creates a burning candle the game layer can put into the world and put out.
  */
-export function createCandle(): SpawnableProp {
+export function createCandle(): CandleProp {
   const group = createCandleMesh();
   const presence = new Presence(group);
-  trackMaterials(presence, group);
+  // The flame and its core are named 'candle:flame*' where they are built, so
+  // setLit() drives them and leaves the wax, the dish and the wick alone.
+  trackMaterials(presence, group, (material) =>
+    material.name.startsWith('candle:flame'),
+  );
 
   const light = group.children.find((child) => child instanceof THREE.Light);
   if (light instanceof THREE.Light) presence.trackLight(light);
@@ -159,6 +183,9 @@ export function createCandle(): SpawnableProp {
     },
     setPresence(v) {
       presence.set(v);
+    },
+    setLit(v) {
+      presence.setLit(v);
     },
     dispose() {
       group.removeFromParent();

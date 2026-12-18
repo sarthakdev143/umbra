@@ -24,7 +24,7 @@ import { authChannel, TrysteroTransport } from '../src/net/trystero-transport.js
 import type { TrysteroDeps } from '../src/net/trystero-transport.js';
 import { GameSession } from '../src/game/session.js';
 import type { NetMessage } from '../src/net/protocol.js';
-import type { JournalEntry } from '../src/core/types.js';
+import type { GhostSnapshot, JournalEntry } from '../src/core/types.js';
 import type { MessageAction, UserState } from 'trystero';
 
 /* -------------------------------------------------------------- the harness */
@@ -76,17 +76,28 @@ class FakeRelay {
   readonly rooms = new Map<string, FakeConn[]>();
   /** How late the relay answers a join. Zero answers at once. */
   delayMs = 0;
+  /**
+   * The most places a room holds. Zero holds no limit.
+   *
+   * The relay in server/index.mjs caps a room, and a machine that asks for a
+   * place in a room that is full is told why and cut off. This is that cap.
+   */
+  maxPeers = 0;
   private counter = 0;
 
   constructor(readonly url: string) {}
 
   join(socket: FakeSocket, room: string, id?: string): void {
+    const set = this.rooms.get(room) ?? [];
+    if (this.maxPeers > 0 && set.length >= this.maxPeers) {
+      this.refuse(socket, 'the room is full');
+      return;
+    }
     const conn: FakeConn = {
       id: id && id.length > 0 ? id : 'r' + ++this.counter,
       room,
       socket,
     };
-    const set = this.rooms.get(room) ?? [];
     set.push(conn);
     this.rooms.set(room, set);
     socket.conn = conn;
@@ -103,6 +114,18 @@ class FakeRelay {
     };
     if (this.delayMs > 0) setTimeout(answer, this.delayMs);
     else answer();
+  }
+
+  /**
+   * Refuse a place, the way server/index.mjs does.
+   *
+   * The relay's own words are the last frame written, and the socket ends
+   * behind them. A refusal is not a dropped connection: the machine that was
+   * turned away never takes a place in the room.
+   */
+  refuse(socket: FakeSocket, message: string): void {
+    socket.deliver({ t: 'error', message });
+    socket.end();
   }
 
   leave(conn: FakeConn): void {
@@ -150,12 +173,15 @@ class FakeSocket {
   static readonly CLOSED = 3;
 
   readyState = FakeSocket.CONNECTING;
+  /** Every socket the process opened, so a proof can see a retry that never came. */
+  static readonly opened: string[] = [];
   /** Bytes waiting to go out. The tests make this large to fill the pipe. */
   backlog = 0;
   conn: FakeConn | null = null;
   private listeners = new Map<string, Set<(ev: { data?: string }) => void>>();
 
   constructor(readonly url: string) {
+    FakeSocket.opened.push(url);
     queueMicrotask(() => {
       if (this.readyState !== FakeSocket.CONNECTING) return;
       if (!RELAYS.has(this.url)) {
@@ -222,6 +248,16 @@ class FakeSocket {
     const relay = RELAYS.get(this.url);
     if (relay && this.conn) relay.leave(this.conn);
     this.fire('close', {});
+  }
+
+  /**
+   * The relay ends the socket after its last frame.
+   *
+   * The frame is delivered first and the close follows it, the way a socket
+   * that is ended rather than destroyed behaves.
+   */
+  end(): void {
+    queueMicrotask(() => this.close());
   }
 
   /**
@@ -391,6 +427,8 @@ class FakeHub {
   /** The peers in the room, keyed by their connection id. */
   readonly rooms = new Map<string, FakeRoom>();
   readonly userStates = new Map<string, Map<string, unknown>>();
+  /** Every action a peer put on the wire, so a proof can see who sent what. */
+  readonly sent: { from: string; key: string; target?: string }[] = [];
   private counter = 0;
 
   /**
@@ -436,6 +474,7 @@ class FakeHub {
   }
 
   sendAction(from: FakeRoom, key: string, data: unknown, target?: string): void {
+    this.sent.push({ from: from.userId, key, target });
     for (const [peerId, room] of this.rooms) {
       if (peerId === from.peerId) continue;
       if (target && peerId !== target) continue;
@@ -532,8 +571,11 @@ const guest = new WsTransport({ url: relay.url, room: 'lobby', name: 'Guest' });
 await inRoom(guest);
 
 const payouts: unknown[] = [];
+const ownerPayouts: unknown[] = [];
 const evidence: JournalEntry[] = [];
 const acts: string[] = [];
+const guestActs: string[] = [];
+const chatsFrom: { id: string; text: string }[] = [];
 let states = 0;
 
 const ownerSession = new GameSession(
@@ -541,6 +583,7 @@ const ownerSession = new GameSession(
   {
     onAct: (_from, kind) => acts.push(kind),
     onEvidence: (entry) => evidence.push(entry),
+    onPayout: (payout) => ownerPayouts.push(payout),
   },
   { name: 'Owner', color: '#ffb454' },
 );
@@ -548,6 +591,8 @@ const guestSession = new GameSession(
   guest,
   {
     onPayout: (payout) => payouts.push(payout),
+    onChat: (id, text) => chatsFrom.push({ id, text }),
+    onAct: (_from, kind) => guestActs.push(kind),
     onState: () => {
       states += 1;
     },
@@ -666,6 +711,27 @@ await waitFor(() => acts.length > 0, 'the act to arrive');
 await sleep(80);
 check('the same act is applied once', acts.length === 1, acts.length + ' acts');
 
+// An act the guest applied locally, echoed back to it by the room: the same
+// act id is the same act, so it is not applied a second time.
+const guestSend = guest.send.bind(guest);
+let lastAct: NetMessage | null = null;
+guest.send = (target, msg) => {
+  if (msg.t === 'act') lastAct = msg;
+  guestSend(target, msg);
+};
+const actsBeforeEcho = guestActs.length;
+guestSession.act('identify', { ghostId: 'revenant' });
+const actEchoFrom = relay.connOf('lobby', owner.selfId);
+if (actEchoFrom && lastAct) {
+  relay.forward(actEchoFrom, { kind: 'msg', msg: lastAct });
+}
+await sleep(80);
+check(
+  'an act echoed back to its sender is applied once',
+  lastAct !== null && guestActs.length === actsBeforeEcho + 1,
+  guestActs.length + ' acts applied',
+);
+
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');
@@ -705,6 +771,37 @@ check(
   'a peer cannot write the contract at all',
   ownerSession.match.ghostId === 'revenant',
   'the contract still names ' + String(ownerSession.match.ghostId),
+);
+
+// A payout is the owner's word: a peer that forges one is not paid.
+const ownerPayoutsBefore = ownerPayouts.length;
+guest.send(owner.selfId, {
+  t: 'payout',
+  payout: {
+    total: 1000,
+    shares: { [owner.selfId]: 1000 },
+    contractId: 'mansion:forged:1',
+  },
+});
+await sleep(80);
+check(
+  'a payout forged by a peer is refused',
+  ownerPayouts.length === ownerPayoutsBefore,
+  ownerPayouts.length - ownerPayoutsBefore + ' forged payouts paid',
+);
+
+// A chat line is attributed to the machine that sent it, not to the id the
+// message claims: the owner cannot speak as the guest.
+owner.send('all', { t: 'chat', id: guest.selfId, text: 'borrowed name' });
+await waitFor(
+  () => chatsFrom.some((c) => c.text === 'borrowed name'),
+  'the chat line with a claimed id to arrive',
+);
+const spoofedChat = chatsFrom.find((c) => c.text === 'borrowed name');
+check(
+  'a chat line is attributed to the machine that sent it',
+  spoofedChat?.id === owner.selfId,
+  'the receiver says ' + String(spoofedChat?.id),
 );
 
 /* ------------------------------------------------------------------- the rejoin */
@@ -905,9 +1002,14 @@ const handSecondSession = new GameSession(
   {},
   { name: 'Second', color: '#8fa3b8' },
 );
+let handThirdFrames = 0;
 const handThirdSession = new GameSession(
   handThird,
-  {},
+  {
+    onSnapshot: () => {
+      handThirdFrames += 1;
+    },
+  },
   { name: 'Third', color: '#6ea8fe' },
 );
 
@@ -952,6 +1054,15 @@ check(
     handThirdSession.match.phase,
 );
 
+// The third peer hears the owner's world while the owner is still here, so
+// the handover is measured on a stream that was moving before it.
+for (let i = 0; i < 3; i++) handOwnerSession.publishSnapshot([], null);
+await waitFor(
+  () => handThirdFrames >= 3,
+  'the third peer to receive the frames before the handover',
+);
+const framesBeforeHandover = handThirdFrames;
+
 // The machine that owns the room walks away: its connection dies and the
 // room does not hear about it, the way a laptop that sleeps looks.
 const handOwnerId = handOwner.selfId;
@@ -959,6 +1070,16 @@ const handOwnerRoom = handHub.byUser(handOwnerId);
 if (handOwnerRoom) handHub.remove(handOwnerRoom);
 
 await waitFor(() => handSecond.isHost, 'the peer room to change hands');
+handSecondSession.publishSnapshot([], null);
+await waitFor(
+  () => handThirdFrames > framesBeforeHandover,
+  'the new owner frame to reach the room after the handover',
+);
+check(
+  'the world frames carry on after the handover',
+  handThirdFrames > framesBeforeHandover,
+  framesBeforeHandover + ' before, ' + handThirdFrames + ' after',
+);
 
 check(
   'the peer room has exactly one owner after the handover',
@@ -1316,6 +1437,304 @@ console.log('\nTHE FAILURE MODES');
   );
   seated.close();
   latecomer.close();
+
+  // A place the relay itself refuses: the room is full, and the relay says so
+  // in its own words before it ends the socket. The machine is not retried.
+  const refuseRelay = newRelay('refuse-room');
+  refuseRelay.maxPeers = 1;
+  const seatHeld = new WsTransport({ url: refuseRelay.url, room: 'lobby' });
+  await inRoom(seatHeld);
+  const refusal: { state: string; detail?: string }[] = [];
+  const turnedAway = new WsTransport({ url: refuseRelay.url, room: 'lobby' });
+  turnedAway.on('status', (s) => refusal.push(s));
+  await waitFor(() => refusal.length > 0, 'the relay to refuse the place');
+  await sleep(80);
+  check(
+    'a relay that refuses the place says why, in its own words',
+    refusal.length === 1 &&
+      refusal[0]?.state === 'failed' &&
+      refusal[0]?.detail === 'the room is full',
+    refusal.map((s) => s.state + ': ' + (s.detail ?? '')).join(' | ') || 'nothing',
+  );
+  check(
+    'a refusal is not also reported as a dropped connection',
+    !refusal.some((s) => s.state === 'closed'),
+    refusal.map((s) => s.state).join(', ') || 'nothing',
+  );
+  check(
+    'the machine that was refused never took a place in the room',
+    (refuseRelay.rooms.get('lobby') ?? []).length === 1 && seatHeld.peers.size === 0,
+    (refuseRelay.rooms.get('lobby') ?? []).length + ' places held',
+  );
+  const socketsBefore = FakeSocket.opened.filter((u) => u === refuseRelay.url).length;
+  let refusedReconnect = '';
+  try {
+    await turnedAway.reconnect();
+  } catch (err) {
+    refusedReconnect = (err as Error).message;
+  }
+  await sleep(80);
+  check(
+    'a machine that was refused is not put back on the wire',
+    refusedReconnect.length > 0 &&
+      FakeSocket.opened.filter((u) => u === refuseRelay.url).length === socketsBefore,
+    refusedReconnect +
+      ', ' +
+      FakeSocket.opened.filter((u) => u === refuseRelay.url).length +
+      ' sockets opened',
+  );
+  seatHeld.close();
+  turnedAway.close();
+}
+
+/* ------------------------------------------------------ the chat in a peer room */
+
+console.log('\nTHE CHAT IN A PEER ROOM');
+
+{
+  const chatHub = new FakeHub();
+  const chatOwner = await TrysteroTransport.create(
+    { baseRoomId: 'chat', host: true },
+    fakeDeps(chatHub, 'chat-1'),
+  );
+  const chatMiddle = await TrysteroTransport.create(
+    { baseRoomId: 'chat', host: false, joinRoomId: chatOwner.roomId },
+    fakeDeps(chatHub, 'chat-2'),
+  );
+  const chatLast = await TrysteroTransport.create(
+    { baseRoomId: 'chat', host: false, joinRoomId: chatOwner.roomId },
+    fakeDeps(chatHub, 'chat-3'),
+  );
+
+  interface Heard {
+    from: string;
+    text: string;
+  }
+  const heard = new Map<string, Heard[]>([
+    ['chat-1', []],
+    ['chat-2', []],
+    ['chat-3', []],
+  ]);
+  const listen = (userId: string, t: TrysteroTransport): void => {
+    t.on('message', ({ from, msg }) => {
+      if (msg.t === 'chat') heard.get(userId)?.push({ from, text: msg.text });
+    });
+  };
+  listen('chat-1', chatOwner);
+  listen('chat-2', chatMiddle);
+  listen('chat-3', chatLast);
+
+  const at = (userId: string): Heard[] => heard.get(userId) ?? [];
+
+  chatMiddle.send('all', {
+    t: 'chat',
+    id: chatMiddle.selfId,
+    text: 'is anybody there',
+  });
+  await waitFor(
+    () => at('chat-1').length > 0 && at('chat-3').length > 0,
+    'the chat line to arrive',
+  );
+  check(
+    'a chat line reaches every other peer in a peer room',
+    at('chat-1').length === 1 && at('chat-3').length === 1,
+    at('chat-1').length + ' and ' + at('chat-3').length + ' lines',
+  );
+  check(
+    'the sender of a chat line is named by its user id',
+    at('chat-1')[0]?.from === 'chat-2' && at('chat-3')[0]?.from === 'chat-2',
+    String(at('chat-1')[0]?.from),
+  );
+  check(
+    'a chat line is not handed back to the machine that sent it',
+    at('chat-2').length === 0,
+    at('chat-2').length + ' lines came back',
+  );
+
+  chatLast.send('chat-2', { t: 'chat', id: chatLast.selfId, text: 'a word for you' });
+  await sleep(80);
+  check(
+    'a chat line that names one peer reaches only that peer',
+    at('chat-2').length === 1 &&
+      at('chat-2')[0]?.text === 'a word for you' &&
+      at('chat-1').every((h) => h.text !== 'a word for you'),
+    at('chat-2').length + ' lines reached the peer it named',
+  );
+  check(
+    'the sender of a chat line that names one peer is named by its user id',
+    at('chat-2')[0]?.from === 'chat-3',
+    String(at('chat-2')[0]?.from),
+  );
+
+  // A machine that only listened never answered: hearing a chat line must not
+  // put anything on the wire.
+  const fromTheListener = chatHub.sent.filter((s) => s.from === 'chat-1');
+  check(
+    'a peer that only listened sent nothing',
+    fromTheListener.length === 0,
+    fromTheListener.map((s) => s.key).join(', ') || 'nothing',
+  );
+
+  chatOwner.close();
+  chatMiddle.close();
+  chatLast.close();
+}
+
+/* ------------------------------------------------ the order after the badge */
+
+console.log('\nTHE CONSENSUS ORDER');
+
+{
+  // The same room seen by machines whose local peer lists hold the guests in
+  // opposite orders. When the badge machine leaves, every machine must name
+  // the same next owner: the first remaining peer id in sorted order.
+  const build = async (firstGuest: string, secondGuest: string) => {
+    const hub = new FakeHub();
+    const host = await TrysteroTransport.create(
+      { baseRoomId: 'order', host: true },
+      fakeDeps(hub, 'm-host'),
+    );
+    const first = await TrysteroTransport.create(
+      { baseRoomId: 'order', host: false, joinRoomId: host.roomId },
+      fakeDeps(hub, firstGuest),
+    );
+    const second = await TrysteroTransport.create(
+      { baseRoomId: 'order', host: false, joinRoomId: host.roomId },
+      fakeDeps(hub, secondGuest),
+    );
+    return { host, first, second };
+  };
+
+  const one = await build('z-guest', 'a-guest');
+  const two = await build('a-guest', 'z-guest');
+
+  check(
+    'the badge machine owns the room while it is present',
+    [one.host, one.first, one.second, two.host, two.first, two.second].every(
+      (t) => t.ownerId === 'm-host' && t.isHost === (t === one.host || t === two.host),
+    ),
+    [one.first.ownerId, two.first.ownerId].map(String).join(', '),
+  );
+
+  one.host.close();
+  two.host.close();
+  await waitFor(
+    () =>
+      [one.first, one.second, two.first, two.second].every(
+        (t) => t.ownerId !== 'm-host',
+      ),
+    'the rooms to change hands after the badge left',
+  );
+
+  const survivors = [one.first, one.second, two.first, two.second];
+  check(
+    'the guests converge on the same owner after the badge leaves',
+    survivors.every((t) => t.ownerId === 'a-guest') &&
+      survivors.filter((t) => t.isHost).length === 2,
+    survivors.map((t) => String(t.ownerId)).join(', '),
+  );
+
+  for (const t of survivors) t.close();
+}
+
+/* --------------------------------------------------------------- the despawn */
+
+console.log('\nTHE DESPAWN');
+
+{
+  // The owner sees the ghost leave and says so on the next frame. The guest
+  // must stop drawing it then and keep it gone: a ghost left on the screen
+  // after the owner despawned it is a ghost the guest cannot smudge.
+  const despawnHub = new FakeHub();
+  const despawnOwner = await TrysteroTransport.create(
+    { baseRoomId: 'despawn', host: true },
+    fakeDeps(despawnHub, 'despawn-1'),
+  );
+  const despawnGuest = await TrysteroTransport.create(
+    { baseRoomId: 'despawn', host: false, joinRoomId: despawnOwner.roomId },
+    fakeDeps(despawnHub, 'despawn-2'),
+  );
+  const despawnOwnerSession = new GameSession(
+    despawnOwner,
+    {},
+    { name: 'Owner', color: '#ffb454' },
+  );
+  const drawn: (GhostSnapshot | null)[] = [];
+  const despawnGuestSession = new GameSession(
+    despawnGuest,
+    {
+      onSnapshot: (_players, ghost) => {
+        drawn.push(ghost);
+      },
+    },
+    { name: 'Guest', color: '#8fa3b8' },
+  );
+
+  const revenant: GhostSnapshot = {
+    id: 'revenant',
+    mode: 'roam',
+    pos: { x: 1, y: 0, z: 2 },
+    yaw: 0,
+    visible: true,
+    activity: 0.5,
+    targetId: null,
+  };
+
+  despawnOwnerSession.publishSnapshot([], revenant);
+  const firstSighting = await waitFor(
+    () => drawn.some((g) => g?.id === 'revenant'),
+    'the ghost to be drawn on the guest',
+  );
+  check(
+    'a ghost the owner publishes is drawn on the guest',
+    firstSighting,
+    drawn.length + ' frames drawn',
+  );
+
+  // The ghost is despawned: the owner publishes the frame without it.
+  despawnOwnerSession.publishSnapshot([], null);
+  const sawNull = await waitFor(
+    () => drawn.some((g) => g === null),
+    'the guest to stop drawing the ghost',
+  );
+  const firstNull = drawn.indexOf(null);
+  check(
+    'a despawned ghost is not drawn on the guest',
+    sawNull && firstNull !== -1,
+    drawn.length + ' frames drawn',
+  );
+
+  // And it stays gone: the interpolator holds the last place a ghost was seen
+  // while the frames it is drawing run behind the owner, so the despawn must
+  // not be undone by that hold on a later frame.
+  const nullAt = firstNull;
+  await sleep(300);
+  const afterNull = nullAt >= 0 ? drawn.slice(nullAt) : [];
+  check(
+    'a despawned ghost stays gone',
+    afterNull.length > 1 && afterNull.every((g) => g === null),
+    afterNull.length +
+      ' frames after the despawn, ' +
+      afterNull.filter((g) => g !== null).length +
+      ' with a ghost',
+  );
+
+  // The ghost comes back: the owner's next frame with a ghost is drawn again.
+  despawnOwnerSession.publishSnapshot([], revenant);
+  const drawnAgain = await waitFor(
+    () => drawn[drawn.length - 1]?.id === 'revenant',
+    'the ghost to be drawn again',
+  );
+  check(
+    'a ghost that comes back is drawn again',
+    drawnAgain,
+    String(drawn[drawn.length - 1]?.id),
+  );
+
+  despawnGuestSession.dispose();
+  despawnOwnerSession.dispose();
+  despawnGuest.close();
+  despawnOwner.close();
 }
 
 /* ---------------------------------------------------------------------- the end */

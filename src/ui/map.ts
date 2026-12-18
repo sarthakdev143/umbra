@@ -86,7 +86,6 @@ const INK = {
   corridor: '#161f28',
   corridorEdge: 'rgba(150, 195, 230, 0.22)',
   door: 'rgba(232, 205, 140, 0.85)',
-  doorClosed: 'rgba(232, 205, 140, 0.38)',
   player: '#7fd4ff',
   ally: '#68d391',
   ghost: '#ff6b6b',
@@ -148,20 +147,26 @@ export class FloorPlanMap {
    * The floor a point stands on.
    *
    * The plan follows the investigator: it shows the floor they are on, so
-   * the upstairs is drawn when they go upstairs.
+   * the upstairs is drawn when they go upstairs. A mark's height is not its
+   * floor's height — a standing investigator's capsule centre is about a
+   * metre above the floor, a carried objective about two, and the ghost
+   * stands on the floor itself — so a point belongs to the highest floor
+   * whose floor level (baseY) it is at or above. Only a point below every
+   * floor falls back to the lowest one.
    */
   floorAt(y: number): number {
-    if (!this.level) return 0;
-    let best = 0;
-    let bestGap = Infinity;
-    for (const room of this.level.rooms) {
-      const gap = Math.abs(room.baseY - y);
-      if (gap < bestGap) {
-        bestGap = gap;
-        best = room.floor;
+    const rooms = this.level?.rooms ?? [];
+    if (rooms.length === 0) return 0;
+    let below: number | null = null;
+    let on: { baseY: number; floor: number } | null = null;
+    for (const room of rooms) {
+      if (below === null || room.baseY < below) below = room.baseY;
+      if (room.baseY <= y && (on === null || room.baseY > on.baseY)) {
+        on = { baseY: room.baseY, floor: room.floor };
       }
     }
-    return best;
+    if (on) return on.floor;
+    return rooms.find((room) => room.baseY === below)?.floor ?? 0;
   }
 
   /** Draw the plan for this frame. */
@@ -237,21 +242,27 @@ export class FloorPlanMap {
     }
 
     // The doorways, so the plan reads as a route and not as a set of boxes.
+    // A door is only cut on one floor's walls, and its pos.y is that floor's
+    // height, so only the doors of the floor being shown are drawn.
     for (const door of level.doors) {
+      if (this.floorAt(door.pos.y) !== state.floor) continue;
       const along = Math.cos(door.rotY) * (door.width / 2) * scale;
       const across = Math.sin(door.rotY) * (door.width / 2) * scale;
       const x = X(door.pos.x);
       const y = Z(door.pos.z);
-      ctx.strokeStyle = door.open ? INK.door : INK.doorClosed;
-      ctx.lineWidth = door.open ? 3 : 2;
+      ctx.strokeStyle = INK.door;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x - along, y - across);
       ctx.lineTo(x + along, y + across);
       ctx.stroke();
     }
 
-    // The marks.
+    // The marks. The truck is outside the building and is the way out, so it
+    // is drawn on every floor; every other mark stands at a height (pos.y),
+    // so it is only drawn on the floor it is actually on.
     for (const marker of state.markers) {
+      if (marker.kind !== 'van' && this.floorAt(marker.pos.y) !== state.floor) continue;
       this.drawMarker(ctx, marker, X, Z, scale);
     }
   }

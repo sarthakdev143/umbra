@@ -62,6 +62,73 @@ export function passesFor(profile: QualityProfile): PassName[] {
  */
 const FALLBACK_SIZE: [number, number] = [1280, 720];
 
+/* ------------------------------------------------------------------ the beam */
+
+/**
+ * How far the visible cone of dust reaches, in metres.
+ *
+ * It is the reach of the torch itself, so the cone in the air and the light
+ * on the wall are the same cone.
+ */
+export const BEAM_REACH = 7;
+
+/**
+ * How far in front of the lens the near end of the cone is, in metres.
+ *
+ * The cone used to start at the lens, which put the camera inside it: every
+ * fragment of the frame was behind the cone's surface, so the whole picture
+ * carried the beam's colour and the beam read as a veil over the game rather
+ * than as a beam in front of the player. The near end is ahead of the lens
+ * now, so the camera stands outside the cone and the cone is a thing in the
+ * world that the player looks at.
+ */
+export const BEAM_NEAR = 0.6;
+
+/**
+ * How far from the lens the beam's alpha is fully up, in metres.
+ *
+ * The dust against the glass is not what a torch beam looks like, and a beam
+ * that starts at the lens is a veil whatever the geometry says. The alpha
+ * therefore rises from nothing at the lens, which is also what makes the
+ * alpha at the camera zero whatever else changes.
+ */
+export const BEAM_NEAR_FADE = 1.2;
+
+/** The beam's opacity where it is brightest. */
+export const BEAM_OPACITY = 0.1;
+
+/**
+ * The alpha the beam's shader computes, as the expression it computes it with.
+ *
+ * The shader is built from this string and beamAlpha computes the same
+ * number from the same terms, so the two cannot drift apart.
+ */
+export const BEAM_ALPHA_GLSL = 'uOpacity * along * along * body * near';
+
+/**
+ * The alpha the beam's shader gives one fragment.
+ *
+ * This is the shader's own arithmetic written out in TypeScript, so that the
+ * beam can be checked without a browser and without a picture: at the lens
+ * the answer is zero, and it is zero for every term.
+ *
+ * @param along where the fragment is along the cone: 0 at the far end, 1 at the lens
+ * @param facing how squarely the surface faces the camera: 0 edge on, 1 flat on
+ * @param distance how far the fragment is from the lens, in metres
+ * @returns the alpha, from 0 to BEAM_OPACITY
+ */
+export function beamAlpha(along: number, facing: number, distance: number): number {
+  const a = Math.min(1, Math.max(0, along));
+  const f = Math.min(1, Math.max(0, facing));
+  // A cone of dust seen edge-on has more dust in front of the eye than a cone
+  // seen face-on, so the beam is brightest along its silhouette.
+  const depth = Math.pow(1 - f, 1.7);
+  const body = 0.3 + 0.7 * depth;
+  const t = Math.min(1, Math.max(0, distance / BEAM_NEAR_FADE));
+  const near = t * t * (3 - 2 * t);
+  return BEAM_OPACITY * a * a * body * near;
+}
+
 export const PROFILES: Record<QualityLevel, QualityProfile> = {
   low: {
     pixelRatioCap: 1,
@@ -130,6 +197,12 @@ export function detectQuality(): QualityLevel {
   }
 }
 
+/** What the shadow maps took out of the renderer's counters. */
+interface ShadowDraws {
+  calls: number;
+  triangles: number;
+}
+
 /**
  * The render pass, with the scene's own cost counted.
  *
@@ -138,12 +211,28 @@ export function detectQuality(): QualityLevel {
  * is not the scene's cost. The budget is written against the scene, so the
  * count is taken where the scene is drawn and before anything else has been
  * submitted.
+ *
+ * The shadow maps are drawn inside this pass, and the renderer counts their
+ * submissions in the same counter as the scene's own draws. The budget was
+ * measured against the scene alone, so their share is taken back out here.
  */
 class CountingRenderPass extends RenderPass {
-  /** The draw calls the scene submitted, as the renderer counted them. */
+  /** The draw calls the scene submitted, the shadow maps excluded. */
   sceneCalls = 0;
-  /** The triangles the scene submitted. */
+  /** The triangles the scene submitted, the shadow maps excluded. */
   sceneTriangles = 0;
+  /** What the shadow maps took while this pass ran. */
+  private readonly shadows: ShadowDraws;
+
+  /**
+   * @param scene the scene the pass draws
+   * @param camera the camera it is drawn through
+   * @param shadows the shadow maps' share of the counters, filled as they run
+   */
+  constructor(scene: THREE.Scene, camera: THREE.Camera, shadows: ShadowDraws) {
+    super(scene, camera);
+    this.shadows = shadows;
+  }
 
   override render(
     renderer: THREE.WebGLRenderer,
@@ -153,8 +242,8 @@ class CountingRenderPass extends RenderPass {
     maskActive: boolean,
   ): void {
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-    this.sceneCalls = renderer.info.render.calls;
-    this.sceneTriangles = renderer.info.render.triangles;
+    this.sceneCalls = renderer.info.render.calls - this.shadows.calls;
+    this.sceneTriangles = renderer.info.render.triangles - this.shadows.triangles;
   }
 }
 
@@ -189,6 +278,13 @@ export class RenderSystem {
   private builtChain: PassName[] = [];
   /** The render pass, which is where the scene's own cost is counted. */
   private scenePass: CountingRenderPass | null = null;
+  /**
+   * What the shadow maps took, in the renderer's own counters.
+   *
+   * It is emptied at the top of every frame, so the render pass reads its own
+   * frame's shadow cost and nothing else.
+   */
+  private readonly shadowDraws: ShadowDraws = { calls: 0, triangles: 0 };
   /** Whether a frame has been drawn: the report is null until it has. */
   private hasRendered = false;
   private canvas!: HTMLCanvasElement;
@@ -238,26 +334,38 @@ export class RenderSystem {
     this.camera.add(this.torchSpill);
 
     // The beam itself. A cone of dust hanging in the air is what makes a torch
-    // read as a torch in a dark building: one transparent draw, brightest at the
-    // lens and gone by the end of its reach.
-    const reach = 7;
+    // read as a torch in a dark building: one transparent draw, brightest near
+    // the lens and gone by the end of its reach.
+    //
+    // The cone starts BEAM_NEAR in front of the lens and not at it. It used to
+    // start at the lens, which put the camera inside the cone: every fragment
+    // of the frame was behind the cone's surface, so the whole picture carried
+    // the beam's colour and the beam read as a veil over the game instead of a
+    // beam in front of the player.
     const beam = new THREE.ConeGeometry(
-      Math.tan(THREE.MathUtils.degToRad(CONFIG.flashlight.angleDeg)) * reach,
-      reach,
+      // The angle is the width of the torch, so the half of it is the cone's
+      // own half angle: the dust in the air is the same cone as the light on
+      // the wall.
+      Math.tan(THREE.MathUtils.degToRad(CONFIG.flashlight.angleDeg / 2)) * BEAM_REACH,
+      BEAM_REACH,
       20,
       1,
       true,
     );
-    beam.translate(0, -reach / 2, 0);
+    beam.translate(0, -BEAM_REACH / 2, 0);
     // The camera looks down -Z, so the cone has to point down -Z as well.
     // Turned the other way it sat behind the lens and was never seen.
     beam.rotateX(Math.PI / 2);
+    // The near end of the cone is ahead of the lens. The camera is outside it,
+    // so no fragment of the frame is ever behind the beam.
+    beam.translate(0, 0, -BEAM_NEAR);
     this.torchBeam = new THREE.Mesh(
       beam,
       new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: new THREE.Color(0xffe6bc) },
-          uOpacity: { value: 0.1 },
+          uOpacity: { value: BEAM_OPACITY },
+          uNearFade: { value: BEAM_NEAR_FADE },
         },
         vertexShader: [
           'varying vec2 vUv;',
@@ -274,6 +382,7 @@ export class RenderSystem {
         fragmentShader: [
           'uniform vec3 uColor;',
           'uniform float uOpacity;',
+          'uniform float uNearFade;',
           'varying vec2 vUv;',
           'varying vec3 vNormal;',
           'varying vec3 vView;',
@@ -286,7 +395,11 @@ export class RenderSystem {
           '  float facing = abs(dot(normalize(vNormal), normalize(vView)));',
           '  float depth = pow(1.0 - facing, 1.7);',
           '  float body = 0.30 + 0.70 * depth;',
-          '  gl_FragColor = vec4(uColor, uOpacity * along * along * body);',
+          // Nothing of the beam is drawn at the lens: the dust against the
+          // glass is not what a torch beam looks like, and the frame must
+          // never carry the beam colour over the whole picture.
+          '  float near = smoothstep(0.0, uNearFade, length(vView));',
+          `  gl_FragColor = vec4(uColor, ${BEAM_ALPHA_GLSL});`,
           '}',
         ].join('\n'),
         transparent: true,
@@ -333,6 +446,20 @@ export class RenderSystem {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = true;
 
+    // The renderer counts the shadow maps' submissions in the same counter as
+    // the scene's own draws, so the shadow pass is counted apart as it runs:
+    // the budget was measured against the scene alone, and a number that
+    // carried the shadows would be measured against the wrong budget.
+    const shadowMap = this.renderer.shadowMap;
+    const drawShadows = shadowMap.render.bind(shadowMap);
+    shadowMap.render = (lights, scene, camera) => {
+      const calls = this.renderer.info.render.calls;
+      const triangles = this.renderer.info.render.triangles;
+      drawShadows(lights, scene, camera);
+      this.shadowDraws.calls += this.renderer.info.render.calls - calls;
+      this.shadowDraws.triangles += this.renderer.info.render.triangles - triangles;
+    };
+
     this.buildComposer();
     this.resize();
   }
@@ -349,7 +476,11 @@ export class RenderSystem {
     for (const pass of passesFor(this.profile)) {
       switch (pass) {
         case 'render': {
-          const renderPass = new CountingRenderPass(this.scene, this.camera);
+          const renderPass = new CountingRenderPass(
+            this.scene,
+            this.camera,
+            this.shadowDraws,
+          );
           this.scenePass = renderPass;
           this.composer.addPass(renderPass);
           break;
@@ -632,6 +763,10 @@ export class RenderSystem {
     // after each one, so they are turned off and the frame is counted whole.
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
+    // The shadow maps are counted from zero every frame, so the render pass
+    // takes its own frame's shadow cost back out of the scene's count.
+    this.shadowDraws.calls = 0;
+    this.shadowDraws.triangles = 0;
     this.updateGrade();
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
@@ -641,10 +776,12 @@ export class RenderSystem {
   /**
    * What the last rendered frame cost, as the renderer counted it.
    *
-   * The draw calls and the triangles are the ones the scene submitted. The
-   * frame's own totals include the post-processing chain, which draws the
-   * scene a second time for the ambient occlusion and then draws its own
-   * full-screen quads, so the two are reported apart.
+   * The draw calls and the triangles are the ones the scene submitted, the
+   * shadow maps excluded: the budget was measured against the scene alone,
+   * and the shadow maps are drawn as part of the pass. The frame's own
+   * totals include the post-processing chain, which draws the scene a second
+   * time for the ambient occlusion and then draws its own full-screen quads,
+   * so the two are reported apart.
    *
    * @returns the report, or null when no frame has been drawn yet
    */

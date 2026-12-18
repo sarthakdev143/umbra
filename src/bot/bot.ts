@@ -22,6 +22,14 @@ export interface BotController {
   /** The behaviour state the bot is in right now. */
   readonly mode: BotMode;
   update(dt: number, ctx: BotContext): void;
+  /**
+   * Give the investigator back some nerve, as a pill does.
+   *
+   * It writes the behaviour's own sanity, which is the value `update` copies
+   * into the published state: writing the published state instead would be
+   * undone on the next tick. Returns false when there was nothing to restore.
+   */
+  restoreSanity(amount: number): boolean;
 }
 
 export interface BotOptions {
@@ -87,5 +95,13 @@ class BotControllerImpl implements BotController {
     this.state.sanity = this.behaviour.sanity;
     this.state.stamina = this.behaviour.stamina;
     this.state.carrying = this.behaviour.carrying;
+  }
+
+  restoreSanity(amount: number): boolean {
+    if (!(amount > 0) || this.behaviour.sanity >= 100) return false;
+    this.behaviour.sanity = Math.min(100, this.behaviour.sanity + amount);
+    // Publish at once, so the pill reads on the meter before the next tick.
+    this.state.sanity = this.behaviour.sanity;
+    return true;
   }
 }

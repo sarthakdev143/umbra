@@ -19,7 +19,16 @@
 import * as THREE from 'three';
 import { generateLevel } from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
-import { RenderSystem } from '../src/render/renderer.js';
+import {
+  BEAM_ALPHA_GLSL,
+  BEAM_NEAR,
+  BEAM_NEAR_FADE,
+  BEAM_OPACITY,
+  RenderSystem,
+  beamAlpha,
+} from '../src/render/renderer.js';
+import { CONFIG } from '../src/core/config.js';
+import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
 import { measureScene } from '../src/render/perf/scene.js';
 import {
   collectLevelLights,
@@ -257,6 +266,174 @@ for (const quality of QUALITY_ORDER) {
     `${chain.join(' -> ')} (${chain.length} of ${FRAME_BUDGET.passes} passes)`,
   );
 }
+
+/* ------------------------------------------------------------ the torch beam */
+
+/**
+ * The beam has to be in front of the camera and never around it.
+ *
+ * The cone used to start at the lens, which put the camera inside it: every
+ * fragment of the frame was behind the cone's surface, so the whole picture
+ * carried the beam's colour and the beam read as a veil over the game.
+ *
+ * The proof does not need a picture. The camera is the origin of the beam's
+ * own space, so the camera is inside the beam exactly when the beam's
+ * geometry reaches the origin, and the beam draws nothing at the lens
+ * exactly when the alpha there is zero.
+ */
+
+const beamSystem = new RenderSystem();
+const beamMesh = beamSystem.torchBeam;
+const beamGeometry = beamMesh.geometry;
+beamGeometry.computeBoundingBox();
+const beamBox = beamGeometry.boundingBox;
+
+check(
+  'the beam does not contain the camera',
+  beamBox !== null &&
+    beamBox.max.z < 0 &&
+    !beamBox.containsPoint(new THREE.Vector3(0, 0, 0)),
+  beamBox
+    ? 'the beam reaches from z=' +
+        beamBox.min.z.toFixed(2) +
+        ' to z=' +
+        beamBox.max.z.toFixed(2) +
+        ', the camera is at z=0'
+    : 'the beam has no bounds',
+);
+
+const beamPositions = beamGeometry.getAttribute('position');
+let nearestVertex = Infinity;
+let behindTheLens = 0;
+let baseRadius = 0;
+// The tip of the cone is the nearest point of it and its mouth the farthest.
+let nearZ = -Infinity;
+let farZ = Infinity;
+for (let i = 0; i < beamPositions.count; i += 1) {
+  const x = beamPositions.getX(i);
+  const y = beamPositions.getY(i);
+  const z = beamPositions.getZ(i);
+  if (z > -BEAM_NEAR + 1e-6) behindTheLens += 1;
+  nearestVertex = Math.min(nearestVertex, Math.hypot(x, y, z));
+  nearZ = Math.max(nearZ, z);
+  farZ = Math.min(farZ, z);
+  baseRadius = Math.max(baseRadius, Math.hypot(x, y));
+}
+
+check(
+  'every part of the beam is in front of the lens',
+  behindTheLens === 0,
+  beamPositions.count +
+    ' vertices, the nearest is ' +
+    nearestVertex.toFixed(2) +
+    ' m from the camera',
+);
+
+// The cone's own half angle, from its tip to its mouth.
+const halfAngle = (Math.atan2(baseRadius, nearZ - farZ) * 180) / Math.PI;
+check(
+  'the visible cone is as wide as the torch that lights it',
+  Math.abs(halfAngle - CONFIG.flashlight.angleDeg / 2) < 0.5,
+  halfAngle.toFixed(1) +
+    ' degrees either side, the torch is ' +
+    CONFIG.flashlight.angleDeg +
+    ' degrees wide',
+);
+
+// The angle the beam takes up in the frame, from the lens.
+const seenAngle = (Math.atan2(baseRadius, -farZ) * 180) / Math.PI;
+check(
+  'the beam takes up a part of the frame and not all of it',
+  seenAngle < 45,
+  seenAngle.toFixed(1) + ' degrees either side of the middle of the frame',
+);
+
+check(
+  'the alpha at the camera is zero',
+  beamAlpha(1, 0, 0) === 0 && beamAlpha(0, 1, 0) === 0,
+  'the beam draws nothing at the lens, whatever else it is doing',
+);
+
+const beamMaterial = beamMesh.material as THREE.ShaderMaterial;
+check(
+  'the beam shader draws the same alpha the arithmetic does',
+  beamMaterial.fragmentShader.includes(BEAM_ALPHA_GLSL) &&
+    beamMaterial.fragmentShader.includes('length(vView)') &&
+    beamMaterial.uniforms.uNearFade.value === BEAM_NEAR_FADE &&
+    beamMaterial.uniforms.uOpacity.value === BEAM_OPACITY,
+  'the near fade is ' + BEAM_NEAR_FADE + ' m and the peak opacity is ' + BEAM_OPACITY,
+);
+
+check(
+  'the beam starts in front of the lens',
+  BEAM_NEAR > 0 && BEAM_NEAR_FADE >= BEAM_NEAR,
+  'the cone starts ' +
+    BEAM_NEAR +
+    ' m ahead of the lens and the alpha is fully up at ' +
+    BEAM_NEAR_FADE +
+    ' m',
+);
+
+/* ------------------------------------------------------- the ghost's figure */
+
+/**
+ * The silhouette has to read as a figure.
+ *
+ * The figure was five meshes: the robe, the cowl, the brow and the two
+ * sleeves, each of them with its own cold rim around it and all of them
+ * drawn over each other. What the player saw was therefore a set of
+ * bright-edged pieces lying on top of one another rather than a person.
+ *
+ * Two things are measured here, and neither of them is a picture: the figure
+ * is one surface and one draw call, and the body is dark enough to be a ghost
+ * and light enough for the torch's light to land on it.
+ */
+
+// The figure the game draws.
+const avatar = new GhostAvatar();
+const ghostMeshes: THREE.Mesh[] = [];
+avatar.group.traverse((object) => {
+  const mesh = object as THREE.Mesh;
+  if (mesh.isMesh) ghostMeshes.push(mesh);
+});
+check(
+  'the ghost is drawn as one body, one hollow and one pair of eyes',
+  ghostMeshes.length === 3,
+  ghostMeshes.length +
+    ' meshes: ' +
+    ghostMeshes.map((mesh) => mesh.material.type).join(', '),
+);
+
+// The body is one surface: the robe, the cowl, the brow and the sleeves were
+// five meshes and are one now, so the rim belongs to the figure.
+const body = ghostMeshes[0];
+const bodyPositions = body?.geometry.getAttribute('position');
+const bodyVertices = bodyPositions?.count ?? 0;
+const bodyIsReal =
+  bodyPositions !== undefined &&
+  Array.from(bodyPositions.array).every((value) => Number.isFinite(value));
+check(
+  'the body is one surface and it is a real one',
+  bodyVertices > 0 && bodyIsReal,
+  bodyVertices + ' vertices in a single geometry',
+);
+
+// The body has to be dark, but not black: the torch's light has to land on
+// something for the robe to be cloth.
+const bodyMaterial = body?.material as THREE.MeshStandardMaterial | undefined;
+const luminance = bodyMaterial
+  ? 0.2126 * bodyMaterial.color.r +
+    0.7152 * bodyMaterial.color.g +
+    0.0722 * bodyMaterial.color.b
+  : 0;
+check(
+  'the body is dark enough to be a ghost and light enough to be lit',
+  luminance > 0.008 && luminance < 0.2,
+  'the body reflects ' +
+    luminance.toFixed(4) +
+    ' of the light, a body in black reflects 0.0030',
+);
+avatar.dispose();
 
 /* ------------------------------------------------- the adaptive quality */
 

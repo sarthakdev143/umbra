@@ -54,6 +54,25 @@ export type QualityAction =
 export const ADAPT_COOLDOWN_MS = 1500;
 
 /**
+ * Applies what the governor asked for.
+ *
+ * The governor says what should change; this is what carries it out. It lives
+ * here so that the game and the inspector apply a change the same way, and a
+ * change that is applied differently in the game is a change that was never
+ * proved.
+ *
+ * @param target the renderer to change
+ * @param action the change to make
+ */
+export function applyAction(target: QualityTarget, action: QualityAction): void {
+  if (action.kind === 'scale') {
+    target.setRenderScale(action.value);
+    return;
+  }
+  target.setEffectiveQuality(action.level);
+}
+
+/**
  * The governor.
  *
  * It is given the measurement and it says what should change, or nothing.
@@ -77,16 +96,28 @@ export class AdaptiveQuality {
   /**
    * What the governor wants done about the frame.
    *
+   * A frame is held to two budgets: the wall time it took and the JavaScript
+   * it spent. The heavier of the two decides, so a frame that lands on time
+   * while the main thread ran over its JavaScript budget still gives
+   * something up. Both are compared against the same dead band.
+   *
    * @param reading the measurement of the last frame
+   * @param jsMs the JavaScript the frame cost, in milliseconds; left out,
+   * the frame time alone decides
    * @returns the change to make, or null when nothing should change
    */
-  update(reading: PerfReading | null): QualityAction | null {
+  update(reading: PerfReading | null, jsMs?: number): QualityAction | null {
     if (!reading) return null;
     if (reading.at < this.cooldownUntil) return null;
     const frameMs = reading.frameMs;
     if (!Number.isFinite(frameMs) || frameMs <= 0) return null;
 
-    if (frameMs > this.budget.frameMs * this.budget.dropAt) {
+    let pressure = frameMs / this.budget.frameMs;
+    if (jsMs !== undefined && Number.isFinite(jsMs) && jsMs > 0) {
+      pressure = Math.max(pressure, jsMs / this.budget.jsFrameMs);
+    }
+
+    if (pressure > this.budget.dropAt) {
       // The frame is too slow. The resolution goes first.
       const scale = this.target.getRenderScale();
       if (scale > MIN_RENDER_SCALE + 1e-6) {
@@ -105,7 +136,7 @@ export class AdaptiveQuality {
       return null;
     }
 
-    if (frameMs <= this.budget.frameMs * this.budget.restoreAt) {
+    if (pressure <= this.budget.restoreAt) {
       // The frame is fast enough. The quality level comes back first.
       const index = QUALITY_ORDER.indexOf(this.target.getQuality());
       const ceiling = QUALITY_ORDER.indexOf(this.target.getQualityCeiling());

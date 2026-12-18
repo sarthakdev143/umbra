@@ -72,8 +72,8 @@ export interface BotBehaviour {
   readonly pos: Vec3;
   /** Facing in radians, 0 = -Z. */
   readonly yaw: number;
-  /** 0..100. */
-  readonly sanity: number;
+  /** 0..100. Written by the controller when a pill is taken. */
+  sanity: number;
   /** 0..100. */
   readonly stamina: number;
   /** True while the bot is running. */

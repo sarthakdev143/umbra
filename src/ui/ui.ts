@@ -82,6 +82,31 @@ export interface ReportModel {
   evidenceEmpty?: string;
 }
 
+/**
+ * The career record after the nights.
+ *
+ * The record lives in the game layer and writes its own sentences: every
+ * line arrives ready to read, and this only lays it out. The headline, the
+ * journal, the named ghosts and the total are the return shapes of the
+ * career voice, so the screen never counts nights or formats money.
+ */
+export interface CareerModel {
+  /** The heading of the record. */
+  title: string;
+  /** The small line above the heading. */
+  eyebrow?: string;
+  /** The line at the top of the record: how the nights add up. */
+  headline: string;
+  /** One sentence per night, newest first. */
+  journal: string[];
+  /** The line under an empty journal. */
+  journalEmpty?: string;
+  /** The ghosts the player has named, as the career writes them. */
+  ghostsHtml: string;
+  /** What the nights have paid, in total. */
+  total: number;
+}
+
 export interface UiHandlers {
   onCreateRoom?: () => void;
   onJoinRoom?: (code: string) => void;
@@ -89,6 +114,8 @@ export interface UiHandlers {
   onStart?: () => void;
   onLeave?: () => void;
   onOpenJournal?: () => void;
+  /** The career record was opened from the menu. */
+  onOpenCareer?: () => void;
   /** The board was closed. */
   onCloseJournal?: () => void;
   onIdentify?: (ghostId: string) => void;
@@ -136,6 +163,7 @@ const SCREENS = [
   'map',
   'shop',
   'results',
+  'career',
 ];
 
 /**
@@ -149,6 +177,7 @@ const FRAME_SCREENS = [
   'map',
   'pause',
   'results',
+  'career',
   'shop',
   'settingspanel',
   'joinpanel',
@@ -291,15 +320,15 @@ const HOWTO_SECTIONS: readonly HowToSection[] = [
     ],
   },
   {
-    title: 'howto.nerve.title',
+    title: 'howto.torch.title',
     blocks: [
-      { kind: 'paragraph', key: 'howto.nerve.p1' },
-      { kind: 'paragraph', key: 'howto.nerve.p2' },
+      { kind: 'paragraph', key: 'howto.torch.p1' },
+      { kind: 'paragraph', key: 'howto.torch.p2' },
     ],
   },
   {
-    title: 'howto.belt.title',
-    blocks: [{ kind: 'belt' }, { kind: 'paragraph', key: 'howto.belt.p1' }],
+    title: 'howto.ghost.title',
+    blocks: [{ kind: 'paragraph', key: 'howto.ghost.p1' }],
   },
   {
     title: 'howto.board.title',
@@ -307,6 +336,14 @@ const HOWTO_SECTIONS: readonly HowToSection[] = [
       { kind: 'paragraph', key: 'howto.board.p1' },
       { kind: 'paragraph', key: 'howto.board.p2' },
     ],
+  },
+  {
+    title: 'howto.plan.title',
+    blocks: [{ kind: 'paragraph', key: 'howto.plan.p1' }],
+  },
+  {
+    title: 'howto.belt.title',
+    blocks: [{ kind: 'belt' }, { kind: 'paragraph', key: 'howto.belt.p1' }],
   },
   {
     title: 'howto.pay.title',
@@ -479,6 +516,16 @@ export class UIController {
   private nextSignature = '';
   /** Where the settings panel came from, and where it goes back to. */
   private settingsReturn = 'menu';
+  /**
+   * The screens each open screen covered.
+   *
+   * Opening a screen covers the one under it, and closing it has to put
+   * that one back. The board was opened over the report and took it with
+   * it: closing the board left the frame empty, and a frame with nothing
+   * in it is a black picture with the chat on it. A screen that is open
+   * has to be the screen the player sees.
+   */
+  private covered = new Map<string, string[]>();
 
   constructor(handlers: UiHandlers = {}) {
     this.h = handlers;
@@ -496,10 +543,13 @@ export class UIController {
 
   /** Show or hide the pause overlay. */
   togglePause(): void {
-    const el = document.getElementById('pause');
-    if (!el) return;
-    el.classList.toggle('active');
-    this.syncChat();
+    if (this.isVisible('pause')) {
+      this.hide('pause');
+      return;
+    }
+    // The menu is a screen like any other: it covers the screens under it
+    // and it puts them back when it closes.
+    this.show('pause');
   }
 
   /** True when the floor plan is open. */
@@ -509,8 +559,10 @@ export class UIController {
 
   /** Show or hide the floor plan. */
   setMapOpen(open: boolean): void {
-    document.getElementById('map')?.classList.toggle('active', open);
-    this.syncChat();
+    // The plan is a screen like any other: it covers the screens under it
+    // and it puts them back when it closes.
+    if (open) this.show('map');
+    else this.hide('map');
   }
 
   /* ------------------------------------------------------------- binding */
@@ -537,6 +589,7 @@ export class UIController {
     on('btn-join-back', () => this.show('menu'));
     on('btn-howto', () => this.show('howto'));
     on('btn-howto-close', () => this.show('menu'));
+    on('btn-career', () => this.h.onOpenCareer?.());
     on('btn-settings', () => this.openSettings('menu'));
     on('btn-settings-close', () => {
       this.pushSettings();
@@ -555,6 +608,12 @@ export class UIController {
     const chatInput = document.getElementById('chat-input') as HTMLInputElement | null;
     chatInput?.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // Tab belongs to the line while it is open: it must not walk the
+      // focus out of the chat and into the page behind it.
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'Enter') {
         const text = chatInput.value.trim();
         chatInput.value = '';
@@ -589,6 +648,7 @@ export class UIController {
       else this.h.onLeave?.();
     });
     on('btn-results-close', () => this.h.onLeave?.());
+    on('btn-career-close', () => this.hide('career'));
 
     const joinInput = q<HTMLInputElement>('join-code');
     joinInput.addEventListener('keydown', (e) => {
@@ -613,13 +673,20 @@ export class UIController {
         if (this.isVisible('journal')) this.hideJournal();
         else this.h.onOpenJournal?.();
       }
-      if (e.code === 'Escape' && this.isVisible('journal')) this.hideJournal();
+      if (e.code === 'Escape' && this.isVisible('journal')) {
+        this.hideJournal();
+        // The pause toggle reads Escape on the same target after this
+        // handler, so the key that closed the board must stop here.
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
       if (e.code === 'Enter' && this.isVisible('journal')) this.hideJournal();
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
       }
       // Escape closes the panels that are open, and every one of them says
-      // the key on its own foot.
+      // the key on its own foot. A key that closed a panel is used up: the
+      // pause toggle reads the same key after this handler.
       if (e.code === 'Escape') {
         if (this.isVisible('howto')) this.show('menu');
         else if (this.isVisible('creditspanel')) this.show('menu');
@@ -627,7 +694,13 @@ export class UIController {
         else if (this.isVisible('shop')) this.hide('shop');
         else if (this.isVisible('results')) {
           q<HTMLButtonElement>('btn-again').click();
+        } else if (this.isVisible('career')) {
+          this.hide('career');
+        } else {
+          return;
         }
+        e.stopImmediatePropagation();
+        e.preventDefault();
       }
       // T opens the line to talk on, but only where there is room for it.
       if (e.code === 'KeyT' && !this.frameTaken()) {
@@ -710,10 +783,16 @@ export class UIController {
    * screen did not change.
    */
   private show(id: string, keep: string[] = []): void {
+    const hidden: string[] = [];
     for (const screen of SCREENS) {
       if (screen === id || keep.includes(screen)) continue;
+      if (!this.isVisible(screen)) continue;
       document.getElementById(screen)?.classList.remove('active');
+      // The loading curtain is not a panel: it is never put back.
+      if (screen !== 'loading') hidden.push(screen);
     }
+    // What this screen covered is remembered, so closing it puts it back.
+    this.covered.set(id, [...(this.covered.get(id) ?? []), ...hidden]);
     document.getElementById(id)?.classList.add('active');
     // The screen and the toast share the top of the frame, so the toast is
     // put away rather than left sitting on the screen's title.
@@ -723,6 +802,27 @@ export class UIController {
 
   hide(id: string): void {
     if (id) document.getElementById(id)?.classList.remove('active');
+    // A screen that is closed on purpose is not covered by anything any
+    // more, so the memory of it is taken out of the screens that were
+    // holding it down. Otherwise a screen that was closed hours ago comes
+    // back the moment something else is closed.
+    for (const [screen, list] of this.covered) {
+      const kept = list.filter((s) => s !== id);
+      if (kept.length !== list.length) this.covered.set(screen, kept);
+    }
+    // The screens this one covered come back. The board was opened over
+    // the report, and closing the board has to give the report back.
+    const back = this.covered.get(id);
+    if (back) {
+      this.covered.delete(id);
+      // The report ends the night: closing it to return to the lobby must
+      // not reopen the journal, map or pause it was shown over.
+      if (id !== 'results') {
+        for (const screen of back) {
+          document.getElementById(screen)?.classList.add('active');
+        }
+      }
+    }
     this.syncChat();
   }
 
@@ -761,6 +861,7 @@ export class UIController {
     this.hide('journal');
     this.hide('map');
     this.hide('results');
+    this.hide('career');
     this.hide('joinpanel');
     this.show('menu');
   }
@@ -800,9 +901,7 @@ export class UIController {
       const row = document.createElement('div');
       row.className = 'prow';
       row.innerHTML =
-        '<span class="dot" style="background:' +
-        (p.color || '#888') +
-        '"></span><span>' +
+        '<span>' +
         escapeHtml(p.name || t('common.player.defaultName')) +
         '</span>' +
         '<span class="tag' +
@@ -817,6 +916,12 @@ export class UIController {
         (speaking && speaking.has(p.id)
           ? '<span class="spk">' + t('lobby.tag.speaking') + '</span>'
           : '');
+      // The colour is set as a value, never pasted into a style attribute:
+      // it came from another machine.
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = p.color || '#888';
+      row.insertBefore(dot, row.firstChild);
       list.appendChild(row);
     }
     const sel = q<HTMLSelectElement>('lobby-map');
@@ -990,6 +1095,41 @@ export class UIController {
     verdict.className = 'result-verdict ' + model.outcome;
     verdict.textContent = model.verdict;
     body.appendChild(verdict);
+  }
+
+  /**
+   * The career record: every night the player has played.
+   *
+   * The record is written in the game layer and arrives already in words,
+   * like the report: the headline, the nights, the ghosts named and the
+   * total are laid out here and nothing is counted twice.
+   */
+  showCareer(model: CareerModel): void {
+    this.hide('lobby');
+    this.show('career');
+    q('career-title').textContent = model.title;
+    const eyebrow = document.getElementById('career-eyebrow');
+    if (eyebrow) eyebrow.textContent = model.eyebrow ?? '';
+
+    q('career-headline').textContent = model.headline;
+
+    const journal = q('career-journal');
+    journal.innerHTML = '';
+    if (model.journal.length) {
+      for (const line of model.journal) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        journal.appendChild(li);
+      }
+    } else {
+      const li = document.createElement('li');
+      li.textContent = model.journalEmpty ?? t('career.html.empty');
+      journal.appendChild(li);
+    }
+
+    q('career-ghosts').innerHTML = model.ghostsHtml;
+
+    q('career-total').textContent = '$' + model.total;
   }
 
   showJournal(
@@ -1275,7 +1415,10 @@ export class UIController {
     const obj = document.getElementById('objective');
     if (obj) {
       obj.innerHTML =
-        m.objective + '<span class="sub">' + (m.objectiveSub || '') + '</span>';
+        escapeHtml(m.objective) +
+        '<span class="sub">' +
+        escapeHtml(m.objectiveSub || '') +
+        '</span>';
     }
 
     const ro = document.getElementById('readout-value');
@@ -1295,7 +1438,14 @@ export class UIController {
     const prompt = document.getElementById('prompt');
     if (prompt) {
       prompt.style.display = m.prompt ? 'block' : 'none';
-      prompt.innerHTML = m.prompt ?? '';
+      // The key cap is the one piece of markup; the tool name after it is
+      // text, so it is escaped rather than trusted.
+      const kbdEnd = m.prompt ? m.prompt.indexOf('</kbd>') : -1;
+      prompt.innerHTML = !m.prompt
+        ? ''
+        : kbdEnd < 0
+          ? escapeHtml(m.prompt)
+          : m.prompt.slice(0, kbdEnd + 6) + escapeHtml(m.prompt.slice(kbdEnd + 6));
     }
 
     const dmg = document.getElementById('damage');
@@ -1434,6 +1584,16 @@ export class UIController {
     const next = document.getElementById('evidence-next');
     const foundCount = m.evidence.filter((e) => e.found).length;
 
+    // The readings worth going after: the board's own list, or the first
+    // ones the team has not got.
+    const wanted =
+      m.evidenceNext && m.evidenceNext.length
+        ? m.evidenceNext
+        : m.evidence
+            .filter((e) => !e.found)
+            .slice(0, 2)
+            .map((e) => e.name);
+
     if (count) count.textContent = foundCount + ' / ' + m.evidence.length;
 
     if (grid && signature !== this.evidenceSignature) {
@@ -1441,7 +1601,12 @@ export class UIController {
       grid.innerHTML = '';
       for (const e of m.evidence) {
         const item = document.createElement('div');
-        item.className = 'ep-item' + (e.found ? ' found' : '');
+        // The readings to go after are marked in the list as well as named
+        // in the line under it: the line says what to look for, and the
+        // list says which of these it is.
+        const nextUp = !e.found && wanted.includes(e.name);
+        item.className =
+          'ep-item' + (e.found ? ' found' : '') + (nextUp ? ' next' : '');
         item.title =
           e.name + (e.found ? t('hud.evidence.found') : t('hud.evidence.notFound'));
         const mark = document.createElement('span');
@@ -1455,13 +1620,6 @@ export class UIController {
     }
 
     if (next) {
-      const wanted =
-        m.evidenceNext && m.evidenceNext.length
-          ? m.evidenceNext
-          : m.evidence
-              .filter((e) => !e.found)
-              .slice(0, 2)
-              .map((e) => e.name);
       const text = wanted.length
         ? t('hud.evidence.next', {
             readings: wanted.join(t('hud.evidence.separator')),
@@ -1570,6 +1728,7 @@ export class UIController {
     set('#btn-join', 'menu.action.joinRoom');
     set('#btn-solo', 'menu.action.solo');
     set('#btn-howto', 'menu.action.howTo');
+    set('#btn-career', 'menu.action.career');
     set('#btn-settings', 'menu.action.settings');
     set('#btn-credits', 'menu.action.credits');
 
@@ -1587,6 +1746,17 @@ export class UIController {
     set('#settingspanel .panel-head .eyebrow', 'menu.settings.eyebrow');
     set('#settingspanel h2', 'menu.settings.title');
     set('#settingspanel label[for="set-quality"]', 'menu.settings.quality');
+    // The quality picker's options, each named by what it picks.
+    const qualityText: Readonly<Partial<Record<Quality, TextKey>>> = {
+      low: 'menu.settings.quality.low',
+      medium: 'menu.settings.quality.medium',
+      high: 'menu.settings.quality.high',
+      ultra: 'menu.settings.quality.ultra',
+    };
+    document.querySelectorAll('#set-quality option').forEach((el) => {
+      const key = qualityText[(el as HTMLOptionElement).value as Quality];
+      if (key) el.textContent = t(key);
+    });
     set('#settingspanel label[for="set-volume"]', 'menu.settings.volume');
     set('#settingspanel label[for="set-sensitivity"]', 'menu.settings.sensitivity');
     set('#settingspanel label[for="set-fov"]', 'menu.settings.fov');
@@ -1654,6 +1824,9 @@ export class UIController {
     set('#btn-again', 'results.action.backToTruck');
     set('#btn-results-close', 'results.action.leave');
 
+    // The career record.
+    set('#btn-career-close', 'journal.action.close');
+
     // The HUD.
     set('#meter-sanity .mr-name', 'hud.meter.sanity.label');
     set('#meter-stamina .mr-name', 'hud.meter.stamina.label');
@@ -1667,11 +1840,7 @@ export class UIController {
     document.title = t('menu.documentTitle');
 
     // The pause screen names the belt above the legend.
-    const legend = document.getElementById('tool-legend');
-    const belt = legend?.previousElementSibling;
-    if (belt instanceof HTMLElement && belt.classList.contains('eyebrow')) {
-      belt.textContent = t('pause.belt.eyebrow');
-    }
+    set('#pause-belt-eyebrow', 'pause.belt.eyebrow');
   }
 
   /**

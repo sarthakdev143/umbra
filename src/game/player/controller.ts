@@ -77,6 +77,10 @@ export class PlayerController {
   private lastPos = new THREE.Vector3();
   private speedValue = 0;
   private breathPhase = 0;
+  /** Whether the last sweep ended on ground; the vertical velocity reads it. */
+  private grounded = false;
+  /** Eye height, eased between standing and crouching so the view does not snap. */
+  private eyeHeight: number = CONFIG.world.playerHeight;
 
   constructor(
     physics: PhysicsWorld,
@@ -156,33 +160,38 @@ export class PlayerController {
     else if (this.sprint) target = CONFIG.world.sprintSpeed;
     if (this.dead) target = 0;
 
-    const desired = { x: dx * target * dt, y: 0, z: dz * target * dt };
-    controller.computeColliderMovement(this.collider, desired);
-    const corrected = controller.computedMovement();
-
-    // Vertical velocity is our own (Rapier's controller handles ground contact only).
-    const velY = this.body.linvel().y;
-    let vy = velY + CONFIG.world.gravity * dt;
-    if (s.jump && !this.dead && this.stamina > 8 && controller.computedGrounded()) {
+    // Vertical velocity is our own, and it goes through the same sweep as the
+    // walk: a jump that is added to the position afterwards passes through
+    // ceilings, and a fall added afterwards passes through floors.
+    let vy = this.body.linvel().y + CONFIG.world.gravity * dt;
+    if (this.dead) {
+      vy = 0;
+    } else if (s.jump && this.grounded && this.stamina > 8) {
       vy = CONFIG.world.jumpSpeed;
       this.stamina -= 8;
     }
-    if (controller.computedGrounded() && vy < 0) vy = -1.2;
+    // While standing on ground gravity must not build up, or the first frame
+    // after a step down would already be a fall.
+    if (this.grounded && vy < 0) vy = 0;
+
+    const desired = { x: dx * target * dt, y: vy * dt, z: dz * target * dt };
+
+    controller.computeColliderMovement(this.collider, desired);
+    const corrected = controller.computedMovement();
+    this.grounded = controller.computedGrounded();
 
     const next = {
       x: cur.x + corrected.x,
-      y: cur.y + corrected.y + vy * dt,
+      y: cur.y + corrected.y,
       z: cur.z + corrected.z,
     };
 
-    if (!this.dead) {
-      this.body.setNextKinematicTranslation(next);
+    if (this.dead) {
+      // The slump is the camera's, not the body's: a corpse that sinks through
+      // the floor leaves the level looking broken.
+      this.body.setNextKinematicTranslation({ x: cur.x, y: cur.y, z: cur.z });
     } else {
-      this.body.setNextKinematicTranslation({
-        x: cur.x,
-        y: cur.y - 0.6 * dt,
-        z: cur.z,
-      });
+      this.body.setNextKinematicTranslation(next);
     }
 
     const applied = this.body.translation();
@@ -259,15 +268,16 @@ export class PlayerController {
     this.sway.lerp(this.swayTarget, Math.min(1, dt * 6));
 
     const pos = this.body.translation();
-    const eye = this.crouch
+    const eyeTarget = this.crouch
       ? CONFIG.world.playerCrouchHeight
       : CONFIG.world.playerHeight;
+    this.eyeHeight += (eyeTarget - this.eyeHeight) * Math.min(1, dt * 10);
 
     // The rigid body's origin is the CENTRE of the capsule, so the feet sit a
     // capsule-height below it. The camera must be measured from the feet, or the
     // investigator's head ends up a metre too high — level with the ceiling.
     const footOffset = CAPSULE_HALF_HEIGHT + CONFIG.world.playerRadius;
-    const height = eye + CONFIG.world.eyeOffset - footOffset;
+    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
 
     cam.position.set(pos.x + bobX, pos.y + height + bobY, pos.z);
     cam.rotation.set(0, 0, 0);

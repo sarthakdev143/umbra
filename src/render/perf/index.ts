@@ -17,7 +17,7 @@ export {
 export type { FrameBudget, LightBudget } from './budget';
 export { FrameMeter } from './measure';
 export type { PerfReading, RenderProbe, RenderReport } from './measure';
-export { AdaptiveQuality } from './adapt';
+export { AdaptiveQuality, applyAction } from './adapt';
 export type { QualityAction, QualityTarget } from './adapt';
 export { collectLevelLights, cullLevelLights, ruleFor } from './lights';
 export type {
