@@ -168,9 +168,42 @@ export function cullLevelLights(
       // The moon and the fill are not places: they light every room.
       kept = true;
     }
-    entry.light.visible = kept;
     keptFlags[slot] = kept;
     if (kept) keptCount++;
+  }
+
+  // One slot is reserved for the nearest room practical. Practicals share
+  // the point pool with nearer non-room lights (a lit candle beside the
+  // camera, the flicker tube), so at the low preset the room the player is
+  // standing in could lose its own lamp to three nearer points and read
+  // torch-only. The order is sorted by distance, so the first practical
+  // met is the nearest one; it approximates the practical of the room the
+  // camera is inside (a through-wall neighbour can occasionally be nearer,
+  // which still leaves a nearby room lit rather than none). If it was
+  // crowded out, the farthest kept point gives its slot up: the count the
+  // shader carries does not move.
+  if (rule.points > 0) {
+    let practicalSlot = -1;
+    for (let slot = 0; slot < order.length; slot++) {
+      const entry = lights[order[slot]];
+      if (entry.kind === 'point' && entry.light.name.startsWith('level:practical:')) {
+        practicalSlot = slot;
+        break;
+      }
+    }
+    if (practicalSlot >= 0 && !keptFlags[practicalSlot]) {
+      for (let slot = order.length - 1; slot >= 0; slot--) {
+        if (keptFlags[slot] && lights[order[slot]].kind === 'point') {
+          keptFlags[slot] = false;
+          keptFlags[practicalSlot] = true;
+          break;
+        }
+      }
+    }
+  }
+
+  for (let slot = 0; slot < order.length; slot++) {
+    lights[order[slot]].light.visible = keptFlags[slot];
   }
 
   let records: {

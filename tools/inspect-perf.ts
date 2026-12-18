@@ -275,6 +275,36 @@ for (const { spec, runSeed } of MAP_SEED_RUNS) {
           .toFixed(1)} m`
       : 'nothing to drop',
   );
+  // The nearest room practical is guaranteed its slot: three nearer
+  // generic points must not crowd the lamp of the room the camera stands
+  // in out of the low preset, and the count must not move to do it.
+  {
+    const synthetic: LevelLight[] = [];
+    const syntheticLight = (name: string, dist: number): LevelLight => {
+      const light = new THREE.PointLight(0xffffff, 1);
+      light.name = name;
+      light.position.set(dist, 0, 0);
+      return { light, kind: 'point', position: new THREE.Vector3(dist, 0, 0) };
+    };
+    for (const dist of [1, 2, 3]) synthetic.push(syntheticLight('candle-ish', dist));
+    for (const dist of [5, 6, 7, 8])
+      synthetic.push(syntheticLight(`level:practical:r${dist}`, dist));
+    const reserved = cullLevelLights(
+      synthetic,
+      new THREE.Vector3(0, 0, 0),
+      ruleFor('low'),
+    );
+    const nearestPractical = synthetic[3];
+    const farPractical = synthetic[6];
+    check(
+      `map "${spec.id}" seed ${runSeed}: the nearest practical keeps its slot at low`,
+      nearestPractical.light.visible &&
+        !farPractical.light.visible &&
+        reserved.points === ruleFor('low').points &&
+        reserved.drawn === ruleFor('low').points,
+      `points ${reserved.points} of ${ruleFor('low').points}, nearest practical ${nearestPractical.light.visible ? 'lit' : 'dark'}`,
+    );
+  }
   if (culled.dropped > 0) anyDropped = true;
 
   reports.push({
