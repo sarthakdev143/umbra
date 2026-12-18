@@ -106,11 +106,13 @@ jobs:
       - name: Every inspector on disk is bound to the contract
         run: >
           node -e "const fs=require('fs');
-          const disk=fs.readdirSync('tools').filter(n=>/^inspect-.*\.ts$/.test(n)).length;
+          const disk=new Set(fs.readdirSync('tools').filter(n=>/^inspect-.*\.ts$/.test(n)).map(n=>'tools/'+n));
           const c=JSON.parse(fs.readFileSync('.gravitas/contracts/core-systems.json','utf8'));
-          const bound=c.validators.filter(v=>v.command.join(' ').includes('tools/inspect-')).length;
-          console.log('inspectors on disk:',disk,'bound in contract:',bound);
-          process.exit(disk===bound?0:1)"
+          const bound=new Set(c.validators.flatMap(v=>v.command.filter(t=>/^tools\/inspect-.*\.ts$/.test(t))));
+          const unbound=[...disk].filter(p=>!bound.has(p)).sort();
+          const missing=[...bound].filter(p=>!disk.has(p)).sort();
+          if(unbound.length||missing.length){console.error('inspectors on disk but unbound:',unbound.join(', ')||'(none)');console.error('bound in contract but missing on disk:',missing.join(', ')||'(none)');process.exit(1);}
+          console.log('inspectors bound exactly:',disk.size);"
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
@@ -176,6 +178,7 @@ jobs:
           node server/index.mjs &
           node node_modules/vite/bin/vite.js preview --port 4173 --host 127.0.0.1 &
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8787/health >/dev/null && curl -fs http://127.0.0.1:4173 >/dev/null && break; sleep 2; done
+          curl -fs http://127.0.0.1:8787/health >/dev/null && curl -fs http://127.0.0.1:4173 >/dev/null || { echo "servers never came up: relay :8787/health or preview :4173 unreachable after 60s"; exit 1; }
       - name: Capture the game
         run: node tools/capture-shots.mjs e2e-artifacts/shots
       - uses: actions/upload-artifact@v4
