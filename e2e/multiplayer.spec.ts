@@ -5,6 +5,7 @@ import {
   LOBBY_TIMEOUT,
   QUICK_TIMEOUT,
   boot,
+  holdGhostAt,
   pinGhost,
   readCarrying,
   relayQuery,
@@ -55,6 +56,45 @@ const payoutOf = (page: Page) =>
     return p ? { total: p.total, shares: p.shares } : null;
   });
 
+/**
+ * The room code the host's lobby published, waited for.
+ *
+ * The code is written when the room is registered, and the registration is a
+ * relay round trip, so a single read can catch the element still empty.
+ */
+const roomCode = async (page: Page): Promise<string> => {
+  await expect
+    .poll(async () => ((await page.textContent('#room-code')) ?? '').trim().length, {
+      timeout: LOBBY_TIMEOUT,
+      intervals: [250],
+    })
+    .toBeGreaterThan(0);
+  return ((await page.textContent('#room-code')) ?? '').trim();
+};
+
+/** Whether this machine is the room's authority. */
+const hostFlag = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost,
+  );
+
+/**
+ * The share the payout names for a machine.
+ *
+ * A key the payout left out is a broken split, not a zero: the failure names
+ * the machine and the split, so the runner's log says what went wrong.
+ */
+const shareOf = (payout: { shares: Record<string, number> }, id: string): number => {
+  if (!(id in payout.shares)) {
+    throw new Error(
+      `the payout names no share for ${id}; the split was ${JSON.stringify(
+        payout.shares,
+      )}`,
+    );
+  }
+  return payout.shares[id] ?? 0;
+};
+
 test.describe('multiplayer', () => {
   test.setTimeout(960_000);
   test('two clients join one room and both see each other', async ({ browser }) => {
@@ -68,8 +108,7 @@ test.describe('multiplayer', () => {
     await boot(a, relay);
     await a.click('#btn-create');
     await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
-    expect(code.length).toBeGreaterThan(0);
+    const code = await roomCode(a);
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
     // The join is a relay round trip on a runner that draws in software, and
@@ -85,14 +124,19 @@ test.describe('multiplayer', () => {
       timeout: LOBBY_TIMEOUT,
     });
 
-    // Exactly one of them is the authority.
-    const hostA = await a.evaluate(
-      () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost,
-    );
-    const hostB = await b.evaluate(
-      () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.isHost,
-    );
-    expect(hostA).not.toBe(hostB);
+    // Exactly one of them is the authority. The role is settled on the host
+    // and travels to the other machine over the relay, so it is waited for.
+    await expect
+      .poll(
+        async () => {
+          const [hostA, hostB] = [await hostFlag(a), await hostFlag(b)];
+          return (
+            typeof hostA === 'boolean' && typeof hostB === 'boolean' && hostA !== hostB
+          );
+        },
+        { timeout: LOBBY_TIMEOUT, intervals: [250] },
+      )
+      .toBe(true);
 
     await ctxA.close();
     await ctxB.close();
@@ -111,7 +155,7 @@ test.describe('multiplayer', () => {
     await boot(a, relay);
     await a.click('#btn-create');
     await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+    const code = await roomCode(a);
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
     await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
@@ -131,8 +175,8 @@ test.describe('multiplayer', () => {
     );
 
     // The HUD is live on both clients.
-    await expect(a.locator('#hud')).toHaveClass(/active/);
-    await expect(b.locator('#hud')).toHaveClass(/active/);
+    await expect(a.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
+    await expect(b.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
 
     await ctxA.close();
     await ctxB.close();
@@ -149,7 +193,7 @@ test.describe('multiplayer', () => {
     await boot(a, relay);
     await a.click('#btn-create');
     await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+    const code = await roomCode(a);
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
     await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
@@ -163,6 +207,7 @@ test.describe('multiplayer', () => {
       timeout: LOBBY_TIMEOUT,
     });
     await ctxA.close();
+    await ctxB.close();
   });
 
   /**
@@ -176,6 +221,9 @@ test.describe('multiplayer', () => {
   test('the contract pays out once, and each machine takes only its own share', async ({
     browser,
   }) => {
+    // Two clients, a whole night, and the payout's relay round trip on a runner
+    // that draws in software: this is the longest test in the suite.
+    test.setTimeout(1_800_000);
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     const a = await ctxA.newPage();
@@ -186,7 +234,7 @@ test.describe('multiplayer', () => {
     await boot(a, relay);
     await a.click('#btn-create');
     await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+    const code = await roomCode(a);
 
     await boot(b, relay + '&room=' + encodeURIComponent(code));
     await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: LOBBY_TIMEOUT });
@@ -214,37 +262,10 @@ test.describe('multiplayer', () => {
     //
     // The ghost is held there: it roams, and a runner that draws at about a
     // frame a second would let it walk out of the picture before the camera
-    // came out of the bag.
-    await a.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: {
-            G: { ghost: { position: { x: number; y: number; z: number } } };
-            player: { position: { x: number; y: number; z: number } };
-          };
-        }
-      ).__umbra;
-      const ghost = g.G.ghost.position;
-      const player = g.player.position;
-      const x = player.x + 1.5;
-      const y = player.y;
-      const z = player.z;
-      ghost.x = x;
-      ghost.y = y;
-      ghost.z = z;
-      window.setInterval(() => {
-        const live = (
-          window as unknown as {
-            __umbra: {
-              G: { ghost: { position: { x: number; y: number; z: number } } };
-            };
-          }
-        ).__umbra;
-        live.G.ghost.position.x = x;
-        live.G.ghost.position.y = y;
-        live.G.ghost.position.z = z;
-      }, 16);
-    });
+    // came out of the bag. The hold is an interval in the page, so it ends
+    // with the page: both contexts are closed at the end of the test and by
+    // the browser fixture if an assertion fails first.
+    await holdGhostAt(a, 1.5);
 
     // The camera is the seventh slot of the loadout.
     await a.keyboard.press('Digit7');
@@ -270,6 +291,7 @@ test.describe('multiplayer', () => {
     expect(payout!.total).toBeGreaterThan(0);
 
     const ids = await Promise.all([selfId(a), selfId(b)]);
+    const shares = [shareOf(payout!, ids[0]), shareOf(payout!, ids[1])];
 
     // Each machine took exactly its own share, and nobody else's. The money
     // is waited for: the payout travels over the relay, so it lands on the
@@ -279,13 +301,13 @@ test.describe('multiplayer', () => {
         timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
-      .toBe(payout!.shares[ids[0]]);
+      .toBe(shares[0]);
     await expect
       .poll(async () => (await wallet(b)) - before[1], {
         timeout: QUICK_TIMEOUT,
         intervals: [500],
       })
-      .toBe(payout!.shares[ids[1]]);
+      .toBe(shares[1]);
     const after = await Promise.all([wallet(a), wallet(b)]);
 
     // The split adds up to the whole award. The AI investigators are the
@@ -323,8 +345,7 @@ test.describe('multiplayer', () => {
     await expect(a.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
-    expect(code.length).toBeGreaterThan(0);
+    const code = await roomCode(a);
 
     await boot(b, relayQuery() + '&room=' + encodeURIComponent(code));
     await expect(b.locator('#lobby')).toHaveClass(/active/, {

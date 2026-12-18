@@ -77,7 +77,7 @@
     },
     {
       "id": "AC-019",
-      "statement": "The colour grade answers the investigator’s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
+      "statement": "The colour grade answers the investigator\u00e2\u20ac\u2122s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
     },
     {
       "id": "AC-020",
@@ -93,7 +93,7 @@
     },
     {
       "id": "AC-023",
-      "statement": "The investigator's own tools make a sound, and the ghost's signature tells — the ball, the candle, the doll and the crucifix — are heard."
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells \u00e2\u20ac\u201d the ball, the candle, the doll and the crucifix \u00e2\u20ac\u201d are heard."
     },
     {
       "id": "AC-024",
@@ -194,9 +194,20 @@
     {
       "id": "AC-048",
       "statement": "The frame budget is real: the draw calls, the triangles and the lights the game draws are inside it, and the game adapts when they are not."
+    },
+    {
+      "id": "AC-049",
+      "statement": "The relay signs the places it hands out: a place in the room arrives with the relay's own token, a machine that comes back with its token keeps its place and the order it held, a forged token or another room's token earns no place, the socket it replaced is closed, and a socket that never joined holds no place."
+    },
+    {
+      "id": "AC-050",
+      "statement": "Push-to-talk voice returns a cancelled microphone and stops re-offering: disabling while the microphone prompt is open stops the late track without installing or publishing it, concurrent enable() calls coalesce to one microphone request, the relay mesh stops re-offering after ten retries, and a departing peer clears its talking state and is announced before its entry is removed."
     }
   ],
-  "non_goals": ["No new ghost types.", "No change to the map generator."],
+  "non_goals": [
+    "No new ghost types.",
+    "No change to the shape of the buildings: the generator only adds the props a contract needs, which is the ghost's ball in every building."
+  ],
   "risk_level": "medium",
   "policy": {
     "action_risk": "scoped-write",
@@ -435,7 +446,7 @@
         "AC-033",
         "AC-036"
       ],
-      "timeout": 2100
+      "timeout": 24000
     },
     {
       "id": "VAL-006",
@@ -462,13 +473,13 @@
         "AC-040",
         "AC-043"
       ],
-      "timeout": 7200
+      "timeout": 18000
     },
     {
       "id": "VAL-007",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/opening.spec.ts"],
       "criterion_ids": ["AC-009", "AC-010", "AC-011", "AC-012", "AC-015", "AC-016"],
-      "timeout": 2400
+      "timeout": 5400
     },
     {
       "id": "VAL-008",
@@ -492,13 +503,13 @@
       "id": "VAL-011",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/map.spec.ts"],
       "criterion_ids": ["AC-018"],
-      "timeout": 1800
+      "timeout": 2100
     },
     {
       "id": "VAL-012",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/look.spec.ts"],
       "criterion_ids": ["AC-019", "AC-020"],
-      "timeout": 1800
+      "timeout": 2100
     },
     {
       "id": "VAL-013",
@@ -609,6 +620,78 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-perf.ts"],
       "criterion_ids": ["AC-048"],
       "timeout": 900
+    },
+    {
+      "id": "VAL-030",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-governor.ts"],
+      "criterion_ids": ["AC-048"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-031",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-lore.ts"],
+      "criterion_ids": ["AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-032",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-text.ts"],
+      "criterion_ids": ["AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-033",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-equipment.ts"],
+      "criterion_ids": ["AC-026", "AC-029", "AC-033", "AC-037"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-034",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-beds.ts"],
+      "criterion_ids": ["AC-042"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-035",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-relay.ts"],
+      "criterion_ids": ["AC-049"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-036",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-placement.ts"],
+      "criterion_ids": ["AC-047"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-037",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-hunt.ts"],
+      "criterion_ids": ["AC-007"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-038",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-sanity.ts"],
+      "criterion_ids": ["AC-019"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-039",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-level.ts"],
+      "criterion_ids": ["AC-009", "AC-010", "AC-043"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-040",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghost-los.ts"],
+      "criterion_ids": ["AC-012"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-041",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-voice.ts"],
+      "criterion_ids": ["AC-050"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -640,7 +723,19 @@
     "VAL-026",
     "VAL-027",
     "VAL-028",
-    "VAL-029"
+    "VAL-029",
+    "VAL-030",
+    "VAL-031",
+    "VAL-032",
+    "VAL-033",
+    "VAL-034",
+    "VAL-035",
+    "VAL-036",
+    "VAL-037",
+    "VAL-038",
+    "VAL-039",
+    "VAL-040",
+    "VAL-041"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

@@ -298,16 +298,10 @@ test.describe('the contract loop', () => {
       })
       .toBe('Wraith');
 
-    // Where the button is, and what is under the pointer. The runner draws at
-    // about a frame a second, so the hit test can be looking at an old frame.
-    const clickAt = await page.evaluate(() => {
-      const b = document.getElementById('btn-identify');
-      if (!b) return null;
-      const r = b.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    expect(clickAt).not.toBeNull();
-    await page.mouse.click(clickAt!.x, clickAt!.y);
+    // The locator click retries until the hit test lands on the button: the
+    // runner draws at about a frame a second, so a one-shot coordinate can be
+    // looking at an old frame.
+    await page.locator('#btn-identify').click({ timeout: QUICK_TIMEOUT });
 
     // The win screen must appear: the contract is complete.
     await expect(page.locator('#results')).toHaveClass(/active/, {
@@ -347,7 +341,19 @@ test.describe('the contract loop', () => {
         intervals: [250],
       })
       .toBe('camera');
-    await page.keyboard.press('KeyE');
+    // The shutter is pressed on every poll attempt, so the photo arrives on
+    // the game's own frame rather than on the test's.
+    await expect
+      .poll(
+        async () => {
+          await page.keyboard.press('KeyE');
+          return page
+            .locator('#results')
+            .evaluate((el) => el.classList.contains('active'));
+        },
+        { timeout: LONG_TIMEOUT, intervals: [1000] },
+      )
+      .toBe(true);
 
     await expect(page.locator('#results')).toHaveClass(/active/, {
       timeout: LONG_TIMEOUT,
@@ -444,6 +450,12 @@ test.describe('the contract loop', () => {
       timeout: LOBBY_TIMEOUT,
     });
 
+    // The ghost is pinned before the contract draws it. The contract draws
+    // one at random and some of them cannot come for anybody - the Shade
+    // cannot hunt in the room the investigator is in - so a kill that never
+    // happened would be the luck of the draw and not the permadeath rule.
+    await pinGhost(page, 'spirit');
+
     await page.click('#btn-shop');
     await expect(page.locator('#shop')).toHaveClass(/active/, {
       timeout: QUICK_TIMEOUT,
@@ -461,6 +473,11 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
     });
+    await expect
+      .poll(async () => readGhostId(page), { timeout: QUICK_TIMEOUT, intervals: [500] })
+      .toBe('spirit');
+    // The draw has served its purpose; the game is back to its own luck.
+    await restoreRandom(page);
 
     /* --- the medicine does nothing ---------------------------------------- */
     await watchReadings(page);
@@ -485,19 +502,29 @@ test.describe('the contract loop', () => {
       })
       .toBe('pills');
 
-    await page.keyboard.press('KeyE');
-    // The reading is waited for: the tool is used on the game's own frame.
+    // The equipment is shared, so the reading is read as this investigator's:
+    // another investigator using a tool at the same time is not this one's.
+    const self = await page.evaluate(
+      () =>
+        (window as unknown as { __umbra: { G: { selfId: string } } }).__umbra.G.selfId,
+    );
+    // The pill is used on every poll attempt, so the reading arrives on the
+    // game's own frame rather than on the test's.
     await expect
       .poll(
         async () => {
-          const readings = await readReadings(page);
-          return readings.length;
+          await page.keyboard.press('KeyE');
+          const readings = await readReadings(page, self);
+          return readings.some((reading) => reading.tool === 'pills');
         },
-        { timeout: QUICK_TIMEOUT, intervals: [250] },
+        { timeout: QUICK_TIMEOUT, intervals: [1000] },
       )
-      .toBeGreaterThan(0);
+      .toBe(true);
 
-    const used = (await readReadings(page))[0];
+    const used = (await readReadings(page, self)).find(
+      (reading) => reading.tool === 'pills',
+    );
+    if (!used) throw new Error('the pill use was not recorded');
     // The nerve is exactly where it was: the medicine did not restore a
     // thing. The reading is taken at the frame the pill was used, so the
     // nerve cannot have drifted between the two numbers.
@@ -589,7 +616,19 @@ test.describe('the contract loop', () => {
         intervals: [250],
       })
       .toBe('camera');
-    await page.keyboard.press('KeyE');
+    // The shutter is pressed on every poll attempt, so the photo arrives on
+    // the game's own frame rather than on the test's.
+    await expect
+      .poll(
+        async () => {
+          await page.keyboard.press('KeyE');
+          return page
+            .locator('#results')
+            .evaluate((el) => el.classList.contains('active'));
+        },
+        { timeout: LONG_TIMEOUT, intervals: [1000] },
+      )
+      .toBe(true);
 
     await expect(page.locator('#results')).toHaveClass(/active/, {
       timeout: LONG_TIMEOUT,
@@ -597,9 +636,15 @@ test.describe('the contract loop', () => {
 
     // The report is the contract: the parts add up to the total, and this
     // investigator is the only one in the room, so the share is the whole
-    // award.
+    // award. The total is written on the game's own frame, so it is polled
+    // until parsed.
+    await expect
+      .poll(async () => (await readReport(page)).total, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeGreaterThan(0);
     const report = await readReport(page);
-    expect(report.total).toBeGreaterThan(0);
     const parts = report.items.filter((item) => !/^total\b/i.test(item.label));
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.reduce((sum, part) => sum + part.amount, 0)).toBe(report.total);
@@ -730,6 +775,116 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#pause')).toHaveClass(/active/, {
       timeout: QUICK_TIMEOUT,
     });
+
+    // The pause menu is a panel the player reads and presses, so it has to
+    // be on the screen. The panel is measured once it has been written: the
+    // runner draws at about three frames a second and the tool legend is
+    // written on a frame, so a box read too early is a box about to move.
+    await expect
+      .poll(async () => page.locator('#pause #tool-legend .legend-row').count(), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeGreaterThan(0);
+
+    // What the page says about itself: the heading, the boxes, and what is
+    // under the pointer. The leave button is scrolled into view before it
+    // is measured, the way a player would bring it into reach, because the
+    // scroll body is what scrolls. The whole geometry travels with the
+    // failure, so a red test says where the panel is and what is on top.
+    const readPause = () =>
+      page.evaluate(() => {
+        const screen = document.getElementById('pause');
+        const panel = screen?.querySelector('.panel') ?? null;
+        const foot = panel?.querySelector('.panel-foot') ?? null;
+        const button = document.getElementById('btn-leave-contract');
+        button?.scrollIntoView({ block: 'nearest' });
+        const box = (
+          el: Element | null,
+        ): {
+          top: number;
+          left: number;
+          bottom: number;
+          right: number;
+          width: number;
+          height: number;
+        } | null => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return {
+            top: r.top,
+            left: r.left,
+            bottom: r.bottom,
+            right: r.right,
+            width: r.width,
+            height: r.height,
+          };
+        };
+        const under = (el: Element | null): string | null => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            r.left + r.width / 2,
+            r.top + r.height / 2,
+          );
+          if (!hit) return null;
+          return hit.id || hit.className || hit.tagName;
+        };
+        const style = panel ? getComputedStyle(panel) : null;
+        const panelBox = box(panel);
+        return {
+          heading: screen?.querySelector('h2')?.textContent?.trim() ?? '',
+          buttonLabel: button?.textContent?.trim() ?? '',
+          panelBox,
+          footBox: box(foot),
+          buttonBox: box(button),
+          display: style?.display ?? '',
+          opacity: style?.opacity ?? '',
+          visibility: style?.visibility ?? '',
+          transform: style?.transform ?? '',
+          zIndex: style?.zIndex ?? '',
+          insideViewport:
+            panelBox !== null &&
+            panelBox.top >= 0 &&
+            panelBox.bottom <= window.innerHeight,
+          underButton: under(button),
+          underFoot: under(foot),
+        };
+      });
+
+    // The button under the pointer is waited for: a click that lands before
+    // the panel has settled lands on whatever was there a frame ago.
+    await expect
+      .poll(async () => (await readPause()).underButton, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('btn-leave-contract');
+    const pause = await readPause();
+
+    // The screen has a heading, and the panel is inside the frame: a panel
+    // that is off the frame is a panel the player cannot read.
+    expect(pause.heading.length, 'the pause menu must have a heading').toBeGreaterThan(
+      0,
+    );
+    expect(pause.panelBox, 'the pause menu must have a panel').not.toBeNull();
+    expect(
+      pause.insideViewport,
+      'the pause panel must be inside the frame: ' + JSON.stringify(pause),
+    ).toBe(true);
+
+    // The button that leaves the contract is a button, and it is the thing
+    // under the pointer. The foot of the panel must never be what answers
+    // a click meant for a button.
+    expect(
+      pause.buttonLabel.length,
+      'the button that leaves the contract must have a label',
+    ).toBeGreaterThan(0);
+    expect(
+      pause.underButton,
+      'the leave button must be the thing under the pointer: ' + JSON.stringify(pause),
+    ).toBe('btn-leave-contract');
+
     await page.click('#btn-leave-contract');
     await expect(page.locator('#results')).toHaveClass(/active/, {
       timeout: QUICK_TIMEOUT,
@@ -785,15 +940,20 @@ test.describe('the contract loop', () => {
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
     });
-    const inMatch = await page.evaluate(
-      () =>
-        (
-          window as unknown as {
-            __umbra: { G: { equipment: { inventory: string[] } | null } };
-          }
-        ).__umbra.G.equipment?.inventory ?? [],
-    );
-    expect(inMatch).toContain('crucifix');
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __umbra: { G: { equipment: { inventory: string[] } | null } };
+                }
+              ).__umbra.G.equipment?.inventory ?? [],
+          ),
+        { timeout: QUICK_TIMEOUT, intervals: [250] },
+      )
+      .toContain('crucifix');
   });
 });
 
@@ -804,55 +964,57 @@ test.describe('two investigators', () => {
     test.setTimeout(960_000);
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
-    const a = await ctxA.newPage();
-    const b = await ctxB.newPage();
+    try {
+      const a = await ctxA.newPage();
+      const b = await ctxB.newPage();
 
-    const relay = relayQuery();
-    await boot(a, relay);
-    await a.click('#btn-create');
-    await expect(a.locator('#lobby')).toHaveClass(/active/, {
-      timeout: LOBBY_TIMEOUT,
-    });
-    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+      const relay = relayQuery();
+      await boot(a, relay);
+      await a.click('#btn-create');
+      await expect(a.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
+      });
+      const code = (await a.textContent('#room-code'))?.trim() ?? '';
 
-    await boot(b, relay + '&room=' + encodeURIComponent(code));
-    await expect(b.locator('#lobby')).toHaveClass(/active/, {
-      timeout: LOBBY_TIMEOUT,
-    });
-    await expect(a.locator('#playerlist .prow')).toHaveCount(2, {
-      timeout: LOBBY_TIMEOUT,
-    });
-    await expect(b.locator('#playerlist .prow')).toHaveCount(2, {
-      timeout: LOBBY_TIMEOUT,
-    });
+      await boot(b, relay + '&room=' + encodeURIComponent(code));
+      await expect(b.locator('#lobby')).toHaveClass(/active/, {
+        timeout: LOBBY_TIMEOUT,
+      });
+      await expect(a.locator('#playerlist .prow')).toHaveCount(2, {
+        timeout: LOBBY_TIMEOUT,
+      });
+      await expect(b.locator('#playerlist .prow')).toHaveCount(2, {
+        timeout: LOBBY_TIMEOUT,
+      });
 
-    const sa = await a.evaluate(
-      () =>
-        (
-          window as unknown as {
-            __umbra: { transport: { isHost: boolean } | null };
-          }
-        ).__umbra.transport?.isHost ?? false,
-    );
-    const sb = await b.evaluate(
-      () =>
-        (
-          window as unknown as {
-            __umbra: { transport: { isHost: boolean } | null };
-          }
-        ).__umbra.transport?.isHost ?? false,
-    );
-    expect(sa).not.toBe(sb);
+      const sa = await a.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __umbra: { transport: { isHost: boolean } | null };
+            }
+          ).__umbra.transport?.isHost ?? false,
+      );
+      const sb = await b.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __umbra: { transport: { isHost: boolean } | null };
+            }
+          ).__umbra.transport?.isHost ?? false,
+      );
+      expect(sa).not.toBe(sb);
 
-    await a.click('#btn-start');
-    await expect(a.locator('#hud')).toHaveClass(/active/, {
-      timeout: HUD_TIMEOUT,
-    });
-    await expect(b.locator('#hud')).toHaveClass(/active/, {
-      timeout: HUD_TIMEOUT,
-    });
-
-    await ctxA.close();
-    await ctxB.close();
+      await a.click('#btn-start');
+      await expect(a.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
+      await expect(b.locator('#hud')).toHaveClass(/active/, {
+        timeout: HUD_TIMEOUT,
+      });
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
   });
 });

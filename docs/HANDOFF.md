@@ -16,7 +16,7 @@ restrictive networks.
   **objective**, pick a **difficulty**, load into a procedurally generated building.
 - Walk, sprint, crouch, look, and carry a **torch** that dims as its battery drains. The battery
   is bought in the shop and the torch in your hand keeps the one you paid for.
-- Investigate with **13 tools**: EMF reader, spirit box, thermometer, UV light, D.O.T.S.
+- Investigate with **13 tools**: torch, EMF reader, spirit box, thermometer, UV light, D.O.T.S.
   projector, salt, smudge sticks, crucifix, firelight, video camera, sanity pills and the
   ghost writing book.
 - A **host-authoritative ghost** — one of **30** — roams, stalks, hunts, throws objects,
@@ -47,6 +47,18 @@ restrictive networks.
   listener and a sound, and the **Myling** is only heard within twelve metres, as its own
   description promises.
 - Difficulty tiers plus **Challenge** (permadeath, full loadout, an enraged ghost).
+- **The tier the lobby chose is the tier the room plays.** The host writes the tier it chose
+  into the room's published state and every client is told the tier the room is playing by,
+  so the four readers of the tier table cannot drift apart. It used not to travel: the
+  round's account is that the room's state carried a default difficulty that nothing ever
+  wrote and the host applied its own state over the tier the lobby had chosen, so every
+  contract was being played on medium - no challenge kit in the wallet, no permadeath, no
+  permanent hunt, and the medicine working on the tier that forbids it.
+- **The truck hands out a crucifix.** It is granted to the wallet and put in the hand, so
+  the shop and the loadout agree about it. The ghost lives on the host, so an investigator
+  who cannot raise a crucifix cannot tell the host that one is raised, and a team with no
+  crucifix cannot hold the ghost off at all. The investigator starts with nine tools in
+  hand, and the loadout is those plus the crucifix plus whatever was bought.
 - **One tier table.** The lobby, the ghost, the equipment and the payout all read the same
   profile (`src/game/rules/difficulty.ts`), so a tier cannot be one thing in the lobby and
   another in the game. A harder tier burns the consumables down faster, works the world over
@@ -68,14 +80,17 @@ restrictive networks.
   and the seed and the map, so the night carries on instead of ending.
 - **The crucifix burns down.** A raised crucifix holds a hunting ghost off inside its radius,
   and it burns at 3.5 s a second while the ghost stands inside it, so it cannot protect the
-  investigator for the whole contract.
+  investigator for the whole contract. It is the same clock wherever it was raised: an
+  investigator tells the host when their own burns down, and the host takes it off the list
+  of crucifixes holding the ghost off, so the ghost is never held off by a tool nobody is
+  holding.
 - **The relay keeps the room honest.** It pings every socket that has been quiet for 20 s and
   drops one that has not answered within 90 s, which is what makes the contract change hands
   instead of waiting for a laptop that has gone to sleep. When the send queue reaches
   256 kB the world stream is dropped rather than queued: a position that arrives late is not a
   position.
 - **The words come from one place.** Every string the interface shows is a key in the text
-  layer (`src/game/text/`), thirteen modules and 239 keys, and a key that is not in the table
+  layer (`src/game/text/`), sixteen modules and 374 keys, and a key that is not in the table
   is a build error rather than a blank.
 - **Objective items** — the bone, the urn, the relic and the house keys are found, carried,
   dropped and delivered to the van. The ghost can break the bone and the urn while they lie on
@@ -84,6 +99,22 @@ restrictive networks.
 - An **audio director** runs the continuous layers (the EMF buzz climbing with the needle,
   the spirit box carrier, the heartbeat quickening with insanity, breathing, the sanity
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
+- **The night is framed by sound**: the door of the van they arrive in, the radio in the
+  truck, the school's own bell over Brownstone High School, the sound the contract starts
+  with and the sound it ends with. The bell belongs to the school, so it is only heard
+  there, and the host rings it there as a world event with a position - so it is heard once,
+  and from the tower it was rung from.
+- **The room reacts to the state of the night**: a presence bed swells as the ghost comes
+  within twelve metres, a tension bed tightens as the investigator's sanity falls below
+  fifty-five, and a hunt bed comes up when the ghost starts hunting, with the room pushed
+  down while it does. The eight locations are made of different beds again, so a player can
+  tell two buildings apart blind.
+- **The placement is the host's.** The host proves the contract and publishes where the
+  objective item goes, so the bone stands in the same place on every machine instead of
+  each one working the night out for itself.
+- **The building is the night its seed names.** A level carries the seed it was built from
+  and the map that named it, so a building built for one night cannot be passed off as the
+  building of another, and the menu's preview building is not the night.
 - The **ghost has a body**: a hooded dark figure with two cold eyes in the hollow of the hood
   and a cold rim of light, whose hem dissolves into the floor. It resolves when it is close, in
   the torch beam, or hunting. It walks with footsteps, so a ghost that is hunting is something
@@ -108,7 +139,8 @@ restrictive networks.
   how many investigators were still standing, splits it between them and publishes the split.
   Every machine takes the share that belongs to it and only that share, and the report at the
   end of the night says where the money came from: the base award, the tier, the objective, the
-  ghost's rating and the survivors.
+  ghost's rating and the survivors. A night is paid **once**, and that survives a reload: the
+  list of nights already paid for is written down with the rest of the wallet.
 - **The host owns the outcome.** The investigator who names the ghost, or carries the bone out
   of the building, tells the host; the host ends the contract and publishes the result, so
   every machine in the room reads the same outcome off the same state and the money is paid
@@ -166,15 +198,15 @@ These are open, and each one is written down rather than glossed over:
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                                                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                 |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                          |
-| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets and the pull publishes them; the repository itself holds a plank floor and a procedural puddle, so every other surface falls back to a flat colour and a hand-tuned roughness |
-| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach                                  |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                             |
-| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                            |
-| Cost      | The built scene draws in 35 calls and 56 thousand triangles, measured on the runner by the capture script. On real hardware the live build ran at 40 fps, 25 ms a frame, on the low preset                                               |
+| Layer     | Choice                                                                                                                                                                                                                                                                                                                             |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                           |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                    |
+| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets and the pull publishes them; the repository itself holds a plank floor and a procedural puddle, so every other surface falls back to a flat colour and a hand-tuned roughness                                                                                           |
+| Audio     | Web Audio engine — procedural synthesis (EMF, spirit box, heartbeat, breathing, drone) plus the recorded assets the manifest publishes, HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                                                                            |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                       |
+| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                      |
+| Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. An earlier build drew in 35 calls and 56 thousand triangles on the runner, and ran at 40 fps and 25 ms a frame on real hardware, on the low preset |
 
 ---
 
@@ -184,17 +216,18 @@ These are open, and each one is written down rather than glossed over:
 - `src/render` — renderer, post-processing chain, night sky
 - `src/physics` — Rapier world, character controller, occlusion tests
 - `src/net` — transport abstraction, Trystero and relay transports, voice chat
-- `src/game` — match state, session authority, equipment, deduction, data tables
-- `src/game/level` — building generator
+- `src/game` — match state, session authority, deduction
+- `src/game/level` — the building generator, the nav grid and the props
 - `src/game/ghosts` — ghost behaviour
+- `src/game/equipment` — the tools, their upgrades and what they do
 - `src/game/economy` — money, shop, upgrades
 - `src/game/data` — the 30-ghost roster, the evidence matrix, equipment, the 8 maps
 - `src/game/text` — the text layer: every word the game shows
 - `src/game/rules` — the tier table, the challenge rules and the payout
 - `src/game/audio-director` — the continuous layers and the world-event sounds
 - `src/game/objectives` — the kinds of contract and the rules that finish them
+- `src/game/contracts` — the contract generator and the four proofs
 - `src/game/props` — the props the game spawns, including the ones the ghost throws
-- `src/game/level` — the building generator, the nav grid and the props
 - `src/game/player` — the investigator and the ghost avatar
 - `src/game/voice` — push-to-talk voice chat
 - `src/audio` — audio engine
@@ -213,22 +246,51 @@ npm install        # installs and wires the git hooks
 npm run dev        # local dev server
 npm run assets     # pull and process assets (CI does the full run)
 npm run check      # validate the game data tables
-npm run lint       # eslint and prettier
+npm run lint       # eslint
+npm run format:check # prettier, in check mode
 npm run build      # production build
 npm run server     # the relay on :8787
+npm run preview    # serve the built site on :4173
+npm run inspect    # every inspector below, in one go
 npm run test:e2e   # the browser suite (needs the relay and preview running)
-node tools/run-inspect.mjs tools/inspect-level.ts   # the level, the spawn and the sightlines, measured in node
-node tools/run-inspect.mjs tools/inspect-payout.ts  # the split, the breakdown and the wallet
-node tools/run-inspect.mjs tools/inspect-tier.ts    # the tier reaching the gear, the readings and the kit
-node tools/run-inspect.mjs tools/inspect-ghosts.ts  # every ghost playing by its own description
-node tools/run-inspect.mjs tools/inspect-net.ts         # the room, the ledger and the handover
-node tools/run-inspect.mjs tools/inspect-bots.ts        # the AI investigators working the room
-node tools/run-inspect.mjs tools/inspect-career.ts      # the career record and the money
-node tools/run-inspect.mjs tools/inspect-objectives.ts  # the kinds of contract and their rules
-node tools/run-inspect.mjs tools/inspect-audio-director.ts  # the continuous layers
-node tools/run-inspect.mjs tools/inspect-sounds.ts      # every sound the game asks for
-node tools/run-inspect.mjs tools/inspect-lights.ts      # the light rig of every map
+
+node tools/run-inspect.mjs tools/inspect-level.ts         # the level, the spawn and the sightlines, measured in node
+node tools/run-inspect.mjs tools/inspect-levels.ts        # the eight maps: rooms, lights, doors, reachability
+node tools/run-inspect.mjs tools/inspect-payout.ts        # the split, the breakdown and the wallet
+node tools/run-inspect.mjs tools/inspect-tier.ts          # the tier reaching the gear, the readings and the kit
+node tools/run-inspect.mjs tools/inspect-ghosts.ts        # every ghost playing by its own description
+node tools/run-inspect.mjs tools/inspect-ghost-los.ts     # the ghost's line of sight against the boxes a floor is made of
+node tools/run-inspect.mjs tools/inspect-rules.ts         # the rules the roster promises, and two ghosts driven through them
+node tools/run-inspect.mjs tools/inspect-net.ts           # the room, the ledger and the handover
+node tools/run-inspect.mjs tools/inspect-voice.ts         # push-to-talk voice, driven without a browser
+node tools/run-inspect.mjs tools/inspect-bots.ts          # the AI investigators working the room
+node tools/run-inspect.mjs tools/inspect-career.ts        # the career record and the money
+node tools/run-inspect.mjs tools/inspect-objectives.ts    # the kinds of contract and their rules
+node tools/run-inspect.mjs tools/inspect-contracts.ts     # the contract generator and its four proofs
+node tools/run-inspect.mjs tools/inspect-relay.ts        # the crucifix reaching the host, the placement agreeing, the overlay
+node tools/run-inspect.mjs tools/inspect-placement.ts    # the objective item, where the contract puts it and where the game puts it
+node tools/run-inspect.mjs tools/inspect-beds.ts         # the beds of the eight locations, the state beds, the bracketing moments
+node tools/run-inspect.mjs tools/inspect-perf.ts          # the frame budget, every map measured against it
+node tools/run-inspect.mjs tools/inspect-governor.ts      # the frame governor: over budget gives up, under budget gives back
+node tools/run-inspect.mjs tools/inspect-equipment.ts     # the tools: the crucifix, the salt, the medicine
+node tools/run-inspect.mjs tools/inspect-hunt.ts          # the hunt, and the patience that starts it
+node tools/run-inspect.mjs tools/inspect-sanity.ts        # the sanity balance the hunts depend on
+node tools/run-inspect.mjs tools/inspect-audio.ts          # how far a sound carries
+node tools/run-inspect.mjs tools/inspect-audio-director.ts # the continuous layers
+node tools/run-inspect.mjs tools/inspect-sounds.ts        # every sound the game asks for
+node tools/run-inspect.mjs tools/inspect-lights.ts        # the light rig of every map
+node tools/run-inspect.mjs tools/inspect-identify.ts      # the ghosts the board cannot name
+node tools/run-inspect.mjs tools/inspect-boot.ts          # every module the host loads, and what it calls
+node tools/run-inspect.mjs tools/inspect-ui.ts            # the interface and the page
+node tools/run-inspect.mjs tools/inspect-text.ts          # every word, every key, and the lore behind the ghosts
+node tools/run-inspect.mjs tools/inspect-lore.ts          # the thirty ghosts' words against the code that runs them
 ```
+
+The game publishes a debug handle at `window.__umbra` once it is up: the transport, the
+session, the phase, the player and the whole game state. It is published when the boot has
+settled and not when the module loads, so a test that finds it is holding a game whose
+sub-systems have already arrived; a game that fails to start publishes it too, so the
+failure is visible instead of a silent hang.
 
 ### Heavy work belongs in CI
 

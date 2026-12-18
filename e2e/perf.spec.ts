@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './helpers';
+import { test, expect } from '@playwright/test';
+import { LOBBY_TIMEOUT, QUICK_TIMEOUT, startSolo } from './helpers';
 
 /**
  * The performance overlay.
@@ -12,20 +12,27 @@ import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './h
  *
  * The runner renders in software, so the timeouts are generous. What the
  * runner can prove is that the overlay reports what it measured, with its
- * units, and that it says so when a number is missing.
+ * units, that it says so when a number is missing, and that the format is
+ * the one the renderer writes - the overlay is not allowed to invent a
+ * second format of its own.
  */
 
-/** Start a solo contract and wait for the HUD. */
-const startSolo = async (page: Page) => {
-  await boot(page, relayQuery());
-  await page.click('#btn-create');
-  await expect(page.locator('#lobby')).toHaveClass(/active/, {
-    timeout: LOBBY_TIMEOUT,
-  });
-  await page.click('#btn-start');
-  await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
-  await page.waitForTimeout(2000);
-};
+/**
+ * The overlay's six lines, in the order the renderer writes them.
+ *
+ * The separator is the middle dot the renderer prints between a number and
+ * its unit, so the lines are matched as they are written and not as a bag
+ * of words: a line that loses its separator, or its budget, is a different
+ * format and not the same one.
+ */
+const OVERLAY_LINES: readonly RegExp[] = [
+  /^\d+ fps \u00b7 \d+\.\d ms\/frame \(target \d+\.\d ms\)$/,
+  /^JS \d+\.\d ms \(budget \d+ ms\)$/,
+  /^scene \d+ calls \u00b7 \d+\.\dk tris \(budget \d+ \u00b7 \d+\.\dk\)$/,
+  /^frame \d+ calls \u00b7 \d+\.\dk tris \u00b7 \d+ passes$/,
+  /^\d+ lights \u00b7 \d+ shadow casters \(budget \d+ \u00b7 \d+\)$/,
+  /^quality (low|medium|high|ultra) \u00b7 scale \d+\.\d{2}$/,
+];
 
 test.describe('the performance overlay', () => {
   test('it reports what the frame costs on this machine', async ({ page }) => {
@@ -44,9 +51,19 @@ test.describe('the performance overlay', () => {
         timeout: LOBBY_TIMEOUT,
         intervals: [500],
       })
-      .toMatch(/fps/);
+      .toMatch(/quality (low|medium|high|ultra)/);
 
     const text = (await page.locator('#perf').textContent()) ?? '';
+    const lines = text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    // Six lines, and every one of them the line the renderer writes.
+    expect(lines).toHaveLength(OVERLAY_LINES.length);
+    for (let index = 0; index < OVERLAY_LINES.length; index += 1) {
+      expect(lines[index], 'overlay line ' + (index + 1)).toMatch(OVERLAY_LINES[index]);
+    }
 
     // The frame rate and the frame time, in the units they are measured in.
     expect(text).toMatch(/\d+ fps/);
@@ -69,6 +86,23 @@ test.describe('the performance overlay', () => {
 
     // The budget every number was measured against.
     expect(text).toMatch(/budget/);
+
+    // The numbers are not zero. A frame that drew nothing and lit nothing
+    // still prints scene 0 calls and 0 lights, and the checks above are
+    // happy with both.
+    const sceneCalls = Number(/^scene (\d+) calls/.exec(lines[2])?.[1] ?? 0);
+    expect(sceneCalls).toBeGreaterThan(0);
+
+    const sceneTris = Number(/([\d.]+)k tris/.exec(lines[2])?.[1] ?? 0);
+    expect(sceneTris).toBeGreaterThan(0);
+
+    const frameCalls = Number(/^frame (\d+) calls/.exec(lines[3])?.[1] ?? 0);
+    expect(frameCalls).toBeGreaterThan(0);
+
+    // The lights the frame carried: a building with no light in it is a
+    // building the game has not built.
+    const lights = Number(/^(\d+) lights/.exec(lines[4])?.[1] ?? 0);
+    expect(lights).toBeGreaterThan(0);
 
     // The preset and the resolution the picture is drawn at.
     expect(text).toMatch(/quality (low|medium|high|ultra)/);

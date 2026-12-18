@@ -1,5 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
-import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './helpers';
+import {
+  HUD_TIMEOUT,
+  LOBBY_TIMEOUT,
+  QUICK_TIMEOUT,
+  boot,
+  readCarrying,
+  relayQuery,
+} from './helpers';
 
 /**
  * Feature-level checks for the objective item and the voice channel.
@@ -11,24 +18,30 @@ import { HUD_TIMEOUT, LOBBY_TIMEOUT, QUICK_TIMEOUT, boot, relayQuery } from './h
 interface ObjectiveProbe {
   id: string | null;
   kind: string | null;
-  pos: { x: number; y: number; z: number };
+  pos: { x: number; y: number; z: number } | null;
   destroyed: boolean;
 }
 
-const readObjective = (page: Page) =>
+const readObjective = (page: Page): Promise<ObjectiveProbe | null> =>
   page.evaluate(() => {
     const g = (window as unknown as { __umbra: { G: { objectives?: unknown } } })
       .__umbra;
     const sys = g.G.objectives as
-      { item: ObjectiveProbe | null; destroyed(): boolean } | undefined;
+      | {
+          item: {
+            id: string;
+            kind: string;
+            pos: { x: number; y: number; z: number };
+          } | null;
+          destroyed(): boolean;
+        }
+      | undefined;
     if (!sys) return null;
     const item = sys.item;
     return {
       id: item?.id ?? null,
       kind: item?.kind ?? null,
-      pos: item
-        ? { x: item.pos.x, y: item.pos.y, z: item.pos.z }
-        : { x: 0, y: 0, z: 0 },
+      pos: item ? { x: item.pos.x, y: item.pos.y, z: item.pos.z } : null,
       destroyed: sys.destroyed(),
     };
   });
@@ -64,13 +77,46 @@ test.describe('objective item', () => {
       timeout: HUD_TIMEOUT,
     });
 
-    const itemA = await readObjective(a);
-    const itemB = await readObjective(b);
+    // Wait for the host's item to exist before taking its place: the value
+    // is written on the page's own frame, and a test that reads it before
+    // the frame has run reads no item at all.
+    await expect
+      .poll(async () => (await readObjective(a))?.id ?? null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeTruthy();
 
-    expect(itemA).not.toBeNull();
-    expect(itemA?.kind).toBe('bone');
-    // Determinism: both clients place the item in the same spot.
-    expect(itemB?.pos).toEqual(itemA?.pos);
+    const itemA = await readObjective(a);
+    expect(itemA, 'the host must publish an objective item').not.toBeNull();
+    expect(
+      itemA?.id,
+      'the host item must have an id before its place is compared',
+    ).toBeTruthy();
+    expect(itemA?.kind, 'the host item must be the bone the room chose').toBe('bone');
+    const posA = itemA?.pos;
+    if (!posA) throw new Error('the host item must carry a place, not null');
+
+    // The client is told where the item goes before the night starts, so
+    // the item is waited for on the far side too: the value is written on
+    // the page's own frame, and a test that reads it once reads a page
+    // that has not caught up yet.
+    await expect
+      .poll(async () => (await readObjective(b))?.id ?? null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toBeTruthy();
+
+    // Determinism: both clients place the item in the same spot, at the
+    // host's position. The client's id is there before its place is
+    // compared, and an item that is not placed yet has no place at all.
+    await expect
+      .poll(async () => (await readObjective(b))?.pos ?? null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toEqual(posA);
 
     await ctxA.close();
     await ctxB.close();
@@ -78,6 +124,7 @@ test.describe('objective item', () => {
 });
 
 test.describe("the investigator's tools", () => {
+  test.setTimeout(720_000);
   test('a tool in the hand makes a sound', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
@@ -90,7 +137,24 @@ test.describe("the investigator's tools", () => {
     });
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
-    await page.waitForTimeout(2500);
+
+    // The click that started the night resumes the audio engine, and a
+    // resume is a promise: the context is still suspended a moment after
+    // the click, so the state is waited for rather than read once.
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const g = (
+              window as unknown as {
+                __umbra: { G: { audio: { context: { state: string } } | null } };
+              }
+            ).__umbra;
+            return g.G.audio ? g.G.audio.context.state : null;
+          }),
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBe('running');
 
     // Listen to what the audio engine is asked to play.
     await page.evaluate(() => {
@@ -111,9 +175,17 @@ test.describe("the investigator's tools", () => {
       };
     });
 
-    // Take the D.O.T.S. projector out and use it.
-    await page.keyboard.press('Digit8');
-    await page.waitForTimeout(500);
+    // The camera is the seventh slot of the loadout, and the shutter is a
+    // sound of its own. A test that only asks whether a sound was made at
+    // all would be happy with any noise the night makes, so the sound the
+    // tool in the hand actually makes is the one that has to be heard.
+    await page.keyboard.press('Digit7');
+    await expect
+      .poll(async () => readCarrying(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe('camera');
     await page.keyboard.press('KeyE');
 
     await expect
@@ -124,13 +196,14 @@ test.describe("the investigator's tools", () => {
           ),
         { timeout: QUICK_TIMEOUT, intervals: [500] },
       )
-      .not.toHaveLength(0);
+      .toContain('cameraShutter');
 
     await ctx.close();
   });
 });
 
 test.describe('the text chat', () => {
+  test.setTimeout(720_000);
   test('a line can be typed and sent to the room', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
@@ -163,6 +236,7 @@ test.describe('the text chat', () => {
 });
 
 test.describe('voice chat', () => {
+  test.setTimeout(720_000);
   test('the microphone is acquired and push-to-talk engages', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
@@ -196,6 +270,12 @@ test.describe('voice chat', () => {
       timeout: QUICK_TIMEOUT,
     });
     await page.keyboard.up('KeyV');
+
+    // And the indicator goes away again when the key is released, so it
+    // says the investigator is transmitting and not that they were.
+    await expect(page.locator('#voice')).not.toHaveClass(/active/, {
+      timeout: QUICK_TIMEOUT,
+    });
 
     await ctx.close();
   });

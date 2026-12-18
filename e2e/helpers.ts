@@ -67,21 +67,44 @@ export const boot = async (page: Page, query = ''): Promise<void> => {
  */
 export const pinGhost = async (page: Page, id: string): Promise<void> => {
   await page.evaluate((wanted: string) => {
-    const g = (
-      window as unknown as {
-        __umbra: { G: { ghostRoster: { id: string }[] } };
-      }
-    ).__umbra;
-    const original = Math.random;
-    const w = window as unknown as { __restoreRandom?: () => void };
-    w.__restoreRandom = () => {
-      Math.random = original;
+    const w = window as unknown as {
+      __restoreRandom?: () => void;
+      __umbra: { G: { ghostRoster?: { id: string }[] } };
     };
+    const roster = w.__umbra.G.ghostRoster ?? [];
+    if (roster.length === 0) {
+      throw new Error('pinGhost: the ghost roster is empty, so no ghost can be pinned');
+    }
+    const index = roster.findIndex((ghost) => ghost.id === wanted);
+    if (index < 0) {
+      throw new Error(
+        'pinGhost: the roster has no ghost "' +
+          wanted +
+          '": ' +
+          roster.map((g) => g.id).join(', '),
+      );
+    }
+    // Only the first pin keeps the game's own dice. A second pin would
+    // otherwise capture the first pin's function and "restore" it for good.
+    if (!w.__restoreRandom) {
+      const original = Math.random;
+      w.__restoreRandom = () => {
+        Math.random = original;
+      };
+    }
+    // Inside the bucket the draw walks a golden-ratio sequence instead of
+    // sitting on one value, so a caller that draws twice - a ghost pick, then
+    // a coin - still gets a spread of numbers and every one of them picks the
+    // pinned ghost.
+    let draws = 0;
     Math.random = () => {
-      const roster = g.G.ghostRoster ?? [];
-      const index = roster.findIndex((ghost) => ghost.id === wanted);
-      if (index < 0) return 0.5;
-      return (index + 0.5) / roster.length;
+      const live = w.__umbra.G.ghostRoster ?? [];
+      const span = live.length;
+      if (span === 0) return 0.5;
+      const at = live.findIndex((ghost) => ghost.id === wanted);
+      const bucket = at < 0 ? Math.min(index, span - 1) : at;
+      const offset = (draws++ * 0.6180339887498949) % 1;
+      return (bucket + offset) / span;
     };
   }, id);
 };
@@ -120,7 +143,11 @@ export const pinTierMislead = async (
       .__umbra;
     const rules = g.G.rulesModule as
       { tierFor?: (d: string) => Record<string, unknown> } | null | undefined;
-    if (!rules || typeof rules.tierFor !== 'function') return;
+    if (!rules || typeof rules.tierFor !== 'function') {
+      throw new Error(
+        'pinTierMislead: the debug handle exposes no rulesModule.tierFor, so the lie cannot be pinned',
+      );
+    }
     const tierFor = rules.tierFor;
     g.G.rulesModule = {
       ...rules,
@@ -406,6 +433,8 @@ export const readReport = (page: Page): Promise<Report> =>
  */
 export interface Reading {
   tool: string;
+  /** The investigator who used the tool, or null when the context did not say. */
+  playerId: string | null;
   /** The investigator's nerve before the tool was used. */
   before: number;
   /** The investigator's nerve after the tool was used. */
@@ -427,6 +456,9 @@ export interface Reading {
  * test can see a reading that never reaches the board - a negative one, or
  * one the tier made lie - and see exactly when it happened, without waiting
  * for the board to catch up.
+ *
+ * The reading carries the investigator who took it, so a test reads its own
+ * readings and not another investigator's.
  */
 export const watchReadings = (page: Page): Promise<void> =>
   page.evaluate(() => {
@@ -454,22 +486,16 @@ export const watchReadings = (page: Page): Promise<void> =>
     const equipment = g.G.equipment;
     if (!equipment) return;
     const original = equipment.use.bind(equipment);
-    const log: {
-      tool: string;
-      before: number;
-      after: number;
-      evidence: string | null;
-      negative: boolean;
-      unreliable: boolean;
-      label: string;
-    }[] = [];
-    (window as unknown as { __umbraReadings?: typeof log }).__umbraReadings = log;
+    const log: Reading[] = [];
+    (window as unknown as { __umbraReadings?: Reading[] }).__umbraReadings = log;
     equipment.use = (tool: string, ctx: unknown) => {
       const before = g.player ? g.player.sanity : -1;
       const reading = original(tool, ctx);
       const after = g.player ? g.player.sanity : -1;
+      const who = ctx as { playerId?: unknown } | null;
       log.push({
         tool,
+        playerId: who && typeof who.playerId === 'string' ? who.playerId : null,
         before,
         after,
         evidence: reading ? reading.evidence : null,
@@ -481,21 +507,16 @@ export const watchReadings = (page: Page): Promise<void> =>
     };
   });
 
-/** The readings the equipment system has made so far. */
-export const readReadings = (page: Page): Promise<Reading[]> =>
-  page.evaluate(() => {
-    const log = (
-      window as unknown as {
-        __umbraReadings?: {
-          tool: string;
-          before: number;
-          after: number;
-          evidence: string | null;
-          negative: boolean;
-          unreliable: boolean;
-          label: string;
-        }[];
-      }
-    ).__umbraReadings;
-    return log ?? [];
-  });
+/**
+ * The readings the equipment system has made so far.
+ *
+ * Pass a player id to read only the readings that investigator took: the
+ * equipment is shared, and two investigators using a tool at once would
+ * otherwise answer for each other.
+ */
+export const readReadings = (page: Page, playerId?: string): Promise<Reading[]> =>
+  page.evaluate((who: string | null) => {
+    const log = (window as unknown as { __umbraReadings?: Reading[] }).__umbraReadings;
+    if (!log) return [];
+    return who === null ? log : log.filter((reading) => reading.playerId === who);
+  }, playerId ?? null);

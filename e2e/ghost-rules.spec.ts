@@ -56,9 +56,15 @@ interface Debug {
       dead: boolean;
       placeAt(pos: { x: number; y: number; z: number }): void;
     } | null;
-    equipment: { equip(id: string): void } | null;
+    equipment: { equip(id: string): void; inventory: string[] } | null;
     remoteCrucifix: { pos: { x: number; z: number }; radius: number }[];
-    session: { match: { players: Record<string, unknown> } } | null;
+    session: {
+      match: { players: Record<string, unknown> };
+      /** The other investigators' positions, as last heard. */
+      remotePoses?: () => Record<string, { x: number; z: number; dead: boolean }>;
+    } | null;
+    /** Seconds of game time the contract has run. */
+    contractElapsed: number;
   };
   transport: { selfId: string } | null;
 }
@@ -110,6 +116,30 @@ const readGhostId = (page: Page): Promise<string | null> =>
     ).__umbra;
     return g.G.ghost ? g.G.ghost.ghostId : null;
   });
+
+/** Seconds of game time the contract has run. */
+const readGameSeconds = (page: Page): Promise<number> =>
+  page.evaluate(
+    () => (window as unknown as { __umbra: Debug }).__umbra.G.contractElapsed,
+  );
+
+/**
+ * Let the game's own clock run for a number of seconds.
+ *
+ * The runner draws at about a frame a second and the simulation clamps a
+ * frame to fifty milliseconds, so a second of game time is about twenty
+ * seconds of wall time. A window the ghost has to cross in is measured on
+ * the clock the ghost moves on, not on the runner's.
+ */
+const waitGameSeconds = async (page: Page, seconds: number): Promise<void> => {
+  const from = await readGameSeconds(page);
+  await expect
+    .poll(async () => (await readGameSeconds(page)) - from, {
+      timeout: LONG_TIMEOUT,
+      intervals: [1000],
+    })
+    .toBeGreaterThanOrEqual(seconds);
+};
 
 /** Buy the crucifix in the truck shop, which is where it is sold. */
 const buyCrucifix = async (page: Page): Promise<void> => {
@@ -294,19 +324,23 @@ test.describe('the ghost rules', () => {
       .toBe('wraith');
 
     await standAndRaise(page, 2);
-    await sendTheGhost(page);
 
-    // The distance is measured after the investigator has taken their place:
-    // it is the distance the ghost has to cross, and it has to be inside the
-    // reach of the crucifix or the test would mean nothing.
+    // The distance is measured before the ghost is sent: it is the distance
+    // the ghost has to cross, and reading it after the ghost was sent would
+    // read what is left of it once the ghost had already started moving. It
+    // has to be inside the reach of the crucifix or the test would mean
+    // nothing.
     const start = await readGhost(page);
     expect(start).not.toBeNull();
     const distance = (start as GhostView).distance;
     expect(distance).toBeGreaterThan(0.5);
     expect(distance).toBeLessThan(4);
 
-    // From here on the closest approach is watched.
+    // From here on the closest approach is watched, and the watch is
+    // installed before the ghost is sent so that the first step of the hunt
+    // is already inside the window.
     await watchClosest(page);
+    await sendTheGhost(page);
 
     // The ghost really hunts: a hunt that never started proves nothing.
     await expect
@@ -316,8 +350,11 @@ test.describe('the ghost rules', () => {
       })
       .toBe('hunt');
 
-    // Give it time to cross the distance it would have to cross.
-    await page.waitForTimeout(45_000);
+    // Give it time to cross the distance it would have to cross: four
+    // seconds of game time, about eighty seconds of wall time at the
+    // runner's frame a second. Two metres at the base hunt speed of 3.15 m/s
+    // is 0.63 s of game time, so the window is several times the crossing.
+    await waitGameSeconds(page, 4);
 
     const closest = await readClosest(page);
     // The crucifix held the ghost off: while it was up, the ghost never came
@@ -350,10 +387,13 @@ test.describe('the ghost rules', () => {
       .toBe('demon');
 
     // Five metres is outside the four metre placement indicator, but the
-    // Demon's crucifix covers half as much again.
+    // Demon's crucifix covers half as much again: four metres times its own
+    // factor of 1.5 is six metres, so five is outside what the indicator
+    // shows and inside the reach the tool has here.
     await standAndRaise(page, 5);
-    await sendTheGhost(page);
 
+    // Read before the ghost is sent: the distance the ghost has to cross,
+    // not what is left of it after its first step.
     const start = await readGhost(page);
     expect(start).not.toBeNull();
     const distance = (start as GhostView).distance;
@@ -362,7 +402,10 @@ test.describe('the ghost rules', () => {
     expect(distance).toBeGreaterThan(4);
     expect(distance).toBeLessThan(6);
 
+    // The watch is installed before the ghost is sent, so the first step of
+    // the hunt is already inside the window.
     await watchClosest(page);
+    await sendTheGhost(page);
 
     await expect
       .poll(async () => (await readGhost(page))?.mode ?? null, {
@@ -371,7 +414,14 @@ test.describe('the ghost rules', () => {
       })
       .toBe('hunt');
 
-    await page.waitForTimeout(45_000);
+    // The window is four seconds of game time, about eighty seconds of wall
+    // time at the runner's frame a second. Five metres at the base hunt
+    // speed of 3.15 m/s is 1.59 s of game time, so the window is more than
+    // twice the straight crossing, with whatever detour the path takes on
+    // top. The forty-five seconds of wall time this used to wait was 2.25
+    // seconds of game time: a margin of two thirds of a second that a slow
+    // first frame could eat.
+    await waitGameSeconds(page, 4);
 
     const closest = await readClosest(page);
     expect(closest.min).toBeGreaterThan(distance - 0.2);
@@ -446,6 +496,14 @@ test.describe('the ghost rules', () => {
     test('a crucifix raised by one investigator reaches the host', async ({
       browser,
     }) => {
+      // Every bounded wait in this test, at its own worst case, adds up to
+      // sixteen hundred and eighty seconds: each boot is two ninety-second
+      // waits (the page load, then the debug handle appearing), then two
+      // lobbies, two rosters, two HUDs, the ghost, the tool, the host's list
+      // of raised crucifixes, the hunt, and the window the ghost is watched
+      // over. The suite's cap is nine hundred and sixty, which this test
+      // could legitimately outlast.
+      test.setTimeout(1_680_000);
       const ctxA = await browser.newContext();
       const ctxB = await browser.newContext();
       const a = await ctxA.newPage();
@@ -498,6 +556,22 @@ test.describe('the ghost rules', () => {
       // hear about it: the crucifix another investigator raised has to reach
       // the host, and the host's list of raised crucifixes is what holds the
       // ghost off.
+      //
+      // The tool has to be in their hands first. The truck hands the
+      // investigators the tools that hold the ghost off, so a client with no
+      // crucifix is a defect of its own, and the test says so here instead
+      // of waiting ninety seconds for a crucifix that was never raised.
+      await expect
+        .poll(
+          async () =>
+            b.evaluate(() => {
+              const g2 = (window as unknown as { __umbra: Debug }).__umbra;
+              return g2.G.equipment?.inventory ?? [];
+            }),
+          { timeout: QUICK_TIMEOUT, intervals: [500] },
+        )
+        .toContain('crucifix');
+
       await b.evaluate(() => {
         const g2 = (window as unknown as { __umbra: Debug }).__umbra;
         g2.G.equipment?.equip('crucifix');
@@ -531,6 +605,8 @@ test.describe('the ghost rules', () => {
           spot: { x: spot.pos.x, z: spot.pos.z },
           radius: spot.radius,
           other,
+          // Where the ghost is standing when the hunt begins.
+          at: { x: ghost.position.x, z: ghost.position.z },
         };
       });
       expect(raised).not.toBeNull();
@@ -538,6 +614,7 @@ test.describe('the ghost rules', () => {
         spot: { x: number; z: number };
         radius: number;
         other: string | null;
+        at: { x: number; z: number };
       };
       expect(raisedView.other).toBeTruthy();
 
@@ -554,20 +631,78 @@ test.describe('the ghost rules', () => {
         )
         .toBe('hunt');
 
-      await a.waitForTimeout(45_000);
+      // A held ghost does not move and cannot kill: the hunt only steps
+      // forward when the crucifix does not hold it, and the kill is refused
+      // while it is held. The ghost begins a metre from the investigator it
+      // hunts - a third of a second's walk at the hunt speed, and then the
+      // kill - so a ghost the crucifix did not hold would be on them inside
+      // the first second of the hunt.
+      //
+      // What the ghost does over the window is watched from the host, on the
+      // same two positions the ghost's own hunt reads: where the ghost
+      // stands, and where the investigator it hunts was last heard to be.
+      // The window is four seconds of game time, about eighty seconds of
+      // wall time at the runner's frame a second. A ghost that was free
+      // walks at 3.15 m/s or more, so a tolerance of a quarter of a metre
+      // passes only a ghost that never took a step.
+      const from = await readGameSeconds(a);
+      let away = 0;
+      let nearest = Infinity;
+      let startGap = Infinity;
+      let targetDead = false;
+      await expect
+        .poll(
+          async () => {
+            const sample = await a.evaluate((targetId) => {
+              const g2 = (window as unknown as { __umbra: Debug }).__umbra;
+              const ghost = g2.G.ghost;
+              const poses = g2.G.session?.remotePoses?.();
+              const target = targetId ? poses?.[targetId] : undefined;
+              return {
+                elapsed: g2.G.contractElapsed,
+                ghost: ghost ? { x: ghost.position.x, z: ghost.position.z } : null,
+                target: target ? { x: target.x, z: target.z } : null,
+                dead: target?.dead === true,
+              };
+            }, raisedView.other);
+            if (sample.dead) targetDead = true;
+            if (sample.ghost && sample.target) {
+              away = Math.max(
+                away,
+                Math.hypot(
+                  sample.ghost.x - raisedView.at.x,
+                  sample.ghost.z - raisedView.at.z,
+                ),
+              );
+              const gap = Math.hypot(
+                sample.ghost.x - sample.target.x,
+                sample.ghost.z - sample.target.z,
+              );
+              nearest = Math.min(nearest, gap);
+              if (startGap === Infinity) startGap = gap;
+            }
+            return sample.elapsed - from;
+          },
+          { timeout: LONG_TIMEOUT, intervals: [500] },
+        )
+        .toBeGreaterThanOrEqual(4);
 
-      const after = await a.evaluate(() => {
-        const g2 = (window as unknown as { __umbra: Debug }).__umbra;
-        const ghost = g2.G.ghost;
-        if (!ghost) return null;
-        return { x: ghost.position.x, z: ghost.position.z };
-      });
-      expect(after).not.toBeNull();
-      const moved = after as { x: number; z: number };
-      // It could not close the distance, because the crucifix was in the way.
+      // The samples landed: a window in which neither the ghost nor its
+      // target could be read would leave the bounds below untouched.
+      expect(startGap).toBeLessThan(Infinity);
+      // The ghost did not leave where the hunt began, it did not close on the
+      // investigator it hunts, and the investigator is still standing. An
+      // unheld ghost could not satisfy any of the three: it would walk into
+      // the kill range and kill within a second of game time.
+      expect(away, 'the crucifix held the ghost where it was').toBeLessThan(0.25);
       expect(
-        Math.hypot(moved.x - raisedView.spot.x, moved.z - raisedView.spot.z),
-      ).toBeGreaterThan(0.8);
+        nearest,
+        'the crucifix kept the ghost from closing on its target',
+      ).toBeGreaterThan(startGap - 0.25);
+      expect(targetDead, 'the crucifix stopped the kill').toBe(false);
+      // And the hunt never broke off into a retreat, which is what a kill
+      // leaves behind.
+      expect((await readGhost(a))?.mode).toBe('hunt');
 
       await ctxA.close();
       await ctxB.close();
