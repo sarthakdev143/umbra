@@ -301,6 +301,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null {
+    // A tool that is not in the bag cannot be used. The guard follows the
+    // wallet: the caller that hands over a spend hook is the caller that owns
+    // the loadout, while a caller without one hands the tool in directly and
+    // has no wallet to check it against.
+    if (ctx.spend && !this.inventory.includes(tool)) return null;
     // The context may carry the player's levels, so they are always in step.
     this.applyLevels(ctx.upgrades);
     return this.maybeMislead(tool, this.read(tool, ctx), ctx);
@@ -751,6 +756,17 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useCrucifix(ctx: EquipmentContext): EvidenceReading | null {
+    // One raise is one crucifix, and the wallet owns the crucifix: a raise
+    // with none left is refused instead of shielding for free.
+    if (ctx.spend?.('crucifix') === false) {
+      return {
+        evidence: 'crucifix',
+        tool: 'crucifix',
+        value: 0,
+        label: 'No crucifix left',
+        negative: true,
+      };
+    }
     this.crucifix = true;
     // A fresh raise is a fresh crucifix: it has its full life again.
     this.crucifixLife = this.consumableLife(ctx, CRUCIFIX_LIFE);
@@ -869,6 +885,17 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   private useCandle(ctx: EquipmentContext): EvidenceReading | null {
+    // One flame is one candle, and the wallet owns the candle: lighting a
+    // candle the investigator does not have is refused.
+    if (ctx.spend?.('candle') === false) {
+      return {
+        evidence: 'candle',
+        tool: 'candle',
+        value: 0,
+        label: 'No candles left',
+        negative: true,
+      };
+    }
     this.candles.push({
       pos: { ...ctx.position },
       lit: true,

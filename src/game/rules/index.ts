@@ -14,6 +14,7 @@
  */
 
 export {
+  CHALLENGE_KIT,
   DIFFICULTY_ORDER,
   DIFFICULTY_PROFILES,
   consumableLifetime,
@@ -22,10 +23,12 @@ export {
   ghostEventInterval,
   readingMisleads,
   sanityDrainRate,
+  startLoadoutFor,
   tierAudit,
   tierFor,
   tierLobbyText,
   tierOptions,
+  tierTools,
 } from './difficulty.js';
 export {
   CHALLENGE_CHANGES,

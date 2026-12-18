@@ -64,8 +64,25 @@ export interface RewardBreakdown {
  *
  * Mirrors CONFIG.economy.baseReward. The rules layer deliberately does not
  * import src/core/config.ts, so the two must be kept in step.
+ *
+ * WHY 240. The award has to pay for the night that earned it: the
+ * consumables a night needs cost $50 at the shop's prices (a stick of
+ * incense, a flame and a pill; the salt comes with the truck's kit), and the
+ * award is split between the investigators, so the price of a night is the
+ * price of a night for every one of them.
+ *
+ * The base award is the only lever that can lift that floor. The tier's own
+ * multiplier and the survival bonus are both fractions of the base, so at a
+ * base of $120 no Easy multiplier reaches a $50 night without paying more
+ * than Insane does - the floor is arithmetic, not taste. At $240 the
+ * cheapest tier pays $52.25 an investigator for the commonest kind of
+ * contract, and every tier pays for every kind.
+ *
+ * The upgrade tracks are scaled with it (the track base cost rate in
+ * src/game/economy/upgrades.ts), so the number of nights the progression
+ * takes is the same as it was before.
  */
-export const BASE_REWARD = 120;
+export const BASE_REWARD = 240;
 
 /** How many players a full team has, used to scale the survival bonus. */
 export const TEAM_SIZE = 4;

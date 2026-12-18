@@ -53,38 +53,38 @@ Evidence column: the **first three ids are the canonical identifying set**
 "tell" evidence documented for that ghost; it never identifies a ghost on its
 own.
 
-| id            | Name        | Canonical evidence           | Tell evidence            | Hunt thr.                            | Speed m/s                             | Difficulty | Abilities                                                      |
-| ------------- | ----------- | ---------------------------- | ------------------------ | ------------------------------------ | ------------------------------------- | ---------- | -------------------------------------------------------------- |
-| `aswang`      | Aswang      | dots, freezing, writing      | -                        | 0.50                                 | 1.7 (max 2.53)                        | 4          | hideFromSpiritBox                                              |
-| `banshee`     | Banshee     | dots, ball, uv               | -                        | 0.50                                 | 1.7                                   | 4          | hideFromSpiritBox |
-| `dayan`       | Dayan       | emf5, ball, spiritbox        | -                        | 0.65                                 | 2.25 (1.2 if the player stands still) | 3          | -                                                              |
-| `deildegast`  | Deildegast  | dots, writing, emf5          | -                        | 0.50                                 | 3.0, losing 0.1 m/s for every prop moved | 4          | hideFromSpiritBox                                              |
-| `demon`       | Demon       | writing, uv, freezing        | smudge                   | 0.70                                 | 1.7                                   | 5          | hideFromSpiritBox |
-| `deogen`      | Deogen      | dots, writing, spiritbox     | -                        | 0.40                                 | 3.0 far, 0.4 up close                 | 5          | -                                                              |
-| `gallu`       | Gallu       | emf5, uv, spiritbox          | salt                     | 0.60                                 | 1.7                                   | 3          | - |
-| `goryo`       | Goryo       | dots, emf5, uv               | -                        | 0.50                                 | 1.7                                   | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved |
-| `hantu`       | Hantu       | ball, uv, freezing           | salt                     | 0.50                                 | 1.7 (1.4-2.7 by temperature)          | 4          | hideFromSpiritBox, stealsSalt |
-| `jinn`        | Jinn        | emf5, uv, freezing           | light                    | 0.50                                 | 2.5 when empowered                    | 4          | hideFromSpiritBox, drainsSanity |
-| `kormos`      | Kormos      | ball, spiritbox, fingerprints | -                        | 0.50 (0.70 if players sprint nearby) | 1.7, and it hears a sprint from 30 m | 4          | - |
-| `mare`        | Mare        | writing, ball, spiritbox     | light, footprints        | 0.60 (0.40 lit)                      | 1.7                                   | 4          | -                                                              |
-| `moroi`       | Moroi       | writing, freezing, spiritbox | smudge                   | 0.50                                 | 1.7                                   | 4          | drainsSanity                                                   |
-| `myling`      | Myling      | writing, emf5, uv            | -                        | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox, mimicsVoice |
-| `obake`       | Obake       | emf5, ball, uv               | fingerprints, footprints | 0.50                                 | 1.7                                   | 2          | hideFromSpiritBox |
-| `obambo`      | Obambo      | writing, uv, dots            | -                        | 0.65 aggressive (0.10 calm)          | 1.445 calm / 1.955 aggressive         | 4          | hideFromSpiritBox |
-| `oni`         | Oni         | dots, emf5, freezing         | -                        | 0.50                                 | 1.7                                   | 4          | hideFromSpiritBox                                              |
-| `onryo`       | Onryo       | ball, freezing, spiritbox    | candle                   | 0.60 (a lit flame within 4 m blocks its hunt) | 1.7                                   | 4          | cannotMoveInLight                                              |
-| `phantom`     | Phantom     | dots, uv, spiritbox          | -                        | 0.50                                 | 1.7                                   | 3          | - |
-| `poltergeist` | Poltergeist | writing, uv, spiritbox       | fingerprints, doll       | 0.50                                 | 1.7                                   | 3          | - |
-| `raiju`       | Raiju       | dots, emf5, ball             | light                    | 0.50 (0.65 while the team's equipment is out) | 2.5 near electronics                  | 4          | hideFromSpiritBox                                              |
-| `revenant`    | Revenant    | ball, freezing, writing      | -                        | 0.50                                 | 3.0 hunting, 1.0 blind                | 4          | hideFromSpiritBox                                              |
-| `shade`       | Shade       | emf5, freezing, writing      | -                        | 0.35                                 | 1.7                                   | 1          | hideFromSpiritBox                                              |
-| `spirit`      | Spirit      | emf5, writing, spiritbox     | smudge                   | 0.50                                 | 1.7                                   | 1          | -                                                              |
-| `thaye`       | Thaye       | dots, writing, ball          | -                        | 0.75 down to 0.15 as it ages         | 2.75 down to 1.0 as it ages           | 4          | hideFromSpiritBox                                              |
-| `the_mimic`   | The Mimic   | freezing, spiritbox, uv      | ball (fake orbs)         | 0.50                                 | 1.7                                   | 4          | - |
-| `the_twins`   | The Twins   | emf5, spiritbox, freezing    | -                        | 0.50                                 | 1.7 calm / 3.15 aggressive | 3          | -                                                              |
-| `wraith`      | Wraith      | dots, emf5, spiritbox        | -                        | 0.50                                 | 1.7                                   | 2          | teleports                                                      |
-| `yokai`       | Yokai       | dots, ball, spiritbox        | -                        | 0.50 (0.80 while players talk)       | 1.7                                   | 4          | -                                                              |
-| `yurei`       | Yurei       | dots, ball, freezing         | smudge                   | 0.50                                 | 1.7                                   | 3          | drainsSanity                                                   |
+| id            | Name        | Canonical evidence            | Tell evidence            | Hunt thr.                                     | Speed m/s                                | Difficulty | Abilities                                  |
+| ------------- | ----------- | ----------------------------- | ------------------------ | --------------------------------------------- | ---------------------------------------- | ---------- | ------------------------------------------ |
+| `aswang`      | Aswang      | dots, freezing, writing       | -                        | 0.50                                          | 1.7 (max 2.53)                           | 4          | hideFromSpiritBox                          |
+| `banshee`     | Banshee     | dots, ball, uv                | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
+| `dayan`       | Dayan       | emf5, ball, spiritbox         | -                        | 0.65                                          | 2.25 (1.2 if the player stands still)    | 3          | -                                          |
+| `deildegast`  | Deildegast  | dots, writing, emf5           | -                        | 0.50                                          | 3.0, losing 0.1 m/s for every prop moved | 4          | hideFromSpiritBox                          |
+| `demon`       | Demon       | writing, uv, freezing         | smudge                   | 0.70                                          | 1.7                                      | 5          | hideFromSpiritBox                          |
+| `deogen`      | Deogen      | dots, writing, spiritbox      | -                        | 0.40                                          | 3.0 far, 0.4 up close                    | 5          | -                                          |
+| `gallu`       | Gallu       | emf5, uv, spiritbox           | salt                     | 0.60                                          | 1.7                                      | 3          | -                                          |
+| `goryo`       | Goryo       | dots, emf5, uv                | -                        | 0.50                                          | 1.7                                      | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved |
+| `hantu`       | Hantu       | ball, uv, freezing            | salt                     | 0.50                                          | 1.7 (1.4-2.7 by temperature)             | 4          | hideFromSpiritBox, stealsSalt              |
+| `jinn`        | Jinn        | emf5, uv, freezing            | light                    | 0.50                                          | 2.5 when empowered                       | 4          | hideFromSpiritBox, drainsSanity            |
+| `kormos`      | Kormos      | ball, spiritbox, fingerprints | -                        | 0.50 (0.70 if players sprint nearby)          | 1.7, and it hears a sprint from 30 m     | 4          | -                                          |
+| `mare`        | Mare        | writing, ball, spiritbox      | light, footprints        | 0.60 (0.40 lit)                               | 1.7                                      | 4          | -                                          |
+| `moroi`       | Moroi       | writing, freezing, spiritbox  | smudge                   | 0.50                                          | 1.7                                      | 4          | drainsSanity                               |
+| `myling`      | Myling      | writing, emf5, uv             | -                        | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox, mimicsVoice             |
+| `obake`       | Obake       | emf5, ball, uv                | fingerprints, footprints | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox                          |
+| `obambo`      | Obambo      | writing, uv, dots             | -                        | 0.65 aggressive (0.10 calm)                   | 1.445 calm / 1.955 aggressive            | 4          | hideFromSpiritBox                          |
+| `oni`         | Oni         | dots, emf5, freezing          | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
+| `onryo`       | Onryo       | ball, freezing, spiritbox     | candle                   | 0.60 (a lit flame within 4 m blocks its hunt) | 1.7                                      | 4          | cannotMoveInLight                          |
+| `phantom`     | Phantom     | dots, uv, spiritbox           | -                        | 0.50                                          | 1.7                                      | 3          | -                                          |
+| `poltergeist` | Poltergeist | writing, uv, spiritbox        | fingerprints, doll       | 0.50                                          | 1.7                                      | 3          | -                                          |
+| `raiju`       | Raiju       | dots, emf5, ball              | light                    | 0.50 (0.65 while the team's equipment is out) | 2.5 near electronics                     | 4          | hideFromSpiritBox                          |
+| `revenant`    | Revenant    | ball, freezing, writing       | -                        | 0.50                                          | 3.0 hunting, 1.0 blind                   | 4          | hideFromSpiritBox                          |
+| `shade`       | Shade       | emf5, freezing, writing       | -                        | 0.35                                          | 1.7                                      | 1          | hideFromSpiritBox                          |
+| `spirit`      | Spirit      | emf5, writing, spiritbox      | smudge                   | 0.50                                          | 1.7                                      | 1          | -                                          |
+| `thaye`       | Thaye       | dots, writing, ball           | -                        | 0.75 down to 0.15 as it ages                  | 2.75 down to 1.0 as it ages              | 4          | hideFromSpiritBox                          |
+| `the_mimic`   | The Mimic   | freezing, spiritbox, uv       | ball (fake orbs)         | 0.50                                          | 1.7                                      | 4          | -                                          |
+| `the_twins`   | The Twins   | emf5, spiritbox, freezing     | -                        | 0.50                                          | 1.7 calm / 3.15 aggressive               | 3          | -                                          |
+| `wraith`      | Wraith      | dots, emf5, spiritbox         | -                        | 0.50                                          | 1.7                                      | 2          | teleports                                  |
+| `yokai`       | Yokai       | dots, ball, spiritbox         | -                        | 0.50 (0.80 while players talk)                | 1.7                                      | 4          | -                                          |
+| `yurei`       | Yurei       | dots, ball, freezing          | smudge                   | 0.50                                          | 1.7                                      | 3          | drainsSanity                               |
 
 Notes on the behaviour parameters:
 
@@ -98,7 +98,7 @@ Notes on the behaviour parameters:
   are the real ones (S16, S25). A ghost that has a rule of its own hunts at a
   second threshold, and the table shows it in brackets.
 - **hideFromSpiritBox** keeps the ghost from publishing the Spirit Box field
-  at all (`src/game/ghosts/behaviours.ts:295`), so the box never answers for
+  at all (`src/game/ghosts/behaviours.ts:345`), so the box never answers for
   it. A ghost whose roster evidence carries no `spiritbox` never answers
   either: every reading tool asks the ghost which evidence it leaves before it
   publishes a field (`src/game/equipment/system.ts:547`).
@@ -108,9 +108,6 @@ Notes on the behaviour parameters:
   `cannotMoveInLight` and `teleports`. A ghost that leaves fingerprints or
   footprints does it through its evidence table and its entry in
   `src/game/ghosts/rules.ts`, not through a flag.
-- **Difficulty (1-5)** is the clone's own danger rating that drives contract
-  payout and bot caution. It is derived from the real threat profile
-  (Demon and Deogen at 5, Shade and Spirit at 1).
 - **Difficulty (1-5)** is the clone's own danger rating that drives contract
   payout and bot caution. It is derived from the real threat profile
   (Demon and Deogen at 5, Shade and Spirit at 1).
@@ -146,40 +143,65 @@ are the only two tools with no evidence mapping.
 
 Prices and carry limits are the real shop values (S3, S11, S28).
 
-| id            | Real item          | Price | Max carry | Notes                                                                                          |
-| ------------- | ------------------ | ----- | --------- | ---------------------------------------------------------------------------------------------- |
-| `flashlight`  | Flashlight         | $30   | 4         | Battery drains the beam. Droppable.                                                            |
-| `emf`         | EMF Reader         | $45   | 2         | Reads levels 1-5; level 5 is evidence.                                                         |
-| `spiritbox`   | Spirit Box         | $50   | 2         | Needs a dark room and the ghost within 5 m of the box (S12).                                    |
-| `thermometer` | Thermometer        | $30   | 2         | 0 C / 32 F or lower is Freezing Temperatures.                                                  |
-| `salt`        | Salt               | $15   | 3         | Two uses per container. Reveals footprints and slows the ghost that crosses the pile.          |
-| `uv`          | UV Light           | $35   | 2         | Reveals fingerprints, handprints and footprints.                                               |
+| id            | Real item          | Price | Max carry | Notes                                                                                                         |
+| ------------- | ------------------ | ----- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `flashlight`  | Flashlight         | $30   | 4         | Battery drains the beam. Droppable.                                                                           |
+| `emf`         | EMF Reader         | $45   | 2         | Reads levels 1-5; level 5 is evidence.                                                                        |
+| `spiritbox`   | Spirit Box         | $50   | 2         | Needs a dark room and the ghost within 5 m of the box (S12).                                                  |
+| `thermometer` | Thermometer        | $30   | 2         | 0 C / 32 F or lower is Freezing Temperatures.                                                                 |
+| `salt`        | Salt               | $15   | 3         | Two uses per container. Reveals footprints and slows the ghost that crosses the pile.                         |
+| `uv`          | UV Light           | $35   | 2         | Reveals fingerprints, handprints and footprints.                                                              |
 | `camera`      | Video Camera       | $50   | 4         | Live feed; shows the Ghost Orb and photographs the Voodoo Doll. It never puts D.O.T.S. evidence on the board. |
-| `dots`        | D.O.T.S. Projector | $65   | 2         | Green laser grid; the only tool that puts a silhouette on the board.                            |
-| `candle`      | Firelight          | $15   | 4         | Placeable flame that burns for 180 s; a lit flame within 4 m blocks the Onryo (S11, S18).       |
-| `crucifix`    | Crucifix           | $30   | 2         | Holds a ghost off inside its radius, and burns down near the ghost it holds off.                |
-| `smudge`      | Incense            | $15   | 4         | Burns for 60 s and blinds a hunting ghost for 6 s (S11).                                        |
-| `pills`       | Sanity Medication  | $20   | 4         | Restores 30 points of nerve (40 on an easy contract, less on a harder one). Challenge forbids it. |
-| `book`        | Ghost Writing Book | $40   | 2         | Place it down and the ghost may write in it.                                                   |
+| `dots`        | D.O.T.S. Projector | $65   | 2         | Green laser grid; the only tool that puts a silhouette on the board.                                          |
+| `candle`      | Firelight          | $15   | 4         | Placeable flame that burns for 180 s; a lit flame within 4 m blocks the Onryo (S11, S18).                     |
+| `crucifix`    | Crucifix           | $30   | 2         | Holds a ghost off inside its radius, and burns down near the ghost it holds off.                              |
+| `smudge`      | Incense            | $15   | 4         | Burns for 60 s and blinds a hunting ghost for 6 s (S11).                                                      |
+| `pills`       | Sanity Medication  | $20   | 4         | Restores 30 points of nerve (40 on an easy contract, less on a harder one). Challenge forbids it.             |
+| `book`        | Ghost Writing Book | $40   | 2         | Place it down and the ghost may write in it.                                                                  |
 
 The numbers the tools actually use, before any upgrade, live in
 `src/game/equipment/upgrades.ts`:
 
-| Tool            | Base number                                                                    |
-| --------------- | ------------------------------------------------------------------------------ |
-| `flashlight`  | The beam dims as the battery drains; the camera battery is 300 s.              |
-| `emf`         | The EMF field falls off over 14 m.                                              |
-| `spiritbox`   | The box hears 5 m; the ghost publishes its field over 6 m.                     |
-| `thermometer` | The cold is read over 9 m, which is as far as the ghost publishes it.          |
-| `uv`          | The light reaches 3.2 m.                                                        |
-| `camera`      | The camera frames a ghost at 11 m.                                              |
-| `dots`        | The projector resolves a ghost at 5 m.                                          |
-| `candle`      | 180 s of flame.                                                                 |
-| `crucifix`    | 4 m of protection, 45 s of life, burning at 3.5 s a second near the ghost.     |
-| `smudge`      | 60 s of smoke over 3 m.                                                         |
-| `salt`        | 0.5 kg a pile; a pile survives 3 passes of the ghost.                          |
-| `pills`       | 30 points of nerve restored.                                                    |
-| `book`        | The book picks the writing up at the ghost's own rate.                          |
+| Tool          | Base number                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `flashlight`  | The beam dims as the battery drains; the camera battery is 300 s.                                           |
+| `emf`         | The EMF field falls off over 14 m.                                                                          |
+| `spiritbox`   | The box hears 5 m; the ghost publishes its field over 6 m.                                                  |
+| `thermometer` | The cold is read over 9 m, which is as far as the ghost publishes it.                                       |
+| `uv`          | The light reaches 3.2 m.                                                                                    |
+| `camera`      | The camera frames a ghost at 11 m.                                                                          |
+| `dots`        | The projector resolves a ghost at 5 m.                                                                      |
+| `candle`      | 180 s of flame.                                                                                             |
+| `crucifix`    | 4 m of protection, 45 s of life, burning at 3.5 s a second near the ghost.                                  |
+| `smudge`      | 60 s of smoke over 3 m.                                                                                     |
+| `salt`        | 0.5 kg a pile; a pile survives one pass of the ghost, and every extra 0.45 kg of salt buys it another pass. |
+| `pills`       | 30 points of nerve restored.                                                                                |
+| `book`        | The book picks the writing up at the ghost's own rate.                                                      |
+
+### The standard kit
+
+An investigator starts a contract with nine tools in hand: the torch, the EMF
+reader, the spirit box, the thermometer, the salt, the UV light, the camera,
+the D.O.T.S. projector and the ghost writing book (`DEFAULT_LOADOUT` in
+`src/game/equipment/system.ts`).
+
+The truck hands out a crucifix as well. It is granted to the wallet and it is
+put in the hand, so the shop and the loadout agree about it. This matters more
+than it looks: the ghost lives on the host, so an investigator who cannot
+raise a crucifix cannot tell the host that one is raised, and a team with no
+crucifix cannot hold the ghost off at all.
+
+The loadout is the standard kit, plus the truck's crucifix, plus whatever the
+player has bought, plus the kit a tier hands out. Buying a tool adds to the
+loadout instead of replacing it.
+
+A raised crucifix burns down on its own clock, and it is the same clock
+wherever the crucifix was raised. An investigator's own burns down when the
+ghost comes within reach of it, and the investigator tells the host when it is
+spent, so the host takes it off the list of crucifixes that are holding the
+ghost off. A crucifix that was put away, or that burned down near the ghost,
+is not on that list any more, and the ghost must not be held off by a tool
+nobody is holding.
 
 Money and rewards (S4):
 
@@ -221,6 +243,13 @@ split of its total, so the three cannot disagree.
 A night that was not won pays nothing at all: every part of its breakdown is
 zero, and the report says so.
 
+A night is also paid once. The payout carries the id of the night it belongs
+to, the wallet refuses an id it has paid before, and the list of paid nights is
+written down with the rest of the wallet, so a player who refreshes the page
+is not paid for a night they have already been paid for. A payout that
+arrives without an id is not guarded by one: the empty string is not a
+contract, and treating it as one stopped every later payment dead.
+
 ---
 
 ## 5. Difficulty tiers
@@ -259,6 +288,19 @@ What each number does in the game:
 - A tier that lies can never rule the ghost that is in the building out of the
   contract: the board treats an unreliable reading as no reading at all.
 
+### The tier the lobby chose is the tier the room plays
+
+The tier is not a local choice. The host writes the tier it chose into the
+room's published state, and every client is told the tier the room is playing
+by and reads the same profile from it. The ghost, the equipment and the payout
+all read that one table, so the four cannot drift apart.
+
+This used not to travel. The round's own account is that the room's state
+carried a default difficulty that nothing ever wrote, and the host applied
+its own state over the tier the lobby had chosen, so every contract was being
+played on medium: no challenge kit in the wallet, no permadeath, no permanent
+hunt, and the medicine working on the tier that forbids it.
+
 ### Challenge: the six things it changes
 
 `CHALLENGE_CHANGES` in `src/game/rules/challenge.ts` is the list, and the
@@ -296,23 +338,30 @@ checking that the promise could be kept. The generator in
 ghost, the tier, the objective and the money - and proves four things about
 it before the host plays it:
 
-| Proof | What it checks |
-| ----- | -------------- |
+| Proof        | What it checks                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------- |
 | `finishable` | the objective can be completed in that building: the item goes into a room the investigators can walk to |
-| `solvable` | the readings the ghost leaves name that ghost and no other one |
-| `hauntable` | the ghost has one of its own rooms there, or the contract says plainly that it has not |
-| `paid` | the award is exactly what `contractReward()` pays for that night |
+| `solvable`   | the readings the ghost leaves name that ghost and no other one                                           |
+| `hauntable`  | the ghost has one of its own rooms there, or the contract says plainly that it has not                   |
+| `paid`       | the award is exactly what `contractReward()` pays for that night                                         |
 
 A contract that cannot be proved is not offered: the generator refuses it with
 the reason in plain words, and the host says so in the lobby rather than
 starting a night that cannot be kept.
 
 The generator is a function of the seed, the map, the tier, the objective and
-the ghost, and every one of those is known to the whole room, so the host and
-every client build the same contract and put the objective item in the same
-place. `tools/inspect-contracts.ts` builds the combinations across all eight
-maps, all four tiers, all thirty ghosts and all seven kinds and checks every
-one of them.
+the ghost, and the host proves the contract and then publishes it - the kind of
+contract and where the item goes - on the room's authoritative channel. The
+placement is therefore the host's, and it travels with the night: the bone
+stands in the same place on every machine, because every machine uses the
+host's placement rather than working the night out for itself. A machine
+playing a night of its own, with no room to tell it, works the contract out
+again for itself. `tools/inspect-contracts.ts` builds the combinations across
+all eight maps, all four tiers, all thirty ghosts and all seven kinds and
+checks every one of them, `tools/inspect-relay.ts` checks that the placement
+agrees on both machines, and `tools/inspect-placement.ts` checks that the
+object the game places is the object the contract named, that it is not
+already at the truck, and that it can still be carried out.
 
 | Kind       | Route      | Finished by                     | Ghost can defend it | Tiers                |
 | ---------- | ---------- | ------------------------------- | ------------------- | -------------------- |
@@ -404,12 +453,31 @@ in `src/game/audio-director/events.ts`: the world events, the sounds the
 player makes, and the sounds the tools make. A ghost's voice is spatialised,
 and its reach is the reach its own rule gives it.
 
+The room itself reacts to the state of the night: a presence bed swells as
+the ghost comes within twelve metres, a tension bed tightens as the
+investigator's sanity falls below fifty-five, and a hunt bed comes up when
+the ghost starts hunting, with the room pushed down while it does - a quarter
+of the way when the ghost is close and most of the way while it hunts, so the
+hunt cry is the loudest thing in the night (`StateBed` in
+`src/game/audio-director/mix.ts`). The three state beds are driven by the
+night, not by a room: the ghost's distance, the investigator's nerve and
+whether the hunt is running.
+
+The night is framed by five sounds that happen to the investigators rather
+than being made by them: the door of the van they arrive in, the radio in the
+truck, the school's own bell, the sound the contract starts with and the sound
+it ends with. The bell belongs to the school and to nowhere else, so it is
+only heard in Brownstone High School - and it is rung there by the host as a
+world event with a position, so it is heard once, and from the tower it was
+rung from. The director plays the moments one per frame, so they arrive in
+order rather than all at once (`src/main.ts`).
+
 ---
 
 ## 11. The text layer
 
 `src/game/text/` is the one place the words of the game are written down:
-thirteen modules, one per area, 239 keys. The UI asks for a key and gets a
+fifteen modules, one per area, 313 keys. The UI asks for a key and gets a
 string back; it never writes a sentence of its own. A key is a path
 (`hud.meter.sanity.label`) and the key is a compile-time union, so a typo is a
 build error rather than a blank. A key that is not in the table returns the key
@@ -417,7 +485,12 @@ itself, so a screen can never show the word "undefined".
 
 The lore behind each ghost is in `src/game/data/lore.ts`, one line per
 ghost, written in the roster's own voice. The type is the roster's own union,
-so a ghost added without a line is a compile error.
+so a ghost added without a line is a compile error. The words are a promise
+about what the code does, and `tools/inspect-lore.ts` is where that promise is
+checked: the tells a description names are the tells the ghost performs, the
+readings it names are the readings the ghost leaves, the rooms it names are
+rooms the buildings have, and the numbers it quotes are numbers that ghost's
+own code holds.
 
 ---
 
@@ -433,6 +506,15 @@ so a ghost added without a line is a compile error.
 | `maple_lodge`   | Maple Lodge Campsite             | camp     | medium    | 3                 | 28         |
 | `sunny_meadows` | Sunny Meadows Mental Institution | hospital | large     | 2 (+ basement)    | 69         |
 | `point_hope`    | Point Hope                       | asylum   | medium    | 10                | 16         |
+
+Each location names the beds it is made of, and no two of the eight are made
+of the same beds (`ambience` in `src/game/data/maps.ts`): Tanglewood has the
+wind, the house settling and the crickets; Grafton the wind, the house settling
+and a distant dog; Brownstone the wind, a corridor echo and the house settling;
+the Prison the wind, a corridor echo and a chain; Bleasdale the wind, the
+animals and the house settling; Maple Lodge the wind, the forest, a campfire
+and the rain; Sunny Meadows the wind, a corridor echo and a hospital wheel; and
+Point Hope the wind, the sea, a gull and the house settling.
 
 Real light limits by map size (S6): small 9, medium 8, large 7 lights at once;
 exceeding it trips the fuse box. The Umbra room lists are scaled down to a
@@ -450,6 +532,26 @@ the id up in `FURNISHINGS` - and ten more exist for the parts of a building
 that are not rooms of their own: `office`, `warehouse`, `lobby`,
 `restaurant`, `nursery`, `shower_room`, `balcony`, `shrine`, `storage`
 and `workshop`.
+
+### The building says which night it is
+
+A building is made from a map and a seed, and it says so: the level carries the
+seed it was built from and the map that named it, so a building built for one
+night cannot be passed off as the building of another. The menu shows a
+building as a preview of a place, and it is not the night - a contract is
+played in the building its own seed names (`MENU_LEVEL_SEED` and
+`generateLevel()` in `src/game/level/generator.ts`).
+
+### Every building has a ball
+
+Every building gets one ghost's ball, placed in a random room on the ground
+floor when the level is generated (`src/game/level/generator.ts`). The ball
+is the first tell in the game - the ghost pushes it and the investigators have
+to see it move - and the ghost orb is the one reading a building cannot
+produce without a ball in it to push, so a building with no ball could not
+honestly offer an identify contract for any of the twelve ghosts whose name
+needs that reading. The ball is a loose object of its own, not part of the
+merged furniture, so the ghost can pick it up and throw it across the room.
 
 ### Room type vocabulary (51 archetypes)
 
@@ -536,20 +638,28 @@ There is one budget in the repository and it lives in
 acts on it, and the performance inspector checks the build against it, so the
 budget cannot drift away from the game without the inspector failing.
 
-| What | The budget |
-| ---- | ---------- |
-| The frame rate the game aims for | 60 fps (16.7 ms) |
-| The JavaScript a frame's own work may cost | 8 ms |
-| The draw calls a frame may submit | 200 |
-| The triangles a frame may submit | 300,000 |
-| The lights that may cast a shadow in a frame | 2 |
-| The post-processing passes a frame may run | 5 |
-| The smallest fraction of the canvas the scene is rendered at | 0.4 |
+| What                                                         | The budget                                      |
+| ------------------------------------------------------------ | ----------------------------------------------- |
+| The frame rate the game aims for                             | 60 fps (16.7 ms)                                |
+| The JavaScript a frame's own work may cost                   | 8 ms                                            |
+| The draw calls a frame may submit                            | 200                                             |
+| The triangles a frame may submit                             | 300,000                                         |
+| The lights that may cast a shadow in a frame                 | 2                                               |
+| The post-processing passes a frame may run                   | 5                                               |
+| The lights the shader may carry                              | 9 at low, 12 at medium, 17 at high, 24 at ultra |
+| The smallest fraction of the canvas the scene is rendered at | 0.4                                             |
 
 The quality steps down when a frame costs more than 1.25 times the budget and
 is given back below 1.05, so a machine sitting on the edge does not
 oscillate. The resolution is scaled first, in steps of 0.15 of the canvas, and
 it stops at 0.4 rather than going on taking the picture away.
+
+The lights are budgeted separately, because a light in three.js costs the
+whole frame: every visible light is evaluated for every pixel. The building's
+own lights are culled to what the preset allows, and the torch, its spill and
+the fill are always carried, so the allowance is 9 lights on the low preset,
+12 on medium, 17 on high and 24 on ultra (`LIGHT_BUDGET` in the same file).
+The F3 overlay prints the allowance the frame was measured against.
 
 `tools/inspect-perf.ts` builds all eight maps and measures each one: the
 objects, the meshes, the lights that are actually drawn (the rest are culled),

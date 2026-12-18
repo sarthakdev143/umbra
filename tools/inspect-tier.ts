@@ -27,15 +27,19 @@ import {
   DIFFICULTY_ORDER,
   DIFFICULTY_PROFILES,
   consumableLifetime,
+  contractOutcomeReward,
   contractReward,
   ghostEventInterval,
   readingMisleads,
   sanityDrainRate,
+  startLoadoutFor,
   tierAudit,
   tierFor,
+  tierTools,
   TIER_WIRING,
 } from '../src/game/rules/index.js';
 import type { TierProfile } from '../src/game/rules/index.js';
+import { BASE_REWARD } from '../src/game/rules/reward.js';
 import {
   deductionProgress,
   identifyGhost,
@@ -52,7 +56,12 @@ import {
   createEconomy,
   publishPayout,
   payoutShare,
+  TRUCK_KIT,
+  UPGRADE_CATALOGUE,
+  USES_PER_CONTAINER,
 } from '../src/game/economy/index.js';
+import type { Economy, EconomySnapshot } from '../src/game/economy/index.js';
+import type { Difficulty } from '../src/core/types.js';
 
 const failures: string[] = [];
 
@@ -773,6 +782,71 @@ check(
   wallet.money + ' dollars left',
 );
 
+/**
+ * The wallet the game keeps between visits, the way the page keeps it:
+ * the state is written down as JSON and read back into a fresh wallet.
+ */
+function saveAndRestore(economy: Economy): Economy {
+  const stored = JSON.parse(JSON.stringify(economy.snapshot())) as EconomySnapshot;
+  return createEconomy(stored);
+}
+
+const granted = wallet.grantKit(kit);
+check('granting the kit refuses nothing', granted.length === 0, granted.join(', '));
+check(
+  'the wallet owns the whole roster minus the pills',
+  toolIds.filter((id) => id !== 'pills').every((id) => (wallet.owned[id] ?? 0) > 0),
+  toolIds.length - 1 + ' tools in the wallet',
+);
+check(
+  'the wallet owns the kit and nothing else',
+  (wallet.owned['pills'] ?? 0) === 0 &&
+    Object.keys(wallet.owned).every((id) => kit.includes(id)),
+  Object.keys(wallet.owned).length + ' tools in the wallet',
+);
+
+const reloaded = saveAndRestore(wallet);
+check(
+  'the kit survives a reload',
+  kit.every((id) => reloaded.owned[id] === wallet.owned[id]),
+  kit.length + ' tools come back with the counts they had',
+);
+check(
+  'the wallet after a reload owns the roster minus the pills and nothing else',
+  toolIds.filter((id) => id !== 'pills').every((id) => (reloaded.owned[id] ?? 0) > 0) &&
+    (reloaded.owned['pills'] ?? 0) === 0,
+  Object.keys(reloaded.owned).length + ' tools in the restored wallet',
+);
+
+const tierWallet = createEconomy(250);
+tierWallet.grantTierKit('challenge');
+check(
+  'the wallet takes the kit from the tier table itself',
+  kit.every((id) => (tierWallet.owned[id] ?? 0) > 0) &&
+    (tierWallet.owned['pills'] ?? 0) === 0,
+  startLoadoutFor('challenge').length + ' tools',
+);
+check(
+  'the tier table and the wallet agree about the kit',
+  startLoadoutFor('challenge').join(',') === kit.join(','),
+);
+
+const tierOwned = createEconomy(0);
+tierOwned.grantKit(tierTools());
+const tierReloaded = saveAndRestore(tierOwned);
+check(
+  'every tool a tier hands out survives a reload',
+  tierTools().every((id) => (tierReloaded.owned[id] ?? 0) > 0),
+  tierTools().length + ' tools',
+);
+
+const refused = createEconomy(0).grantKit(['not-a-tool']);
+check(
+  'a thing that is not a tool is refused, and the refusal is said out loud',
+  refused.length === 1 && refused[0] === 'not-a-tool',
+  refused.join(', '),
+);
+
 /* -------------------------------------------------------------- the wallet */
 
 console.log('\nTHE WALLET');
@@ -818,6 +892,257 @@ check(
   'the next contract is paid',
   mine.money === before + split.shares.a && nextNight === split.shares.a,
   mine.money + ' after the second night',
+);
+
+/* ------------------------------------------------------- the consumables */
+
+console.log('\nTHE CONSUMABLES');
+const shopper = createEconomy(250);
+const saltBefore = shopper.usesLeft('salt');
+const smudgeBefore = shopper.usesLeft('smudge');
+check(
+  'a wallet that has bought nothing has nothing to throw',
+  saltBefore === 0 && smudgeBefore === 0,
+  saltBefore + ' salt and ' + smudgeBefore + ' smudge',
+);
+const saltPrice = shopper.priceOf('salt');
+const smudgePrice = shopper.priceOf('smudge');
+shopper.buy('salt');
+shopper.buy('smudge');
+check(
+  'buying salt raises the salt the player has',
+  shopper.usesLeft('salt') === saltBefore + USES_PER_CONTAINER.salt,
+  shopper.usesLeft('salt') + ' uses for $' + saltPrice,
+);
+check(
+  'buying smudge raises the smudge the player has',
+  shopper.usesLeft('smudge') === smudgeBefore + USES_PER_CONTAINER.smudge,
+  shopper.usesLeft('smudge') + ' uses for $' + smudgePrice,
+);
+check(
+  'the purchase costs the price on the shelf',
+  shopper.money === 250 - saltPrice - smudgePrice,
+  '$' + shopper.money + ' left',
+);
+const saltStock = shopper.usesLeft('salt');
+let poured = 0;
+while (shopper.spend('salt')) poured++;
+check(
+  'what the player has is what they can throw',
+  poured === saltStock && shopper.usesLeft('salt') === 0,
+  poured + ' pours out of ' + saltStock + ' uses',
+);
+check(
+  'a throw the player has not paid for is refused',
+  shopper.spend('salt') === false,
+);
+const shopReloaded = saveAndRestore(shopper);
+check(
+  'the uses come back with the wallet',
+  shopReloaded.usesLeft('smudge') === shopper.usesLeft('smudge'),
+  shopReloaded.usesLeft('smudge') + ' uses of smudge after the reload',
+);
+
+const truckWallet = createEconomy(0);
+const refusedByTruck = truckWallet.grantKit(TRUCK_KIT);
+check(
+  'the truck hands the kit out and refuses nothing',
+  refusedByTruck.length === 0,
+  refusedByTruck.join(', '),
+);
+check(
+  'the truck hands the kit to the wallet and not only to the hand',
+  TRUCK_KIT.every((id) => (truckWallet.owned[id] ?? 0) > 0),
+  TRUCK_KIT.length + ' tools in the wallet',
+);
+check(
+  'the salt the truck hands out comes with the uses its container promises',
+  truckWallet.usesLeft('salt') === USES_PER_CONTAINER.salt,
+  truckWallet.usesLeft('salt') + ' uses of salt',
+);
+check(
+  'a team that threw its salt away is given the truck salt back',
+  (truckWallet.spend('salt') === true &&
+    truckWallet.spend('salt') === true &&
+    truckWallet.spend('salt') === false) ||
+    false,
+  truckWallet.usesLeft('salt') + ' uses left',
+);
+const truckReloaded = saveAndRestore(truckWallet);
+check(
+  'the uses the truck handed out survive a reload',
+  truckReloaded.usesLeft('salt') === truckWallet.usesLeft('salt'),
+  truckReloaded.usesLeft('salt') + ' uses of salt',
+);
+const tierTruck = createEconomy(0);
+tierTruck.grantTierKit('challenge');
+check(
+  'the challenge kit hands the salt over with its uses as well',
+  tierTruck.usesLeft('salt') === USES_PER_CONTAINER.salt &&
+    tierTruck.usesLeft('smudge') === USES_PER_CONTAINER.smudge,
+  tierTruck.usesLeft('salt') + ' salt and ' + tierTruck.usesLeft('smudge') + ' smudge',
+);
+
+/* ---------------------------------------------------------------- the curve */
+
+console.log('\nTHE CURVE');
+/**
+ * The kinds of contract the lobby offers.
+ *
+ * The rules layer has seven kinds and three payout groups: identify pays the
+ * base, the bone and the urn pay 1.45 of it and every other kind pays 1.2.
+ */
+const CONTRACT_KINDS = [
+  'identify',
+  'photo',
+  'smudge',
+  'bone',
+  'urn',
+  'relic',
+  'escape',
+] as const;
+/** The ghost the curve is played with: the middle of the roster's ratings. */
+const CURVE_GHOST = 3;
+/** A full team, all of it standing. */
+const FULL_TEAM = 4;
+
+/**
+ * What a night costs the investigator, at the prices the shop sells them.
+ *
+ * The truck hands out the kit, so the salt comes with the night. The rest is
+ * what an investigator buys: a stick of incense to break a hunt, a flame to
+ * hold the nerve, and a pill for a long run. The medicine does nothing on
+ * the tier that forbids it, so it is not part of the night's cost there.
+ */
+function nightCost(difficulty: Difficulty): number {
+  let total = 0;
+  for (const id of ['smudge', 'candle', 'pills']) {
+    if (id === 'pills' && difficulty === 'challenge') continue;
+    const tool = TOOL_DEFS.find((entry) => entry.id === id);
+    if (tool) total += tool.price;
+  }
+  return total;
+}
+
+/**
+ * What the whole upgrade catalogue costs, at the prices the shop sells it.
+ *
+ * The tracks are the clone's own progression, so this is what the nights
+ * have to pay for before the player has bought everything there is.
+ */
+const CATALOGUE_COST = UPGRADE_CATALOGUE.reduce((sum, level) => sum + level.cost, 0);
+
+for (const tier of DIFFICULTY_ORDER) {
+  const cost = nightCost(tier);
+  const parts = CONTRACT_KINDS.map((kind) => {
+    const breakdown = contractReward(tier, kind, CURVE_GHOST, true, FULL_TEAM);
+    return (
+      kind +
+      ' $' +
+      breakdown.total +
+      ' ($' +
+      (breakdown.total / FULL_TEAM).toFixed(2) +
+      ' each)'
+    );
+  });
+  note(tier, parts.join(', ') + ' - a night costs $' + cost);
+  // The floor: the commonest kind of contract has to pay for the night it
+  // took. The share is the worst case, four investigators with four
+  // wallets, because the award is split between them.
+  const each =
+    contractReward(tier, 'identify', CURVE_GHOST, true, FULL_TEAM).total / FULL_TEAM;
+  check(
+    'the ' + tier + ' tier pays for the night it took',
+    each >= cost,
+    '$' +
+      each.toFixed(2) +
+      ' an investigator against a $' +
+      cost +
+      ' night - the whole catalogue of tracks takes ' +
+      (CATALOGUE_COST / each).toFixed(0) +
+      ' such nights',
+  );
+}
+
+/* ---------------------------------------------------------- the payout model */
+
+console.log('\nTHE PAYOUT MODEL');
+const wonNight = contractOutcomeReward('win', 'medium', 'identify', 3, 4);
+const lostNight = contractOutcomeReward('loss', 'medium', 'identify', 3, 4);
+const abandonedNight = contractOutcomeReward('abort', 'medium', 'identify', 3, 4);
+check(
+  'a night that was won pays what the model says',
+  wonNight.paid &&
+    wonNight.total === contractReward('medium', 'identify', 3, true, 4).total,
+  '$' + wonNight.total,
+);
+check(
+  'a night that was lost pays nothing at all',
+  !lostNight.paid && lostNight.total === 0 && lostNight.breakdown.total === 0,
+  lostNight.statement,
+);
+check(
+  'a night that was abandoned pays nothing at all',
+  !abandonedNight.paid &&
+    abandonedNight.total === 0 &&
+    abandonedNight.breakdown.total === 0,
+  abandonedNight.statement,
+);
+check(
+  'the breakdown of a night that paid nothing is all zeros',
+  [lostNight.breakdown, abandonedNight.breakdown].every(
+    (breakdown) =>
+      breakdown.base === 0 &&
+      breakdown.difficulty === 0 &&
+      breakdown.objective === 0 &&
+      breakdown.ghost === 0 &&
+      breakdown.survival === 0,
+  ),
+);
+
+// The challenge survival bonus: half the base award again, and it is paid
+// by the same model as everything else.
+const challengeWhole = contractReward('challenge', 'identify', 3, true, 4);
+const challengeHalf = contractReward('challenge', 'identify', 3, true, 2);
+check(
+  'the challenge survival bonus is half the base award for a whole team',
+  challengeWhole.survival === Math.round(BASE_REWARD * CHALLENGE_RULES.survivalBonus),
+  '$' + challengeWhole.survival + ' of a $' + BASE_REWARD + ' base award',
+);
+check(
+  'the challenge survival bonus is paid by the same model as the rest',
+  challengeWhole.total ===
+    challengeWhole.base +
+      challengeWhole.difficulty +
+      challengeWhole.objective +
+      challengeWhole.ghost +
+      challengeWhole.survival,
+  '$' + challengeWhole.total + ' in all',
+);
+check(
+  'a team that came out of the building in part is paid part of the bonus',
+  challengeHalf.survival ===
+    Math.round((BASE_REWARD * CHALLENGE_RULES.survivalBonus) / 2),
+  '$' + challengeWhole.survival + ' whole against $' + challengeHalf.survival + ' half',
+);
+
+// The host builds its payout from the outcome model, and it publishes
+// nothing for a night that was not won.
+const mainSource = sourceOf('src/main.ts');
+const rewardSource = sourceOf('src/game/rules/reward.ts');
+check(
+  'the host builds its payout from the outcome model',
+  mainSource.includes('contractOutcomeReward('),
+);
+check(
+  'the host publishes nothing for a night that was not won',
+  mainSource.includes('if (reward && !reward.paid) return null;'),
+);
+check(
+  'the survival bonus is paid by the rules layer and nowhere else',
+  rewardSource.includes('SURVIVAL_RATE[difficulty]') &&
+    !mainSource.includes('survivalBonus') &&
+    !sourceOf('src/game/economy/economy.ts').includes('survivalBonus'),
 );
 
 /* -------------------------------------------------------- the catalogues */

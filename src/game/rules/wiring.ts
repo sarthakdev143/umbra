@@ -153,7 +153,13 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'startLoadout',
     effect: 'The kit the team starts the contract with.',
-    hops: [{ file: 'src/main.ts', expression: 'G.profile?.startLoadout' }],
+    hops: [
+      { file: 'src/main.ts', expression: 'G.profile?.startLoadout' },
+      {
+        file: 'src/game/economy/economy.ts',
+        expression: 'startLoadoutFor(difficulty)',
+      },
+    ],
     status: 'wired',
   },
   {
@@ -172,23 +178,41 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'difficulty',
     effect: "The tier's own name, so a profile says which tier it is.",
-    hops: [],
-    status: 'needs-parent',
-    api: "Nothing reads the profile's own name yet; the lobby can take the tier from rules.tierOptions() instead of from G.difficulty.",
+    hops: [
+      {
+        file: 'src/game/rules/difficulty.ts',
+        expression: 'value: difficulty,',
+      },
+      {
+        file: 'src/main.ts',
+        expression: 'G.rulesModule?.tierOptions?.()',
+      },
+    ],
+    status: 'wired',
   },
   {
     field: 'label',
     effect: 'The name of the tier, as the lobby shows it.',
-    hops: [],
-    status: 'needs-parent',
-    api: 'Rebuild #lobby-diff from rules.tierOptions() so the option text comes from the table.',
+    hops: [
+      {
+        file: 'src/game/rules/difficulty.ts',
+        expression: 'profile.label',
+      },
+      { file: 'src/main.ts', expression: 'option.label' },
+    ],
+    status: 'wired',
   },
   {
     field: 'description',
     effect: 'The line under the tier name, as the lobby shows it.',
-    hops: [],
-    status: 'needs-parent',
-    api: 'Write rules.tierLobbyText(difficulty).description into #lobby-diff-note under the difficulty select.',
+    hops: [
+      {
+        file: 'src/game/rules/difficulty.ts',
+        expression: 'profile.description',
+      },
+      { file: 'src/main.ts', expression: 'G.profile?.description' },
+    ],
+    status: 'wired',
   },
 ];
 

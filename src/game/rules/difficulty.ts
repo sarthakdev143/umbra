@@ -100,7 +100,7 @@ export interface DifficultyProfile {
  * Challenge forbids medication, so the team starts with every tool it needs
  * and no way to undo a bad sanity run.
  */
-const CHALLENGE_KIT: readonly string[] = CHALLENGE_RULES.loadout.filter(
+export const CHALLENGE_KIT: readonly string[] = CHALLENGE_RULES.loadout.filter(
   (id) => !CHALLENGE_FORBIDDEN_TOOLS.includes(id),
 );
 
@@ -231,6 +231,32 @@ export const DIFFICULTY_ORDER: readonly Difficulty[] = [
  */
 export function getDifficultyProfile(difficulty: Difficulty): DifficultyProfile {
   return DIFFICULTY_PROFILES[difficulty];
+}
+
+/**
+ * The kit a tier hands out.
+ *
+ * One place answers it, so the wallet, the shop and the loadout cannot be
+ * told different kits: the tier table is the source of truth, and everyone
+ * who needs the kit - the wallet above all - asks this.
+ */
+export function startLoadoutFor(difficulty: Difficulty): readonly string[] {
+  return getDifficultyProfile(difficulty).startLoadout;
+}
+
+/**
+ * Every tool any tier hands out.
+ *
+ * A tool a tier gives the team belongs to the team even when the shop does
+ * not stock it, so the saved wallet keeps it: the kit cannot be lost on the
+ * way back in.
+ */
+export function tierTools(): readonly string[] {
+  const out = new Set<string>();
+  for (const difficulty of DIFFICULTY_ORDER) {
+    for (const id of startLoadoutFor(difficulty)) out.add(id);
+  }
+  return [...out];
 }
 
 /**

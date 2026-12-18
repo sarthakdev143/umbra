@@ -100,7 +100,9 @@ export type WorldEventKind =
   /** The ghost put a lit candle or lamp out. */
   | 'ghostCandle'
   /** The ghost manifested the voodoo doll. */
-  | 'ghostDoll';
+  | 'ghostDoll'
+  /** The school bell was rung over the building. */
+  | 'bell';
 
 export interface WorldEvent {
   kind: WorldEventKind;

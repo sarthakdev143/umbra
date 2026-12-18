@@ -87,6 +87,14 @@ export interface EquipmentContext {
   upgrades?: Record<string, number>;
   /** Restore sanity, e.g. when the player takes a sanity pill. */
   restoreSanity?: (amount: number) => boolean;
+  /**
+   * Spend one use of a consumable. False when the wallet has none left.
+   *
+   * The wallet owns the consumables, so a tool that is thrown or raised has to
+   * ask before it goes: the equipment refuses the use when the answer is false
+   * instead of using something the player never paid for.
+   */
+  spend?: (tool: ToolId) => boolean;
   /** Is there line of sight to a world point? */
   lineOfSight: (pos: Vec3) => boolean;
   /** Distance to the nearest interactive prop of a kind, or Infinity. */

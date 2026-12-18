@@ -8,6 +8,9 @@ export {
   payoutShare,
   payoutStatement,
   sharePayout,
+  TRUCK_KIT,
+  USES_PER_CONTAINER,
+  usesPerContainer,
 } from './economy.js';
 export { UPGRADE_CATALOGUE } from './upgrades.js';
 export {
