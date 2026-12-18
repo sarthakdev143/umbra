@@ -14,7 +14,14 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -117,6 +124,35 @@ if (declared.length === 0) {
   process.exit(2);
 }
 
+// Diagnostic checkpoint, refreshed after every validator: if the job is
+// killed at its wall-clock cap mid-run, the session artifact still says how
+// far the gate got. This is never read for the verdict — the proof and the
+// exit code below are the only pass signals — and the next run deletes the
+// session directory (above) before writing a fresh one.
+const checkpointPath = join(sessionDir, 'checkpoint.json');
+const completedIds = [];
+const failedIds = [];
+const writeCheckpoint = () => {
+  const tmpPath = checkpointPath + '.tmp';
+  writeFileSync(
+    tmpPath,
+    JSON.stringify(
+      {
+        task_id: contract.task_id,
+        phase: 'validators',
+        completed: [...completedIds],
+        failed: [...failedIds],
+        total: declared.length,
+        updated_at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+  renameSync(tmpPath, checkpointPath);
+};
+writeCheckpoint();
+
 let failed = 0;
 for (const validator of declared) {
   const run = [
@@ -138,8 +174,11 @@ for (const validator of declared) {
   const result = spawnSync(python, run, { cwd: repo, stdio: 'inherit', shell: false });
   if (result.status !== 0) {
     failed += 1;
+    failedIds.push(validator.id);
     console.log('--- ' + validator.id + ' FAILED (exit ' + result.status + ')');
   }
+  completedIds.push(validator.id);
+  writeCheckpoint();
 }
 
 console.log('\n=== gravitas verify');
