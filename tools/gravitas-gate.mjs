@@ -228,12 +228,80 @@ const OVERLAP_ENV = {
     UMBRA_BASE: 'http://127.0.0.1:4273',
     UMBRA_RELAY: 'ws://127.0.0.1:9787/relay',
   },
+  'VAL-006': {
+    UMBRA_PREVIEW_PORT: '4373',
+    UMBRA_RELAY_PORT: '10887',
+    UMBRA_ARTIFACTS: 'e2e-artifacts-006',
+    UMBRA_BASE: 'http://127.0.0.1:4373',
+    UMBRA_RELAY: 'ws://127.0.0.1:10887/relay',
+  },
+  'VAL-044': {
+    UMBRA_PREVIEW_PORT: '4473',
+    UMBRA_RELAY_PORT: '11887',
+    UMBRA_ARTIFACTS: 'e2e-artifacts-044',
+    UMBRA_BASE: 'http://127.0.0.1:4473',
+    UMBRA_RELAY: 'ws://127.0.0.1:11887/relay',
+  },
 };
 const byId = new Map(declared.map((validator) => [validator.id, validator]));
-const overlapPair =
-  process.env.UMBRA_GATE_OVERLAP === '1' && byId.has('VAL-005') && byId.has('VAL-042')
-    ? ['VAL-005', 'VAL-042']
-    : [];
+
+// Pairs syntax: UMBRA_GATE_OVERLAP_PAIRS="VAL-005+VAL-042;VAL-006+VAL-044"
+// (pairs separated by ';', the two members by '+'). Unset, the default is
+// the single VAL-005+VAL-042 pair. A validator may appear in at most one
+// pair, must exist in the contract and have an OVERLAP_ENV assignment;
+// anything else refuses loudly here rather than double-running a leg.
+const parseOverlapPairs = () => {
+  if (process.env.UMBRA_GATE_OVERLAP !== '1') return [];
+  const raw = process.env.UMBRA_GATE_OVERLAP_PAIRS;
+  const specs =
+    raw && raw.trim()
+      ? raw
+          .split(';')
+          .map((spec) => spec.trim())
+          .filter(Boolean)
+      : ['VAL-005+VAL-042'];
+  const pairs = [];
+  const claimed = new Map();
+  const refuse = (message) => {
+    console.error('UMBRA_GATE_OVERLAP_PAIRS: ' + message + '; refusing to overlap');
+    process.exit(2);
+  };
+  for (const spec of specs) {
+    const members = spec
+      .split('+')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (members.length !== 2 || members[0] === members[1]) {
+      refuse('pair "' + spec + '" must name exactly two distinct validators');
+    }
+    for (const id of members) {
+      if (!byId.has(id))
+        refuse('unknown validator "' + id + '" in pair "' + spec + '"');
+      if (!OVERLAP_ENV[id]) {
+        refuse('validator "' + id + '" has no OVERLAP_ENV port assignment');
+      }
+      if (claimed.has(id)) {
+        refuse(
+          'validator "' +
+            id +
+            '" appears in two pairs ("' +
+            claimed.get(id) +
+            '" and "' +
+            spec +
+            '")',
+        );
+      }
+      claimed.set(id, spec);
+    }
+    pairs.push(members);
+  }
+  return pairs;
+};
+const overlapPairs = parseOverlapPairs();
+const pairById = new Map();
+for (const pair of overlapPairs) {
+  for (const id of pair) pairById.set(id, pair);
+}
 const overlapDone = new Set();
 
 const runOverlapped = (validator) =>
@@ -276,10 +344,11 @@ const runOverlapped = (validator) =>
 
 for (const validator of declared) {
   if (overlapDone.has(validator.id)) continue;
-  if (overlapPair.includes(validator.id)) {
-    console.log('\n=== overlapping VAL-005 + VAL-042 (UMBRA_GATE_OVERLAP=1)');
-    for (const id of overlapPair) overlapDone.add(id);
-    await Promise.all(overlapPair.map((id) => runOverlapped(byId.get(id))));
+  const pair = pairById.get(validator.id);
+  if (pair) {
+    console.log('\n=== overlapping ' + pair.join(' + ') + ' (UMBRA_GATE_OVERLAP=1)');
+    for (const id of pair) overlapDone.add(id);
+    await Promise.all(pair.map((id) => runOverlapped(byId.get(id))));
     continue;
   }
   console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
