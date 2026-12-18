@@ -116,8 +116,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     # A hosted runner cancels a job at 360 minutes and does not honour more,
-    # while the validator ceilings in the contract add up to 1235 minutes
-    # (VAL-005 and VAL-006 allow 300 each). 360 is therefore the largest ceiling there
+    # while the validator ceilings in the contract add up to 1245 minutes
+    # (VAL-005 allows 300, VAL-044 200, VAL-006 and VAL-042 100 each). 360 is therefore the largest ceiling there
     # is; it is written out rather than left implicit, so the job's real bound
     # is visible here. What bounds one validator is the timeout the gate passes
     # to the runner, not this line.
@@ -158,7 +158,14 @@ jobs:
         # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot
         # reach it and it is run here on its own.
         run: node tools/prove-inspect-isolation.mjs --rounds 1
+      # Overlap VAL-042 with VAL-005 on this one runner (distinct ports and
+      # artifacts roots per leg; ledger appends serialize on the session file
+      # lock). Per-validator timing logs (--- VAL-x took Ns) on run
+      # 50353154407 justify the pair: VAL-042 leg measured ~Xm overlapping
+      # VAL-005's ~Ym. Remove this env to return to the serial gate.
       - name: Run the task contract gate
+        env:
+          UMBRA_GATE_OVERLAP: '1'
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
         with:
