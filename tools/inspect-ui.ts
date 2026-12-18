@@ -14,6 +14,11 @@
 
 import { readFileSync } from 'node:fs';
 import { repoPath } from './repo-root.js';
+import {
+  FloorPlanMap,
+  GHOST_MARKER_RECENCY_MS,
+  ghostSightingMarker,
+} from '../src/ui/map.js';
 
 const failures: string[] = [];
 
@@ -94,6 +99,61 @@ const orphaned = [...pageIds]
   .filter((id) => !readIds.has(id) && !boundIds.has(id))
   .sort();
 row('page ids the interface never touches', String(orphaned.length));
+
+/* ------------------------------------------------------------ the floor plan */
+
+console.log('\nTHE FLOOR PLAN');
+
+// The plan follows the investigator's floor: a point belongs to the
+// highest floor whose base it has reached, so a standing investigator's
+// capsule centre (about a metre up) still reads as their own floor.
+{
+  const fakeCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+  const plan = new FloorPlanMap(fakeCanvas);
+  plan.setLevel({
+    rooms: [
+      {
+        type: 'hallway',
+        name: 'Hall',
+        floor: 0,
+        baseY: 0,
+        rect: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+      },
+      {
+        type: 'bedroom',
+        name: 'Bedroom',
+        floor: 1,
+        baseY: 3,
+        rect: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+      },
+    ],
+    doors: [],
+    vanSpawn: { x: 0, y: 0, z: 0 },
+  });
+  check(
+    'points are assigned to the floor they stand on',
+    plan.floorAt(1) === 0 && plan.floorAt(2.5) === 0 && plan.floorAt(3.4) === 1,
+    `y=1 -> ${plan.floorAt(1)}, y=2.5 -> ${plan.floorAt(2.5)}, y=3.4 -> ${plan.floorAt(3.4)}`,
+  );
+}
+
+// The ghost mark is where this client last saw the ghost, frozen, and it
+// goes stale: no sighting, no mark; after the window, no mark either.
+{
+  const sighting = { pos: { x: 4, y: 0, z: 5 }, at: 1000 };
+  const fresh = ghostSightingMarker(sighting, 1000 + GHOST_MARKER_RECENCY_MS - 1);
+  const stale = ghostSightingMarker(sighting, 1000 + GHOST_MARKER_RECENCY_MS + 1);
+  check(
+    'the ghost mark freezes at the last seen spot inside the window',
+    fresh?.kind === 'ghost' && fresh.pos === sighting.pos,
+    'mark pos is the sighting pos',
+  );
+  check(
+    'the ghost mark goes stale after the recency window',
+    stale === null && ghostSightingMarker(null, 1000) === null,
+    'past the window, and with no sighting at all',
+  );
+}
 
 console.log('');
 if (failures.length > 0) {

@@ -102,6 +102,32 @@ const COLORS: Record<MarkerKind, string> = {
   objective: INK.objective,
 };
 
+/** A ghost sighting kept by one client: where it was seen, and when (ms). */
+export interface GhostSighting {
+  pos: Vec3;
+  at: number;
+}
+
+/**
+ * How long a last-seen ghost mark stays on the plan after the sighting.
+ * A hunt-speed ghost covers ground fast, so beyond a few seconds the
+ * frozen mark would be a lie about where to look.
+ */
+export const GHOST_MARKER_RECENCY_MS = 4000;
+
+/**
+ * The ghost mark for a sighting, or null once it has gone stale. The mark
+ * sits where the ghost was seen, frozen: the plan shows where the ghost
+ * was last seen, never where it is now.
+ */
+export function ghostSightingMarker(
+  sighting: GhostSighting | null,
+  now: number,
+): MapMarker | null {
+  if (!sighting || now - sighting.at > GHOST_MARKER_RECENCY_MS) return null;
+  return { kind: 'ghost', pos: sighting.pos };
+}
+
 /** How a floor is named on the plan. */
 export function floorName(floor: number): string {
   if (floor === 0) return t('map.floor.ground');

@@ -15,7 +15,14 @@ import { CONFIG } from './core/config';
 import { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
-import { FloorPlanMap, floorName, type MapMarker, type PlanLevel } from './ui/map';
+import {
+  FloorPlanMap,
+  floorName,
+  ghostSightingMarker,
+  type GhostSighting,
+  type MapMarker,
+  type PlanLevel,
+} from './ui/map';
 import { ThrownProps } from './game/props/thrown';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
@@ -842,7 +849,7 @@ const G = {
   /** The objects the ghost throws. */
   thrown: null as ThrownProps | null,
   menuMapId: '',
-  menuCam: { x: 0, y: 1.7, z: 0 },
+  menuCam: { x: 0, y: 1.7, z: 0, yaw: 0, pitch: 0 },
   menuTime: 0,
   levelLights: [] as LevelLight[],
   propFactories: null as Record<string, () => SpawnableProp> | null,
@@ -2214,10 +2221,60 @@ async function buildMenuScene(): Promise<void> {
       const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
       if (mesh.isMesh) mesh.castShadow = false;
     });
-    const room = level.rooms[0];
-    if (room) G.menuCam = { x: room.pos.x, y: 1.72, z: room.pos.z };
+    // Frame the menu shot from the level itself: the largest ground-floor
+    // room that has a practical, from the corner farthest from its doors,
+    // aimed across the room at its centre. The old placement sat the
+    // camera at the room centre, directly under its pendant, so the lamp
+    // filled the top of the frame cropped and the room sat in void.
+    const lit = level.rooms.filter((r) => {
+      const rect = r.rect;
+      if (!rect || r.floor !== 0) return false;
+      return (level.practicals ?? []).some(
+        (p) =>
+          p.pos.x >= rect.minX - 0.3 &&
+          p.pos.x <= rect.maxX + 0.3 &&
+          p.pos.z >= rect.minZ - 0.3 &&
+          p.pos.z <= rect.maxZ + 0.3,
+      );
+    });
+    const pool = lit.length > 0 ? lit : level.rooms;
+    const room = pool.reduce<(typeof pool)[number] | undefined>((best, r) => {
+      if (!best) return r;
+      const area = (x: (typeof pool)[number]) =>
+        ((x.rect?.maxX ?? 0) - (x.rect?.minX ?? 0)) *
+        ((x.rect?.maxZ ?? 0) - (x.rect?.minZ ?? 0));
+      return area(r) > area(best) ? r : best;
+    }, undefined);
+    if (room?.rect) {
+      const baseY = room.baseY ?? 0;
+      const corners = [
+        { x: room.rect.minX + 0.7, z: room.rect.minZ + 0.7 },
+        { x: room.rect.minX + 0.7, z: room.rect.maxZ - 0.7 },
+        { x: room.rect.maxX - 0.7, z: room.rect.minZ + 0.7 },
+        { x: room.rect.maxX - 0.7, z: room.rect.maxZ - 0.7 },
+      ];
+      const doorClear = (c: { x: number; z: number }): number =>
+        level.doors.reduce(
+          (m, d) => Math.min(m, Math.hypot(d.pos.x - c.x, d.pos.z - c.z)),
+          Infinity,
+        );
+      const corner = corners.reduce((best, c) =>
+        doorClear(c) > doorClear(best) ? c : best,
+      );
+      const eyeY = baseY + 1.62;
+      const targetY = baseY + 1.3;
+      const dx = room.pos.x - corner.x;
+      const dz = room.pos.z - corner.z;
+      G.menuCam = {
+        x: corner.x,
+        y: eyeY,
+        z: corner.z,
+        yaw: Math.atan2(-dx, -dz),
+        pitch: Math.atan2(targetY - eyeY, Math.hypot(dx, dz)),
+      };
+    }
     // The menu is darker and colder than a contract.
-    G.render.setFog(0x05070c, 0.075);
+    G.render.setFog(0x05070c, 0.04);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
@@ -2255,7 +2312,7 @@ function restoreMenuScene(): void {
     render.scene.add(menu.group);
   }
   // The menu is darker and colder than a contract.
-  render.setFog(0x05070c, 0.075);
+  render.setFog(0x05070c, 0.04);
 }
 
 function listMaps(): { id: string; name: string }[] {
@@ -3619,6 +3676,9 @@ function updatePerf(now: number): void {
  * on, the truck, the rest of the team, the ghost while it can be seen and
  * the objective that has been placed in the building.
  */
+/** Where this investigator last saw the ghost, and when. */
+let ghostSighting: GhostSighting | null = null;
+
 function updateFloorPlan(): void {
   const map = G.map;
   if (!map) return;
@@ -3633,6 +3693,14 @@ function updateFloorPlan(): void {
       G.ui?.toast(t('toast.planDuringContract'));
     }
   }
+  // Remember sightings even while the plan is shut: the mark is where
+  // this investigator last saw the ghost, not where the host can see it.
+  const seenGhost = G.ghostState;
+  if (seenGhost?.visible) {
+    ghostSighting = { pos: { ...seenGhost.pos }, at: performance.now() };
+  } else if (!seenGhost) {
+    ghostSighting = null;
+  }
   if (!G.ui?.isMapOpen()) return;
 
   const markers: MapMarker[] = [];
@@ -3645,11 +3713,12 @@ function updateFloorPlan(): void {
     if (state.id === G.selfId) continue;
     markers.push({ kind: 'ally', pos: state.pos });
   }
-  // The ghost, but only while the investigator can see it.
-  const ghost = G.ghostState;
-  if (ghost && ghost.visible) {
-    markers.push({ kind: 'ghost', pos: ghost.pos });
-  }
+  // The ghost, where this investigator last saw it. The snapshot's
+  // visibility is computed against the host's own view, so the live
+  // position would hand every client the host's sightings; the frozen
+  // last-seen mark (and its recency window) is this client's knowledge.
+  const ghostMarker = ghostSightingMarker(ghostSighting, performance.now());
+  if (ghostMarker) markers.push(ghostMarker);
   // The truck.
   const van = G.level?.vanSpawn;
   if (van) markers.push({ kind: 'van', pos: van });
@@ -3726,17 +3795,18 @@ function frame(now: number): void {
   cullLights();
   updateWitnessProps(dt);
 
-  // The menu shows the building itself: a dark corridor the camera drifts down.
+  // The menu shows the building itself: the framed room, drifting a
+  // little around the corner it was framed from.
   if (G.phase === 'lobby' && G.menuLevel && G.render) {
     const cam = G.render.camera;
     cam.position.set(
-      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 1.6,
-      1.72,
-      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 1.6,
+      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 0.45,
+      G.menuCam.y,
+      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 0.45,
     );
     cam.rotation.set(0, 0, 0);
-    cam.rotateY(Math.sin(G.menuTime * 0.07) * 0.55);
-    cam.rotateX(-0.04);
+    cam.rotateY(G.menuCam.yaw + Math.sin(G.menuTime * 0.07) * 0.16);
+    cam.rotateX(G.menuCam.pitch + Math.sin(G.menuTime * 0.05) * 0.02);
   }
 
   if (G.phase === 'in_game' && !G.ui?.isPaused()) {
