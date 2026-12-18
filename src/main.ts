@@ -817,6 +817,10 @@ const G = {
   objectiveReported: null as 'done' | 'lost' | null,
   objectivePhotographed: false,
   objectiveSmudged: false,
+  /** Actors corroborated for the photo objective (derived in handleWorldEvents). */
+  photographedBy: new Set<string>(),
+  /** Actors corroborated for the smudge objective (derived in handleWorldEvents). */
+  smudgedBy: new Set<string>(),
   menuLevel: null as LevelLike | null,
   /** The floor plan, drawn from the level's own rooms. */
   map: null as FloorPlanMap | null,
@@ -1515,8 +1519,39 @@ function startSession(transport: Transport): void {
         return;
       }
       // Some objectives are completed by an act rather than by evidence.
+      // World events carry no origin id (a photograph pos is the GHOST
+      // position, equipment/system.ts:747; a smudge pos is where the stick
+      // was lit), so the corroborated actor is derived here as the nearest
+      // host-known player to the event position within the same sourced
+      // range the completion itself uses. The booleans stay for this
+      // machine's own objectiveComplete; the sets are what the host trusts
+      // from another machine in onAct.
+      const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
+        let best: string | null = null;
+        let bestDist = maxDist;
+        const consider = (id: string, pos: Vec3 | undefined): void => {
+          if (!pos) return;
+          const d = Math.hypot(pos.x - target.x, pos.z - target.z);
+          if (d <= bestDist) {
+            best = id;
+            bestDist = d;
+          }
+        };
+        consider(G.selfId, G.player?.position);
+        for (const bot of G.bots) consider(bot.id, bot.state.pos);
+        for (const [id, pose] of Object.entries(G.session?.remotePoses() ?? {})) {
+          consider(id, pose);
+        }
+        return best;
+      };
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
+        // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
+        // the range the camera fired within (equipment/system.ts:746).
+        if (event.pos) {
+          const actor = nearestActorTo(event.pos, 11);
+          if (actor) G.photographedBy.add(actor);
+        }
         // The ghost was in front of the camera. A ghost that vanishes when
         // it is filmed does so here, on the machine that runs the ghost.
         G.ghost?.noteFilmed?.();
@@ -1528,6 +1563,8 @@ function startSession(transport: Transport): void {
           Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
         ) {
           G.objectiveSmudged = true;
+          const actor = nearestActorTo(event.pos, 6);
+          if (actor) G.smudgedBy.add(actor);
         }
       }
 
@@ -1683,15 +1720,18 @@ function startSession(transport: Transport): void {
                 Math.hypot(pose.pos.x - van.x, pose.pos.z - van.z) <= 2.5 + pose.slack;
             } else if (pose && ghostPos && G.objectiveKind === 'photo') {
               // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154).
+              // Set membership is actor-scoped (nearest player to the ghost
+              // at the shutter moment, derived in handleWorldEvents); the
+              // boolean alone would let anyone claim after any photograph.
               corroborated =
-                G.objectivePhotographed ||
+                G.photographedBy.has(from) ||
                 Math.hypot(pose.pos.x - ghostPos.x, pose.pos.z - ghostPos.z) <=
                   11 + pose.slack;
             } else if (pose && ghostPos && G.objectiveKind === 'smudge') {
               // 6 m is the distance the smudge completion flag already uses
               // in handleWorldEvents above.
               corroborated =
-                G.objectiveSmudged ||
+                G.smudgedBy.has(from) ||
                 Math.hypot(
                   pose.pos.x - ghostPos.x,
                   pose.pos.y - ghostPos.y,
@@ -2541,6 +2581,8 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.lastGhostPos = null;
   G.objectivePhotographed = false;
   G.objectiveSmudged = false;
+  G.photographedBy.clear();
+  G.smudgedBy.clear();
   G.ui?.hide('lobby');
   // The shop is in the truck, and the night is not: it closes with the
   // lobby it stands in front of.
