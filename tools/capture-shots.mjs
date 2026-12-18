@@ -362,6 +362,68 @@ const subject = async (label, what, fn, timeout = 30_000) => {
   return false;
 };
 
+/**
+ * Get the pointer locked again before an in-world shot.
+ *
+ * Shot 04 locks for free: Start is a real button click, and the game answers
+ * it with requestLock (main.ts:2366-2367). After that the capture only ever
+ * closes things from the keyboard — Escape resumes from pause, Tab closes the
+ * board — and the game's one re-request from those paths is refused (Chrome
+ * cools down pointer lock after an Esc exit), so #lockhint (index.html:2009)
+ * stays up, blurring and darkening every later in-world frame. The overlay
+ * also sits on top of the canvas with no click handler of its own, so a click
+ * on #scene never lands: the trusted mouse click below only buys the transient
+ * activation, and the lock is then requested on #scene directly.
+ *
+ * If the lock still will not engage (headless refusal), the hint is hidden so
+ * the frame stays judgeable, and the refusal is said out loud in the problems
+ * list rather than swallowed.
+ */
+let lockFallbackWarned = false;
+const ensurePointerLock = async (label) => {
+  const isLocked = async () =>
+    (await ask('pointer lock ' + label, () => document.pointerLockElement !== null)) ===
+    true;
+  if (await isLocked()) return true;
+  try {
+    await page.mouse.click(640, 360);
+  } catch (err) {
+    note('could not click the world for ' + label + ': ' + String(err).split('\n')[0]);
+  }
+  await ask('request pointer lock ' + label, () => {
+    const scene = document.getElementById('scene');
+    if (!scene) return false;
+    try {
+      const requested = scene.requestPointerLock();
+      if (requested && requested.catch) requested.catch(() => {});
+    } catch {
+      /* the poll below is the judge */
+    }
+    return true;
+  });
+  const started = Date.now();
+  while (Date.now() - started < 10_000) {
+    if (await isLocked()) return true;
+    await wait(250);
+  }
+  if (!lockFallbackWarned) {
+    lockFallbackWarned = true;
+    note(
+      label +
+        ': pointer lock never engaged (headless refusal?); hiding #lockhint so the shot stays judgeable',
+    );
+  }
+  await ask('hide the lock hint ' + label, () => {
+    const hint = document.getElementById('lockhint');
+    if (hint) {
+      hint.classList.remove('active');
+      hint.style.display = 'none';
+    }
+    return true;
+  });
+  return false;
+};
+
 await page.goto(BASE + '/?relay=' + encodeURIComponent(RELAY), {
   waitUntil: 'domcontentloaded',
   timeout: 120_000,
@@ -458,6 +520,7 @@ await subject(
   30_000,
 );
 await wait(7000);
+await ensurePointerLock('04-hud');
 await shot('hud');
 
 /**
@@ -543,6 +606,7 @@ const objective = await ask('objective', () => {
   player.pitch = -0.8;
   return { x: ox, y: oy, z: oz };
 });
+await ensurePointerLock('06-objective');
 await subject(
   '06-objective',
   'the objective in the building',
@@ -704,6 +768,7 @@ const view = await ask('view across the building', () => {
   };
 });
 console.log('view', JSON.stringify(view));
+await ensurePointerLock('07-across-the-building');
 await subject(
   '07-across-the-building',
   'a view across the building',
@@ -724,6 +789,7 @@ if (view) {
 await shot('across-the-building');
 
 /** The torch off, so the difference the beam makes is visible. */
+await ensurePointerLock('08-torch-off');
 await press('KeyF');
 await subject(
   '08-torch-off',
@@ -857,6 +923,7 @@ const ghost = await ask('ghost placement', () => {
   };
 });
 console.log('ghost', JSON.stringify(ghost));
+await ensurePointerLock('09-ghost');
 await subject(
   '09-ghost',
   'the ghost, manifested and in sight',
