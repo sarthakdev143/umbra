@@ -88,7 +88,7 @@ correctly always rests on a real run on a hosted runner.
 The contract in `.gravitas/contracts/core-systems.json` is the shape of the
 round: **50 acceptance criteria** and **43 validators**, every validator
 required and every criterion bound to one that proves it. Alongside it the
-repository carries **30 inspectors** under `tools/`, each one runnable in node
+repository carries **31 inspectors** under `tools/`, each one runnable in node
 with `node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
 `node tools/run-all-inspect.mjs` runs all of them. The runner finds them by
 scanning `tools/` for `inspect-*.ts` files, so a new inspector is registered by

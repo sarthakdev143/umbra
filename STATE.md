@@ -375,3 +375,28 @@ env. Reviewer wave-2/3 PASS; open fix-forwards: smudge clamp tier-blind
 (176 honest vs 132 clamp), manifests missing[]/bedNote rot (fix in
 tools/asset-manifest.json after art regeneration lands), Goryo dead
 schema key, candle overlay budget display.
+
+## Wave results (2026-12-18 evening)
+
+CI `50287288483` on `5eb07a2`: shots ✓ PASS. Verify: **all inspectors +
+VAL-005 (25/25 incl. new coop-menu) PASS; only VAL-006 FAIL** — 15/17,
+both crucifix margins: solo hold missed by 0.014 m (test margin widened
+to a derived 0.35 m, `5746854`) and remote crucifix never reaches host
+(AC-008, longstanding; net lane root-causing with CI artifacts). Gate
+wall ~28 min (cheap-first ordering works). Pushed `75df8ee` — CI
+`50353154407` first exercise of VAL-042 split, VAL-043 inspect-player
+binding, bundle gzip gate, per-validator timing logs.
+
+Landed since `5eb07a2`: 5746854 margin, 03193c9 bundle hardening,
+efdbf8d multi-seed perf, a926980 D3 box winding (proof: ±X second tris
+inverted, 253+253 wall tris → 0), 0bc380b origin stamping, 4267a00
+S14+S9a photo proof (real controller), 453f30b VAL-042/043 contract
+(43 validators, 31 inspectors bound), cd8d291 crouch capsule (3 of 4
+physics claims already sound), a3c9f44 Banshee, e53c041 sticky flags,
+03e0902 six texture sets shipped (gitignore negations), 822cd00 gate
+checkpoint, c880d8b playback restore, fe47d01 bundle gate, 78fb211 net
+asserts, 5cf28c8 S5(b) wording, 75df8ee lazy Trystero (−61 kB index
+gzip) + adapter id/data forwarding + gate timing logs. Reviewer waves
+2–4 PASS (wave-5 in flight). In flight: S10/S12 tier+gap, S11 patience
+words, D6 practicals + D8 clutter, AC-008 root cause, M3 gate overlap
+(env-gated), lazy postfx.
