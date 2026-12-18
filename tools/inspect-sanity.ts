@@ -199,20 +199,26 @@ if (!sourceHas('src/game/ghosts/behaviours.ts', 'GHOST_PROXIMITY_DRAIN_PER_SEC')
   sourceViolations.push('ghosts/behaviours.ts does not use the shared constant');
 }
 if (sourceHas('src/game/ghosts/behaviours.ts', 'sanityDrainPerSec')) {
-  sourceViolations.push('ghosts/behaviours.ts still reads CONFIG.ghost.sanityDrainPerSec');
+  sourceViolations.push(
+    'ghosts/behaviours.ts still reads CONFIG.ghost.sanityDrainPerSec',
+  );
 }
 if (!sourceHas('src/bot/behaviour.ts', 'GHOST_PROXIMITY_DRAIN_PER_SEC')) {
   sourceViolations.push('bot/behaviour.ts does not use the shared constant');
 }
 if (sourceHas('src/bot/behaviour.ts', 'CONFIG.sanity.decayNearGhost')) {
-  sourceViolations.push('bot/behaviour.ts still reads CONFIG.sanity.decayNearGhost directly');
+  sourceViolations.push(
+    'bot/behaviour.ts still reads CONFIG.sanity.decayNearGhost directly',
+  );
 }
 console.log(
   '  single-writer source scan: ' +
     (sourceViolations.length ? sourceViolations.join('; ') : 'clean'),
 );
 if (sourceViolations.length > 0) {
-  console.error('FAIL: second sanity writer or second constant: ' + sourceViolations.join('; '));
+  console.error(
+    'FAIL: second sanity writer or second constant: ' + sourceViolations.join('; '),
+  );
   process.exitCode = 1;
 }
 console.log('');
