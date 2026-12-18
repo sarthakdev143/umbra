@@ -723,16 +723,6 @@ const view = await ask('view across the building', () => {
   if (!level || !player || !physics) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
-  const here = rooms[0];
-  let far = rooms[1];
-  let farD = -1;
-  for (const r of rooms) {
-    const d = Math.hypot(r.pos.x - here.pos.x, r.pos.z - here.pos.z);
-    if (d > farD) {
-      farD = d;
-      far = r;
-    }
-  }
   const nav = level.nav;
   const walkable = (x, z) => {
     const cx = Math.floor((x - nav.origin.x) / nav.cell);
@@ -741,30 +731,50 @@ const view = await ask('view across the building', () => {
     return !!nav.walkable[cz * nav.width + cx];
   };
   // Stand where the investigator can stand and where the far room is in
-  // sight: a photograph of a wall is not a photograph of the building.
+  // sight: a photograph of a wall is not a photograph of the building. Every
+  // ordered room pair is tried, longest first — searching only from rooms[0]
+  // missed buildings where no spot in that room can see across, and failed
+  // the shot for a reason that was the search, not the building.
+  const pairs = [];
+  for (let i = 0; i < rooms.length; i++) {
+    for (let j = 0; j < rooms.length; j++) {
+      if (i === j) continue;
+      pairs.push({
+        here: rooms[i],
+        far: rooms[j],
+        d: Math.hypot(rooms[j].pos.x - rooms[i].pos.x, rooms[j].pos.z - rooms[i].pos.z),
+      });
+    }
+  }
+  pairs.sort((a, b) => b.d - a.d);
   let spot = null;
-  for (let i = 0; i < 24 && !spot; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    const x = here.pos.x + Math.sin(a) * 1.6;
-    const z = here.pos.z + Math.cos(a) * 1.6;
-    if (!walkable(x, z)) continue;
-    const gap = Math.hypot(far.pos.x - x, far.pos.z - z);
-    const reach = physics.firstHitDistance(
-      { x, y: 1.6, z },
-      { x: far.pos.x, y: 1.6, z: far.pos.z },
-    );
-    if (reach < gap - 0.4) continue;
-    spot = { x, z };
+  let chosen = null;
+  for (const pair of pairs) {
+    if (spot) break;
+    for (let i = 0; i < 24 && !spot; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const x = pair.here.pos.x + Math.sin(a) * 1.6;
+      const z = pair.here.pos.z + Math.cos(a) * 1.6;
+      if (!walkable(x, z)) continue;
+      const gap = Math.hypot(pair.far.pos.x - x, pair.far.pos.z - z);
+      const reach = physics.firstHitDistance(
+        { x, y: 1.6, z },
+        { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
+      );
+      if (reach < gap - 0.4) continue;
+      spot = { x, z };
+      chosen = pair;
+    }
   }
   if (!spot) return null;
   window.__viewSpot = { x: spot.x, z: spot.z };
   player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
   return {
-    from: here.type,
-    to: far.type,
-    distance: Math.round(farD),
-    x: far.pos.x,
-    z: far.pos.z,
+    from: chosen.here.type,
+    to: chosen.far.type,
+    distance: Math.round(chosen.d),
+    x: chosen.far.pos.x,
+    z: chosen.far.pos.z,
   };
 });
 console.log('view', JSON.stringify(view));

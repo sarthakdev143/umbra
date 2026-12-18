@@ -21,7 +21,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, statSync, watch as fsWatch } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -173,27 +173,52 @@ console.log(
 );
 
 for (let round = 1; round <= rounds; round += 1) {
+  // The directory a run bundles into lives only from the bundler's write to
+  // the end of the import — measured locally at ~110-150 ms for this pair,
+  // and shorter on a warm cache — so a 100 ms poll can miss it entirely even
+  // though it was there. Observation is therefore event-driven (fs.watch on
+  // the root, started before the runs) unioned with the poll: a creation
+  // event sees the directory however fast it is deleted afterwards.
+  mkdirSync(ROOT, { recursive: true });
   const before = look();
-  const running = PAIR.map((entry) => runOne(entry));
-
-  // The directory a run bundles into appears when the bundler writes the
-  // bundle, so the shared directory is watched for as long as the runs are
-  // in flight.
   const seenDirs = new Set();
   const seenFiles = new Set();
+  const seenNames = new Set();
+  const absorb = () => {
+    const now = look();
+    for (const dir of now.dirs) seenDirs.add(dir);
+    for (const file of now.files) seenFiles.add(file);
+  };
+  const watcher = fsWatch(ROOT, { persistent: false }, (_event, filename) => {
+    if (filename) seenNames.add(String(filename));
+    absorb();
+  });
+  watcher.on('error', () => {});
+
+  const running = PAIR.map((entry) => runOne(entry));
+
   let watching = true;
-  const watch = (async () => {
+  const poll = (async () => {
     while (watching) {
-      const now = look();
-      for (const dir of now.dirs) seenDirs.add(dir);
-      for (const file of now.files) seenFiles.add(file);
+      absorb();
       await wait(100);
     }
   })();
 
   const results = await Promise.all(running);
   watching = false;
-  await watch;
+  await poll;
+  // Let events queued behind the last exit deliver, then close and take a
+  // final look. A creation event naming a child pid proves that run's
+  // directory existed even if it was deleted before any look could stat it;
+  // the runner creates nothing else under the root, and nothing pid-shaped.
+  await wait(50);
+  absorb();
+  watcher.close();
+  absorb();
+  for (const name of seenNames) {
+    if (/^\d+$/.test(name)) seenDirs.add(name);
+  }
   const broken = results
     .map((result, index) => ({ entry: PAIR[index], result }))
     .filter(({ result }) => result.code !== 0);
