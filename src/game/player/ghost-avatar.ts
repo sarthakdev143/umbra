@@ -98,10 +98,10 @@ const ROBE_PROFILE: ReadonlyArray<readonly [number, number]> = [
   [0.305, 0.06],
   [0.335, 0.16],
   [0.33, 0.27],
-  [0.305, 0.42],
-  [0.272, 0.6],
-  [0.243, 0.78],
-  [0.222, 0.94],
+  [0.288, 0.42],
+  [0.252, 0.6],
+  [0.224, 0.78],
+  [0.208, 0.94],
   [0.21, 1.06],
   [0.222, 1.17],
   [0.252, 1.27],
@@ -244,6 +244,67 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Seeded, tileable value noise as a data texture, eaten into the alpha by
+ * the body shader so the hem tatters. A DataTexture rather than a canvas:
+ * the inspectors construct the avatar in node, where there is no document.
+ * The lattice wraps, so the texture tiles with no seam at the wrap.
+ */
+function noiseAlphaTexture(size = 256): THREE.DataTexture {
+  let state = 0x9e3779b9;
+  const rand = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const octaves = [8, 16, 32].map((cells) => {
+    const grid = new Float32Array(cells * cells);
+    for (let i = 0; i < grid.length; i++) grid[i] = rand();
+    return { cells, grid };
+  });
+  const sample = (u: number, v: number): number => {
+    let sum = 0;
+    let amp = 0.55;
+    let norm = 0;
+    for (const { cells, grid } of octaves) {
+      const x = u * cells;
+      const y = v * cells;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      const fx = x - x0;
+      const fy = y - y0;
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      const at = (cx: number, cy: number): number =>
+        grid[
+          (((cy % cells) + cells) % cells) * cells + (((cx % cells) + cells) % cells)
+        ];
+      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+      const bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+      sum += (top + (bot - top) * sy) * amp;
+      norm += amp;
+      amp *= 0.55;
+    }
+    return sum / norm;
+  };
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = Math.round(sample(x / size, y / size) * 255);
+      data[i + 2] = 255;
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class GhostAvatar {
   readonly group = new THREE.Group();
   private body = new THREE.Group();
@@ -256,6 +317,7 @@ export class GhostAvatar {
    */
   private resolution = 0;
   private material: THREE.MeshStandardMaterial;
+  private readonly alphaNoise: THREE.DataTexture;
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
   /**
@@ -273,6 +335,7 @@ export class GhostAvatar {
   private seenAt = 0;
 
   constructor(color = 0xd8e4f0) {
+    this.alphaNoise = noiseAlphaTexture();
     // The body: dark, but not black, with a cold light in it so it is never
     // a hole in the picture.
     //
@@ -307,11 +370,16 @@ export class GhostAvatar {
       shader.uniforms.uRim = { value: new THREE.Color(0x9fc6f0) };
       shader.uniforms.uHemLow = { value: HEM_LOW };
       shader.uniforms.uHemHigh = { value: HEM_HIGH };
+      shader.uniforms.uNoise = { value: this.alphaNoise };
+      shader.uniforms.uCentreAlpha = { value: 0.5 };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying float vLocalY;')
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying float vLocalY;\nvarying vec2 vGhostUv;',
+        )
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvLocalY = position.y;',
+          '#include <begin_vertex>\nvLocalY = position.y;\nvGhostUv = uv;',
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -321,7 +389,10 @@ export class GhostAvatar {
             'uniform vec3 uRim;',
             'uniform float uHemLow;',
             'uniform float uHemHigh;',
+            'uniform sampler2D uNoise;',
+            'uniform float uCentreAlpha;',
             'varying float vLocalY;',
+            'varying vec2 vGhostUv;',
           ].join('\n'),
         )
         .replace(
@@ -332,9 +403,21 @@ export class GhostAvatar {
             // the rim is cut off on back faces: the inside of the cowl must
             // stay dark, not glow like the outside. The power keeps the glow
             // to a narrow band at the outline instead of washing the body.
-            'float rim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 4.0);',
+            //
+            // The same facing term drives the alpha, inverted: surfaces
+            // looking at the player are the most transparent and the
+            // silhouette edge is the most solid, so the figure is defined
+            // by its outline with the room showing through its middle. The
+            // still from the CI run (a solid glossy pin at flat 0.9) is
+            // what a uniform alpha buys; a presence is an edge with a
+            // thinning middle. Back faces contribute less again, so folded
+            // cloth does not stack up opaque.
+            'float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
+            'float rim = pow(1.0 - facing, 4.0);',
             'rim *= gl_FrontFacing ? 1.0 : 0.0;',
             'totalEmissiveRadiance += uRim * rim * 1.4;',
+            'diffuseColor.a *= mix(uCentreAlpha, 1.0, pow(1.0 - facing, 1.5));',
+            'diffuseColor.a *= gl_FrontFacing ? 1.0 : 0.75;',
           ].join('\n'),
         )
         .replace(
@@ -342,6 +425,13 @@ export class GhostAvatar {
           [
             '#include <alphatest_fragment>',
             'diffuseColor.a *= smoothstep(uHemLow, uHemHigh, vLocalY);',
+            // Erosion: seeded noise eats the alpha, hardest at the hem
+            // where the lathe would otherwise end in a clean cut, and
+            // only a whisper over the rest of the body.
+            'float noise = texture2D(uNoise, vGhostUv * vec2(3.0, 2.0)).g;',
+            'float hemWeight = 1.0 - smoothstep(0.06, 0.55, vLocalY);',
+            'diffuseColor.a *= mix(1.0, smoothstep(0.25, 0.85, noise), hemWeight);',
+            'diffuseColor.a *= mix(0.88, 1.0, smoothstep(0.2, 0.9, noise));',
           ].join('\n'),
         );
     };
@@ -620,6 +710,7 @@ export class GhostAvatar {
   }
 
   dispose(): void {
+    this.alphaNoise.dispose();
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
