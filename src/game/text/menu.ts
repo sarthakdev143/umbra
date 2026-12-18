@@ -45,6 +45,14 @@ export const MENU = {
   'menu.join.error.empty': 'Enter an invite code.',
   /** The line the join panel shows when the room cannot be reached. */
   'menu.join.error.unreachable': 'Could not reach that room. Check the code.',
+  /** The reason a join gives when the relay cannot be reached at all. */
+  'menu.join.error.relayUnreachable': 'the relay is unreachable',
+  /** The reason a join gives when the relay never answers. */
+  'menu.join.error.relayTimeout': 'the relay did not answer in time',
+  /** The reason a join gives when the room already holds its full party. */
+  'menu.join.error.roomFull': 'the room is full ({count} investigators)',
+  /** The reason a join gives when the relay refuses the join without saying why. */
+  'menu.join.error.relayRefused': 'the relay refused the join',
 
   /** The small line above the heading of the settings panel. */
   'menu.settings.eyebrow': 'Settings',

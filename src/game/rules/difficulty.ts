@@ -37,6 +37,7 @@ import { TOOL_DEFS } from '../data/equipment.js';
 import { CHALLENGE_FORBIDDEN_TOOLS, CHALLENGE_RULES } from './challenge.js';
 import { tierProfileOf } from './tier.js';
 import type { TierProfile } from './tier.js';
+import { t } from '../text/index.js';
 
 export interface DifficultyProfile {
   /** The tier this profile describes. */
@@ -142,7 +143,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Easy',
+    label: t('tier.easy.label'),
     description:
       'The ghost hunts rarely and moves 15% slower, the evidence never lies and the gear lasts a third longer than it should. Contracts pay 0.7x the base award.',
   },
@@ -162,7 +163,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Medium',
+    label: t('tier.medium.label'),
     description:
       'The intended night. The ghost hunts once the team breaks, one reading in twenty lies and the gear lasts exactly as long as it should. Contracts pay 1x the base award.',
   },
@@ -182,7 +183,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Insane',
+    label: t('tier.insane.label'),
     description:
       'The ghost hunts constantly and moves 15% faster, one reading in five lies and the gear burns through 40% faster. Contracts pay 1.6x the base award.',
   },
@@ -207,7 +208,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: CHALLENGE_KIT,
     permanentHunt: CHALLENGE_RULES.permanentHunt,
     noMedication: CHALLENGE_RULES.noMedication,
-    label: 'Challenge',
+    label: t('tier.challenge.label'),
     description:
       'One death ends your night, the medicine does nothing and the ghost never stops hunting. You start with the whole kit, the ghost is 30% faster and angrier, three readings in ten lie and the gear burns through almost twice as fast. Contracts pay 2.1x the base award, and a team that comes out whole takes half the base award again.',
   },

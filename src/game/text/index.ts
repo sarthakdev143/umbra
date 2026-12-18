@@ -32,6 +32,7 @@ import { TOOLS } from './tools.js';
 import { TOASTS } from './toasts.js';
 import { CAREER } from './career.js';
 import { REWARD } from './reward.js';
+import { OBJECTIVES } from './objectives.js';
 
 /**
  * Every word the game says, in one table.
@@ -55,6 +56,7 @@ export const TEXT = {
   ...TOASTS,
   ...CAREER,
   ...REWARD,
+  ...OBJECTIVES,
 } as const;
 
 /** The key of a piece of text. A typo in one of these is a compile error. */

@@ -14,6 +14,7 @@
  */
 
 import type { Vec3 } from '../core/types';
+import { t } from '../game/text/index.js';
 
 /** A room, as the plan needs it. */
 export interface PlanRoom {
@@ -103,9 +104,9 @@ const COLORS: Record<MarkerKind, string> = {
 
 /** How a floor is named on the plan. */
 export function floorName(floor: number): string {
-  if (floor === 0) return 'Ground floor';
-  if (floor === 1) return 'Upstairs';
-  return `Floor ${floor}`;
+  if (floor === 0) return t('map.floor.ground');
+  if (floor === 1) return t('map.floor.upstairs');
+  return t('map.floor.number', { floor });
 }
 
 /**

@@ -22,6 +22,7 @@
  */
 
 import type { Difficulty } from '../../core/types.js';
+import { t } from '../text/index.js';
 
 /** The seven kinds of contract the lobby offers. */
 export type ObjectiveKind =
@@ -105,7 +106,7 @@ export const OBJECTIVE_KINDS: readonly ObjectiveKind[] = [
 export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   {
     kind: 'identify',
-    label: 'Identify the ghost using the evidence board',
+    label: t('objective.identify.label'),
     verb: 'Name the ghost on the board before the truck leaves.',
     tools: ['emf', 'spiritbox', 'thermometer', 'uv', 'dots', 'book'],
     ghostCanDefend: true,
@@ -118,7 +119,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'photo',
-    label: 'Take a photo of the ghost',
+    label: t('objective.photo.label'),
     verb: 'Get the ghost on the camera and take the picture.',
     tools: ['camera'],
     ghostCanDefend: true,
@@ -131,7 +132,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'smudge',
-    label: 'Burn a smudge to force the ghost out',
+    label: t('objective.smudge.label'),
     verb: 'Burn a smudge and drive the ghost out of its room.',
     tools: ['smudge'],
     ghostCanDefend: true,
@@ -144,7 +145,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'bone',
-    label: 'Find the bone and bring it to the van',
+    label: t('objective.bone.label'),
     verb: 'Find the bone, pick it up and carry it out to the truck.',
     tools: ['flashlight'],
     ghostCanDefend: true,
@@ -157,7 +158,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'urn',
-    label: 'Find the urn and bring it to the van',
+    label: t('objective.urn.label'),
     verb: 'Find the urn, pick it up and carry it out to the truck.',
     tools: ['flashlight'],
     ghostCanDefend: true,
@@ -170,7 +171,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'relic',
-    label: 'Find the relic and bring it to the van',
+    label: t('objective.relic.label'),
     verb: 'Find the relic, pick it up and carry it out to the truck.',
     tools: ['flashlight'],
     ghostCanDefend: false,
@@ -183,7 +184,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   },
   {
     kind: 'escape',
-    label: 'Find the keys and get out of the building',
+    label: t('objective.escape.label'),
     verb: 'Find the house keys and carry them out to the truck.',
     tools: ['flashlight'],
     ghostCanDefend: true,

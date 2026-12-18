@@ -83,10 +83,18 @@ export const RESULTS = {
   'results.fact.difficulty': 'Difficulty',
   /** The label over how long the night took on the report. */
   'results.fact.time': 'Time',
+  /** How long the night took, in the fact grid of the report. */
+  'results.fact.timeValue': '{minutes}m {seconds}s',
   /** The label over how many investigators were left on the report. */
   'results.fact.survivors': 'Survivors',
+  /** How many of the team were left, in the fact grid of the report. */
+  'results.fact.survivorsValue': '{survivors} of {team}',
   /** The label over what the investigator's wallet holds on the report. */
   'results.fact.wallet': 'Wallet',
+  /** A sum of money, in the fact grid of the report. */
+  'results.fact.moneyValue': '${amount}',
+  /** A sum of money the night took away, written as a deduction. */
+  'results.fact.moneyNegative': '-${amount}',
   /** The label over what the contract paid, when it paid nothing. */
   'results.fact.payout': 'Payout',
   /** The ghost of the night, when the report does not know its name. */
@@ -96,6 +104,12 @@ export const RESULTS = {
 
   /** The label over the part of the payout every contract starts with. */
   'results.payout.baseAward': 'Base award',
+  /** The label over the part of the payout the night's difficulty sets. */
+  'results.payout.difficultyAward': 'Difficulty award',
+  /** The label over the part of the payout the contract's objectives set. */
+  'results.payout.objectiveAward': 'Objective award',
+  /** The label over the part of the payout for coming back alive. */
+  'results.payout.survivorAward': 'Survival bonus',
   /** The label over the part of the payout the ghost's rating sets. */
   'results.payout.ghostRating': 'Ghost rating',
   /** The label over the whole payout of the night. */
