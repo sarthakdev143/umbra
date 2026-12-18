@@ -14,6 +14,7 @@ import type { GhostContext } from './types.js';
 import type { EvidenceRuntime } from './evidence.js';
 import { pulseEvidence } from './evidence.js';
 import { hasEvidence } from './evidence.js';
+import { GHOST_PROXIMITY_DRAIN_PER_SEC } from '../sanity.js';
 import { ruleFor } from './rules.js';
 import { swingDoor } from '../level/doors.js';
 import {
@@ -137,7 +138,6 @@ export function inFlashlightCone(player: PlayerState, pos: Vec3): boolean {
  */
 export function movementBlock(def: GhostDef, env: GhostEnvironment): FreezeReason {
   const a = def.abilities;
-  if (a.onlyMovesWhenUnobserved === true && env.watched) return 'observed';
   if (a.cannotMoveInLight === true && env.litOn) return 'light';
   return null;
 }
@@ -615,8 +615,15 @@ export function drainSanity(
   const drains = def.abilities.drainsSanity === true;
   const rule = ruleFor(def.id);
   // The tier decides how fast the ghost bleeds the investigators' nerve.
+  // One shared proximity constant (sanity.ts), tier-scaled here; the bot
+  // tick uses the same constant untiered. Note this writes the host's
+  // per-tick player copies (main collectPlayerStates rebuilds them every
+  // frame from each investigator's own sanity source), so the drain shows
+  // in this tick's targeting reads and sanityDrain events, not in any
+  // player's persistent sanity - humans decay ambiently on their own
+  // clients, bots in their own tick.
   const tier = def.tier?.sanityDrain ?? 1;
-  const rate = CONFIG.ghost.sanityDrainPerSec * (drains ? 2.4 : 1) * tier;
+  const rate = GHOST_PROXIMITY_DRAIN_PER_SEC * (drains ? 2.4 : 1) * tier;
   for (const p of ctx.players) {
     if (p.dead) continue;
     const d = dist3D(pos, p.pos);

@@ -22,7 +22,11 @@
 
 import { CONFIG } from '../core/config';
 import type { ToolId, Vec3 } from '../core/types';
-import { lightLevelAt, sanityRatePerSecond } from '../game/sanity';
+import {
+  GHOST_PROXIMITY_DRAIN_PER_SEC,
+  lightLevelAt,
+  sanityRatePerSecond,
+} from '../game/sanity';
 import type { LevelData, PlacedRoom } from '../game/level/types';
 import type { NavGrid } from '../game/data/schema';
 
@@ -573,9 +577,11 @@ export class BotBehaviourEngine implements BotBehaviour {
       [...(this.level?.practicals ?? []), ...(this.level?.lights ?? [])],
       this.pos,
     );
+    // The one shared proximity constant (sanity.ts), untiered here as
+    // before: BotContext carries no tier, and bot behaviour is unchanged.
     const rate =
       sanityRatePerSecond({ lightLevel, torchOn: true }) -
-      CONFIG.sanity.decayNearGhost * near;
+      GHOST_PROXIMITY_DRAIN_PER_SEC * near;
     let sanity = this.sanity + rate * dt;
     if (sanity < 0) sanity = 0;
     else if (sanity > 100) sanity = 100;

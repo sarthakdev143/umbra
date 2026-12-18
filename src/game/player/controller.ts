@@ -262,16 +262,6 @@ export class PlayerController {
     this.sanity = clamp(this.sanity + rate * dt, 0, CONFIG.sanity.max);
   }
 
-  /** Extra sanity pressure from the ghost's proximity (host-driven). */
-  applyGhostPressure(amount: number, dt: number): void {
-    if (this.dead) return;
-    this.sanity = clamp(
-      this.sanity - CONFIG.sanity.decayNearGhost * amount * dt,
-      0,
-      CONFIG.sanity.max,
-    );
-  }
-
   private updateCamera(dt: number, _s: ReturnType<InputManager['sample']>): void {
     const cam = this.render.camera;
 
