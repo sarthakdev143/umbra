@@ -210,7 +210,7 @@ const GHOST_LIST = [
   {
     id: 'kormos',
     name: 'Kormos',
-    evidence: ['ball', 'spiritbox', 'fingerprints'] as EvidenceId[],
+    evidence: ['ball', 'spiritbox', 'uv', 'fingerprints'] as EvidenceId[],
     speed: 1.7,
     aggression: 0.6,
     huntSanityThreshold: 0.5,
