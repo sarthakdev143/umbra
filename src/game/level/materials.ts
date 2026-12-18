@@ -238,7 +238,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     tile: 1,
     normalScale: 0.2,
     emissive: 0xffd9a0,
-    emissiveIntensity: 2.6,
+    emissiveIntensity: 4.5,
   },
   emissiveCool: {
     match: [['screen'], ['emissive']],
