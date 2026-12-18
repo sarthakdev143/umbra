@@ -1398,14 +1398,18 @@ class GhostBrain implements GhostController {
     // ghost that came every twenty seconds would be a nuisance rather than
     // a threat, and the night would be one long chase.
     //
-    // A tier that says the ghost never stops hunting takes that floor even
-    // when the team is holding on: it comes at the floor cadence whatever
-    // the investigators' nerve is doing.
-    const wait = this.huntsAtAnySanity()
-      ? 0
-      : broken || this.permanentHunt()
-        ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
-        : this.huntInterval(ctx);
+    // Two kinds of ghost take no such floor, because their own words say
+    // so: one whose breather factor is zero ("hunts with no grace period")
+    // and one on a permanent-hunt tier ("never stops hunting"). For them
+    // the broken-gap floor does not exist; the patience interval still
+    // applies while the team is holding on and they are not permanent.
+    const gapFree = this.rule.huntCooldownFactor === 0 || this.permanentHunt();
+    const wait =
+      this.huntsAtAnySanity() || (gapFree && (broken || this.permanentHunt()))
+        ? 0
+        : broken || this.permanentHunt()
+          ? Math.min(this.huntInterval(ctx), BROKEN_GAP)
+          : this.huntInterval(ctx);
     if (this.huntTimer < wait) return false;
     // The Demon can rarely start a hunt at any sanity at all. The dice are
     // rolled once the ghost's patience has run out, never every frame: a
@@ -1705,48 +1709,52 @@ class GhostBrain implements GhostController {
 
   /** The sanity at which this ghost starts hunting. */
   private huntThresholdFor(ctx: GhostContext): number {
+    let raw: number;
     // The ghosts that keep two states hunt at a different sanity in each.
     if (this.rule.states) {
       const base = this.calm
         ? this.rule.states.calm.threshold
         : this.rule.states.aggressive.threshold;
-      return Math.max(0, base - this.ragePush());
-    }
-    // The ghosts that age hunt at a lower sanity as they age.
-    if (this.rule.ageing) {
-      return agedThreshold(this.rule, this.ageSteps);
-    }
-    // Some ghosts hunt harder in a lit room.
-    if (this.rule.huntThresholdInLight !== undefined && this.env.areaLit) {
-      return this.rule.huntThresholdInLight;
-    }
-    // The Yokai hears a room that is being talked in.
-    if (
+      raw = Math.max(0, base - this.ragePush());
+    } else if (this.rule.ageing) {
+      // The ghosts that age hunt at a lower sanity as they age.
+      raw = agedThreshold(this.rule, this.ageSteps);
+    } else if (this.rule.huntThresholdInLight !== undefined && this.env.areaLit) {
+      // Some ghosts hunt harder in a lit room.
+      raw = this.rule.huntThresholdInLight;
+    } else if (
       this.rule.huntThresholdWhileTalking !== undefined &&
       this.someoneTalkingHere(ctx)
     ) {
-      return this.rule.huntThresholdWhileTalking;
-    }
-    // The Kormos hunts at 70 percent while somebody is sprinting near it: it
-    // hears the sprinting long before it sees anybody.
-    if (
+      // The Yokai hears a room that is being talked in.
+      raw = this.rule.huntThresholdWhileTalking;
+    } else if (
       this.rule.huntThresholdWhileSprinting !== undefined &&
       this.someoneSprintingNear(ctx)
     ) {
-      return this.rule.huntThresholdWhileSprinting;
-    }
-    // The Raiju hunts at 65 percent while the team has its equipment out.
-    if (
+      // The Kormos hunts at 70 percent while somebody is sprinting near it: it
+      // hears the sprinting long before it sees anybody.
+      raw = this.rule.huntThresholdWhileSprinting;
+    } else if (
       this.rule.huntThresholdWithEquipment !== undefined &&
       this.equipmentNearby(ctx)
     ) {
-      return this.rule.huntThresholdWithEquipment;
+      // The Raiju hunts at 65 percent while the team has its equipment out.
+      raw = this.rule.huntThresholdWithEquipment;
+    } else if (this.huntsAtAnySanity()) {
+      // The Onryo hunts at any sanity once it has put out its third flame. The
+      // count is the flames the ghost itself blew out, not the deaths: the
+      // deaths only make it blow the flames out more often.
+      raw = 1;
+    } else {
+      raw = Math.max(0, this.def.huntSanityThreshold - this.ragePush());
     }
-    // The Onryo hunts at any sanity once it has put out its third flame. The
-    // count is the flames the ghost itself blew out, not the deaths: the
-    // deaths only make it blow the flames out more often.
-    if (this.huntsAtAnySanity()) return 1;
-    return Math.max(0, this.def.huntSanityThreshold - this.ragePush());
+    // The tier bonus is the final additive step on every path above, so a
+    // conditional ghost feels the tier exactly like a plain one instead
+    // of silently ignoring it. The roster threshold stays the journal's
+    // base number; this is where the tier lifts it.
+    const bonus = this.def.tier?.huntThresholdBonus ?? 0;
+    return Math.min(1, Math.max(0, raw + bonus));
   }
 
   /** What holds this ghost back from starting a hunt. */

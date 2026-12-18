@@ -65,6 +65,7 @@ import type {
   LightInstance,
   PropInstance,
 } from '../src/game/data/schema.js';
+import { tierFor } from '../src/game/rules/difficulty.js';
 import type { TierProfile } from '../src/game/rules/tier.js';
 import type { LevelData, PlacedRoom } from '../src/game/level/types.js';
 import type { PlayerId, PlayerState, Vec3, WorldEvent } from '../src/core/types.js';
@@ -620,6 +621,92 @@ check(
   yokaiThreshold(true, false) === def('yokai').huntSanityThreshold,
   `threshold ${yokaiThreshold(true, false).toFixed(2)}`,
 );
+
+/* ------------------------------------------------------- the tier bonus */
+
+console.log('\nThe tier bonus: every threshold path, and the gap honest ghosts skip.');
+
+{
+  // The tier bonus is the final additive step in the brain, on every
+  // threshold path — plain, two-state and conditional alike — so insane
+  // lifts each by the same 0.10 and easy lifts by nothing. The roster
+  // number stays the journal's base; the brain adds the tier.
+  const thresholdOnTier = (
+    ghostId: string,
+    tierName: 'easy' | 'insane',
+    level: LevelData,
+  ): number => {
+    const player = makePlayer('p1', { x: 2, y: 0, z: 2 });
+    const rig = makeRig(level, [player]);
+    const ghost = createGhostController(
+      { ...def(ghostId), tier: tierFor(tierName) },
+      rig.ctx,
+    );
+    drive(ghost, rig, 1);
+    return ghost.huntThreshold;
+  };
+  const approx = (a: number, b: number) => Math.abs(a - b) < 0.001;
+
+  const plainLevel = makeLevel([makeRoom('hall', 'hallway', 0, 0, 6)]);
+  const plainBase = def('spirit').huntSanityThreshold;
+  check(
+    'the plain threshold carries the tier bonus',
+    approx(thresholdOnTier('spirit', 'easy', plainLevel), plainBase) &&
+      approx(thresholdOnTier('spirit', 'insane', plainLevel), plainBase + 0.1),
+    `easy ${thresholdOnTier('spirit', 'easy', plainLevel).toFixed(2)}, insane ${thresholdOnTier('spirit', 'insane', plainLevel).toFixed(2)}, base ${plainBase}`,
+  );
+
+  const calmBase = GHOST_RULES.obambo?.states?.calm.threshold ?? -1;
+  check(
+    'the two-state threshold carries the tier bonus',
+    approx(thresholdOnTier('obambo', 'easy', plainLevel), calmBase) &&
+      approx(thresholdOnTier('obambo', 'insane', plainLevel), calmBase + 0.1),
+    `calm base ${calmBase}, insane ${thresholdOnTier('obambo', 'insane', plainLevel).toFixed(2)}`,
+  );
+
+  const lightBase = GHOST_RULES.mare?.huntThresholdInLight ?? -1;
+  check(
+    'the lit-room threshold carries the tier bonus',
+    approx(thresholdOnTier('mare', 'easy', lampLevel('hallway')), lightBase) &&
+      approx(thresholdOnTier('mare', 'insane', lampLevel('hallway')), lightBase + 0.1),
+    `lit base ${lightBase}, insane ${thresholdOnTier('mare', 'insane', lampLevel('hallway')).toFixed(2)}`,
+  );
+}
+
+{
+  // The broken-team gap is honest: a ghost with no breather (the Aswang)
+  // and a permanent-hunt tier come again as soon as the last hunt ends,
+  // while an ordinary ghost still sits out its 45 seconds.
+  const huntStartsAfterFirst = (ghost: GhostDef, sanity: number): number => {
+    const level = roomLevel('hallway', 20);
+    const player = makePlayer('p1', { x: 20, y: 0, z: 0 }, sanity);
+    const rig = makeRig(level, [player]);
+    const controller = createGhostController(ghost, rig.ctx);
+    controller.forceHunt();
+    drive(controller, rig, 1);
+    controller.onPlayerDeath('p1');
+    drive(controller, rig, 12);
+    return rig.events.filter(
+      (e) => e.kind === 'ghostEvent' && e.data?.type === 'huntStart',
+    ).length;
+  };
+
+  check(
+    'the Aswang takes no broken-gap breather after a hunt',
+    huntStartsAfterFirst(def('aswang'), 0) >= 2,
+    'second hunt inside 12s of a broken team being hunted',
+  );
+  check(
+    'an ordinary ghost still sits out the broken gap',
+    huntStartsAfterFirst(def('spirit'), 0) === 1,
+    'one hunt, then the gap, team broken throughout',
+  );
+  check(
+    'a permanent-hunt tier takes no gap even while the team holds on',
+    huntStartsAfterFirst({ ...def('spirit'), tier: tierFor('challenge') }, 100) >= 2,
+    'second hunt inside 12s at full sanity on challenge',
+  );
+}
 
 /* ------------------------------------------------------------------- the Thaye */
 
