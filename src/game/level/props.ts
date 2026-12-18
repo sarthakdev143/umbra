@@ -158,7 +158,7 @@ export function rboxPart(
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 2,
+    bevelSegments: 1,
     curveSegments: 3,
     steps: 1,
   });
@@ -289,7 +289,9 @@ export function wavyPanel(
   ry = 0,
   color?: THREE.Color,
 ): PropPart {
-  const geo = new THREE.PlaneGeometry(w, h, Math.max(10, folds * 6), 4);
+  // Height segments only subdivided the wave's constant direction: the
+  // fold displacement depends on x alone, so 2 rows shade like 4.
+  const geo = new THREE.PlaneGeometry(w, h, Math.max(10, folds * 6), 2);
   const pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
