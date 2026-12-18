@@ -92,18 +92,50 @@ export function toolsForReadings(readings: readonly EvidenceId[]): ToolId[] {
 }
 
 /**
- * Why this building cannot produce this reading, or null when it can.
+ * Why this building (with this ghost in it) cannot produce this reading,
+ * or null when it can.
  *
- * The only reading that depends on the building is the ghost orb: the ghost
- * pushes a ball that is already there, so a building with no ball in it can
- * never show an orb on the camera feed.
+ * Building-dependent: the ghost orb has to be pushed, so a building with
+ * no ball in it can never show an orb on the camera feed.
+ *
+ * Ghost-dependent, only when the ghost is supplied - the conditions the
+ * ghost code actually enforces (ghosts/evidence.ts):
+ *  - spiritbox: published only when the ghost carries spiritbox evidence
+ *    AND does not hide from the box (evidence.ts:192-197). Range and
+ *    response chance are positioning/repetition, not impossibility.
+ *  - salt: published only when the ghost carries salt evidence and is not
+ *    salt-immune (evidence.ts:293). The Hantu's salt tells qualify: it
+ *    has the evidence and is not immune, so disturbing a pile publishes.
+ *
+ * Deliberately NOT obstacles, conditions the code enforces procedurally
+ * but a team can always satisfy in any building: the Goryo's D.O.T.S.
+ * (only unobserved, only through a camera - evidence.ts:205-209,
+ * presence.ts cameraOnly), the Deogen's spirit box (33% within 1 m,
+ * repeatable - rules.ts spiritBreath), and writing (a per-interaction
+ * chance, repeatable). Encoding those as impossibilities would refuse
+ * honest contracts.
  */
-export function readingObstacle(level: LevelData, reading: EvidenceId): string | null {
+export function readingObstacle(
+  level: LevelData,
+  reading: EvidenceId,
+  ghost?: GhostDef,
+): string | null {
   const tool = toolForReading(reading);
   if (!tool) return 'no tool in the game reports ' + reading;
   if (reading === 'ball') {
     const orb = level.props.some((prop) => ORB_KINDS.includes(prop.kind));
     if (!orb) return 'the building has no ghost orb to push';
+  }
+  if (ghost && reading === 'spiritbox') {
+    if (!ghost.evidence.includes('spiritbox')) {
+      return 'the ' + ghost.name + ' leaves no spirit box reading to hear';
+    }
+    if (ghost.abilities.hideFromSpiritBox === true) {
+      return 'the ' + ghost.name + ' hides from the spirit box and never answers it';
+    }
+  }
+  if (ghost && reading === 'salt' && !ghost.evidence.includes('salt')) {
+    return 'the ' + ghost.name + ' leaves no disturbed-salt reading';
   }
   return null;
 }
@@ -114,8 +146,9 @@ export function readingObstacle(level: LevelData, reading: EvidenceId): string |
 export function obtainableReadings(
   level: LevelData,
   readings: readonly EvidenceId[],
+  ghost?: GhostDef,
 ): EvidenceId[] {
-  return readings.filter((reading) => readingObstacle(level, reading) === null);
+  return readings.filter((reading) => readingObstacle(level, reading, ghost) === null);
 }
 
 /**
@@ -124,10 +157,11 @@ export function obtainableReadings(
 export function readingObstacles(
   level: LevelData,
   readings: readonly EvidenceId[],
+  ghost?: GhostDef,
 ): { reading: EvidenceId; reason: string }[] {
   const out: { reading: EvidenceId; reason: string }[] = [];
   for (const reading of readings) {
-    const reason = readingObstacle(level, reading);
+    const reason = readingObstacle(level, reading, ghost);
     if (reason) out.push({ reading, reason });
   }
   return out;

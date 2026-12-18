@@ -713,7 +713,7 @@ class GhostBrain implements GhostController {
   /** Incense blinds the ghost for a moment. */
   blind(pos: Vec3, seconds = 6): void {
     pulseEvidence(this.evidence, 'smudge', 4);
-    this.stunTimer = seconds * (this.rule.smudgeResist ?? 1);
+    this.stunTimer = smudgeStunSeconds(seconds, this.rule);
     this.mode = 'frozen';
     this.resumeMode = 'roam';
     this.path = EMPTY_PATH;
@@ -2376,6 +2376,16 @@ export function isVisibleToCamera(controller: GhostController): boolean {
  * Tells the ghost it was blinded by incense at a position.
  * Used by the smudge tool; the ghost sulks for a moment and stops hunting.
  */
+/**
+ * How long a smudge holds the ghost still, in seconds: the burn's own
+ * blindness scaled by the ghost rule's resistance. The ONE fold, shared
+ * by `blind` above and by the contract generator's smudge proof, so a
+ * proof can never promise a hold the game does not give.
+ */
+export function smudgeStunSeconds(seconds: number, rule: GhostRule): number {
+  return seconds * (rule.smudgeResist ?? 1);
+}
+
 export function applySmudge(controller: GhostController, pos: Vec3, seconds = 6): void {
   BRAINS.get(controller)?.blind(pos, seconds);
 }

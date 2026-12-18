@@ -37,6 +37,7 @@ import {
   roomAtHeight,
 } from '../src/game/contracts/index.js';
 import type { Contract, ContractResult } from '../src/game/contracts/index.js';
+import { createGhostController } from '../src/game/ghosts/index.js';
 import {
   consistentGhosts,
   identifyGhost,
@@ -875,6 +876,104 @@ check(
     ? 'a picture was promised from a building with no rooms'
     : unphotographable.refusal.reason,
 );
+
+// S9b: a smudge contract proves through the real controller's blind path -
+// the equipment burn is wired to the controller's own applySmudge, and the
+// ghost is held frozen for the shared stun duration.
+const smudgeContract = generateContract({
+  seed: 779,
+  levelSeed: LEVEL_SEED,
+  difficulty: 'medium',
+  mapId: MAP_SPECS[0].id,
+  ghostId: 'spirit',
+  objective: 'smudge',
+});
+check(
+  'a smudge contract proves through the real controller blind',
+  smudgeContract.ok &&
+    (
+      smudgeContract.contract.proofs.find((proof) => proof.id === 'finishable')
+        ?.detail ?? ''
+    ).startsWith('a smudge stick burns'),
+  smudgeContract.ok
+    ? (smudgeContract.contract.proofs.find((proof) => proof.id === 'finishable')
+        ?.detail ?? '')
+    : smudgeContract.refusal.reason,
+);
+
+// S9b negative control: smoke at insufficient range does not blind. The
+// floor-smoke path (controller applyFloorEffects) is range-gated by the
+// pile radius, driven here on a real controller in a real level.
+{
+  const ghostDef = GHOST_ROSTER.find((g) => g.id === 'spirit')!;
+  const level = levels.get(MAP_SPECS[0].id)!;
+  const far = createGhostController(ghostDef, {
+    players: [],
+    level,
+    dt: 1 / 60,
+    time: 0,
+    findPath: () => null,
+    emit: () => {},
+    random: () => 0.5,
+  } as never);
+  const farPos = { ...far.position };
+  far.update(1 / 60, {
+    players: [],
+    level,
+    dt: 1 / 60,
+    time: 0,
+    findPath: () => null,
+    emit: () => {},
+    random: () => 0.5,
+    smudgePiles: [
+      {
+        pos: { x: farPos.x + 50, y: farPos.y, z: farPos.z + 50 },
+        radius: 3,
+        secondsLeft: 10,
+      },
+    ],
+  } as never);
+  check(
+    'smoke beyond its radius does not blind the ghost',
+    far.state.mode !== 'frozen',
+    'mode after far smoke: ' + far.state.mode,
+  );
+}
+
+// S9c: the Goryo's D.O.T.S. is camera-only and unobserved-only - procedural
+// conditions a team can always satisfy, so its identify contract proves.
+const goryoIdentify = generateContract({
+  seed: 780,
+  levelSeed: LEVEL_SEED,
+  difficulty: 'medium',
+  mapId: MAP_SPECS[0].id,
+  ghostId: 'goryo',
+  objective: 'identify',
+});
+check(
+  'a Goryo identify contract proves under its real constraints',
+  goryoIdentify.ok,
+  goryoIdentify.ok ? goryoIdentify.contract.ghostId : goryoIdentify.refusal.reason,
+);
+
+// S9c synthetic violations: readings the ghost's own code can never
+// publish are obstacles, named plainly.
+{
+  const shade = GHOST_ROSTER.find((g) => g.id === 'shade')!;
+  const level = levels.get(MAP_SPECS[0].id)!;
+  const boxObstacles = readingObstacles(level, ['spiritbox'], shade);
+  check(
+    'a spirit-box reading for a ghost that hides from the box is an obstacle',
+    boxObstacles.length === 1 && /spirit/i.test(boxObstacles[0]!.reason),
+    boxObstacles.map((o) => o.reason).join('; ') || 'no obstacle reported',
+  );
+  const saltObstacles = readingObstacles(level, ['salt'], shade);
+  check(
+    'a salt reading for a ghost with no salt evidence is an obstacle',
+    saltObstacles.length === 1,
+    saltObstacles.map((o) => o.reason).join('; ') || 'no obstacle reported',
+  );
+}
 
 check(
   'every refusal says why in plain words',

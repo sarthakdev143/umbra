@@ -26,6 +26,7 @@ import { SHOP_CATALOGUE, TRUCK_KIT } from '../economy/economy.js';
 import { BASE_RANGE, createEquipmentSystem } from '../equipment/index.js';
 import type { EquipmentContext } from '../equipment/index.js';
 import { createGhostController, isVisibleToCamera } from '../ghosts/index.js';
+import { applySmudge, smudgeStunSeconds } from '../ghosts/controller.js';
 import { ruleFor } from '../ghosts/rules.js';
 import type { GhostRule } from '../ghosts/rules.js';
 import { cellToWorld, findPath, getFloorNavGrid, isWalkable } from '../level/index.js';
@@ -368,7 +369,7 @@ function playerAt(pos: Vec3): PlayerState {
  */
 function proveBoard(input: FinishInput): FinishResult {
   for (const reading of input.readings) {
-    const obstacle = readingObstacle(input.level, reading);
+    const obstacle = readingObstacle(input.level, reading, input.ghost);
     if (obstacle) {
       return fail(
         'reading-not-obtainable',
@@ -596,8 +597,46 @@ function provePhoto(input: FinishInput): FinishResult {
 /**
  * There is something to burn, and the smoke holds the ghost long enough to
  * drive it out of its room.
+ *
+ * Driven through the real systems, as the photo proof is: a real ghost
+ * controller materialised in this building, the equipment layer's own
+ * `useSmudge` burn wired to the controller's own `applySmudge` (the same
+ * call the host makes, main.ts burnSmudge), and the hold measured by
+ * ticking that controller until it comes unstuck. The expected hold is
+ * the controller's shared `smudgeStunSeconds` fold - the same function
+ * `blind` itself uses - so the proof cannot promise a hold, or a
+ * resistance, the game does not have.
  */
 function proveSmudge(input: FinishInput): FinishResult {
+  const level = input.level;
+  const rule = ruleFor(input.ghost.id);
+
+  // The ghost, materialised as the host materialises it, in the first
+  // room an investigator can walk to (the delivery proof's standard).
+  let controller: ReturnType<typeof createGhostController> | null = null;
+  const roomCount = Math.max(1, level.rooms.length);
+  for (let i = 0; i < roomCount && !controller; i++) {
+    const candidate = createGhostController(input.ghost, {
+      players: [playerAt(level.vanSpawn)],
+      level,
+      dt: 1 / 60,
+      time: 0,
+      findPath: () => null,
+      emit: () => {},
+      random: () => (i + 0.5) / roomCount,
+    });
+    const room = roomAtHeight(level, candidate.position);
+    if (room && !reachFailure(level, room, room.pos)) controller = candidate;
+  }
+  if (!controller) {
+    return fail(
+      'item-unreachable',
+      'the ' +
+        input.ghost.name +
+        ' has no room in this building that an investigator can walk to',
+    );
+  }
+
   let blindSeconds = 0;
   let burned = false;
   const equipment = createEquipmentSystem();
@@ -606,7 +645,9 @@ function proveSmudge(input: FinishInput): FinishResult {
   equipment.use(
     'smudge',
     equipmentContext({
-      burnSmudge: (_pos, seconds) => {
+      position: { ...controller.position },
+      burnSmudge: (pos, seconds) => {
+        applySmudge(controller, pos, seconds);
         burned = true;
         blindSeconds = seconds;
         return true;
@@ -617,14 +658,43 @@ function proveSmudge(input: FinishInput): FinishResult {
     return fail('item-unreachable', 'there was no smudge stick to burn');
   }
 
-  // The ghost's own rule says how long the smoke holds it: the hold is the
-  // controller's own stun, so the proof cannot promise a hold the game does
-  // not give.
-  const stunned = smudgeStun(blindSeconds, ruleFor(input.ghost.id));
-  if (!(stunned > 0)) {
+  const expected = smudgeStunSeconds(blindSeconds, rule);
+  if (!(expected > 0)) {
     return fail(
       'item-unreachable',
       'the smoke does not hold the ' + input.ghost.name + ' at all',
+    );
+  }
+  // Measure the hold on the real controller: tick at half-second steps
+  // until it comes unstuck. Coarse steps keep even the Spirit's long hold
+  // (blind x30) to a few hundred ticks. The snapshot's mode is refreshed
+  // inside update(), so the frozen check rides on the ticks themselves:
+  // a blind that never took shows held == one step against an expected
+  // hold of seconds, and fails the comparison below.
+  const step = 0.5;
+  let held = 0;
+  const tickCtx = {
+    players: [playerAt(controller.position)],
+    level,
+    time: 0,
+    findPath: () => null,
+    emit: () => {},
+    random: () => 0.5,
+  };
+  do {
+    controller.update(step, { ...tickCtx, dt: step, time: held });
+    held += step;
+  } while (controller.state.mode === 'frozen' && held <= expected + step * 4);
+  if (Math.abs(held - expected) > step * 2 + 0.1) {
+    return fail(
+      'item-unreachable',
+      'the smoke held the ' +
+        input.ghost.name +
+        ' for ' +
+        held.toFixed(1) +
+        ' s, not the ' +
+        expected.toFixed(1) +
+        ' s its own rule promises',
     );
   }
   return {
@@ -634,22 +704,10 @@ function proveSmudge(input: FinishInput): FinishResult {
       'a smudge stick burns and holds the ' +
       input.ghost.name +
       ' out of its room for ' +
-      stunned.toFixed(1) +
+      expected.toFixed(1) +
       ' s',
     item: null,
   };
-}
-
-/**
- * How long a smudge holds the ghost still, in seconds.
- *
- * This is the arithmetic the ghost's own controller does when the smoke
- * reaches it (controller.ts, `blind`): the burn's own seconds, scaled by the
- * rule's resistance. A ghost that resists the smoke to nothing is not held at
- * all.
- */
-function smudgeStun(seconds: number, rule: GhostRule): number {
-  return seconds * (rule.smudgeResist ?? 1);
 }
 
 /**
