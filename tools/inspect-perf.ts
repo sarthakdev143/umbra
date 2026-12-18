@@ -96,6 +96,8 @@ interface MapReport {
   lightsDrawn: number;
   /** The lights that cast a shadow. */
   shadowCasters: number;
+  /** The shadow-map draws measureScene counted at the yaw-sweep maximum. */
+  shadowDrawCalls: number;
   /** The post-processing passes the high preset runs. */
   passes: number;
   /** The lights the culling switched off. */
@@ -104,6 +106,19 @@ interface MapReport {
   keptFarthest: number;
   droppedNearest: number;
 }
+
+/**
+ * The shadow-map draws a level may cost in this measurement: none.
+ *
+ * Measured across all eight maps at the yaw-sweep maximum (2026-12-18):
+ * 0 on every map. That is structural, not luck — the inspector strips
+ * castShadow from every level mesh (the game does the same at load), and
+ * the RenderSystem's own meshes do not cast, so no shadow pass has
+ * anything to draw. If a future change gives a level mesh a caster, this
+ * bound fails and the caster must be justified here with a measured
+ * headroom rule, not silently allowed.
+ */
+const SHADOW_DRAW_BOUND = 0;
 
 const reports: MapReport[] = [];
 let anyDropped = false;
@@ -133,19 +148,26 @@ for (const spec of MAP_SPECS) {
     spots.push(new THREE.Vector3(room.pos.x, room.baseY + EYE, room.pos.z));
   }
 
-  // The worst the map can cost: the most expensive place to stand in.
+  // The worst the map can cost: the most expensive place to stand in, and
+  // the most expensive way to face from it. The old fixed -Z facing never
+  // swept the long sightlines where merged geometry and loose props spike,
+  // so the asserts below run on the MAX across yaws, per spot and per map.
   let drawCalls = 0;
   let triangles = 0;
   let objects = 0;
   let meshes = 0;
+  let shadowDrawCalls = 0;
   for (const spot of spots) {
-    camera.position.copy(spot);
-    camera.rotation.set(0, 0, 0);
-    const cost = measureScene(system.scene, camera);
-    drawCalls = Math.max(drawCalls, cost.drawCalls);
-    triangles = Math.max(triangles, cost.triangles);
-    objects = Math.max(objects, cost.objects);
-    meshes = Math.max(meshes, cost.meshes);
+    for (const yawDeg of [0, 90, 180, 270]) {
+      camera.position.copy(spot);
+      camera.rotation.set(0, THREE.MathUtils.degToRad(yawDeg), 0);
+      const cost = measureScene(system.scene, camera);
+      drawCalls = Math.max(drawCalls, cost.drawCalls);
+      triangles = Math.max(triangles, cost.triangles);
+      objects = Math.max(objects, cost.objects);
+      meshes = Math.max(meshes, cost.meshes);
+      shadowDrawCalls = Math.max(shadowDrawCalls, cost.shadowDrawCalls);
+    }
   }
 
   // The lights, culled from the spawn the way the game culls them.
@@ -200,6 +222,11 @@ for (const spec of MAP_SPECS) {
     shadowCasters <= FRAME_BUDGET.shadowCasters,
     `${shadowCasters} of ${FRAME_BUDGET.shadowCasters}`,
   );
+  check(
+    `map "${spec.id}": the shadow-map draws are inside the bound`,
+    shadowDrawCalls <= SHADOW_DRAW_BOUND,
+    `${shadowDrawCalls} of ${SHADOW_DRAW_BOUND}`,
+  );
   for (const quality of QUALITY_ORDER) {
     const drawn = drawnByQuality[quality] ?? 0;
     check(
@@ -238,6 +265,7 @@ for (const spec of MAP_SPECS) {
     lights: lights.length,
     lightsDrawn: culled.drawn,
     shadowCasters,
+    shadowDrawCalls,
     passes: system.passNames().length,
     dropped: culled.dropped,
     keptFarthest: pointsKept.length ? Math.max(...pointsKept) : 0,
@@ -748,6 +776,7 @@ console.log(
     pad('lights', 8) +
     pad('drawn', 7) +
     pad('shadow', 8) +
+    pad('shadraw', 9) +
     pad('passes', 8) +
     pad('dropped', 9) +
     'against the budget',
@@ -763,6 +792,7 @@ for (const report of reports) {
       pad(report.lights, 8) +
       pad(report.lightsDrawn, 7) +
       pad(report.shadowCasters, 8) +
+      pad(report.shadowDrawCalls, 9) +
       pad(report.passes, 8) +
       pad(report.dropped, 9) +
       `${FRAME_BUDGET.drawCalls} calls · ${num(FRAME_BUDGET.triangles)} tris`,
