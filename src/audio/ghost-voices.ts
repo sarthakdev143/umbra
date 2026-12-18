@@ -465,67 +465,6 @@ export function ghostVoiceParams(voiceId: string): GhostVoiceParams | null {
   };
 }
 
-/** The numbers a cue is made of, so a cue off the wire is checked whole. */
-const CUE_NUMBERS = [
-  'register',
-  'decay',
-  'attack',
-  'peak',
-  'sweep',
-  'f1',
-  'f2',
-  'growl',
-  'hits',
-  'length',
-] as const;
-
-/**
- * Read a cue back off the wire.
- *
- * A cue arrives as JSON from another machine, so it is checked before it is
- * used: a moment that is not a moment, a colour that is not a colour or a
- * number that is not a finite number is no cue at all, and the caller keeps
- * the sound it already had. No roster id is read here, because a cue has none
- * and the machine that plays it is not told which ghost it belongs to.
- */
-export function decodeGhostAudioCue(value: unknown): GhostAudioCue | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const cue = value as Record<string, unknown>;
-  const { moment, noise, timbre } = cue;
-  if (typeof moment !== 'string' || !GHOST_MOMENTS.includes(moment as GhostMoment)) {
-    return null;
-  }
-  if (typeof noise !== 'string' || !GHOST_NOISES.includes(noise as NoiseKind)) {
-    return null;
-  }
-  if (typeof timbre !== 'string' || !GHOST_TIMBRES.includes(timbre as GhostTimbre)) {
-    return null;
-  }
-  const numbers = {} as Record<(typeof CUE_NUMBERS)[number], number>;
-  for (const key of CUE_NUMBERS) {
-    const n = cue[key];
-    if (typeof n !== 'number' || !Number.isFinite(n)) return null;
-    numbers[key] = n;
-  }
-  // Written back in the order a cue is encoded in, so the same voice is the
-  // same JSON whoever wrote it.
-  return {
-    moment: moment as GhostMoment,
-    register: numbers.register,
-    noise: noise as NoiseKind,
-    decay: numbers.decay,
-    timbre: timbre as GhostTimbre,
-    attack: numbers.attack,
-    peak: numbers.peak,
-    sweep: numbers.sweep,
-    f1: numbers.f1,
-    f2: numbers.f2,
-    growl: numbers.growl,
-    hits: numbers.hits,
-    length: numbers.length,
-  };
-}
-
 /**
  * The three voices of a ghost, read off its roster entry.
  *

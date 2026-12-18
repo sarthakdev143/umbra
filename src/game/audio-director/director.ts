@@ -94,25 +94,6 @@ export interface DirectorContext {
 /** A sound the director can ask for: a roster id or a ghost voice as numbers. */
 type SoundId = string | GhostAudioCue;
 
-/**
- * The engine as the director calls it.
- *
- * The engine accepts a cue wherever it accepts a sound id; the shared
- * AudioEngine interface still names only ids, so this is the wider view of
- * the same object.
- */
-interface CueAudioEngine {
-  playOneShot(
-    id: SoundId,
-    opts?: { gain?: number; rate?: number; bus?: AudioSubBus },
-  ): void;
-  playSpatial(
-    id: SoundId,
-    pos: Vec3,
-    opts?: { gain?: number; rate?: number; maxDistance?: number; bus?: AudioSubBus },
-  ): AudioHandle;
-}
-
 /** The director handed to the game. */
 export interface AudioDirector {
   update(ctx: DirectorContext): void;
@@ -180,11 +161,6 @@ function voiceRangeFor(ev: {
   data?: Record<string, unknown>;
 }): number | undefined {
   if (!GHOST_VOICE_EVENTS.has(ev.kind)) return undefined;
-  // The event may carry the reach itself, beside a cue rather than an id.
-  const carried = ev.data?.voiceRange;
-  if (typeof carried === 'number' && Number.isFinite(carried) && carried > 0) {
-    return carried;
-  }
   const ghost = ev.data?.ghost;
   return typeof ghost === 'string' ? voiceRangeOf(ghost) : undefined;
 }
@@ -410,7 +386,7 @@ class AudioDirectorImpl implements AudioDirector {
         // further than that.
         const maxDistance = voiceRangeFor(ev);
         for (const sound of sounds) {
-          const soundId = sound.cue ?? sound.id;
+          const soundId = sound.id;
           if (sound.space === 'spatial') {
             this.playSpatial(
               soundId,
@@ -454,7 +430,7 @@ class AudioDirectorImpl implements AudioDirector {
     id: SoundId,
     opts?: { gain?: number; rate?: number; bus?: AudioSubBus },
   ): void {
-    const audio: CueAudioEngine | null = this.audio;
+    const audio: AudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playOneShot !== 'function') return;
     try {
@@ -476,7 +452,7 @@ class AudioDirectorImpl implements AudioDirector {
     opts?: { gain?: number; rate?: number; maxDistance?: number; bus?: AudioSubBus },
     duration = 2,
   ): void {
-    const audio: CueAudioEngine | null = this.audio;
+    const audio: AudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playSpatial !== 'function') return;
 

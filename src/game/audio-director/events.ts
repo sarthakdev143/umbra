@@ -31,10 +31,10 @@
  */
 
 import { FOOTSTEP_SURFACES } from '../../audio/footsteps.js';
-import { decodeGhostAudioCue, ghostVoiceParams } from '../../audio/ghost-voices.js';
+import { ghostVoiceParams } from '../../audio/ghost-voices.js';
 import { getGenerator } from '../../audio/synthesis.js';
 import type { AudioSubBus } from '../../audio/index.js';
-import type { GhostAudioCue, Vec3 } from '../../core/types.js';
+import type { Vec3 } from '../../core/types.js';
 import { momentForEvent, voiceFor } from './voices.js';
 
 /** Where a sound is heard. */
@@ -46,11 +46,6 @@ export type SoundSource = 'procedural' | 'recorded';
 export interface EventSound {
   /** Engine sound id (procedural generator name or recorded asset id). */
   readonly id: string;
-  /**
-   * A ghost's voice as numbers, when the event carried the cue instead of
-   * a roster id. The director plays this in place of `id`.
-   */
-  readonly cue?: GhostAudioCue;
   /** 'local' = in the player's head, 'spatial' = positioned in the world. */
   readonly space: SoundSpace;
   /** Linear gain. */
@@ -83,6 +78,7 @@ interface SoundOptions {
 function proc(id: string, opts: SoundOptions = {}): EventSound {
   // The registry is what the engine plays; a continuous generator has no
   // finite length, so the engine gives a one-shot CONTINUOUS_ONE_SHOT_MS.
+  // opts.duration is ignored whenever a generator exists for the id.
   const generator = getGenerator(id);
   const duration = generator ? Math.min(generator.duration, 4) : (opts.duration ?? 1);
   return {
@@ -440,14 +436,12 @@ export function resolveEventSounds(
   const rule = EVENT_TABLE[canonical];
   if (!rule) return NO_SOUNDS;
 
-  // The event names the ghost but not the sound — the ghost writing on the
-  // wall, the ghost teleporting. The ghost's own voice is the sound, and
-  // which of its three voices it is comes from the kind of the event.
+  // The event names the ghost but not the sound - the ghost writing on the
+  // wall, the ghost teleporting. The ghost's own voice is the sound, resolved
+  // by roster id via voiceFor; which of its three voices it is comes from
+  // the kind of the event. Voice cues as numbers travel only on the ghost
+  // snapshot (director ghost.audio idle/hunt), never on an event.
   if (canonical === 'ghostEvent') {
-    // A ghost that travels as numbers: the event carries the voice itself,
-    // no roster id anywhere in it.
-    const cue = decodeGhostAudioCue(data?.cue) ?? decodeGhostAudioCue(data?.token);
-    if (cue) return [cueSound(cue)];
     const ghost = typeof data?.ghost === 'string' ? data.ghost : null;
     if (ghost) {
       const voice = voiceFor(ghost, momentForEvent(String(data?.type ?? '')));
@@ -494,27 +488,6 @@ function namedSound(id: string): EventSound {
     source: 'procedural',
     duration,
     bus: 'sfx',
-  };
-}
-
-/**
- * A ghost event that carried its voice as numbers.
- *
- * The gain and length are the ones the voice's moment is played at, so a
- * cue is heard exactly as the same moment of the roster voice would be.
- * `id` is never looked up when `cue` is set — the cue is the voice.
- */
-function cueSound(cue: GhostAudioCue): EventSound {
-  const gain = cue.moment === 'hunt' ? 0.9 : cue.moment === 'idle' ? 0.4 : 0.6;
-  return {
-    id: 'ghostVoice',
-    cue,
-    space: 'spatial',
-    gain,
-    rate: 1,
-    source: 'procedural',
-    duration: cue.length + 0.4,
-    bus: 'voice',
   };
 }
 
