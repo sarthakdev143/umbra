@@ -400,3 +400,28 @@ gzip) + adapter id/data forwarding + gate timing logs. Reviewer waves
 2–4 PASS (wave-5 in flight). In flight: S10/S12 tier+gap, S11 patience
 words, D6 practicals + D8 clutter, AC-008 root cause, M3 gate overlap
 (env-gated), lazy postfx.
+
+## CI 50353154407 triage + wave 15/16 (2026-12-18 night)
+
+CI on `75df8ee` (40m53s): shots ✓. Verify FAIL — VAL-014 (inspect-tier
+hop stale; fixed forward by `6fbfe0a`, already landed ahead), VAL-005
+FAILED (1136s; passed 25/25 on previous run — regression suspects in
+75df8ee: lazy Trystero import, adapter id/data forwarding; net lane
+investigating with CI artifacts), VAL-006 FAILED (603s, AC-008 class
+still open). VAL-042 PASS 323s, VAL-043 PASS, bundle gate exercised.
+Timings: VAL-042 323s ∥ VAL-005 1136s — M3 overlap would save ~5m of
+~41m verify but is HELD (ci.yml env hunk uncommitted) until VAL-005 is
+green again; foreseeable contention on a failing leg muddies diagnosis.
+
+Landed since `75df8ee` (pushed in `1ac4151`, CI `50362461971` running):
+47124de lore pin, 9970a13 D5 ghost fresnel/hem, 9fe5b89 sealed relic
+(2 reliable readings, 1.45x, proof drives seal), 85370e5 ceramic_tile +
+plaster_accent sets (9 textured slots), 60d0457 brownstone tris
+294k→230k (bevelSegments 2→1, wavyPanel rows 4→2), 90be2af preloadScene
+(2s cap, pre-reveal), 1ac4151 bots own equipment on host paths + preload
+call + readingsCount supply. Reviewer waves 5–7 PASS (6fbfe0a was red
+between commits — schema deletion landed before behaviours branch
+deletion rode in 4918fed; never pushed red). Open: VAL-005 regression
+root cause (net), AC-008 guest wallet/act trace (net), HUD sealed
+prompt (economy), bot upgrades (gameplay), practicals cull guarantee
+(art), Rapier lazy seam (perf), VAL-006 split (tools).
