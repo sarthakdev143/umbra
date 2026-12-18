@@ -322,9 +322,11 @@ tree**. Self-review and prose are not evidence. The browser suite is one of thos
 so a claim about the game playing correctly always rests on a real run on a hosted runner.
 CI runs the gate in the `verify` job, and captures the screens in the `shots` job.
 
-The contract names 43 validators (VAL-001…VAL-043), every one required, over 50 criteria.
-The multiplayer spec is its own validator (VAL-042) split from VAL-005, and VAL-043 binds the
-player inspector; there are 31 inspectors on disk, and CI guards the set by identity — the
+The contract names 44 validators (VAL-001…VAL-044), every one required, over 50 criteria; the
+declared ceilings sum to 74,700 seconds. The multiplayer spec is its own validator (VAL-042)
+split from VAL-005, VAL-043 binds the player inspector, and VAL-044 (ghost-rules and deep
+specs, 12,000 s) is split from VAL-006, which now runs core-systems alone (6,000 s); there are
+31 inspectors on disk, and CI guards the set by identity — the
 inspectors on disk must be exactly the contract-bound set, or the job fails naming the
 difference. The gate runs cheap validators first and the browser legs last, prints each
 validator's wall time, and refreshes a diagnostic `checkpoint.json` in the session after every

@@ -86,7 +86,7 @@ The browser suite is one of those validators, so a claim about the game playing
 correctly always rests on a real run on a hosted runner.
 
 The contract in `.gravitas/contracts/core-systems.json` is the shape of the
-round: **50 acceptance criteria** and **43 validators**, every validator
+round: **50 acceptance criteria** and **44 validators**, every validator
 required and every criterion bound to one that proves it. Alongside it the
 repository carries **31 inspectors** under `tools/`, each one runnable in node
 with `node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
