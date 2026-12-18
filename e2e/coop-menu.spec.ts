@@ -92,11 +92,16 @@ test.describe('joining through the menu', () => {
         )
         .toBe(true);
 
-      // The guest tries to start the night. startMatch refuses a non-host,
-      // so neither machine may leave the lobby: twenty samples of both
+      // The guest tries to start the night. The lobby hides Start from
+      // non-hosts (ui.ts sets display:none), so a real click can never land;
+      // dispatch the click directly to prove the host guard in startMatch
+      // itself refuses, not just the hidden button. Twenty samples of both
       // phases, taken over the wait, and not one of them in_game. (A single
       // read would pass instantly and prove nothing.)
-      await b.click('#btn-start');
+      await expect(b.locator('#btn-start')).toBeHidden({ timeout: QUICK_TIMEOUT });
+      await b.evaluate(() => {
+        document.getElementById('btn-start')?.click();
+      });
       let samples = 0;
       let started = 0;
       await expect
