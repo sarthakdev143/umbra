@@ -621,6 +621,23 @@ export class RenderSystem {
           this.flashlight.shadow as unknown as { map: THREE.WebGLRenderTarget | null }
         ).map = null;
       }
+      // The moon gets the same sizing as the torch: its shadow map was
+      // fixed at 2048² at every quality while the torch followed the
+      // profile. The moon currently casts nothing (generator.ts: level
+      // meshes are stripped at load in both main paths, leaving only the
+      // moving avatars), so this is inert today and keeps the map inside
+      // the profile if that changes. Found by name because the level —
+      // and its moon — is added to the scene from outside the renderer.
+      const moon = this.scene.getObjectByName('level:moon') as
+        THREE.DirectionalLight | undefined;
+      if (moon) {
+        moon.shadow.mapSize.set(this.profile.shadowMapSize, this.profile.shadowMapSize);
+        if (moon.shadow.map) {
+          moon.shadow.map.dispose();
+          (moon.shadow as unknown as { map: THREE.WebGLRenderTarget | null }).map =
+            null;
+        }
+      }
       this.buildComposer();
       this.resize();
     }
