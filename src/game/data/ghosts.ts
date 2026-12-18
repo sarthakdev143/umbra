@@ -114,7 +114,7 @@ const GHOST_LIST = [
       hideFromSpiritBox: true,
     },
     description:
-      'It hunts at 70 percent sanity, it barely waits between hunts, and it can rarely start a hunt at any sanity at all. Incense holds it off for a shorter time than it holds off the others, and its crucifix reaches half again as far as the placement indicator says.',
+      'It hunts at 70 percent sanity, or sooner when its patience runs out; it barely waits between hunts, and it can rarely start a hunt at any sanity at all. Incense holds it off for a shorter time than it holds off the others, and its crucifix reaches half again as far as the placement indicator says.',
     sound: {
       idle: 'ghost_demon_idle',
       hunt: 'ghost_demon_hunt',
@@ -224,7 +224,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: {},
     description:
-      'Hunts by sound rather than sight: it detects sprinting players from 30 m, walking from 15 m and crouching from 10 m, and it comes at 70 percent sanity while somebody nearby is running. It finds you by ear and not by eye. Fingerprints are also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
+      'Hunts by sound rather than sight: it detects sprinting players from 30 m, walking from 15 m and crouching from 10 m, and it comes at 70 percent sanity while somebody nearby is running - or sooner, when its patience runs out. It finds you by ear and not by eye. Fingerprints are also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_kormos_idle',
       hunt: 'ghost_kormos_hunt',
@@ -241,7 +241,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: {},
     description:
-      'Loves the dark: it hunts at 60 percent sanity in an unlit room and 40 percent in a lit one. It puts the lights out more often than the other ghosts do, and it never puts one back on.',
+      'Loves the dark: it hunts at 60 percent sanity in an unlit room and 40 percent in a lit one - or sooner, when its patience runs out. It puts the lights out more often than the other ghosts do, and it never puts one back on.',
     sound: {
       idle: 'ghost_mare_idle',
       hunt: 'ghost_mare_hunt',
@@ -309,7 +309,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Alternates between a calm state (1.445 m/s, hunts at 10 percent sanity) and an aggressive state (1.955 m/s, hunts at 65 percent sanity). Hunts started while aggressive are shorter.',
+      'Alternates between a calm state (1.445 m/s, hunts at 10 percent sanity) and an aggressive state (1.955 m/s, hunts at 65 percent sanity), or sooner in either state when its patience runs out. Hunts started while aggressive are shorter.',
     sound: {
       idle: 'ghost_obambo_idle',
       hunt: 'ghost_obambo_hunt',
@@ -339,7 +339,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { cannotMoveInLight: true },
     description:
-      'It cannot move while your torch is on it: the beam holds it still. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
+      'It cannot move while your torch is on it: the beam holds it still. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, or sooner when its patience runs out, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_onryo_idle',
       hunt: 'ghost_onryo_hunt',
@@ -392,7 +392,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Moves at a fixed 2.5 m/s while the investigators have their kit out within 10 metres of it, and hunts at 65 percent sanity while the equipment is near. It never puts the power off.',
+      'Moves at a fixed 2.5 m/s while the investigators have their kit out within 10 metres of it, and hunts at 65 percent sanity while the equipment is near - or sooner, when its patience runs out. It never puts the power off.',
     sound: {
       idle: 'ghost_raiju_idle',
       hunt: 'ghost_raiju_hunt',
@@ -426,7 +426,7 @@ const GHOST_LIST = [
     difficulty: 1,
     abilities: { hideFromSpiritBox: true },
     description:
-      'A very shy ghost: while any player shares its room it will not hunt and it will not work the world over, and it would rather the room were empty. It hunts at 35 percent sanity, the lowest in the building.',
+      'A very shy ghost: while any player shares its room it will not hunt and it will not work the world over, and it would rather the room were empty. It hunts at 35 percent sanity, the lowest in the building - or sooner, when its patience runs out.',
     sound: {
       idle: 'ghost_shade_idle',
       hunt: 'ghost_shade_hunt',
@@ -460,7 +460,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { hideFromSpiritBox: true },
     description:
-      'Very active at the start of a contract and slow and quiet once it has aged. Its hunt speed starts at 2.75 m/s and drops by 0.175 m/s per age step to 1 m/s, and its sanity threshold starts at 75 percent and drops to 15 percent as it ages.',
+      'Very active at the start of a contract and slow and quiet once it has aged. Its hunt speed starts at 2.75 m/s and drops by 0.175 m/s per age step to 1 m/s, and its sanity threshold starts at 75 percent and drops to 15 percent as it ages - or it comes sooner, when its patience runs out.',
     sound: {
       idle: 'ghost_thaye_idle',
       hunt: 'ghost_thaye_hunt',
@@ -528,7 +528,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: {},
     description:
-      'Talking in the same room temporarily raises its hunt sanity threshold to 80 percent. During a hunt it can only pick you up within 8 metres.',
+      'Talking in the same room temporarily raises its hunt sanity threshold to 80 percent - or it comes sooner, when its patience runs out. During a hunt it can only pick you up within 8 metres.',
     sound: {
       idle: 'ghost_yokai_idle',
       hunt: 'ghost_yokai_hunt',

@@ -130,6 +130,31 @@ check(
   unruled.join(', '),
 );
 
+/**
+ * A percent-sanity hunt claim must carry the patience clause.
+ *
+ * The ghost hunts when its patience runs out as well as when the team's
+ * sanity breaks (controller wantsHunt: the timer alone opens the hunt), so
+ * "hunts at N percent sanity" said plainly states a gate the code does not
+ * have. The how-to and the pause screen already say so ("it has a patience
+ * of its own"); a description quoting a percent threshold must say it too.
+ * The claim shape is a percent tied to sanity/hunting within its sentence -
+ * a percent about anything else (Deogen's spirit-box odds, Moroi's longer
+ * incense blindness) is not a hunt claim and is not caught.
+ */
+console.log('\nTHE PATIENCE CLAUSE');
+const HUNT_PERCENT_CLAIM =
+  /(sanity|hunts at|comes at)[^.]{0,60}?\d+\s*percent|\d+\s*percent[^.]{0,40}?sanity/i;
+const gateWithoutPatience = GHOST_ROSTER.filter(
+  (ghost) =>
+    HUNT_PERCENT_CLAIM.test(ghost.description) && !/patience/i.test(ghost.description),
+).map((ghost) => ghost.id);
+check(
+  'no description states a percent-sanity hunt without the patience clause',
+  gateWithoutPatience.length === 0,
+  gateWithoutPatience.join(', '),
+);
+
 /* ------------------------------------------------------------- the text layer */
 
 console.log('\nTHE TEXT LAYER');
