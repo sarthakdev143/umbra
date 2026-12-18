@@ -280,6 +280,21 @@ check(
   'the medium tier is the reference the others are measured against',
   medium.eventFrequency === 1 && medium.sanityDrain === 1 && medium.itemDecay === 1,
 );
+// S10: a tier whose hunt-threshold bonus is positive hunts sooner than the
+// roster threshold - its lobby description must say so (easy's bonus is 0
+// and needs no clause).
+{
+  const silent = DIFFICULTY_ORDER.filter(
+    (d) =>
+      DIFFICULTY_PROFILES[d].huntThresholdBonus > 0 &&
+      !/sooner/.test(DIFFICULTY_PROFILES[d].description),
+  );
+  check(
+    'every tier that hunts sooner says so in its description',
+    silent.length === 0,
+    silent.join(', '),
+  );
+}
 
 console.log('\nTHE AUDIT');
 for (const difficulty of DIFFICULTY_ORDER) {

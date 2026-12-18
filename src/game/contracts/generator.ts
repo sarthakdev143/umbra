@@ -286,7 +286,7 @@ function buildContract(input: {
 }): ContractResult {
   const { request, spec, ghost, objective, level, survivors } = input;
   const identifying = identifyingReadings(ghost);
-  const obtainable = obtainableReadings(level, ghost.evidence);
+  const obtainable = obtainableReadings(level, ghost.evidence, ghost);
   const proofs: ContractProof[] = [];
 
   /* ---------------------------------------------------------- finishable */
@@ -440,7 +440,7 @@ function buildContract(input: {
     });
   }
 
-  const obstacles = readingObstacles(level, ghost.evidence);
+  const obstacles = readingObstacles(level, ghost.evidence, ghost);
   const contract: Contract = {
     id:
       spec.id +
