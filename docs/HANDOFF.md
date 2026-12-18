@@ -90,7 +90,7 @@ restrictive networks.
   256 kB the world stream is dropped rather than queued: a position that arrives late is not a
   position.
 - **The words come from one place.** Every string the interface shows is a key in the text
-  layer (`src/game/text/`), seventeen modules and 456 keys, and a key that is not in the table
+  layer (`src/game/text/`), eighteen modules and 456 keys, and a key that is not in the table
   is a build error rather than a blank.
 - **Objective items** — the bone, the urn, the relic and the house keys are found, carried,
   dropped and delivered to the van. The ghost can break the bone and the urn while they lie on
@@ -135,12 +135,16 @@ restrictive networks.
   when the team is holding on.
 - **Every room is lit**: a pendant, a sconce, a bulb or a lantern, chosen by the room, so the
   building reads without the torch and the torch is what lets you see the far corner.
-- **The night is paid for.** The host works the award out from the ghost's own rating and from
-  how many investigators were still standing, splits it between them and publishes the split.
-  Every machine takes the share that belongs to it and only that share, and the report at the
-  end of the night says where the money came from: the base award, the tier, the objective, the
-  ghost's rating and the survivors. A night is paid **once**, and that survives a reload: the
-  list of nights already paid for is written down with the rest of the wallet.
+- **The night is paid for.** The award is per investigator, not a pot split between survivors:
+  the host works out the breakdown — the base award, the tier, the objective, the ghost's
+  rating and the survival bonus — and publishes what each investigator earned. A living
+  investigator takes the whole breakdown; one who died takes the same breakdown without the
+  survival part, so being caught loses the survival bonus, not the night's earnings. Every
+  machine takes only its own share, and the report at the end of the night says where the money
+  came from. A night is paid **once**: a payout carries the contract id, a payout without one
+  is refused outright, and the list of nights already paid for is written down with the rest of
+  the wallet, so it survives a reload. The tier's kit is likewise granted once ever — a granted
+  tool is never granted again, so selling it means buying it back at shop price.
 - **The host owns the outcome.** The investigator who names the ghost, or carries the bone out
   of the building, tells the host; the host ends the contract and publishes the result, so
   every machine in the room reads the same outcome off the same state and the money is paid
@@ -200,15 +204,15 @@ These are open, and each one is written down rather than glossed over:
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                                                                                                                                                                                                             |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                           |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                    |
-| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets and the pull publishes them; the repository itself holds a plank floor and a procedural puddle, so every other surface falls back to a flat colour and a hand-tuned roughness                                                                                           |
-| Audio     | Web Audio engine — procedural synthesis first (EMF, spirit box, heartbeat, breathing, drone); the shipped manifest publishes no recorded audio (`recordedFilesPlayedByTheGame: false`), HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                            |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                       |
-| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                      |
-| Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. An earlier build drew in 35 calls and 56 thousand triangles on the runner, and ran at 40 fps and 25 ms a frame on real hardware, on the low preset |
+| Layer     | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets. Six sets are generated procedurally and tracked in the repo (brick, carpet, ceiling_plaster, concrete, plaster_wall, wood_wall_panel); wood_floor comes from ambientCG through the CI asset pull. The pull downloads only and generates nothing: the procedural sets are made by a manual `node tools/gen-textures.mjs` run and committed by hand. `water_puddle` is still `missing[]` — no photogrammetry set exists and none is tracked — so a puddle surface falls back to a flat colour and a hand-tuned roughness |
+| Audio     | Web Audio engine — procedural synthesis first (EMF, spirit box, heartbeat, breathing, drone); the shipped manifest publishes no recorded audio (`recordedFilesPlayedByTheGame: false`), HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                                                                                                                                                                                                                                                                            |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. An earlier build drew in 35 calls and 56 thousand triangles on the runner, and ran at 40 fps and 25 ms a frame on real hardware, on the low preset                                                                                                                                                                                                                                                 |
 
 ---
 
@@ -286,6 +290,7 @@ node tools/run-inspect.mjs tools/inspect-boot.ts          # every module the hos
 node tools/run-inspect.mjs tools/inspect-ui.ts            # the interface and the page
 node tools/run-inspect.mjs tools/inspect-text.ts          # every word, every key, and the lore behind the ghosts
 node tools/run-inspect.mjs tools/inspect-lore.ts          # the thirty ghosts' words against the code that runs them
+node tools/run-inspect.mjs tools/inspect-player.ts        # landing, the crouch capsule, and where the dead come to rest
 ```
 
 The game publishes a debug handle at `window.__umbra` once it is up: the transport, the
@@ -317,6 +322,17 @@ tree**. Self-review and prose are not evidence. The browser suite is one of thos
 so a claim about the game playing correctly always rests on a real run on a hosted runner.
 CI runs the gate in the `verify` job, and captures the screens in the `shots` job.
 
+The contract names 43 validators (VAL-001…VAL-043), every one required, over 50 criteria.
+The multiplayer spec is its own validator (VAL-042) split from VAL-005, and VAL-043 binds the
+player inspector; there are 31 inspectors on disk, and CI guards the set by identity — the
+inspectors on disk must be exactly the contract-bound set, or the job fails naming the
+difference. The gate runs cheap validators first and the browser legs last, prints each
+validator's wall time, and refreshes a diagnostic `checkpoint.json` in the session after every
+validator, so a run killed at the job's time cap still says where it died. The build job also
+fails if the entry chunk's summed gzip size passes its budget (2,147,803 bytes), and the gate
+can overlap VAL-005 with VAL-042 inside one job when `UMBRA_GATE_OVERLAP=1` is set — off by
+default.
+
 ### Trunk-based development
 
 `main` is the trunk: always green, always deployable, and protected — it requires a pull
@@ -339,8 +355,10 @@ git checkout main && git reset --hard origin/main
 
 No asset from the commercial game is used. Textures come from ambientCG and Poly Haven (CC0),
 audio from mixkit under the Mixkit Sound Effects Free Licence, and every source URL is
-recorded in `public/assets/CREDITS.md` and `docs/reference/assets.md`. Missing surfaces are
-filled by a procedural PNG generator (`tools/gen-textures.mjs`).
+recorded in `public/assets/CREDITS.md` and `docs/reference/assets.md`. The surfaces listed in
+the manifest's `missing[]` are filled by a procedural PNG generator (`tools/gen-textures.mjs`);
+six of those sets are generated and tracked in the repository, and `water_puddle` — still
+listed in `missing[]` — is not among them.
 
 The [Gravitas](https://github.com/udaysharmadev/Gravitas) skill is vendored under
 `.agents/skills/gravitas` under the MIT licence; the runtime itself is installed from
