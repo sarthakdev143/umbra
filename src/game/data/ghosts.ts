@@ -8,10 +8,17 @@
  *
  * RULES the rest of the code base may rely on:
  *  1. The FIRST three entries of "evidence" are the canonical identifying set.
- *     They are unique per ghost, exactly like the real game.
- *  2. Any further entries are optional "tell" evidence that the real game
- *     documents for that ghost (fingerprints, footprints, flame, salt, doll,
- *     light flicker, smudge burn). They never make a ghost unique.
+ *     As sets they are unique per ghost, exactly like the real game - but the
+ *     board rules over the FULL list, not the three, and three ghosts are
+ *     told apart from The Mimic only by their tell: the Mimic's fake orb
+ *     makes its full list (freezing, spiritbox, uv, ball) a superset of
+ *     Hantu's three and Onryo's three, and Kormos's three likewise.
+ *  2. Any further entries are "tell" evidence that the real game documents
+ *     for that ghost (fingerprints, footprints, flame, salt, doll, light
+ *     flicker, smudge burn). A tell never identifies a ghost on its own, but
+ *     for Hantu (salt), Onryo (candle) and Kormos (fingerprints) the tell is
+ *     what separates them from the Mimic, so those three are named by
+ *     three-plus-tell, not by three alone.
  *  3. "speed" is the ghost's roaming speed in m/s. The hunt speed is
  *     worked out by the engine: the shared base, scaled by the ghost's own
  *     aggression and difficulty, and then by the ghost's own rule if it has
@@ -180,7 +187,7 @@ const GHOST_LIST = [
       stealsSalt: true,
     },
     description:
-      'It is slow in a warm room and quick in a cold one, and it reads the temperature of the room it is standing in. On a hunt with the power off you can hear it breathing. It takes the salt the investigators pour out and puts it down somewhere else, and it never lights a lamp.',
+      'It is slow in a warm room and quick in a cold one, and it reads the temperature of the room it is standing in. On a hunt with the power off you can hear it breathing. It takes the salt the investigators pour out and puts it down somewhere else, and it never lights a lamp. Disturbed salt is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_hantu_idle',
       hunt: 'ghost_hantu_hunt',
@@ -217,7 +224,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: {},
     description:
-      'Hunts by sound rather than sight: it detects sprinting players from 30 m, walking from 15 m and crouching from 10 m, and it comes at 70 percent sanity while somebody nearby is running. It finds you by ear and not by eye.',
+      'Hunts by sound rather than sight: it detects sprinting players from 30 m, walking from 15 m and crouching from 10 m, and it comes at 70 percent sanity while somebody nearby is running. It finds you by ear and not by eye. Fingerprints are also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_kormos_idle',
       hunt: 'ghost_kormos_hunt',
@@ -332,7 +339,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { cannotMoveInLight: true },
     description:
-      'It cannot move while your torch is on it: the beam holds it still. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, and then it comes at any sanity at all.',
+      'It cannot move while your torch is on it: the beam holds it still. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_onryo_idle',
       hunt: 'ghost_onryo_hunt',

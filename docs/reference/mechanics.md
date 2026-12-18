@@ -49,42 +49,47 @@ lowercase snake_case and stable - they are used as asset keys and in net
 payloads.
 
 Evidence column: the **first three ids are the canonical identifying set**
-(unique across the roster, as in the real game). Any further id is optional
-"tell" evidence documented for that ghost; it never identifies a ghost on its
-own.
+(unique across the roster as sets, as in the real game). The board rules
+over a ghost's **full** evidence list, though, and three ghosts are named
+by three-plus-tell rather than three alone: The Mimic's fake orb makes its
+full list (freezing, spiritbox, uv, ball) a superset of Hantu's and
+Onryo's canonical three, and of Kormos's three likewise, so Hantu needs
+its salt tell, Onryo its candle tell and Kormos its fingerprints tell to
+be told apart from the Mimic. Every other tell remains optional colour:
+it never identifies a ghost on its own.
 
-| id            | Name        | Canonical evidence            | Tell evidence            | Hunt thr.                                     | Speed m/s                                | Difficulty | Abilities                                  |
-| ------------- | ----------- | ----------------------------- | ------------------------ | --------------------------------------------- | ---------------------------------------- | ---------- | ------------------------------------------ |
-| `aswang`      | Aswang      | dots, freezing, writing       | -                        | 0.50                                          | 1.7 (max 2.53)                           | 4          | hideFromSpiritBox                          |
-| `banshee`     | Banshee     | dots, ball, uv                | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
-| `dayan`       | Dayan       | emf5, ball, spiritbox         | -                        | 0.65                                          | 2.25 (1.2 if the player stands still)    | 3          | -                                          |
-| `deildegast`  | Deildegast  | dots, writing, emf5           | -                        | 0.50                                          | 3.0, losing 0.1 m/s for every prop moved | 4          | hideFromSpiritBox                          |
-| `demon`       | Demon       | writing, uv, freezing         | smudge                   | 0.70                                          | 1.7                                      | 5          | hideFromSpiritBox                          |
-| `deogen`      | Deogen      | dots, writing, spiritbox      | -                        | 0.40                                          | 3.0 far, 0.4 up close                    | 5          | -                                          |
-| `gallu`       | Gallu       | emf5, uv, spiritbox           | salt                     | 0.60                                          | 1.7                                      | 3          | -                                          |
-| `goryo`       | Goryo       | dots, emf5, uv                | -                        | 0.50                                          | 1.7                                      | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved |
-| `hantu`       | Hantu       | ball, uv, freezing            | salt                     | 0.50                                          | 1.7 (1.4-2.7 by temperature)             | 4          | hideFromSpiritBox, stealsSalt              |
-| `jinn`        | Jinn        | emf5, uv, freezing            | light                    | 0.50                                          | 2.5 when empowered                       | 4          | hideFromSpiritBox, drainsSanity            |
-| `kormos`      | Kormos      | ball, spiritbox, fingerprints | -                        | 0.50 (0.70 if players sprint nearby)          | 1.7, and it hears a sprint from 30 m     | 4          | -                                          |
-| `mare`        | Mare        | writing, ball, spiritbox      | light, footprints        | 0.60 (0.40 lit)                               | 1.7                                      | 4          | -                                          |
-| `moroi`       | Moroi       | writing, freezing, spiritbox  | smudge                   | 0.50                                          | 1.7                                      | 4          | drainsSanity                               |
-| `myling`      | Myling      | writing, emf5, uv             | -                        | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox, mimicsVoice             |
-| `obake`       | Obake       | emf5, ball, uv                | fingerprints, footprints | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox                          |
-| `obambo`      | Obambo      | writing, uv, dots             | -                        | 0.65 aggressive (0.10 calm)                   | 1.445 calm / 1.955 aggressive            | 4          | hideFromSpiritBox                          |
-| `oni`         | Oni         | dots, emf5, freezing          | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
-| `onryo`       | Onryo       | ball, freezing, spiritbox     | candle                   | 0.60 (a lit flame within 4 m blocks its hunt) | 1.7                                      | 4          | cannotMoveInLight                          |
-| `phantom`     | Phantom     | dots, uv, spiritbox           | -                        | 0.50                                          | 1.7                                      | 3          | -                                          |
-| `poltergeist` | Poltergeist | writing, uv, spiritbox        | fingerprints, doll       | 0.50                                          | 1.7                                      | 3          | -                                          |
-| `raiju`       | Raiju       | dots, emf5, ball              | light                    | 0.50 (0.65 while the team's equipment is out) | 2.5 near electronics                     | 4          | hideFromSpiritBox                          |
-| `revenant`    | Revenant    | ball, freezing, writing       | -                        | 0.50                                          | 3.0 hunting, 1.0 blind                   | 4          | hideFromSpiritBox                          |
-| `shade`       | Shade       | emf5, freezing, writing       | -                        | 0.35                                          | 1.7                                      | 1          | hideFromSpiritBox                          |
-| `spirit`      | Spirit      | emf5, writing, spiritbox      | smudge                   | 0.50                                          | 1.7                                      | 1          | -                                          |
-| `thaye`       | Thaye       | dots, writing, ball           | -                        | 0.75 down to 0.15 as it ages                  | 2.75 down to 1.0 as it ages              | 4          | hideFromSpiritBox                          |
-| `the_mimic`   | The Mimic   | freezing, spiritbox, uv       | ball (fake orbs)         | 0.50                                          | 1.7                                      | 4          | -                                          |
-| `the_twins`   | The Twins   | emf5, spiritbox, freezing     | -                        | 0.50                                          | 1.7 calm / 3.15 aggressive               | 3          | -                                          |
-| `wraith`      | Wraith      | dots, emf5, spiritbox         | -                        | 0.50                                          | 1.7                                      | 2          | teleports                                  |
-| `yokai`       | Yokai       | dots, ball, spiritbox         | -                        | 0.50 (0.80 while players talk)                | 1.7                                      | 4          | -                                          |
-| `yurei`       | Yurei       | dots, ball, freezing          | smudge                   | 0.50                                          | 1.7                                      | 3          | drainsSanity                               |
+| id            | Name        | Canonical evidence           | Tell evidence            | Hunt thr.                                     | Speed m/s                                | Difficulty | Abilities                                  |
+| ------------- | ----------- | ---------------------------- | ------------------------ | --------------------------------------------- | ---------------------------------------- | ---------- | ------------------------------------------ |
+| `aswang`      | Aswang      | dots, freezing, writing      | -                        | 0.50                                          | 1.7 (max 2.53)                           | 4          | hideFromSpiritBox                          |
+| `banshee`     | Banshee     | dots, ball, uv               | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
+| `dayan`       | Dayan       | emf5, ball, spiritbox        | -                        | 0.65                                          | 2.25 (1.2 if the player stands still)    | 3          | -                                          |
+| `deildegast`  | Deildegast  | dots, writing, emf5          | -                        | 0.50                                          | 3.0, losing 0.1 m/s for every prop moved | 4          | hideFromSpiritBox                          |
+| `demon`       | Demon       | writing, uv, freezing        | smudge                   | 0.70                                          | 1.7                                      | 5          | hideFromSpiritBox                          |
+| `deogen`      | Deogen      | dots, writing, spiritbox     | -                        | 0.40                                          | 3.0 far, 0.4 up close                    | 5          | -                                          |
+| `gallu`       | Gallu       | emf5, uv, spiritbox          | salt                     | 0.60                                          | 1.7                                      | 3          | -                                          |
+| `goryo`       | Goryo       | dots, emf5, uv               | -                        | 0.50                                          | 1.7                                      | 3          | hideFromSpiritBox, onlyMovesWhenUnobserved |
+| `hantu`       | Hantu       | ball, uv, freezing           | salt                     | 0.50                                          | 1.7 (1.4-2.7 by temperature)             | 4          | hideFromSpiritBox, stealsSalt              |
+| `jinn`        | Jinn        | emf5, uv, freezing           | light                    | 0.50                                          | 2.5 when empowered                       | 4          | hideFromSpiritBox, drainsSanity            |
+| `kormos`      | Kormos      | ball, spiritbox, uv          | fingerprints             | 0.50 (0.70 if players sprint nearby)          | 1.7, and it hears a sprint from 30 m     | 4          | -                                          |
+| `mare`        | Mare        | writing, ball, spiritbox     | light, footprints        | 0.60 (0.40 lit)                               | 1.7                                      | 4          | -                                          |
+| `moroi`       | Moroi       | writing, freezing, spiritbox | smudge                   | 0.50                                          | 1.7                                      | 4          | drainsSanity                               |
+| `myling`      | Myling      | writing, emf5, uv            | -                        | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox, mimicsVoice             |
+| `obake`       | Obake       | emf5, ball, uv               | fingerprints, footprints | 0.50                                          | 1.7                                      | 2          | hideFromSpiritBox                          |
+| `obambo`      | Obambo      | writing, uv, dots            | -                        | 0.65 aggressive (0.10 calm)                   | 1.445 calm / 1.955 aggressive            | 4          | hideFromSpiritBox                          |
+| `oni`         | Oni         | dots, emf5, freezing         | -                        | 0.50                                          | 1.7                                      | 4          | hideFromSpiritBox                          |
+| `onryo`       | Onryo       | ball, freezing, spiritbox    | candle                   | 0.60 (a lit flame within 4 m blocks its hunt) | 1.7                                      | 4          | cannotMoveInLight                          |
+| `phantom`     | Phantom     | dots, uv, spiritbox          | -                        | 0.50                                          | 1.7                                      | 3          | -                                          |
+| `poltergeist` | Poltergeist | writing, uv, spiritbox       | fingerprints, doll       | 0.50                                          | 1.7                                      | 3          | -                                          |
+| `raiju`       | Raiju       | dots, emf5, ball             | light                    | 0.50 (0.65 while the team's equipment is out) | 2.5 near electronics                     | 4          | hideFromSpiritBox                          |
+| `revenant`    | Revenant    | ball, freezing, writing      | -                        | 0.50                                          | 3.0 hunting, 1.0 blind                   | 4          | hideFromSpiritBox                          |
+| `shade`       | Shade       | emf5, freezing, writing      | -                        | 0.35                                          | 1.7                                      | 1          | hideFromSpiritBox                          |
+| `spirit`      | Spirit      | emf5, writing, spiritbox     | smudge                   | 0.50                                          | 1.7                                      | 1          | -                                          |
+| `thaye`       | Thaye       | dots, writing, ball          | -                        | 0.75 down to 0.15 as it ages                  | 2.75 down to 1.0 as it ages              | 4          | hideFromSpiritBox                          |
+| `the_mimic`   | The Mimic   | freezing, spiritbox, uv      | ball (fake orbs)         | 0.50                                          | 1.7                                      | 4          | -                                          |
+| `the_twins`   | The Twins   | emf5, spiritbox, freezing    | -                        | 0.50                                          | 1.7 calm / 3.15 aggressive               | 3          | -                                          |
+| `wraith`      | Wraith      | dots, emf5, spiritbox        | -                        | 0.50                                          | 1.7                                      | 2          | teleports                                  |
+| `yokai`       | Yokai       | dots, ball, spiritbox        | -                        | 0.50 (0.80 while players talk)                | 1.7                                      | 4          | -                                          |
+| `yurei`       | Yurei       | dots, ball, freezing         | smudge                   | 0.50                                          | 1.7                                      | 3          | drainsSanity                               |
 
 Notes on the behaviour parameters:
 
@@ -617,9 +622,10 @@ by at least one map and every room in every map uses only these ids.
 
 ## 13. Conventions other modules rely on
 
-- `GhostDef.evidence[0..2]` is the canonical identifying set; it is unique per
-  ghost. The journal should match on the canonical set first and treat the
-  remaining ids as optional tells.
+- `GhostDef.evidence[0..2]` is the canonical identifying set; as sets they
+  are unique per ghost. The board rules over the full evidence list, and
+  Hantu, Onryo and Kormos are separated from The Mimic only by their tells
+  (salt, candle, fingerprints); every other remaining id is an optional tell.
 - `GhostDef.sound` ids follow `ghost_<id>_<idle|hunt|event>`. The real game
   only has 13 shared vocalisations (7 male, 6 female, Banshee and Dayan are
   female only) (S1), so the audio layer may map many ghost ids onto one voice.
@@ -714,8 +720,9 @@ does instead:
 9. **Extra evidence rows.** Fingerprints, footprints, flame, salt, light
    flicker, smudge burn and the voodoo doll are real game observations (S2,
    S9-S11), but the real game does not use them to identify ghosts. Umbra
-   records them as optional tells so every ghost still has exactly one unique
-   canonical evidence set.
+   records them as optional tells, except where the Mimic's fake orb makes
+   a tell load-bearing: Hantu (salt), Onryo (candle) and Kormos
+   (fingerprints) are named by three-plus-tell.
 10. **Batteries.** In the real game only the flashlight and the video camera
     run on batteries; the other tools are merely disrupted by ghost
     interference. Umbra keeps that split.

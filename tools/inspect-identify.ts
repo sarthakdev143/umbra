@@ -1,9 +1,14 @@
 /**
- * Which ghosts the board cannot name.
+ * Which ghosts the board can name, and by which question.
  *
- * The board names a ghost when the readings leave exactly one candidate, so
- * a ghost whose evidence is shared with another one can never be identified
- * and its contract can never be won by identifying it.
+ * Two questions, kept apart because they have different answers. (1) Full
+ * list: whose whole evidence fits inside another ghost's whole list? The
+ * board rules over full lists, so this is the naming question that matters
+ * in play - every ghost is named by its full list. (2) First three alone:
+ * which ghosts are not named by their canonical three? Exactly Hantu,
+ * Onryo and Kormos, whose three the Mimic's fake-orb full list also
+ * contains; each needs its tell (salt / candle / fingerprints). Both
+ * answers are pinned below, so the roster cannot drift from either.
  *
  * Run: node tools/run-inspect.mjs tools/inspect-identify.ts
  */
@@ -11,7 +16,7 @@
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import { identifyGhost } from '../src/game/deduction.js';
 
-console.log('\nTHE GHOSTES THAT CANNOT BE NAMED');
+console.log('\nFULL LIST FITS ANOTHER FULL LIST (the board question)');
 let broken = 0;
 for (const ghost of GHOST_ROSTER) {
   const shares = GHOST_ROSTER.filter(
@@ -46,13 +51,13 @@ console.log(
     broken +
     ' of ' +
     GHOST_ROSTER.length +
-    ' ghosts cannot be named by the board.',
+    " ghosts have a full list that also fits another ghost's full list.",
 );
 console.log(
-  'CHECK: every ghost can be named by the board: ' + (broken === 0 ? 'yes' : 'NO'),
+  'CHECK: every ghost is named by its full list: ' + (broken === 0 ? 'yes' : 'NO'),
 );
 if (broken > 0) {
-  console.error('FAIL: ' + broken + ' ghosts cannot be named');
+  console.error('FAIL: ' + broken + ' ghosts are not named even by their full list');
   process.exitCode = 1;
 }
 console.log('');
@@ -109,27 +114,69 @@ if (duplicateSets.length > 0) {
 }
 console.log('');
 
-/* ------------------------- diagnostic: named by its first three? (S5) --- */
+/* --------------------- pin: named by its first three alone? (S5b) ------- */
 
-// Not a gate - a census. identifyGhost rules over each ghost's FULL evidence
-// list, so a ghost whose first three are a subset of another ghost's full
-// list (The Mimic carries a fake orb on top of its three) cannot be named
-// from its canonical three alone and needs its tell as well.
-console.log('\nNAMED BY ITS FIRST THREE (diagnostic, not a gate)');
+// identifyGhost rules over each ghost's FULL evidence list, so a ghost
+// whose first three are a subset of another ghost's full list (The Mimic
+// carries a fake orb on top of its three) is not named by its canonical
+// three alone and needs its tell as well. The board's own rule is the
+// full list, and under it every ghost IS named (asserted in the census
+// above and again here, directly). The first-three exceptions are exactly
+// {hantu, onryo, kormos} - pinned, so a roster change that adds or removes
+// a look-alike fails here instead of silently changing what the journal
+// promises.
+console.log('\nNAMED BY ITS FIRST THREE ALONE (pinned)');
+const EXPECTED_UNNAMED_BY_THREE = ['hantu', 'kormos', 'onryo'];
+const unnamedByThree: string[] = [];
+const unnamedByFull: string[] = [];
 for (const ghost of GHOST_ROSTER) {
   const first3 = ghost.evidence.slice(0, 3);
-  const named = identifyGhost(GHOST_ROSTER, first3);
-  if (named && named.id === ghost.id) continue;
-  console.log(
-    '  ' +
-      ghost.id +
-      ' [' +
-      first3.join(', ') +
-      '] -> ' +
-      (named ? named.id : 'null (ambiguous)') +
-      ' (full list: ' +
-      ghost.evidence.join(', ') +
-      ')',
+  const namedByThree = identifyGhost(GHOST_ROSTER, first3);
+  if (!namedByThree || namedByThree.id !== ghost.id) {
+    unnamedByThree.push(ghost.id);
+    console.log(
+      '  ' +
+        ghost.id +
+        ' [' +
+        first3.join(', ') +
+        '] -> ' +
+        (namedByThree ? namedByThree.id : 'null (ambiguous with the_mimic)') +
+        ' (full list: ' +
+        ghost.evidence.join(', ') +
+        ')',
+    );
+  }
+  const namedByFull = identifyGhost(GHOST_ROSTER, ghost.evidence);
+  if (!namedByFull || namedByFull.id !== ghost.id) {
+    unnamedByFull.push(ghost.id);
+  }
+}
+const unnamedMatches =
+  JSON.stringify([...unnamedByThree].sort()) ===
+  JSON.stringify(EXPECTED_UNNAMED_BY_THREE);
+console.log(
+  '  not named by first three alone: ' +
+    (unnamedByThree.length ? unnamedByThree.join(', ') : 'none') +
+    ' (expected exactly: ' +
+    EXPECTED_UNNAMED_BY_THREE.join(', ') +
+    ')',
+);
+console.log(
+  '  not named by full list: ' +
+    (unnamedByFull.length ? unnamedByFull.join(', ') : 'none'),
+);
+if (!unnamedMatches) {
+  console.error(
+    'FAIL: first-three exceptions are [' +
+      unnamedByThree.join(', ') +
+      '], expected exactly [' +
+      EXPECTED_UNNAMED_BY_THREE.join(', ') +
+      ']',
   );
+  process.exitCode = 1;
+}
+if (unnamedByFull.length > 0) {
+  console.error('FAIL: not named even by full list: ' + unnamedByFull.join(', '));
+  process.exitCode = 1;
 }
 console.log('');
