@@ -2547,6 +2547,129 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
     }
   }
 
+  // The scatter: small things on the furniture and along the walls, so a room
+  // reads lived-in at eye level and not as hero pieces in a void. Placement
+  // reuses the placed-furniture list above: surface items snap to a host's
+  // top inside a conservative radius (the hosts are rotated), floor items
+  // keep clear of every footprint and doorway. Anything that cannot be
+  // placed cleanly after a few tries is simply left out.
+  const SURFACE_HOSTS = [
+    'coffee_table',
+    'dining_table',
+    'desk',
+    'bookshelf',
+    'dresser',
+    'nightstand',
+    'workbench',
+  ];
+  const SURFACE_KINDS = ['book', 'cup', 'plate', 'bottle', 'can'];
+  const FLOOR_KINDS = ['shoe', 'book', 'can', 'bottle'];
+  const SIDES = ['north', 'south', 'east', 'west'] as const;
+  const clearOfDoors = (x: number, z: number, dist: number): boolean =>
+    ctx.doors.every((door) => Math.hypot(door.x - x, door.z - z) > dist);
+  const hosts = placed.filter((p) => SURFACE_HOSTS.includes(p.kind));
+  const onTop: Array<{ x: number; z: number; r: number; top: number }> = [];
+  const onFloor: Array<{ x: number; z: number; r: number }> = [];
+  // The big buildings get fewer scatterings a room: every scattered thing
+  // is its own draw call, and the largest maps were already near the budget.
+  const SCATTER_BY_MAP: Record<string, number> = {
+    brownstone: 2,
+    sunny_meadows: 3,
+    prison: 3,
+    bleasdale: 3,
+  };
+  const target = Math.max(1, (SCATTER_BY_MAP[ctx.mapId] ?? 5) + rng.int(-1, 1));
+  let scattered = 0;
+  for (let attempt = 0; attempt < target * 4 && scattered < target; attempt++) {
+    if (hosts.length > 0 && rng.float() < 0.6) {
+      const host = hosts[rng.int(0, hosts.length - 1)];
+      const kind = SURFACE_KINDS[rng.int(0, SURFACE_KINDS.length - 1)];
+      const itemHalf = halfOf(kind);
+      const itemR = Math.max(itemHalf.x, itemHalf.z);
+      const hostHalf = halfOf(host.kind);
+      const reach = Math.min(hostHalf.x, hostHalf.z) - itemR - 0.03;
+      if (reach < 0) continue;
+      const x = host.x + rng.float(-reach, reach);
+      const z = host.z + rng.float(-reach, reach);
+      const blocked = onTop.some(
+        (o) =>
+          Math.abs(o.top - host.top) < 0.02 &&
+          Math.hypot(o.x - x, o.z - z) < o.r + itemR + 0.03,
+      );
+      if (blocked) continue;
+      out.push({ kind, x, z, rotY: rng.float(0, 6.28), y: host.top, clutter: true });
+      onTop.push({ x, z, r: itemR, top: host.top });
+      scattered++;
+    } else {
+      const side = SIDES[rng.int(0, 3)];
+      const geometry = WALL_GEOMETRY[side];
+      const span = geometry.along === 'x' ? w : d;
+      const kind = FLOOR_KINDS[rng.int(0, FLOOR_KINDS.length - 1)];
+      const itemHalf = halfOf(kind);
+      const itemR = Math.max(itemHalf.x, itemHalf.z);
+      const along = rng.float(-span / 2 + 0.45, span / 2 - 0.45);
+      const x =
+        geometry.along === 'x'
+          ? along
+          : (side === 'west' ? -w / 2 : w / 2) +
+            (side === 'west' ? itemR + 0.05 : -itemR - 0.05);
+      const z =
+        geometry.along === 'x'
+          ? (side === 'north' ? -d / 2 : d / 2) +
+            (side === 'north' ? itemR + 0.05 : -itemR - 0.05)
+          : along;
+      if (!clearOfDoors(x, z, 0.75)) continue;
+      const blocked =
+        placed.some((p) => {
+          const ph = halfOf(p.kind);
+          return Math.hypot(p.x - x, p.z - z) < Math.max(ph.x, ph.z) + itemR + 0.04;
+        }) || onFloor.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + itemR + 0.04);
+      if (blocked) continue;
+      out.push({ kind, x, z, rotY: rng.float(0, 6.28), y: 0, clutter: true });
+      onFloor.push({ x, z, r: itemR });
+      scattered++;
+    }
+  }
+
+  // One picture on a wall the doors leave alone, where the layout did not
+  // already hang one.
+  const hasPicture = (spec.walls ?? []).some((run) =>
+    run.items.some((i) => i.kind === 'picture'),
+  );
+  if (!hasPicture) {
+    const picHalf = halfOf('picture');
+    const start = rng.int(0, 3);
+    let hung = false;
+    for (let s = 0; s < 4 && !hung; s++) {
+      const side = SIDES[(start + s) % 4];
+      const geometry = WALL_GEOMETRY[side];
+      const span = geometry.along === 'x' ? w : d;
+      const inset = (geometry.along === 'x' ? picHalf.z : picHalf.x) + 0.03;
+      for (
+        let a = -span / 2 + 0.9 + rng.float(0, 0.5);
+        a <= span / 2 - 0.9;
+        a += 0.55
+      ) {
+        const x =
+          geometry.along === 'x' ? a : side === 'west' ? -w / 2 + inset : w / 2 - inset;
+        const z =
+          geometry.along === 'x'
+            ? side === 'north'
+              ? -d / 2 + inset
+              : d / 2 - inset
+            : a;
+        if (!clearOfDoors(x, z, 1.4)) continue;
+        const behindTall = placed.some(
+          (p) => p.top > 1.45 && Math.hypot(p.x - x, p.z - z) < 0.85,
+        );
+        if (behindTall) continue;
+        out.push({ kind: 'picture', x, z, rotY: geometry.rotY, y: 1.65 });
+        hung = true;
+        break;
+      }
+    }
+  }
+
   out.push(lamp(spec.lamp?.x ?? 0, spec.lamp?.z ?? 0));
   return out;
 }
