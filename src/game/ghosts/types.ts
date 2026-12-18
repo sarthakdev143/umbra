@@ -109,6 +109,8 @@ export interface GhostController {
   onPlayerDeath(id: PlayerId): void;
   /** Live evidence signal strengths, e.g. { emf5: 0.8 }. */
   readonly evidenceSignals: ReadonlyMap<string, number>;
+  /** Evidence signals measured from one investigator: what their tools read. */
+  evidenceSignalsFor(playerId: PlayerId): ReadonlyMap<string, number>;
   /** Current position. */
   readonly position: Vec3;
   /**

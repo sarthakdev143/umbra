@@ -1752,6 +1752,63 @@ console.log('\nThe states.');
 }
 
 {
+  // The Banshee picks one investigator and keeps them: the binding is set
+  // on first notice and survives every hunt exit, so a second hunt goes
+  // for the same person even when somebody else's nerve has fallen
+  // furthest. Only their death frees it to choose again. An ordinary
+  // ghost re-picks by sanity every hunt, as it always has.
+  const huntTargetTwice = (ghostId: string) => {
+    const level = roomLevel('hallway', 20);
+    const a = makePlayer('a', { x: 8, y: 0, z: 0 }, 40);
+    const b = makePlayer('b', { x: 15, y: 0, z: 0 }, 100);
+    const rig = makeRig(level, [a, b]);
+    const ghost = createGhostController(def(ghostId), rig.ctx);
+    drive(ghost, rig, 0.5);
+    ghost.forceHunt();
+    drive(ghost, rig, 0.5);
+    const first = ghost.state.targetId;
+    // End the hunt with nobody left to chase: the ghost loses its target
+    // and retreats, clearing the per-hunt assignment. What survives that
+    // exit is exactly what the second pick has to work with.
+    rig.ctx.players.splice(0, rig.ctx.players.length, b);
+    drive(ghost, rig, 0.5);
+    rig.ctx.players.splice(0, rig.ctx.players.length, a, b);
+    drive(ghost, rig, 1);
+    a.sanity = 100;
+    b.sanity = 10;
+    ghost.forceHunt();
+    drive(ghost, rig, 0.5);
+    const second = ghost.state.targetId;
+    return { ghost, rig, a, b, first, second };
+  };
+
+  const bansheeRun = huntTargetTwice('banshee');
+  check(
+    'the Banshee keeps its chosen investigator across hunts',
+    bansheeRun.first === 'a' && bansheeRun.second === 'a',
+    `first hunt ${bansheeRun.first}, second hunt ${bansheeRun.second} with b now lowest`,
+  );
+
+  bansheeRun.ghost.onPlayerDeath('a');
+  bansheeRun.a.dead = true;
+  drive(bansheeRun.ghost, bansheeRun.rig, 1);
+  bansheeRun.ghost.forceHunt();
+  drive(bansheeRun.ghost, bansheeRun.rig, 0.5);
+  check(
+    'the Banshee chooses again only when its investigator dies',
+    bansheeRun.ghost.state.targetId === 'b',
+    `hunt after a's death targets ${bansheeRun.ghost.state.targetId}`,
+  );
+
+  const spiritRun = huntTargetTwice('spirit');
+  check(
+    'an ordinary ghost re-picks by sanity on the second hunt',
+    spiritRun.first === 'a' && spiritRun.second === 'b',
+    `first hunt ${spiritRun.first}, second hunt ${spiritRun.second}`,
+  );
+}
+
+{
   // The Moroi curses the investigator who asked it a question.
   const level = roomLevel('attic');
   const player = makePlayer('p1', { x: 1, y: 0, z: 0 });

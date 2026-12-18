@@ -159,6 +159,12 @@ class GhostBrain implements GhostController {
   private readonly pos: Vec3 = { x: 0, y: 0, z: 0 };
   private yaw = 0;
   private targetId: PlayerId | null = null;
+  /**
+   * The one investigator a one-target ghost is bound to, for the whole
+   * contract. Set once, on first notice (or first hunt pick), and cleared
+   * only when that investigator dies — hunt exits never clear it.
+   */
+  private bansheeTargetId: PlayerId | null = null;
   /** Who the ghost has actually detected this frame, as opposed to an assigned hunt target. */
   private detectedId: PlayerId | null = null;
 
@@ -630,6 +636,7 @@ class GhostBrain implements GhostController {
     // The Gallu calms down again after a hunt.
     this.enragedState = false;
     if (this.targetId === id) this.targetId = null;
+    if (this.bansheeTargetId === id) this.bansheeTargetId = null;
     if (this.mode === 'hunt') {
       this.mode = 'retreat';
       this.modeTimer = 4;
@@ -772,7 +779,15 @@ class GhostBrain implements GhostController {
     // A player within reach becomes the ghost's target.
     const near = this.noticedPlayer(ctx);
     if (near && !this.killed.has(near.id)) {
-      this.targetId = near.id;
+      // A one-target ghost binds to the first investigator it notices and
+      // keeps that one, whoever else wanders close afterwards.
+      if (this.rule.onlyTargetsOne && this.bansheeTargetId === null) {
+        this.bansheeTargetId = near.id;
+      }
+      this.targetId =
+        this.rule.onlyTargetsOne && this.bansheeTargetId !== null
+          ? this.bansheeTargetId
+          : near.id;
       this.mode = 'stalk';
       return;
     }
@@ -1341,11 +1356,15 @@ class GhostBrain implements GhostController {
     // huntSenseRange does not filter this pick: a hunt begun with everybody
     // beyond it still runs and chases its target. The range gates acquiring
     // a new target mid-hunt (noticedPlayer) and the kill itself.
-    // Some ghosts pick one investigator and leave the rest of the team alone.
-    if (this.rule.onlyTargetsOne && this.targetId !== null) {
+    // Some ghosts pick one investigator and leave the rest of the team
+    // alone — for the whole contract, not just while a target is assigned.
+    if (this.rule.onlyTargetsOne && this.bansheeTargetId !== null) {
       for (const p of ctx.players) {
-        if (p.id === this.targetId && !p.dead) return this.targetId;
+        if (p.id === this.bansheeTargetId && !p.dead) return this.bansheeTargetId;
       }
+      // The chosen one is gone without a death path clearing the binding:
+      // it lapses, and the pick below binds afresh.
+      this.bansheeTargetId = null;
     }
     let best: PlayerState | null = null;
     for (const p of ctx.players) {
@@ -1359,7 +1378,11 @@ class GhostBrain implements GhostController {
         if (dist3D(this.pos, p.pos) < dist3D(this.pos, best.pos)) best = p;
       }
     }
-    return best ? best.id : null;
+    const picked = best ? best.id : null;
+    // A one-target ghost's first hunt pick is the binding, if noticing
+    // never got there first.
+    if (picked !== null && this.rule.onlyTargetsOne) this.bansheeTargetId = picked;
+    return picked;
   }
 
   /**
@@ -1461,6 +1484,8 @@ class GhostBrain implements GhostController {
     this.huntCooldown = this.breather(this.modeTimer + 6 + ctx.random() * 6);
     this.huntTime = 0;
     this.targetId = null;
+    // The bound investigator is dead: the one-target binding ends here.
+    if (this.bansheeTargetId === target.id) this.bansheeTargetId = null;
     this.path = EMPTY_PATH;
     this.pathIndex = 0;
     this.chooseRetreatDestination(ctx);
