@@ -14,8 +14,8 @@
  *   finishable  the objective can be completed in the building it was given
  *   solvable    the board names the ghost from the readings it leaves, and
  *               no other ghost fits those readings
- *   hauntable   the ghost has a room of its own there, or the contract says
- *               plainly that it has not
+ *   hauntable   the ghost has a room of its own there; a building with none
+ *               of the ghost's rooms refuses the combination
  *   paid        the award is exactly what the rules pay for that night
  *
  * It also drives the generator into the combinations that cannot be made
@@ -43,7 +43,12 @@ import {
   identifyingEvidence,
 } from '../src/game/deduction.js';
 import { DIFFICULTY_ORDER } from '../src/game/rules/difficulty.js';
-import { contractReward } from '../src/game/rules/reward.js';
+import { contractOutcomeReward, contractReward } from '../src/game/rules/reward.js';
+import {
+  createEconomy,
+  payoutShare,
+  publishPayout,
+} from '../src/game/economy/index.js';
 import { OBJECTIVE_KINDS, objectiveIsOffered } from '../src/game/objectives/rules.js';
 import { objectivePool } from '../src/game/match.js';
 import { generateLevel } from '../src/game/level/index.js';
@@ -549,6 +554,109 @@ check(
     : contracts.length + ' contracts paid',
 );
 
+/*
+ * The same money, worked out by hand from reward.ts read as a spec - not by
+ * calling it. Base 240; tier multipliers easy 0.7 / medium 1 / insane 1.6 /
+ * challenge 2.1; objective multipliers identify 1 / photo 1.2; a ghost
+ * rating of 3 contributes x1.1 (0.8 + 3*0.1); survival is 240 x the tier
+ * rate (0.10 / 0.15 / 0.25 / 0.50) x survivors/4. Each step rounds as the
+ * rules round their increments, so a total is round(240*tier*obj*1.1) +
+ * round(240*rate*survivors/4). If these literals and the rules ever part
+ * company, this table - not the rules - is the witness that says so.
+ */
+const EXPECTED_PAYOUTS: readonly {
+  tier: (typeof DIFFICULTY_ORDER)[number];
+  objective: 'identify' | 'photo';
+  survivors: number;
+  expected: number;
+}[] = [
+  // easy/identify/4: round(240*.7*1*1.1)=185, + round(240*.10*4/4)=24 -> 209
+  { tier: 'easy', objective: 'identify', survivors: 4, expected: 209 },
+  // easy/identify/1: 185 + round(240*.10*1/4)=6 -> 191
+  { tier: 'easy', objective: 'identify', survivors: 1, expected: 191 },
+  // easy/photo/4: round(240*.7*1.2*1.1)=222, + 24 -> 246
+  { tier: 'easy', objective: 'photo', survivors: 4, expected: 246 },
+  // easy/photo/1: 222 + 6 -> 228
+  { tier: 'easy', objective: 'photo', survivors: 1, expected: 228 },
+  // medium/identify/4: round(240*1*1*1.1)=264, + round(240*.15*4/4)=36 -> 300
+  { tier: 'medium', objective: 'identify', survivors: 4, expected: 300 },
+  // medium/identify/1: 264 + round(240*.15*1/4)=9 -> 273
+  { tier: 'medium', objective: 'identify', survivors: 1, expected: 273 },
+  // medium/photo/4: round(240*1*1.2*1.1)=317, + 36 -> 353
+  { tier: 'medium', objective: 'photo', survivors: 4, expected: 353 },
+  // medium/photo/1: 317 + 9 -> 326
+  { tier: 'medium', objective: 'photo', survivors: 1, expected: 326 },
+  // insane/identify/4: round(240*1.6*1*1.1)=422, + round(240*.25*4/4)=60 -> 482
+  { tier: 'insane', objective: 'identify', survivors: 4, expected: 482 },
+  // insane/identify/1: 422 + round(240*.25*1/4)=15 -> 437
+  { tier: 'insane', objective: 'identify', survivors: 1, expected: 437 },
+  // insane/photo/4: round(240*1.6*1.2*1.1)=507, + 60 -> 567
+  { tier: 'insane', objective: 'photo', survivors: 4, expected: 567 },
+  // insane/photo/1: 507 + 15 -> 522
+  { tier: 'insane', objective: 'photo', survivors: 1, expected: 522 },
+  // challenge/identify/4: round(240*2.1*1*1.1)=554, + round(240*.50*4/4)=120 -> 674
+  { tier: 'challenge', objective: 'identify', survivors: 4, expected: 674 },
+  // challenge/identify/1: 554 + round(240*.50*1/4)=30 -> 584
+  { tier: 'challenge', objective: 'identify', survivors: 1, expected: 584 },
+  // challenge/photo/4: round(240*2.1*1.2*1.1)=665, + 120 -> 785
+  { tier: 'challenge', objective: 'photo', survivors: 4, expected: 785 },
+  // challenge/photo/1: 665 + 30 -> 695
+  { tier: 'challenge', objective: 'photo', survivors: 1, expected: 695 },
+];
+const payoutMismatches: string[] = [];
+for (const row of EXPECTED_PAYOUTS) {
+  const actual = contractOutcomeReward(
+    'win',
+    row.tier,
+    row.objective,
+    3,
+    row.survivors,
+  ).total;
+  if (actual !== row.expected) {
+    payoutMismatches.push(
+      row.tier +
+        '/' +
+        row.objective +
+        '/' +
+        row.survivors +
+        ': rules pay ' +
+        actual +
+        ', hand-worked table says ' +
+        row.expected,
+    );
+  }
+}
+check(
+  'the rules pay the hand-worked table, tier by tier, kind by kind',
+  payoutMismatches.length === 0,
+  payoutMismatches.length
+    ? payoutMismatches.slice(0, 3).join(' | ')
+    : EXPECTED_PAYOUTS.length + ' hand-worked entries agree',
+);
+
+// The published split is what a wallet credits: one generated contract's id
+// travels onto the payout, and a fresh wallet's delta is exactly the share.
+const roundTripContract = contracts[0];
+const published = publishPayout(
+  roundTripContract.award.total,
+  [
+    { id: 'a', alive: true },
+    { id: 'b', alive: true },
+  ],
+  roundTripContract.id,
+);
+const roundTripWallet = createEconomy(0);
+const roundTripShare = payoutShare(published, 'a');
+const roundTripPaid = roundTripWallet.applyPayout(published, 'a');
+const roundTripAgain = roundTripWallet.applyPayout(published, 'a');
+check(
+  'a published payout credits a fresh wallet by exactly its share, once',
+  roundTripPaid === roundTripShare &&
+    roundTripWallet.money === roundTripShare &&
+    roundTripAgain === 0,
+  roundTripWallet.money + ' credited of ' + roundTripShare + ' promised',
+);
+
 /* ------------------------------------------------------------- the coverage */
 
 console.log('\nTHE COVERAGE');
@@ -628,7 +736,7 @@ check(
 check(
   'most contracts put the ghost in a room of its own',
   haunting > contracts.length / 2,
-  haunting + ' haunt a room of their own, ' + plain + ' say plainly that they have not',
+  haunting + ' haunt a room of their own, ' + plain + ' were issued without one',
 );
 
 /* ------------------------------------------------------------- the refusals */
@@ -694,6 +802,34 @@ check(
   'a contract with a ghost that does not exist is refused',
   !noGhost.ok,
   noGhost.ok ? 'a ghost called gengar was handed over' : noGhost.refusal.reason,
+);
+
+// The hauntable proof, pinned: a building handed to the generator with none
+// of the ghost's preferred rooms left in it must refuse, however honest the
+// other proofs are. Every shipped map generates its activity rooms, so the
+// roomless building is built by taking those rooms out of a real level.
+const homelessMap = MAP_SPECS[0];
+const homelessGhost = GHOST_ROSTER.find((ghost) => ghost.id === 'demon')!;
+const homelessLevel = levels.get(homelessMap.id)!;
+const homeless = generateContract({
+  seed: 4242,
+  difficulty: 'medium',
+  mapId: homelessMap.id,
+  ghostId: homelessGhost.id,
+  objective: 'identify',
+  level: {
+    ...homelessLevel,
+    rooms: homelessLevel.rooms.filter(
+      (room) => !homelessMap.activityRooms.includes(room.type),
+    ),
+  },
+});
+check(
+  'a ghost with no room of its own in the building is refused',
+  !homeless.ok &&
+    homeless.refusal.code === 'no-honest-combination' &&
+    homeless.refusal.reason.includes('has no room of its own'),
+  homeless.ok ? 'the roomless building was handed over' : homeless.refusal.reason,
 );
 
 check(

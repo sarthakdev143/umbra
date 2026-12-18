@@ -28,8 +28,8 @@
  *   finishable  the objective can be completed in this building
  *   solvable    the readings name this ghost and no other one, and a reading
  *               that lies can never rule it out
- *   hauntable   the ghost has a room of its own here, or the contract says
- *               plainly that it has not
+ *   hauntable   the ghost has a room of its own here; a building with none
+ *               of the ghost's rooms refuses the combination
  *   paid        the award is exactly what the rules pay for this night
  */
 
@@ -378,7 +378,7 @@ function buildContract(input: {
       ' has no room of its own in this building - it prefers ' +
       preferred.join(', ') +
       ' - so it will haunt whatever it finds.';
-  const hauntable = matches.length > 0 || (hauntRoom === null && Boolean(hauntNote));
+  const hauntable = matches.length > 0;
   proofs.push({
     id: 'hauntable',
     ok: hauntable,
@@ -386,6 +386,17 @@ function buildContract(input: {
       ? 'the ' + ghost.name + ' haunts the ' + hauntRoom
       : (hauntNote ?? ''),
   });
+  if (!hauntable) {
+    return refuse({
+      code: 'no-honest-combination',
+      reason:
+        hauntNote ?? 'the ' + ghost.name + ' has no room of its own in this building',
+      mapId: spec.id,
+      difficulty: request.difficulty,
+      ghostId: ghost.id,
+      objective,
+    });
+  }
 
   /* ---------------------------------------------------------------- paid */
   const award = contractReward(
