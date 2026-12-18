@@ -2,8 +2,8 @@
  * Proves the frame budget is real, without a browser.
  *
  * The development machine has no GPU, so no browser can be run here to count
- * draw calls on a real GPU. What this does instead is build every map
- * headlessly, count what the scene would submit the way three.js counts it,
+ * draw calls on a real GPU. What this does instead is build every map at
+ * three fixed seeds, count what the scene would submit the way three.js counts it,
  * and hold the result against the budget in `src/render/perf/budget.ts` -
  * the same budget the F3 overlay prints and the same one the adaptive
  * quality acts on.
@@ -50,7 +50,19 @@ import type { PerfReading } from '../src/render/perf/measure.js';
 import type { QualityAction } from '../src/render/perf/adapt.js';
 import type { QualityLevel } from '../src/core/types.js';
 
-const seed = 20251214;
+/**
+ * The seeds every map is measured at. Fixed and arbitrary, pinned so a
+ * failure reproduces: 20251214 is the original measurement seed (every
+ * number in this file's history was taken at it); the other two keep a
+ * map that only fits the budget for one lucky layout from passing. The
+ * full sweep runs at all three on all eight maps: the single-seed run
+ * took ~11 s wall, so tripling the seeds stays near half a minute and
+ * needs no sampling compromise.
+ */
+const SEEDS = [20251214, 987654321, 424242] as const;
+
+/** The original seed, still used by the candle-pool section below. */
+const seed = SEEDS[0];
 
 /** The height of the investigator's eye. */
 const EYE = 1.66;
@@ -85,9 +97,11 @@ const EXPECTED_CHAIN: Record<QualityLevel, string[]> = {
   ultra: ['render', 'ssao', 'bloom', 'grade', 'output'],
 };
 
-/** What one map costs. */
+/** What one map at one seed costs. */
 interface MapReport {
   id: string;
+  /** The seed this run was generated from. */
+  seed: number;
   rooms: number;
   objects: number;
   meshes: number;
@@ -126,8 +140,13 @@ const SHADOW_DRAW_BOUND = 0;
 const reports: MapReport[] = [];
 let anyDropped = false;
 
-for (const spec of MAP_SPECS) {
-  const level = generateLevel(spec, seed);
+/** Every map at every seed: the budget must hold for the worst layout, not the measured one. */
+const MAP_SEED_RUNS = MAP_SPECS.flatMap((spec) =>
+  SEEDS.map((runSeed) => ({ spec, runSeed })),
+);
+
+for (const { spec, runSeed } of MAP_SEED_RUNS) {
+  const level = generateLevel(spec, runSeed);
   const system = new RenderSystem();
   // The high preset is the one the numbers are reported at.
   system.setQuality('high');
@@ -211,35 +230,35 @@ for (const spec of MAP_SPECS) {
   };
 
   check(
-    `map "${spec.id}": the scene builds and its draw calls are inside the budget`,
+    `map "${spec.id}" seed ${runSeed}: the scene builds and its draw calls are inside the budget`,
     drawCalls <= FRAME_BUDGET.drawCalls,
     `${drawCalls} of ${FRAME_BUDGET.drawCalls}`,
   );
   check(
-    `map "${spec.id}": the triangles are inside the budget`,
+    `map "${spec.id}" seed ${runSeed}: the triangles are inside the budget`,
     triangles <= FRAME_BUDGET.triangles,
     `${num(triangles)} of ${num(FRAME_BUDGET.triangles)}`,
   );
   check(
-    `map "${spec.id}": the shadow-casting lights are inside the budget`,
+    `map "${spec.id}" seed ${runSeed}: the shadow-casting lights are inside the budget`,
     shadowCasters <= FRAME_BUDGET.shadowCasters,
     `${shadowCasters} of ${FRAME_BUDGET.shadowCasters}`,
   );
   check(
-    `map "${spec.id}": the shadow-map draws are inside the bound`,
+    `map "${spec.id}" seed ${runSeed}: the shadow-map draws are inside the bound`,
     shadowDrawCalls <= SHADOW_DRAW_BOUND,
     `${shadowDrawCalls} of ${SHADOW_DRAW_BOUND}`,
   );
   for (const quality of QUALITY_ORDER) {
     const drawn = drawnByQuality[quality] ?? 0;
     check(
-      `map "${spec.id}": the lights drawn at ${quality} are inside the budget`,
+      `map "${spec.id}" seed ${runSeed}: the lights drawn at ${quality} are inside the budget`,
       drawn <= lightsAllowed(quality),
       `${drawn} of ${lightsAllowed(quality)}`,
     );
   }
   check(
-    `map "${spec.id}": the culling switches off the point lights that are far away`,
+    `map "${spec.id}" seed ${runSeed}: the culling switches off the point lights that are far away`,
     farEnough(pointsKept, pointsDropped),
     pointsDropped.length
       ? `${pointsDropped.length} dropped, the nearest at ${pointsDropped
@@ -248,7 +267,7 @@ for (const spec of MAP_SPECS) {
       : 'nothing to drop',
   );
   check(
-    `map "${spec.id}": the culling switches off the spot lights that are far away`,
+    `map "${spec.id}" seed ${runSeed}: the culling switches off the spot lights that are far away`,
     farEnough(spotsKept, spotsDropped),
     spotsDropped.length
       ? `${spotsDropped.length} dropped, the nearest at ${spotsDropped
@@ -260,6 +279,7 @@ for (const spec of MAP_SPECS) {
 
   reports.push({
     id: spec.id,
+    seed: runSeed,
     rooms: level.rooms.length,
     objects,
     meshes,
@@ -887,6 +907,7 @@ console.log(
 console.log('');
 console.log(
   pad('map', 16) +
+    pad('seed', 11) +
     pad('rooms', 7) +
     pad('objects', 9) +
     pad('meshes', 8) +
@@ -903,6 +924,7 @@ console.log(
 for (const report of reports) {
   console.log(
     pad(report.id, 16) +
+      pad(report.seed, 11) +
       pad(report.rooms, 7) +
       pad(report.objects, 9) +
       pad(report.meshes, 8) +
