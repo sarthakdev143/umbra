@@ -25,6 +25,8 @@ export const OBJECTIVES = {
   'objective.relic.label': 'Bring the relic to the van',
   /** The contract that carries the keys out of the building. */
   'objective.escape.label': 'Find the keys, escape',
+  /** The prompt when a sealed relic refuses to be lifted yet. */
+  'objective.relic.sealed': 'Sealed — gather more readings to break the seal',
 
   /** The gentlest tier, as the lobby names it. */
   'tier.easy.label': 'Easy',

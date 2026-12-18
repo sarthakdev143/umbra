@@ -132,6 +132,14 @@ for (const kind of PHYSICAL_OBJECTIVE_KINDS) {
   );
   if (!item) continue;
 
+  // A gated kind (the sealed relic) is driven with its threshold witnessed,
+  // as a team that has done the evidence work would arrive at it.
+  objectives.update(
+    1 / 60,
+    makeContext({
+      readingsCount: objectiveRule(kind).requiresReadings ?? 0,
+    }),
+  );
   const picked = objectives.tryPickup('p1', item.pos);
   // The carrier walks to the truck: the item rides with them.
   const ctx = makeContext({ players: [playerAt(van)] });
@@ -149,6 +157,62 @@ for (const kind of OBJECTIVE_KINDS) {
   const objectives = createObjectiveSystem();
   const item = objectives.spawn(kind, level, 4242);
   check('the ' + kind + ' has no prop to find', item === null);
+}
+
+/* ------------------------------------------------- distinct predicates */
+
+console.log('\nDISTINCT PREDICATES');
+// A kind's completion predicate: route + completion event + destroyable +
+// readings required + tiers. Bone and urn are the one named collision -
+// identical on every axis, differing only in the prop - and every other
+// pair must differ. (Destroyable mirrors DESTROYABLE_KINDS in system.ts.)
+const predicateOf = (kind: (typeof OBJECTIVE_KINDS)[number]): string => {
+  const rule = objectiveRule(kind);
+  const destroyable = kind === 'bone' || kind === 'urn';
+  return [
+    rule.route,
+    rule.completionEvent ?? '-',
+    destroyable ? 'destroyable' : 'indestructible',
+    String(rule.requiresReadings ?? 0),
+    rule.tiers.join(','),
+  ].join('|');
+};
+const collisions: string[] = [];
+for (let i = 0; i < OBJECTIVE_KINDS.length; i++) {
+  for (let j = i + 1; j < OBJECTIVE_KINDS.length; j++) {
+    const a = OBJECTIVE_KINDS[i]!;
+    const b = OBJECTIVE_KINDS[j]!;
+    if (predicateOf(a) === predicateOf(b)) collisions.push(a + '=' + b);
+  }
+}
+check(
+  'every kind has a distinct completion predicate (bone/urn the named pair)',
+  collisions.length === 1 && collisions[0] === 'bone=urn',
+  collisions.join(', ') || 'none',
+);
+check(
+  'the relic is the gated kind: two readings break its seal',
+  objectiveRule('relic').requiresReadings === 2 &&
+    OBJECTIVE_KINDS.every(
+      (kind) => kind === 'relic' || !objectiveRule(kind).requiresReadings,
+    ),
+  'relic requires ' + String(objectiveRule('relic').requiresReadings),
+);
+
+console.log('\nTHE SEALED RELIC');
+{
+  const sealed = createObjectiveSystem();
+  const sealedItem = sealed.spawn('relic', level, 4242);
+  check('the relic is placed', sealedItem !== null);
+  if (sealedItem) {
+    sealed.update(1 / 60, makeContext({ readingsCount: 1 }));
+    check(
+      'the relic refuses a pickup at one reading',
+      !sealed.tryPickup('p1', sealed.item!.pos),
+    );
+    sealed.update(1 / 60, makeContext({ readingsCount: 2 }));
+    check('the relic opens at two readings', sealed.tryPickup('p1', sealed.item!.pos));
+  }
 }
 
 console.log('\nTHE GHOST HAS A FAIR CHANCE');

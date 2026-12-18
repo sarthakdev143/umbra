@@ -368,21 +368,22 @@ agrees on both machines, and `tools/inspect-placement.ts` checks that the
 object the game places is the object the contract named, that it is not
 already at the truck, and that it can still be carried out.
 
-| Kind       | Route      | Finished by                     | Ghost can defend it | Tiers                |
-| ---------- | ---------- | ------------------------------- | ------------------- | -------------------- |
-| `identify` | `board`    | naming the ghost on the board   | yes                 | all four             |
-| `photo`    | `event`    | the `photograph` event          | yes                 | easy, medium, insane |
-| `smudge`   | `event`    | the `smudge` event              | yes                 | easy, medium, insane |
-| `bone`     | `delivery` | carrying the bone to the truck  | yes                 | all four             |
-| `urn`      | `delivery` | carrying the urn to the truck   | yes                 | all four             |
-| `relic`    | `delivery` | carrying the relic to the truck | no                  | all four             |
-| `escape`   | `delivery` | carrying the keys to the truck  | yes                 | easy, medium         |
+| Kind       | Route      | Finished by                                               | Ghost can defend it | Tiers                |
+| ---------- | ---------- | --------------------------------------------------------- | ------------------- | -------------------- |
+| `identify` | `board`    | naming the ghost on the board                             | yes                 | all four             |
+| `photo`    | `event`    | the `photograph` event                                    | yes                 | easy, medium, insane |
+| `smudge`   | `event`    | the `smudge` event                                        | yes                 | easy, medium, insane |
+| `bone`     | `delivery` | carrying the bone to the truck                            | yes                 | all four             |
+| `urn`      | `delivery` | carrying the urn to the truck                             | yes                 | all four             |
+| `relic`    | `delivery` | carrying the sealed relic to the truck (2 readings first) | yes                 | all four             |
+| `escape`   | `delivery` | carrying the keys to the truck                            | yes                 | easy, medium         |
 
 Four of the seven are physical: the bone, the urn, the relic and the house
 keys are objects in the world that an investigator finds, picks up and carries
 out to the van. The ghost can break the bone and the urn while they lie on the
-floor; it cannot break the relic or the keys, so on those two it can only
-stand in the way.
+floor; it cannot break the relic or the keys. The relic is sealed instead: it
+cannot be picked up until the team holds two reliable readings, so the ghost
+defends it by hunting the witnesses. It pays 1.45x like the bone and the urn.
 
 ---
 

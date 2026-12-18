@@ -59,6 +59,11 @@ export interface ObjectiveRule {
   readonly completionEvent: string | null;
   /** True when the objective is an object in the world. */
   readonly physical: boolean;
+  /**
+   * Reliable evidence readings the team must hold before the item can be
+   * picked up (the sealed relic). Absent means ungated.
+   */
+  readonly requiresReadings?: number;
   /** The tiers that offer it. */
   readonly tiers: readonly Difficulty[];
 }
@@ -172,14 +177,15 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
   {
     kind: 'relic',
     label: t('objective.relic.label'),
-    verb: 'Find the relic, pick it up and carry it out to the truck.',
-    tools: ['flashlight'],
-    ghostCanDefend: false,
+    verb: 'Gather two readings to break the seal, then carry the relic out.',
+    tools: ['emf', 'spiritbox', 'thermometer', 'uv', 'dots', 'book', 'camera'],
+    ghostCanDefend: true,
     defence:
-      'The relic cannot be broken, so the ghost cannot take it away - it can only stand in the way.',
+      'The seal keeps it shut until the team has witnessed two readings; the ghost can only hunt the witnesses.',
     route: 'delivery',
     completionEvent: null,
     physical: true,
+    requiresReadings: 2,
     tiers: ['easy', 'medium', 'insane', 'challenge'],
   },
   {
@@ -246,6 +252,21 @@ export function objectiveRulesAudit(): string[] {
     }
     if (rule.route === 'delivery' && !isPhysicalObjective(rule.kind)) {
       lies.push(rule.kind + ' is a delivery with nothing to carry');
+    }
+    if (
+      rule.requiresReadings !== undefined &&
+      !(rule.route === 'delivery' && isPhysicalObjective(rule.kind))
+    ) {
+      lies.push(rule.kind + ' is gated by readings but is not a carried item');
+    }
+    if (
+      rule.requiresReadings !== undefined &&
+      (!Number.isInteger(rule.requiresReadings) || rule.requiresReadings < 1)
+    ) {
+      lies.push(
+        rule.kind +
+          ' gates pickup on a readings count that is not a positive whole number',
+      );
     }
   }
 

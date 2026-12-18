@@ -105,10 +105,15 @@ const SURVIVAL_RATE: Record<Difficulty, number> = {
   challenge: CHALLENGE_RULES.survivalBonus,
 };
 
-/** The objective multiplier: a physical objective pays more than a name. */
+/**
+ * The objective multiplier: a physical objective pays more than a name.
+ * The relic pays with the bone and the urn (1.45): it is evidence work
+ * (two readings to break its seal) plus the carry, against the bone/urn's
+ * break risk - different labour, same tier of reward.
+ */
 function objectiveMultiplier(objective: RewardObjective): number {
   if (objective === 'identify') return 1;
-  if (objective === 'bone' || objective === 'urn') return 1.45;
+  if (objective === 'bone' || objective === 'urn' || objective === 'relic') return 1.45;
   return 1.2;
 }
 

@@ -48,7 +48,7 @@ import {
   mixObjectiveSeed,
 } from './item.js';
 import type { ObjectiveItem } from './item.js';
-import { isPhysicalObjective } from './rules.js';
+import { isPhysicalObjective, objectiveRule } from './rules.js';
 import type { ObjectiveKind } from './rules.js';
 
 export type { ObjectiveItem };
@@ -65,6 +65,12 @@ export interface ObjectiveContext {
   ghostPos: Vec3 | null;
   /** True when the ghost is close enough to destroy the item. */
   ghostNear: (pos: Vec3) => boolean;
+  /**
+   * Reliable evidence readings the team currently holds. Absent means 0:
+   * a gated item (the sealed relic) stays sealed until a host supplies a
+   * count - the seal holds by default, never by accident of omission.
+   */
+  readingsCount?: number;
   random: () => number;
   /** Emit a world event so clients can play the matching sound. */
   emit: (event: {
@@ -188,6 +194,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   private fallHeight = 0;
   private fallVelocity = 0;
   private falling = false;
+  /** Latest readings count from the host context; absent stays 0 (sealed). */
+  private readings = 0;
 
   spawn(
     kind: ObjectiveKind,
@@ -217,6 +225,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   }
 
   update(dt: number, ctx: ObjectiveContext): void {
+    if (ctx.readingsCount !== undefined) this.readings = ctx.readingsCount;
     const item = this.current;
     if (!item) return;
 
@@ -317,6 +326,23 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     const item = this.current;
     if (!item || item.destroyed || item.carried) return false;
     if (distance2D(item.pos, pos) > PICKUP_RANGE) return false;
+    // The sealed relic: below the readings threshold the seal holds -
+    // refused, with an objectiveSealed event so the refusal is visible.
+    const required = objectiveRule(item.kind).requiresReadings ?? 0;
+    if (required > 0 && this.readings < required) {
+      this.pending.push({
+        kind: 'objectiveSealed',
+        pos: { ...item.pos },
+        id: item.id,
+        data: {
+          itemKind: item.kind,
+          playerId,
+          readings: this.readings,
+          required,
+        },
+      });
+      return false;
+    }
 
     item.carried = true;
     item.carrierId = playerId;

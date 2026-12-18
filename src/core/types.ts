@@ -156,6 +156,8 @@ export type WorldEventKind =
   | 'sanityDrain'
   /** The investigator is near the hidden objective. */
   | 'objectiveHint'
+  /** A pickup was refused because the relic's seal needs more readings. */
+  | 'objectiveSealed'
   /** The ghost pushed a ball across the floor. */
   | 'ghostBall'
   /** The ghost put a lit candle or lamp out. */

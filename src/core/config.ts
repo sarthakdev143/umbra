@@ -54,7 +54,6 @@ export const CONFIG = {
     baseSpeed: 1.35,
     huntSpeed: 3.15,
     baseAggression: 0.45,
-    sanityDrainPerSec: 0.8,
     killRange: 1.15,
     throwCooldownSec: 22,
     flickerCooldownSec: 30,

@@ -82,6 +82,24 @@ if ('baseReward' in CONFIG.economy) {
     'CONFIG.economy.baseReward exists again: BASE_REWARD in src/game/rules/reward.ts is the sole source',
   );
 }
+// S13 redux: the ghost proximity drain rate lives only in
+// GHOST_PROXIMITY_DRAIN_PER_SEC (src/game/sanity.ts), sourced from
+// CONFIG.sanity.decayNearGhost. The old CONFIG.ghost.sanityDrainPerSec
+// had no reader after the aliasing; this pin stops it creeping back.
+if ('sanityDrainPerSec' in CONFIG.ghost) {
+  fail(
+    'CONFIG.ghost.sanityDrainPerSec exists again: GHOST_PROXIMITY_DRAIN_PER_SEC in src/game/sanity.ts is the sole source',
+  );
+}
+
+// S13/S15: the ghost proximity drain is GHOST_PROXIMITY_DRAIN_PER_SEC in
+// src/game/sanity.ts, sourced from CONFIG.sanity.decayNearGhost. The old
+// second constant had no reader after the alias; pin its absence.
+if ('sanityDrainPerSec' in CONFIG.ghost) {
+  fail(
+    'CONFIG.ghost.sanityDrainPerSec exists again: GHOST_PROXIMITY_DRAIN_PER_SEC in src/game/sanity.ts is the sole source',
+  );
+}
 
 const pad = (s, n) => String(s).padEnd(n, ' ');
 const line = (label, value) => `  ${pad(label, 34)}${value}`;

@@ -150,6 +150,20 @@ function proveDelivery(input: FinishInput): FinishResult {
       );
     }
 
+    // A gated kind (the sealed relic) must refuse below its readings
+    // threshold and open at it - both halves are the promise.
+    const required = objectiveRule(kind).requiresReadings ?? 0;
+    if (required > 0) {
+      objectives.update(1 / 60, objectiveContext(level, van, 0));
+      if (objectives.tryPickup(INVESTIGATOR, placement)) {
+        return fail(
+          'item-unreachable',
+          'the ' + kind + ' was picked up below its seal threshold',
+        );
+      }
+      objectives.update(1 / 60, objectiveContext(level, van, required));
+    }
+
     if (!objectives.tryPickup(INVESTIGATOR, placement)) {
       return fail('item-unreachable', 'the ' + kind + ' could not be picked up');
     }
@@ -310,7 +324,11 @@ export function reachFailure(
  * The context the objective system is driven with: one investigator standing
  * by the truck, no ghost, no events.
  */
-function objectiveContext(level: LevelData, van: Vec3): ObjectiveContext {
+function objectiveContext(
+  level: LevelData,
+  van: Vec3,
+  readingsCount = 0,
+): ObjectiveContext {
   return {
     level,
     players: [playerAt(van)],
@@ -319,6 +337,7 @@ function objectiveContext(level: LevelData, van: Vec3): ObjectiveContext {
     vanPos: van,
     ghostPos: null,
     ghostNear: () => false,
+    readingsCount,
     random: () => 0.5,
     emit: () => {},
   };
