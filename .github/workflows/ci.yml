@@ -64,6 +64,22 @@ jobs:
           path: public/assets
       - name: Build
         run: npm run build
+      # Bundle-size gate for the entry chunk: vite.config.ts raises
+      # chunkSizeWarningLimit to 6144, so nothing alarms as it grows. Measured
+      # 2026-12-18 (HEAD cf810f2 tree, gzip level 6): 1952548 bytes; ceiling is
+      # measured x1.1. To raise it honestly, name the deliberate change and
+      # update this comment and the number together.
+      - name: Index chunk gzip budget
+        run: |
+          ceiling=2147803
+          for chunk in dist/assets/index-*.js; do
+            size=$(gzip -cn "$chunk" | wc -c | tr -d ' ')
+            echo "index chunk $chunk gzip: $size bytes (ceiling $ceiling bytes)"
+            if [ "$size" -gt "$ceiling" ]; then
+              echo "::error::index chunk $chunk gzip is $size bytes, above the $ceiling byte ceiling"
+              exit 1
+            fi
+          done
       # Pages rejects an artifact that contains symlinks or hard links, which the
       # zip extraction on the runner can introduce into the asset tree.
       - name: Flatten the built site
