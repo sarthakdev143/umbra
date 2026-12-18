@@ -67,7 +67,7 @@ export const CONFIG = {
      * the number would suggest. It has to be bright enough to read a room several
      * metres away without turning a wall at arm's length into a white disc.
      */
-    intensity: 10,
+    intensity: 16,
     /**
      * The spill around the investigator, so the near field is never pitch black.
      * Short range and quick falloff: it reads as the torch in their hand.
@@ -80,8 +80,8 @@ export const CONFIG = {
      * harder to read, so it is wide enough to light a doorway and the wall
      * around it.
      */
-    angleDeg: 44,
-    penumbra: 0.55,
+    angleDeg: 34,
+    penumbra: 0.9,
     /**
      * Light falloff.
      *
@@ -90,7 +90,7 @@ export const CONFIG = {
      * Between 1 and 2 the beam still reaches across a room but the near wall
      * keeps its texture, which is what makes the torch read as a torch.
      */
-    decay: 1.5,
+    decay: 2.0,
   },
   economy: {
     // Mirrored by BASE_REWARD in src/game/rules/reward.ts, which is the

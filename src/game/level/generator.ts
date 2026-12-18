@@ -869,7 +869,15 @@ function buildLightRig(
   moon.name = 'level:moon';
   moon.position.set(centre.x + span * 0.4, span * 1.1, centre.z - span * 0.9);
   moon.target.position.set(centre.x, 0, centre.z);
-  moon.castShadow = true;
+  // The moon casts no shadow map. Level load strips castShadow from every
+  // level mesh in both the match and menu paths (main.ts: "Only the torch
+  // casts shadows"), so the only casters a moon shadow map could ever
+  // contain are the remote investigators' avatars — rendered into a
+  // building-wide 2048² map every frame, pure bandwidth on integrated
+  // GPUs. The torch spotlight remains the shadow caster; the renderer
+  // sizes this map from the quality profile if that ever changes
+  // (applyQuality in renderer.ts).
+  moon.castShadow = false;
   moon.shadow.mapSize.set(2048, 2048);
   moon.shadow.camera.left = -span * 0.8;
   moon.shadow.camera.right = span * 0.8;
@@ -1234,7 +1242,7 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
 
   const atmosphere = {
     fogColor: mood.fog,
-    fogDensity: 0.026,
+    fogDensity: 0.05,
     background: mood.background,
     ambientIntensity: spec.lighting.ambientIntensity,
     ambientColor: spec.lighting.ambientColor,

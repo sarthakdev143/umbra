@@ -109,7 +109,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'house',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.15,
+      ambientIntensity: 0.09,
       ambientColor: 0x8899bb,
       moonIntensity: 0.46,
       flickerRate: 0.08,
@@ -155,7 +155,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'mansion',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.12,
+      ambientIntensity: 0.07,
       ambientColor: 0x7a86a8,
       moonIntensity: 0.38,
       flickerRate: 0.1,
@@ -223,7 +223,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'school',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.14,
+      ambientIntensity: 0.08,
       ambientColor: 0x8b93a6,
       moonIntensity: 0.52,
       flickerRate: 0.12,
@@ -300,7 +300,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'prison',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.1,
+      ambientIntensity: 0.06,
       ambientColor: 0x6e7a86,
       moonIntensity: 0.38,
       flickerRate: 0.16,
@@ -376,7 +376,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'farm',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.13,
+      ambientIntensity: 0.08,
       ambientColor: 0x8496a8,
       moonIntensity: 0.46,
       flickerRate: 0.09,
@@ -464,7 +464,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'camp',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.11,
+      ambientIntensity: 0.07,
       ambientColor: 0x6f86a8,
       moonIntensity: 0.62,
       flickerRate: 0.07,
@@ -514,7 +514,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'hospital',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.11,
+      ambientIntensity: 0.07,
       ambientColor: 0x76828f,
       moonIntensity: 0.42,
       flickerRate: 0.14,
@@ -577,7 +577,7 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'asylum',
     floors: 10,
     lighting: {
-      ambientIntensity: 0.09,
+      ambientIntensity: 0.05,
       ambientColor: 0x5f7392,
       moonIntensity: 0.68,
       flickerRate: 0.11,

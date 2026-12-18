@@ -12,19 +12,19 @@
 
 export const OBJECTIVES = {
   /** The contract that names the ghost on the evidence board. */
-  'objective.identify.label': 'Identify the ghost using the evidence board',
+  'objective.identify.label': 'Identify the ghost',
   /** The contract that gets the ghost on the camera. */
-  'objective.photo.label': 'Take a photo of the ghost',
+  'objective.photo.label': 'Photograph the ghost',
   /** The contract that drives the ghost out with a smudge. */
-  'objective.smudge.label': 'Burn a smudge to force the ghost out',
+  'objective.smudge.label': 'Burn a smudge stick',
   /** The contract that carries the bone to the truck. */
-  'objective.bone.label': 'Find the bone and bring it to the van',
+  'objective.bone.label': 'Bring the bone to the van',
   /** The contract that carries the urn to the truck. */
-  'objective.urn.label': 'Find the urn and bring it to the van',
+  'objective.urn.label': 'Bring the urn to the van',
   /** The contract that carries the relic to the truck. */
-  'objective.relic.label': 'Find the relic and bring it to the van',
+  'objective.relic.label': 'Bring the relic to the van',
   /** The contract that carries the keys out of the building. */
-  'objective.escape.label': 'Find the keys and get out of the building',
+  'objective.escape.label': 'Find the keys, escape',
 
   /** The gentlest tier, as the lobby names it. */
   'tier.easy.label': 'Easy',
