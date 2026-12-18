@@ -62,6 +62,13 @@ export function passesFor(profile: QualityProfile): PassName[] {
  */
 const FALLBACK_SIZE: [number, number] = [1280, 720];
 
+/**
+ * How long a cached scene light count may stand before the walk is redone.
+ * Backstop only: the signature in countLights catches structural change
+ * immediately; this bounds what a signature cannot see.
+ */
+const LIGHT_COUNT_CACHE_MS = 1000;
+
 /* ------------------------------------------------------------------ the beam */
 
 /**
@@ -287,6 +294,17 @@ export class RenderSystem {
   private readonly shadowDraws: ShadowDraws = { calls: 0, triangles: 0 };
   /** Whether a frame has been drawn: the report is null until it has. */
   private hasRendered = false;
+  /**
+   * The last counted scene lights and the signature they were counted
+   * against, so frameReport() does not walk the scene on every call.
+   */
+  private lightCountCache: {
+    drawn: number;
+    shadow: number;
+    children: number;
+    shadowsOn: boolean;
+    at: number;
+  } | null = null;
   private canvas!: HTMLCanvasElement;
   private width = 1;
   private height = 1;
@@ -806,17 +824,37 @@ export class RenderSystem {
   /**
    * The lights the frame submitted to the shader.
    *
-   * The count walks the scene, which is a few hundred objects: it is the
-   * price of the overlay saying something true about the lights.
+   * Counting walks the whole scene, so the count is cached and the walk
+   * redone only when its signature changes: the number of scene-root
+   * children (level loads, menu swaps and scene-root prop lights all add
+   * or remove root children — and the renderer never swaps its own scene,
+   * which is created once) and whether shadow maps are on (flipped only
+   * by applyQuality, at init and on a quality change). A one-second bound
+   * covers what a signature cannot see — a root swap that nets to the
+   * same child count between reports, a light added below the root, a
+   * visibility toggle — which is acceptable for a meter reading. During a
+   * level the drawn count barely moves anyway: the cull holds the
+   * per-kind visible count at its quota.
    *
    * @returns the lights that are lit and the ones that cast a shadow
    */
   private countLights(): { drawn: number; shadow: number } {
-    let drawn = 0;
-    let shadow = 0;
     // A light whose shadow map is switched off casts nothing, so it is not
     // counted as a shadow caster.
     const shadowsOn = this.renderer.shadowMap.enabled;
+    const children = this.scene.children.length;
+    const now = performance.now();
+    const cache = this.lightCountCache;
+    if (
+      cache !== null &&
+      cache.children === children &&
+      cache.shadowsOn === shadowsOn &&
+      now - cache.at < LIGHT_COUNT_CACHE_MS
+    ) {
+      return cache;
+    }
+    let drawn = 0;
+    let shadow = 0;
     const walk = (object: THREE.Object3D, parentVisible: boolean): void => {
       const visible = parentVisible && object.visible;
       if (visible) {
@@ -829,6 +867,7 @@ export class RenderSystem {
       for (const child of object.children) walk(child, visible);
     };
     walk(this.scene, true);
+    this.lightCountCache = { drawn, shadow, children, shadowsOn, at: now };
     return { drawn, shadow };
   }
 

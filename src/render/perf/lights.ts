@@ -131,52 +131,88 @@ export function cullLevelLights(
   cameraPosition: THREE.Vector3,
   rule: LightCullRule,
 ): LightCullResult {
-  const kept: { name: string; kind: LevelLightKind; distance: number }[] = [];
-  const droppedByDistance: {
-    name: string;
-    kind: LevelLightKind;
-    distance: number;
-  }[] = [];
+  // The culling pass is eager — the game loop discards the result and lives
+  // on the `visible` flags — but the per-light records are built only when
+  // somebody reads them. The loop culls every frame, so building
+  // {name, kind, distance} objects per light per frame was allocation churn
+  // for a result nobody looked at. The decision (sorted order, distances,
+  // kept flags) is snapshotted in parallel primitive arrays, because a
+  // reader may read an older result after later culls have moved the flags
+  // (the performance inspector does exactly that): rebuilding from
+  // `visible` at read time would report the wrong cull. Names and kinds are
+  // read from the entries when the records are built; nothing renames a
+  // light or re-kinds it after collecting.
+  const order = lights.map((_, index) => index);
+  order.sort(
+    (a, b) =>
+      lights[a].position.distanceTo(cameraPosition) -
+      lights[b].position.distanceTo(cameraPosition),
+  );
+  const distances: number[] = new Array(order.length);
+  const keptFlags: boolean[] = new Array(order.length);
   let points = 0;
   let spots = 0;
+  let keptCount = 0;
 
-  const byDistance = lights
-    .map((entry) => ({
-      entry,
-      distance: entry.position.distanceTo(cameraPosition),
-    }))
-    .sort((a, b) => a.distance - b.distance);
-
-  for (const { entry, distance } of byDistance) {
-    const name = entry.light.name || entry.kind;
+  for (let slot = 0; slot < order.length; slot++) {
+    const entry = lights[order[slot]];
+    distances[slot] = entry.position.distanceTo(cameraPosition);
+    let kept = false;
     if (entry.kind === 'point' && points < rule.points) {
       points++;
-      entry.light.visible = true;
-      kept.push({ name, kind: entry.kind, distance });
-      continue;
-    }
-    if (entry.kind === 'spot' && spots < rule.spots) {
+      kept = true;
+    } else if (entry.kind === 'spot' && spots < rule.spots) {
       spots++;
-      entry.light.visible = true;
-      kept.push({ name, kind: entry.kind, distance });
-      continue;
-    }
-    if (entry.kind === 'directional' || entry.kind === 'hemisphere') {
+      kept = true;
+    } else if (entry.kind === 'directional' || entry.kind === 'hemisphere') {
       // The moon and the fill are not places: they light every room.
-      entry.light.visible = true;
-      kept.push({ name, kind: entry.kind, distance });
-      continue;
+      kept = true;
     }
-    entry.light.visible = false;
-    droppedByDistance.push({ name, kind: entry.kind, distance });
+    entry.light.visible = kept;
+    keptFlags[slot] = kept;
+    if (kept) keptCount++;
   }
 
+  let records: {
+    kept: LightCullResult['kept'];
+    droppedByDistance: LightCullResult['droppedByDistance'];
+  } | null = null;
+  const buildRecords = (): NonNullable<typeof records> => {
+    if (records !== null) return records;
+    const kept: LightCullResult['kept'] = [];
+    const droppedByDistance: LightCullResult['droppedByDistance'] = [];
+    for (let slot = 0; slot < order.length; slot++) {
+      const entry = lights[order[slot]];
+      const record = {
+        name: entry.light.name || entry.kind,
+        kind: entry.kind,
+        distance: distances[slot],
+      };
+      if (keptFlags[slot]) kept.push(record);
+      else droppedByDistance.push(record);
+    }
+    records = { kept, droppedByDistance };
+    return records;
+  };
+
   return {
-    drawn: kept.length,
-    dropped: droppedByDistance.length,
-    points,
-    spots,
-    kept,
-    droppedByDistance,
+    get drawn() {
+      return keptCount;
+    },
+    get dropped() {
+      return order.length - keptCount;
+    },
+    get points() {
+      return points;
+    },
+    get spots() {
+      return spots;
+    },
+    get kept() {
+      return buildRecords().kept;
+    },
+    get droppedByDistance() {
+      return buildRecords().droppedByDistance;
+    },
   };
 }
