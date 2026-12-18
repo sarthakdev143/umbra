@@ -9,10 +9,13 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+// SSAO, bloom and the HDRI loader are imported lazily, at first use: they
+// only run at the higher presets (or in applyEnv), and a machine that
+// detects to low should not parse them for nothing. The type-only imports
+// keep the field types below without the runtime cost.
+import type { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 import type { PostFxParams, QualityLevel } from '../core/types';
 import { CONFIG } from '../core/config';
@@ -269,6 +272,13 @@ export class RenderSystem {
   private gradePass: ReturnType<typeof createGradePass> | null = null;
   private ssaoPass: SSAOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  /** SSAO/Bloom constructors once their chunks have loaded; see buildComposer. */
+  private ssaoModule: typeof SSAOPass | null = null;
+  private bloomModule: typeof UnrealBloomPass | null = null;
+  private optionalPassesPromise: Promise<void> | null = null;
+  private optionalPassesFailed = false;
+  /** Bumped by every buildComposer so a late chunk load rebuilds only the current chain. */
+  private composerEpoch = 0;
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private quality: QualityLevel = 'medium';
@@ -483,15 +493,22 @@ export class RenderSystem {
   }
 
   private buildComposer(): void {
+    const epoch = ++this.composerEpoch;
     this.composer?.dispose();
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(1);
     this.ssaoPass = null;
     this.bloomPass = null;
     this.builtChain = [];
+    const chain = passesFor(this.profile);
+    const wantsSsao = chain.includes('ssao') && this.ssaoModule === null;
+    const wantsBloom = chain.includes('bloom') && this.bloomModule === null;
     // The chain is built from the list, so what runs and what the list says
-    // are the same thing.
-    for (const pass of passesFor(this.profile)) {
+    // are the same thing — except a pass whose chunk has not loaded yet:
+    // it is skipped (and absent from builtChain) until the load lands and
+    // the chain is rebuilt once, below. passNames() still reports the
+    // intended list throughout.
+    for (const pass of chain) {
       switch (pass) {
         case 'render': {
           const renderPass = new CountingRenderPass(
@@ -501,26 +518,38 @@ export class RenderSystem {
           );
           this.scenePass = renderPass;
           this.composer.addPass(renderPass);
+          this.builtChain.push(pass);
           break;
         }
         case 'ssao': {
-          const ssao = new SSAOPass(this.scene, this.camera, this.width, this.height);
-          ssao.kernelRadius = 0.45;
-          ssao.minDistance = 0.002;
-          ssao.maxDistance = 0.12;
-          this.ssaoPass = ssao;
-          this.composer.addPass(ssao);
+          if (this.ssaoModule !== null) {
+            const ssao = new this.ssaoModule(
+              this.scene,
+              this.camera,
+              this.width,
+              this.height,
+            );
+            ssao.kernelRadius = 0.45;
+            ssao.minDistance = 0.002;
+            ssao.maxDistance = 0.12;
+            this.ssaoPass = ssao;
+            this.composer.addPass(ssao);
+            this.builtChain.push(pass);
+          }
           break;
         }
         case 'bloom': {
-          const bloom = new UnrealBloomPass(
-            new THREE.Vector2(this.width, this.height),
-            0.42,
-            0.72,
-            0.86,
-          );
-          this.bloomPass = bloom;
-          this.composer.addPass(bloom);
+          if (this.bloomModule !== null) {
+            const bloom = new this.bloomModule(
+              new THREE.Vector2(this.width, this.height),
+              0.42,
+              0.72,
+              0.86,
+            );
+            this.bloomPass = bloom;
+            this.composer.addPass(bloom);
+            this.builtChain.push(pass);
+          }
           break;
         }
         case 'grade': {
@@ -528,15 +557,68 @@ export class RenderSystem {
           grade.material.uniforms.uResolution.value = [this.width, this.height];
           this.gradePass = grade;
           this.composer.addPass(grade);
+          this.builtChain.push(pass);
           break;
         }
         case 'output': {
           this.composer.addPass(new OutputPass());
+          this.builtChain.push(pass);
           break;
         }
       }
-      this.builtChain.push(pass);
     }
+    if ((wantsSsao || wantsBloom) && !this.optionalPassesFailed) {
+      this.loadOptionalPasses(epoch, wantsSsao, wantsBloom);
+    }
+  }
+
+  /**
+   * Loads the SSAO/Bloom chunks the current chain is missing, then rebuilds
+   * the composer once they land — unless a newer buildComposer superseded
+   * this one (epoch check), in which case that build owns the rebuild. A
+   * failed load leaves the base chain rendering without the optional
+   * passes and is never retried: a chunk that fails once will fail again,
+   * and the governor must not re-ask on every quality change.
+   *
+   * @param epoch the buildComposer epoch that asked for the load
+   * @param wantsSsao whether the chain being built needs SSAO
+   * @param wantsBloom whether the chain being built needs bloom
+   */
+  private loadOptionalPasses(
+    epoch: number,
+    wantsSsao: boolean,
+    wantsBloom: boolean,
+  ): void {
+    if (this.optionalPassesPromise === null) {
+      this.optionalPassesPromise = (async () => {
+        try {
+          const jobs: Promise<unknown>[] = [];
+          if (wantsSsao) {
+            jobs.push(
+              import('three/addons/postprocessing/SSAOPass.js').then((m) => {
+                this.ssaoModule = m.SSAOPass;
+              }),
+            );
+          }
+          if (wantsBloom) {
+            jobs.push(
+              import('three/addons/postprocessing/UnrealBloomPass.js').then((m) => {
+                this.bloomModule = m.UnrealBloomPass;
+              }),
+            );
+          }
+          await Promise.all(jobs);
+        } catch (err) {
+          this.optionalPassesFailed = true;
+          console.warn('[render] SSAO/Bloom unavailable, rendering without them', err);
+        } finally {
+          this.optionalPassesPromise = null;
+        }
+      })();
+    }
+    void this.optionalPassesPromise.then(() => {
+      if (epoch === this.composerEpoch) this.buildComposer();
+    });
   }
 
   /**
@@ -667,6 +749,10 @@ export class RenderSystem {
   /** Load a night HDRI and use it for image-based lighting. */
   async applyEnv(hdrUrl: string): Promise<void> {
     try {
+      // Loaded on first use only: a path that never applies an HDRI
+      // should not parse the loader either. A failed chunk lands in the
+      // same fallback below as a failed HDRI fetch.
+      const { HDRLoader } = await import('three/addons/loaders/HDRLoader.js');
       const loader = new HDRLoader();
       const tex = await loader.loadAsync(hdrUrl);
       this.pmrem ??= new THREE.PMREMGenerator(this.renderer);
