@@ -1,10 +1,16 @@
 import { defineConfig } from '@playwright/test';
 
+/** The runner's environment, without pulling in the node type definitions (as in e2e/helpers.ts). */
+declare const process: { env: Record<string, string | undefined> };
+
 export default defineConfig({
   testDir: './e2e',
   // ci.yml uploads e2e-artifacts with if: always(), so failure traces and
   // screenshots go inside that directory rather than the default test-results/.
-  outputDir: 'e2e-artifacts/results',
+  // The root follows UMBRA_ARTIFACTS (the same variable the harness resolves
+  // for its logs), so parallel legs with distinct roots never share a results
+  // directory; unset, this is exactly 'e2e-artifacts/results' as before.
+  outputDir: `${process.env.UMBRA_ARTIFACTS ?? 'e2e-artifacts'}/results`,
   timeout: 120_000,
   // No retry.
   //
