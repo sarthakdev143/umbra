@@ -51,6 +51,38 @@ export const boot = async (page: Page, query = ''): Promise<void> => {
 };
 
 /**
+ * The room code the host's lobby published, waited for.
+ *
+ * The code is written when the room is registered, and the registration is a
+ * relay round trip, so a single read can catch the element still empty.
+ * (Lifted from multiplayer.spec.ts, where it was local to that file.)
+ */
+export const roomCode = async (page: Page): Promise<string> => {
+  await expect
+    .poll(async () => ((await page.textContent('#room-code')) ?? '').trim().length, {
+      timeout: LOBBY_TIMEOUT,
+      intervals: [250],
+    })
+    .toBeGreaterThan(0);
+  return ((await page.textContent('#room-code')) ?? '').trim();
+};
+
+/**
+ * Join a room the way a player does: menu, join panel, code, go.
+ *
+ * The code is filled exactly as given - the game trims it when the button
+ * is pressed, so trimming here would hide that. Nothing here waits for the
+ * lobby: the join is a relay round trip, and the caller waits for the
+ * lobby state it expects.
+ */
+export const joinViaMenu = async (page: Page, code: string): Promise<void> => {
+  await page.click('#btn-join');
+  await expect(page.locator('#join-code')).toBeVisible({ timeout: QUICK_TIMEOUT });
+  await page.fill('#join-code', code);
+  await page.click('#btn-join-go');
+};
+
+/**
  * Draw a particular ghost.
  *
  * The contract picks its ghost at random and the ghosts differ: some cannot

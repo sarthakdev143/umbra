@@ -431,7 +431,8 @@
         "tools/gravitas-e2e.mjs",
         "e2e/contract.spec.ts",
         "e2e/features.spec.ts",
-        "e2e/multiplayer.spec.ts"
+        "e2e/multiplayer.spec.ts",
+        "e2e/coop-menu.spec.ts"
       ],
       "criterion_ids": [
         "AC-001",
