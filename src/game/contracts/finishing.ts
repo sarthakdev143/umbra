@@ -25,6 +25,7 @@ import type { GhostDef } from '../data/schema.js';
 import { SHOP_CATALOGUE, TRUCK_KIT } from '../economy/economy.js';
 import { BASE_RANGE, createEquipmentSystem } from '../equipment/index.js';
 import type { EquipmentContext } from '../equipment/index.js';
+import { createGhostController, isVisibleToCamera } from '../ghosts/index.js';
 import { ruleFor } from '../ghosts/rules.js';
 import type { GhostRule } from '../ghosts/rules.js';
 import { cellToWorld, findPath, getFloorNavGrid, isWalkable } from '../level/index.js';
@@ -463,13 +464,18 @@ function proveEvent(input: FinishInput): FinishResult {
 /**
  * The camera takes the picture.
  *
- * The proof drives the camera's own code rather than a model of it
- * (equipment/system.ts, `useCamera`): the picture is taken when the ghost is
- * on the feed and inside the camera's range. The feed is the ghost's own
- * business - `isVisibleToCamera` is `vanishSeconds <= 0`, and the only thing
- * that starts that clock is being filmed, for the seconds the rule's own
- * `vanishesWhenFilmed` names (controller.ts, `noteFilmed`) - so the clock is
- * at zero before anything has filmed the ghost, and it is on the feed.
+ * The proof drives the real systems rather than models of them: a real
+ * ghost controller is built for this ghost in this building (it
+ * materialises in one of the building's rooms, as it does on the night),
+ * a room an investigator can walk to is found for the framing above, and
+ * the controller's own exported `isVisibleToCamera` - the same function
+ * the host hands the equipment layer - decides whether the ghost is on
+ * the feed. That answer is the ghost's real vanish clock: zero at birth
+ * for every ghost, started only by being filmed, for the seconds the
+ * rule's own `vanishesWhenFilmed` names (the Phantom's tell). The
+ * photograph event itself is then produced by the equipment layer's own
+ * `useCamera`, with the ghost at the controller's real position and the
+ * camera a camera-range away from it.
  *
  * A camera is a pair of eyes of its own: it needs no torch, no silhouette and
  * no manifest (presence.ts, the `cameraOnly` rule). Whether the ghost would
@@ -477,7 +483,9 @@ function proveEvent(input: FinishInput): FinishResult {
  * asks, and asking it refused nights the game plays.
  *
  * What can stop the photograph is the tool: a camera is not free, so the team
- * has to be able to hold one on this tier.
+ * has to be able to hold one on this tier. What can also stop it is the
+ * building: a ghost materialising only in rooms nobody can walk to cannot
+ * be framed at all.
  */
 function provePhoto(input: FinishInput): FinishResult {
   const refusal = toolRefusal(input.difficulty, 'camera');
@@ -485,11 +493,46 @@ function provePhoto(input: FinishInput): FinishResult {
 
   const rule = ruleFor(input.ghost.id);
   const distance = Math.max(1, Math.min(3, BASE_RANGE.camera / 2));
-  // controller.ts `isVisibleToCamera`: the ghost is on the feed while its
-  // vanish clock is at zero, and the clock only starts when something films
-  // it. Nothing has filmed this ghost yet, so the clock is at zero.
-  const vanishSecondsLeft = 0;
-  const onFeed = isVisibleToCamera(vanishSecondsLeft);
+  const level = input.level;
+
+  // The real controller, materialised as the host materialises it: its
+  // constructor picks a room of this building from the context's random
+  // source, so walking the fraction across the rooms walks the ghost
+  // through every room it could start the night in. The first placement
+  // an investigator can actually reach (the delivery proof's standard)
+  // is the one the photograph is taken from; if none is reachable, the
+  // contract cannot honestly promise a picture.
+  let framedRoom: PlacedRoom | null = null;
+  let ghostPos: Vec3 | null = null;
+  let onFeed = false;
+  const roomCount = Math.max(1, level.rooms.length);
+  for (let i = 0; i < roomCount; i++) {
+    const controller = createGhostController(input.ghost, {
+      players: [playerAt(level.vanSpawn)],
+      level,
+      dt: 1 / 60,
+      time: 0,
+      findPath: () => null,
+      emit: () => {},
+      random: () => (i + 0.5) / roomCount,
+    });
+    const pos = controller.position;
+    const room = roomAtHeight(level, pos);
+    if (!room) continue;
+    if (reachFailure(level, room, room.pos)) continue;
+    framedRoom = room;
+    ghostPos = { x: pos.x, y: pos.y, z: pos.z };
+    onFeed = isVisibleToCamera(controller);
+    break;
+  }
+  if (!framedRoom || !ghostPos) {
+    return fail(
+      'item-unreachable',
+      'the ' +
+        input.ghost.name +
+        ' has no room in this building that an investigator can walk to and frame',
+    );
+  }
 
   let photographed = false;
   const equipment = createEquipmentSystem();
@@ -498,8 +541,10 @@ function provePhoto(input: FinishInput): FinishResult {
   equipment.use(
     'camera',
     equipmentContext({
+      position: { x: ghostPos.x, y: ghostPos.y, z: ghostPos.z - distance },
+      forward: { x: 0, y: 0, z: 1 },
       ghostDistance: distance,
-      ghostPos: { x: 0, y: 1, z: distance },
+      ghostPos,
       ghostVisibleToCamera: onFeed,
       emit: (event) => {
         if (event.kind === 'photograph') photographed = true;
@@ -519,21 +564,14 @@ function provePhoto(input: FinishInput): FinishResult {
     detail:
       'the camera frames the ' +
       input.ghost.name +
+      ' in the ' +
+      framedRoom.name +
       ' at ' +
       distance.toFixed(1) +
       ' m and takes the picture' +
       vanish,
     item: null,
   };
-}
-
-/**
- * Whether the camera has the ghost on its feed, in the words of the ghost's
- * own controller (controller.ts, `isVisibleToCamera`): the photograph itself
- * starts the vanish clock, and until then the ghost is on the feed.
- */
-function isVisibleToCamera(vanishSecondsLeft: number): boolean {
-  return vanishSecondsLeft <= 0;
 }
 
 /**

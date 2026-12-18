@@ -93,10 +93,9 @@ export const CONFIG = {
     decay: 2.0,
   },
   economy: {
-    // Mirrored by BASE_REWARD in src/game/rules/reward.ts, which is the
-    // source of truth: the rules layer does not import this file, so the two
-    // have to be kept in step by hand.
-    baseReward: 240,
+    // The base award lives in BASE_REWARD (src/game/rules/reward.ts), the
+    // sole source. It used to be mirrored here with no reader; check-data
+    // pins the absence of a second copy.
     // The reward multipliers live in the tier table now
     // (src/game/rules/difficulty.ts). One table owns the tiers: a second copy
     // of the numbers is a second thing to forget to change.

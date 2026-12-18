@@ -64,8 +64,9 @@ export interface RewardBreakdown {
 /**
  * The base award of a contract.
  *
- * Mirrors CONFIG.economy.baseReward. The rules layer deliberately does not
- * import src/core/config.ts, so the two must be kept in step.
+ * The sole source of the base award. There is deliberately no copy in
+ * src/core/config.ts: a mirrored number with no reader is a second thing
+ * to forget to change, and tools/check-data.mjs pins its absence.
  *
  * WHY 240. The award has to pay for the night that earned it: the
  * consumables a night needs cost $50 at the shop's prices (a stick of

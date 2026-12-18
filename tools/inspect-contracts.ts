@@ -834,6 +834,48 @@ check(
   homeless.ok ? 'the roomless building was handed over' : homeless.refusal.reason,
 );
 
+// The photo proof, driven by the real ghost controller: the Phantom can be
+// photographed - its vanish clock starts only once it is filmed, which is
+// the tell, not a bar to the first picture.
+const phantomPhoto = generateContract({
+  seed: 777,
+  levelSeed: LEVEL_SEED,
+  difficulty: 'medium',
+  mapId: MAP_SPECS[0].id,
+  ghostId: 'phantom',
+  objective: 'photo',
+});
+check(
+  'a photo contract for the Phantom proves',
+  phantomPhoto.ok &&
+    phantomPhoto.contract.proofs.find((proof) => proof.id === 'finishable')?.ok ===
+      true,
+  phantomPhoto.ok
+    ? phantomPhoto.contract.proofs.find((proof) => proof.id === 'finishable')?.detail
+    : phantomPhoto.refusal.reason,
+);
+
+// Negative control for the same proof: a building with no rooms gives the
+// controller nowhere to materialise, so no framing exists and the contract
+// must refuse rather than promise a picture from nowhere.
+const shapelessLevel = levels.get(MAP_SPECS[0].id)!;
+const unphotographable = generateContract({
+  seed: 777,
+  difficulty: 'medium',
+  mapId: MAP_SPECS[0].id,
+  ghostId: 'phantom',
+  objective: 'photo',
+  level: { ...shapelessLevel, rooms: [] },
+});
+check(
+  'a photo contract in a building with no rooms is refused',
+  !unphotographable.ok &&
+    unphotographable.refusal.reason.includes('no room in this building'),
+  unphotographable.ok
+    ? 'a picture was promised from a building with no rooms'
+    : unphotographable.refusal.reason,
+);
+
 check(
   'every refusal says why in plain words',
   [...refusedReasons.keys()].every((reason) => reason.trim().length > 0),

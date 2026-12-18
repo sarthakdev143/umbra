@@ -25,6 +25,7 @@ import {
   ROOM_TYPES,
   getMap,
 } from '../src/game/data/index.ts';
+import { CONFIG } from '../src/core/config.ts';
 
 // The rules layer imports its siblings the way a compiled build would, with
 // the '.js' extension, and node does not rewrite those to the '.ts' files
@@ -73,6 +74,14 @@ const sizes = {
 const failures = [];
 const notes = [];
 const fail = (msg) => failures.push(msg);
+
+// S14: the base award lives only in BASE_REWARD (src/game/rules/reward.ts).
+// A field here had no reader; this pin stops a second copy creeping back.
+if ('baseReward' in CONFIG.economy) {
+  fail(
+    'CONFIG.economy.baseReward exists again: BASE_REWARD in src/game/rules/reward.ts is the sole source',
+  );
+}
 
 const pad = (s, n) => String(s).padEnd(n, ' ');
 const line = (label, value) => `  ${pad(label, 34)}${value}`;
