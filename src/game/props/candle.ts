@@ -8,8 +8,11 @@
  * light and a real emissive flame attached to it.
  *
  * GOING OUT
- * The prop owns a THREE.PointLight and two emissive materials (the flame body
- * and its bright core). setPresence() drives all three at once:
+ * The prop owns two emissive materials (the flame body and its bright core)
+ * and borrows its THREE.PointLight from a small shared pool (see
+ * pooledLights below) — a light created per candle would change the scene's
+ * point-light count on every spawn and snuff, recompiling every material.
+ * setPresence() drives the materials and the borrowed light at once:
  *
  *   presence 1   full light, full emissive — a burning candle
  *   presence 0   light intensity 0, emissive 0, the prop hidden
@@ -34,6 +37,98 @@ export const CANDLE_HEIGHT = 0.181;
 /** Intensity of the candle's own light when it is burning. */
 const FLAME_LIGHT_INTENSITY = 0.85;
 
+/**
+ * How many pooled candle lights exist. The ghost-candle tell refires at
+ * fastest about every 7 s (a 12 s base scaled by ghost aggression and
+ * difficulty) and a witnessed candle lives about 14 s, so two or three burn
+ * at once in practice; 8 is headroom over that. Past the pool a candle burns
+ * flame-only, with no light — the pool is never grown at runtime.
+ */
+const CANDLE_LIGHT_POOL_SIZE = 8;
+
+/** Where the light sits inside the candle group: at the flame tip. */
+const FLAME_LIGHT_OFFSET = new THREE.Vector3(0, 0.186, 0);
+
+interface PooledLight {
+  light: THREE.PointLight;
+  inUse: boolean;
+}
+
+/** Lazily created on the first candle; kept for the life of the module. */
+let lightPool: PooledLight[] | null = null;
+
+/** The node the pool lights are parented to, once a candle supplies one. */
+let poolParent: THREE.Object3D | null = null;
+
+let poolOverflowWarned = false;
+
+const scratchWorld = new THREE.Vector3();
+
+/**
+ * The shared candle lights, created once. They stay in the scene graph for
+ * good at intensity 0 when unused: three.js keys shader programs on the
+ * point-light count, so adding or removing a light mid-game recompiles
+ * every material. A constant light count costs a few idle lights and no
+ * recompiles — that stability is the whole point of the pool.
+ */
+function pooledLights(): PooledLight[] {
+  if (lightPool === null) {
+    lightPool = Array.from({ length: CANDLE_LIGHT_POOL_SIZE }, () => {
+      const light = new THREE.PointLight(0xffb469, 0, 3.4, 2);
+      light.castShadow = false;
+      light.name = 'prop:candleLight';
+      return { light, inUse: false };
+    });
+  }
+  return lightPool;
+}
+
+/** Takes a spare pooled light for a new candle, or null past the pool size. */
+function acquirePooledLight(): THREE.PointLight | null {
+  const slot = pooledLights().find((s) => !s.inUse);
+  if (slot === undefined) {
+    if (!poolOverflowWarned) {
+      poolOverflowWarned = true;
+      console.warn('candle light pool exhausted: burning flame-only (no point light)');
+    }
+    return null;
+  }
+  slot.inUse = true;
+  // Presence.trackLight() captures the intensity it is handed, so the light
+  // goes in at full flame intensity; release puts it back to 0.
+  slot.light.intensity = FLAME_LIGHT_INTENSITY;
+  return slot.light;
+}
+
+/** Returns a candle's light to the pool at intensity 0. It stays in the scene. */
+function releasePooledLight(light: THREE.PointLight): void {
+  light.intensity = 0;
+  const slot = lightPool?.find((s) => s.light === light);
+  if (slot !== undefined) slot.inUse = false;
+}
+
+/**
+ * Parents the whole pool to the candle's parent the first time a candle in
+ * that scene needs it — every light moves at once, so a scene's light count
+ * changes at most once — then copies the candle's flame position onto this
+ * candle's light. Runs from every setter, so the first call after the candle
+ * reaches its scene attaches the pool even though spawn set the position
+ * before the candle had a parent.
+ */
+function syncPooledLight(light: THREE.PointLight, group: THREE.Group): void {
+  const parent = group.parent;
+  if (parent === null) return;
+  if (poolParent !== parent) {
+    for (const slot of pooledLights()) parent.add(slot.light);
+    poolParent = parent;
+  }
+  group.updateWorldMatrix(true, false);
+  const flameWorld = scratchWorld
+    .copy(FLAME_LIGHT_OFFSET)
+    .applyMatrix4(group.matrixWorld);
+  light.position.copy(parent.worldToLocal(flameWorld));
+}
+
 /** Adds a mesh that never casts or receives a shadow. */
 function part(
   group: THREE.Group,
@@ -53,7 +148,8 @@ function part(
 
 /**
  * Builds the burning candle model. The origin sits on the dish, on the
- * surface the candle stands on.
+ * surface the candle stands on. Light-less on purpose: createCandle() lends
+ * the finished prop a pooled light; a bare mesh must never mint its own.
  */
 export function createCandleMesh(): THREE.Group {
   const group = new THREE.Group();
@@ -138,12 +234,6 @@ export function createCandleMesh(): THREE.Group {
   // Bright core.
   part(group, new THREE.ConeGeometry(0.006, 0.016, 8), core, 0, 0.18, 0);
 
-  // The light the candle actually casts.
-  const light = new THREE.PointLight(0xffb469, FLAME_LIGHT_INTENSITY, 3.4, 2);
-  light.position.set(0, 0.186, 0);
-  light.castShadow = false;
-  group.add(light);
-
   group.name = 'prop:candle';
   return group;
 }
@@ -172,23 +262,39 @@ export function createCandle(): CandleProp {
     material.name.startsWith('candle:flame'),
   );
 
-  const light = group.children.find((child) => child instanceof THREE.Light);
-  if (light instanceof THREE.Light) presence.trackLight(light);
+  // The light is borrowed from the shared pool, not owned by the candle:
+  // null when the pool is exhausted, and the candle then burns flame-only.
+  const light = acquirePooledLight();
+  if (light !== null) presence.trackLight(light);
+  const syncLight = (): void => {
+    if (light !== null) syncPooledLight(light, group);
+  };
+  let lightReleased = false;
 
   return {
     id: 'candle',
     group,
     setPosition(p) {
       group.position.set(p.x, p.y, p.z);
+      syncLight();
     },
     setPresence(v) {
       presence.set(v);
+      syncLight();
     },
     setLit(v) {
       presence.setLit(v);
+      syncLight();
     },
     dispose() {
       group.removeFromParent();
+      // Return the borrowed light to the pool (intensity 0, still in the
+      // scene graph). It is not part of the candle's own tree, so
+      // disposeTree below can never dispose it under a later candle.
+      if (light !== null && !lightReleased) {
+        lightReleased = true;
+        releasePooledLight(light);
+      }
       disposeTree(group);
     },
   };
