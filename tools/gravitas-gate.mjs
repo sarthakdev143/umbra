@@ -110,6 +110,8 @@ writeFileSync(
 
 const required = new Set(contract.required_validators ?? []);
 const declared = (contract.validators ?? []).filter((v) => required.has(v.id));
+// Cheap validators first so a trivial failure is found before the browser legs.
+declared.sort((a, b) => (a.timeout ?? 300) - (b.timeout ?? 300));
 if (declared.length === 0) {
   console.error('the contract declares no required validators');
   process.exit(2);

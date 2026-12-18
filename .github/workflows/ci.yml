@@ -103,6 +103,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci --no-audit --no-fund
+      - name: Every inspector on disk is bound to the contract
+        run: >
+          node -e "const fs=require('fs');
+          const disk=fs.readdirSync('tools').filter(n=>/^inspect-.*\.ts$/.test(n)).length;
+          const c=JSON.parse(fs.readFileSync('.gravitas/contracts/core-systems.json','utf8'));
+          const bound=c.validators.filter(v=>v.command.join(' ').includes('tools/inspect-')).length;
+          console.log('inspectors on disk:',disk,'bound in contract:',bound);
+          process.exit(disk===bound?0:1)"
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
@@ -114,19 +122,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Install the Gravitas reliability runtime
         run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
-      - name: The rules still hold
-        # Every inspector in the repository, not a list of them.
-        #
-        # The list used to be written out here, and it was wrong: the round
-        # added five inspectors and this step still ran twenty-one, so the
-        # new proofs were proved locally and forgotten by CI. A written list
-        # is a list that goes stale the moment an inspector is written, and
-        # an inspector is registered by being written.
-        #
-        # tools/run-all-inspect.mjs finds the inspectors by globbing tools/,
-        # so the set it runs is the set in the repository, and it exits
-        # non-zero and names the inspector that failed.
-        run: node tools/run-all-inspect.mjs
       - name: Two inspectors cannot collide
         # run-all-inspect.mjs finds inspectors by globbing tools/inspect-*.ts;
         # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot
@@ -159,6 +154,7 @@ jobs:
   shots:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -179,7 +175,7 @@ jobs:
         run: |
           node server/index.mjs &
           node node_modules/vite/bin/vite.js preview --port 4173 --host 127.0.0.1 &
-          sleep 8
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8787/health >/dev/null && curl -fs http://127.0.0.1:4173 >/dev/null && break; sleep 2; done
       - name: Capture the game
         run: node tools/capture-shots.mjs e2e-artifacts/shots
       - uses: actions/upload-artifact@v4
