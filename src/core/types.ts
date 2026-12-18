@@ -57,6 +57,57 @@ export interface JournalEntry {
 
 export type GhostMode = 'roam' | 'stalk' | 'hunt' | 'retreat' | 'event' | 'frozen';
 
+/** The three moments a ghost has a voice for. */
+export type GhostVoiceMoment = 'idle' | 'hunt' | 'event';
+
+/** The colour of the breath in a ghost's voice. */
+export type GhostVoiceNoise = 'white' | 'pink' | 'brown';
+
+/** The shape of a ghost's voice. */
+export type GhostVoiceTimbre =
+  'growl' | 'wail' | 'clatter' | 'whisper' | 'scream' | 'gurgle' | 'hum';
+
+/**
+ * One ghost voice, as the numbers that make it.
+ *
+ * This is the wire form. It is plain numbers and short strings and it carries
+ * no roster id: the host knows which ghost is in the building, and everybody
+ * else is told what that ghost sounds like. The numbers are the ones the
+ * synthesiser reads, so a machine can make the sound without ever being told
+ * the name of the ghost that makes it.
+ */
+export interface GhostAudioCue {
+  /** Which of the three moments this voice is. */
+  readonly moment: GhostVoiceMoment;
+  /** The register of the voice, in Hz. */
+  readonly register: number;
+  /** The colour of the breath in the voice. */
+  readonly noise: GhostVoiceNoise;
+  /** How long the voice rings, in seconds. */
+  readonly decay: number;
+  /** The shape of the voice. */
+  readonly timbre: GhostVoiceTimbre;
+  /** How long the voice takes to reach its peak, in seconds. */
+  readonly attack: number;
+  /** The peak gain of the voice. */
+  readonly peak: number;
+  /** How far the pitch travels, in Hz. */
+  readonly sweep: number;
+  /** The first formant, in Hz. */
+  readonly f1: number;
+  /** The second formant, in Hz. */
+  readonly f2: number;
+  /** The rate of the growl or tremble in the voice, in Hz. */
+  readonly growl: number;
+  /** How many discrete hits the voice makes (the clattering ones). */
+  readonly hits: number;
+  /** How long the voice lasts, in seconds. */
+  readonly length: number;
+}
+
+/** The three voices of one ghost, as the wire carries them. */
+export type GhostAudioView = Readonly<Record<GhostVoiceMoment, GhostAudioCue>>;
+
 export interface GhostSnapshot {
   id: GhostId;
   mode: GhostMode;
@@ -72,6 +123,16 @@ export interface GhostSnapshot {
   cameraVisible?: boolean;
   activity: number;
   targetId: PlayerId | null;
+  /**
+   * The evidence this ghost can leave.
+   *
+   * The host publishes the answer with the snapshot, so a machine that is not
+   * the host knows what the ghost in the building is capable of without being
+   * told which ghost it is.
+   */
+  evidence?: readonly EvidenceId[];
+  /** What the ghost sounds like, with no roster id anywhere in it. */
+  audio?: GhostAudioView;
 }
 
 export type WorldEventKind =

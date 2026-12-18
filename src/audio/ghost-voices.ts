@@ -26,20 +26,36 @@
  * lives in synthesis.ts; keeping the profiles here means they can be read,
  * compared and checked without an AudioContext.
  *
- * Depends on nothing but the NoiseKind type.
+ * Depends on nothing but the noise colour and the shared voice contract.
  */
 
-import type { NoiseKind } from './synthesis.js';
+import type {
+  GhostAudioCue,
+  GhostAudioView,
+  GhostVoiceMoment,
+  GhostVoiceTimbre,
+} from '../core/types';
+import { GHOST_NOISES, type NoiseKind } from './synthesis.js';
 
 /** The three moments a ghost has a voice for. */
-export const GHOST_MOMENTS = ['idle', 'hunt', 'event'] as const;
+export const GHOST_MOMENTS: readonly GhostMoment[] = ['idle', 'hunt', 'event'];
 
 /** One of the three moments. */
-export type GhostMoment = (typeof GHOST_MOMENTS)[number];
+export type GhostMoment = GhostVoiceMoment;
 
 /** The shapes a ghost's voice can take. */
-export type GhostTimbre =
-  'growl' | 'wail' | 'clatter' | 'whisper' | 'scream' | 'gurgle' | 'hum';
+export type GhostTimbre = GhostVoiceTimbre;
+
+/** Every shape a voice can take, for reading one back off the wire. */
+export const GHOST_TIMBRES: readonly GhostTimbre[] = [
+  'growl',
+  'wail',
+  'clatter',
+  'whisper',
+  'scream',
+  'gurgle',
+  'hum',
+];
 
 /** The four numbers that make a ghost sound like itself. */
 export interface GhostVoiceProfile {
@@ -322,21 +338,11 @@ export function profileFor(ghostId: string): GhostVoiceProfile {
     h ^= key.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  const timbres: GhostTimbre[] = [
-    'growl',
-    'wail',
-    'clatter',
-    'whisper',
-    'scream',
-    'gurgle',
-    'hum',
-  ];
-  const noises: NoiseKind[] = ['white', 'pink', 'brown'];
   return {
     register: 70 + (h % 300),
-    noise: noises[(h >>> 8) % noises.length],
+    noise: GHOST_NOISES[(h >>> 8) % GHOST_NOISES.length],
     decay: 0.8 + ((h >>> 16) % 24) / 10,
-    timbre: timbres[(h >>> 4) % timbres.length],
+    timbre: GHOST_TIMBRES[(h >>> 4) % GHOST_TIMBRES.length],
     note: 'a derived voice for a ghost with no profile of its own',
   };
 }
@@ -345,39 +351,14 @@ export function profileFor(ghostId: string): GhostVoiceProfile {
  * The full set of numbers a ghost voice is synthesised from.
  *
  * These are the parameters, not a description of them: the synthesiser reads
- * every one of them, so comparing two of these compares the two sounds.
+ * every one of them, so comparing two of these compares the two sounds. The
+ * sound itself is the cue; the id and the note are the ghost it belongs to.
  */
-export interface GhostVoiceParams {
+export interface GhostVoiceParams extends GhostAudioCue {
   /** The ghost the voice belongs to. */
   readonly ghostId: string;
-  /** Which of the three moments this voice is. */
-  readonly moment: GhostMoment;
-  /** The register of the voice, in Hz. */
-  readonly register: number;
-  /** The colour of the breath in the voice. */
-  readonly noise: NoiseKind;
-  /** How long the voice rings, in seconds. */
-  readonly decay: number;
-  /** The shape of the voice. */
-  readonly timbre: GhostTimbre;
   /** What the voice is, in one line. */
   readonly note: string;
-  /** How long the voice takes to reach its peak, in seconds. */
-  readonly attack: number;
-  /** The peak gain of the voice. */
-  readonly peak: number;
-  /** How far the pitch travels, in Hz. */
-  readonly sweep: number;
-  /** The first formant, in Hz. */
-  readonly f1: number;
-  /** The second formant, in Hz. */
-  readonly f2: number;
-  /** The rate of the growl or tremble in the voice, in Hz. */
-  readonly growl: number;
-  /** How many discrete hits the voice makes (the clattering ones). */
-  readonly hits: number;
-  /** How long the voice lasts, in seconds. */
-  readonly length: number;
 }
 
 /** The shape of each of the three moments. */
@@ -439,6 +420,36 @@ function clampRange(v: number, lo: number, hi: number): number {
 }
 
 /**
+ * The numbers of one voice, from the profile and the moment.
+ *
+ * This is the encode half of the wire form: what comes out is the sound, with
+ * nothing in it that names the ghost that makes it. The profile is the
+ * ghost's identity and the moment is the state that throat is in, so the
+ * three voices of one ghost are three cues off one profile.
+ */
+export function encodeGhostVoiceCue(
+  moment: GhostMoment,
+  profile: GhostVoiceProfile,
+): GhostAudioCue {
+  const recipe = MOMENT_RECIPE[moment];
+  return {
+    moment,
+    register: profile.register * recipe.register,
+    noise: profile.noise,
+    decay: profile.decay,
+    timbre: profile.timbre,
+    attack: recipe.attack,
+    peak: recipe.peak,
+    sweep: profile.register * recipe.sweep,
+    f1: clampRange(profile.register * 2.4, 160, 1400),
+    f2: clampRange(profile.register * 6.2, 520, 4200),
+    growl: recipe.growl,
+    hits: moment === 'event' && profile.timbre === 'clatter' ? 5 : 0,
+    length: profile.decay * recipe.length,
+  };
+}
+
+/**
  * The parameters of one ghost voice.
  *
  * Returns null when the id is not a ghost voice at all.
@@ -447,26 +458,100 @@ export function ghostVoiceParams(voiceId: string): GhostVoiceParams | null {
   const parsed = parseGhostVoiceId(voiceId);
   if (!parsed) return null;
   const profile = profileFor(parsed.ghostId);
-  const recipe = MOMENT_RECIPE[parsed.moment];
-
-  const register = profile.register * recipe.register;
   return {
     ghostId: parsed.ghostId,
-    moment: parsed.moment,
-    register,
-    noise: profile.noise,
-    decay: profile.decay,
-    timbre: profile.timbre,
+    ...encodeGhostVoiceCue(parsed.moment, profile),
     note: profile.note,
-    attack: recipe.attack,
-    peak: recipe.peak,
-    sweep: profile.register * recipe.sweep,
-    f1: clampRange(profile.register * 2.4, 160, 1400),
-    f2: clampRange(profile.register * 6.2, 520, 4200),
-    growl: recipe.growl,
-    hits: parsed.moment === 'event' && profile.timbre === 'clatter' ? 5 : 0,
-    length: profile.decay * recipe.length,
   };
+}
+
+/** The numbers a cue is made of, so a cue off the wire is checked whole. */
+const CUE_NUMBERS = [
+  'register',
+  'decay',
+  'attack',
+  'peak',
+  'sweep',
+  'f1',
+  'f2',
+  'growl',
+  'hits',
+  'length',
+] as const;
+
+/**
+ * Read a cue back off the wire.
+ *
+ * A cue arrives as JSON from another machine, so it is checked before it is
+ * used: a moment that is not a moment, a colour that is not a colour or a
+ * number that is not a finite number is no cue at all, and the caller keeps
+ * the sound it already had. No roster id is read here, because a cue has none
+ * and the machine that plays it is not told which ghost it belongs to.
+ */
+export function decodeGhostAudioCue(value: unknown): GhostAudioCue | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const cue = value as Record<string, unknown>;
+  const { moment, noise, timbre } = cue;
+  if (typeof moment !== 'string' || !GHOST_MOMENTS.includes(moment as GhostMoment)) {
+    return null;
+  }
+  if (typeof noise !== 'string' || !GHOST_NOISES.includes(noise as NoiseKind)) {
+    return null;
+  }
+  if (typeof timbre !== 'string' || !GHOST_TIMBRES.includes(timbre as GhostTimbre)) {
+    return null;
+  }
+  const numbers = {} as Record<(typeof CUE_NUMBERS)[number], number>;
+  for (const key of CUE_NUMBERS) {
+    const n = cue[key];
+    if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+    numbers[key] = n;
+  }
+  // Written back in the order a cue is encoded in, so the same voice is the
+  // same JSON whoever wrote it.
+  return {
+    moment: moment as GhostMoment,
+    register: numbers.register,
+    noise: noise as NoiseKind,
+    decay: numbers.decay,
+    timbre: timbre as GhostTimbre,
+    attack: numbers.attack,
+    peak: numbers.peak,
+    sweep: numbers.sweep,
+    f1: numbers.f1,
+    f2: numbers.f2,
+    growl: numbers.growl,
+    hits: numbers.hits,
+    length: numbers.length,
+  };
+}
+
+/**
+ * The three voices of a ghost, read off its roster entry.
+ *
+ * The roster names a ghost's voices ghost_<id>_<moment>, and the moment in
+ * the name is the last word in it: the name is read once, here on the host,
+ * and what comes out is the numbers. Nothing downstream is told which ghost
+ * it is. Returns null when the sound ids are not the three ghost voices of
+ * one ghost, so the caller keeps the id it already had.
+ */
+export function ghostAudioView(sound: {
+  idle: string;
+  hunt: string;
+  event: string;
+}): GhostAudioView | null {
+  const idle = cueOfMoment(sound.idle, 'idle');
+  const hunt = cueOfMoment(sound.hunt, 'hunt');
+  const event = cueOfMoment(sound.event, 'event');
+  if (!idle || !hunt || !event) return null;
+  return { idle, hunt, event };
+}
+
+/** The cue of one voice id, when the id is that moment of a ghost voice. */
+function cueOfMoment(voiceId: string, moment: GhostMoment): GhostAudioCue | null {
+  const parsed = parseGhostVoiceId(voiceId);
+  if (!parsed || parsed.moment !== moment) return null;
+  return encodeGhostVoiceCue(moment, profileFor(parsed.ghostId));
 }
 
 /**

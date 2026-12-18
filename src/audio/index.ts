@@ -18,7 +18,7 @@
  * voice on voice, which is heard over everything else.
  */
 
-import type { Vec3 } from '../core/types';
+import type { GhostAudioCue, Vec3 } from '../core/types';
 import { AudioEngineImpl } from './engine';
 import { FOOTSTEP_SURFACES } from './footsteps';
 
@@ -54,7 +54,7 @@ export interface AudioEngine {
    * the room.
    */
   playOneShot(
-    id: string,
+    id: string | GhostAudioCue,
     opts?: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus },
   ): void;
   /**
@@ -64,7 +64,7 @@ export interface AudioEngine {
    * is silent. Without it the sound carries as far as the engine's own reach.
    */
   playSpatial(
-    id: string,
+    id: string | GhostAudioCue,
     pos: Vec3,
     opts?: {
       gain?: number;

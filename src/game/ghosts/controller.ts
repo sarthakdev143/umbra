@@ -70,6 +70,7 @@ import {
 } from './rules.js';
 import { beamStrength, resolveVisibility, visibleFlag } from './presence.js';
 import { GHOST_ROSTER } from '../data/ghosts.js';
+import { ghostAudioView } from '../../audio/ghost-voices.js';
 
 /** How close a player has to be before the ghost starts stalking them. */
 const STALK_RANGE = 12;
@@ -319,6 +320,11 @@ class GhostBrain implements GhostController {
     this.baseRule = ruleFor(def.id);
     this.rule = this.baseRule;
     this.snapshot.id = def.id;
+    this.snapshot.evidence = [...def.evidence];
+    // What the ghost can do and what it sounds like, published with the
+    // snapshot so a client is told the answers rather than the roster id.
+    const audio = ghostAudioView(def.sound);
+    if (audio) this.snapshot.audio = audio;
     this.ctx = ctx;
 
     // The ghost materialises in a room of the building.

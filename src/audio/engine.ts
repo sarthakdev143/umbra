@@ -20,7 +20,7 @@
  * Depends on nothing outside src/audio and the shared Vec3 type.
  */
 
-import type { Vec3 } from '../core/types';
+import type { GhostAudioCue, Vec3 } from '../core/types';
 import type { AudioBus, AudioEngine, AudioHandle, AudioSubBus } from './index';
 import { AmbienceMix } from './ambience';
 import { FootstepMachine, parseFootstepSurface } from './footsteps';
@@ -373,7 +373,7 @@ export class AudioEngineImpl implements AudioEngine {
   /* ------------------------------------------------------------- playback */
 
   playOneShot(
-    id: string,
+    id: string | GhostAudioCue,
     opts: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus } = {},
   ): void {
     const ctx = this.ctx;
@@ -397,6 +397,8 @@ export class AudioEngineImpl implements AudioEngine {
     }
 
     // Sampled fallback — silent no-op when the file is missing.
+    // A cue is always synthesised, so there is nothing to look up for it.
+    if (typeof id !== 'string') return;
     void this.loadSample(id).then((buffer) => {
       if (!buffer) return;
       const live = this.ctx;
@@ -421,7 +423,7 @@ export class AudioEngineImpl implements AudioEngine {
   }
 
   playSpatial(
-    id: string,
+    id: string | GhostAudioCue,
     pos: Vec3,
     opts: {
       gain?: number;
@@ -459,7 +461,7 @@ export class AudioEngineImpl implements AudioEngine {
     if (voice) {
       voice.output.connect(gain);
       entry.voice = voice;
-    } else {
+    } else if (typeof id === 'string') {
       void this.loadSample(id).then((buffer) => {
         if (!buffer || entry.stopped) return;
         const live = this.ctx;
@@ -564,13 +566,17 @@ export class AudioEngineImpl implements AudioEngine {
     }, 130);
   }
 
-  /** Build a procedural voice for an id, or null when it has to be sampled. */
-  private buildProcedural(id: string, rate: number): ProceduralVoice | null {
+  /** Build a procedural voice for an id or a cue, or null when it has to be sampled. */
+  private buildProcedural(
+    id: string | GhostAudioCue,
+    rate: number,
+  ): ProceduralVoice | null {
     const ctx = this.ctx;
     if (!ctx) return null;
 
     const generator = getGenerator(id);
     if (generator) return generator.create(ctx, { rate });
+    if (typeof id !== 'string') return null;
 
     const footstep = parseFootstepSurface(id);
     if (footstep) {

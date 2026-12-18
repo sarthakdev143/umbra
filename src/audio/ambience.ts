@@ -5,18 +5,15 @@
  * switched on, faded and mixed on its own:
  *
  *   the thirteen map beds — what each of the eight locations sounds like
- *   the eight recorded tracks — what the asset pipeline publishes
  *   the three state beds — what the investigator's own state does to it
  *
- * The map table names its beds ("amb_wind", "amb_crickets") and the asset
- * pipeline names its tracks ("wind_ambience", "horror_ambience"). Both are
- * accepted here, because the game asks for one and the pipeline delivers the
- * other, and a location whose bed is a single sound is a location with no
- * voice at all.
+ * The map table names the map beds ("amb_wind", "amb_crickets") and the
+ * director's state bed names the other three, so the names here are the names
+ * the game sends. A bed nothing asks for is a bed nobody hears, and there is
+ * none of those.
  *
- * Every bed is synthesised. The recorded tracks are published by the asset
- * pipeline on the build server and are not on the development machine, so a
- * bed that is only a recording is a bed nobody hears until CI has run.
+ * Every bed is synthesised, so a build without the published recordings still
+ * has a room to be in.
  *
  * The state beds are the room reacting: 'presence' swells as the ghost comes
  * close, 'tension' tightens as the investigator's nerve goes, and 'hunt' is
@@ -31,18 +28,10 @@ import { contextRandom } from './rng.js';
 /**
  * Every bed the engine knows.
  *
- * The first five are the generic ones the engine has always had. The next
- * thirteen are the map beds, one per layer the eight locations name. The
- * eight after that are the recorded tracks. The last three are the state
- * beds the investigator's own state drives.
+ * The thirteen map beds, one per layer the eight locations name, and the
+ * three state beds the investigator's own state drives.
  */
 export const AMBIENCE_LAYERS = [
-  'roomTone',
-  'wind',
-  'rain',
-  'creaks',
-  'thunder',
-
   'amb_wind',
   'amb_house_settle',
   'amb_crickets',
@@ -56,15 +45,6 @@ export const AMBIENCE_LAYERS = [
   'amb_hospital_wheel',
   'amb_sea',
   'amb_gull',
-
-  'wind_ambience',
-  'floorboard_creak_haunted',
-  'horror_ambience',
-  'terror_night',
-  'scary_woods_night',
-  'rain_ambience',
-  'clock_tick',
-  'rain_heavy',
 
   'presence',
   'tension',
@@ -179,105 +159,8 @@ interface BedSpec {
   readonly events?: EventPart;
 }
 
-/** The thirteen beds the map table names, and the eight recorded tracks. */
+/** The thirteen beds the map table names, and the three the director drives. */
 const BEDS: Readonly<Record<string, BedSpec>> = {
-  /* ------------------------------------------------------- generic beds */
-
-  roomTone: {
-    gain: 0.5,
-    note: 'the hum of an empty room',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 180,
-      q: 0.7,
-      sweep: { rate: 0.04, depth: 60 },
-    },
-  },
-
-  wind: {
-    gain: 0.6,
-    note: 'wind, with nothing under it',
-    noise: {
-      noise: 'pink',
-      filter: 'bandpass',
-      freq: 380,
-      q: 0.55,
-      sweep: { rate: 0.06, depth: 190 },
-      swell: { rate: 0.11, depth: 0.32 },
-    },
-  },
-
-  rain: {
-    gain: 0.6,
-    note: 'rain on a roof',
-    noise: {
-      noise: 'white',
-      filter: 'highpass',
-      freq: 900,
-      q: 0.6,
-      hiss: { noise: 'white', filter: 'highpass', freq: 5000, gain: 0.22 },
-      swell: { rate: 0.07, depth: 0.12 },
-    },
-  },
-
-  creaks: {
-    gain: 0.55,
-    note: 'a building creaking somewhere in the dark',
-    events: {
-      interval: [7, 22],
-      make: (ctx, out, at, rand) => {
-        // A house settling: a distant creak, far off and low.
-        const voice = doorCreak(ctx, { gain: 0.16, rate: 0.85 + rand() * 0.25 });
-        const panner = ctx.createStereoPanner();
-        panner.pan.value = rand() * 1.6 - 0.8;
-        voice.output.connect(panner);
-        panner.connect(out);
-        setTimeout(() => {
-          try {
-            panner.disconnect();
-          } catch {
-            /* ignore */
-          }
-          voice.dispose();
-        }, 2200);
-      },
-    },
-  },
-
-  thunder: {
-    gain: 0.7,
-    note: 'thunder, a long way off',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 140,
-      q: 0.6,
-      gain: 0.12,
-    },
-    events: {
-      interval: [45, 110],
-      make: (ctx, out, at, rand) => {
-        // Distant thunder: a long, very low rumble.
-        const src = ctx.createBufferSource();
-        src.buffer = getNoiseBuffer(ctx, 'brown', 8);
-        src.loop = true;
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = 110 + rand() * 60;
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.0001, at);
-        env.gain.exponentialRampToValueAtTime(0.45, at + 0.9);
-        env.gain.exponentialRampToValueAtTime(0.0001, at + 5.5);
-        src.connect(lp);
-        lp.connect(env);
-        env.connect(out);
-        src.start(at);
-        src.stop(at + 6);
-      },
-    },
-  },
-
   /* ---------------------------------------------------------- map beds */
 
   // The wind outside every building.
@@ -687,140 +570,6 @@ const BEDS: Readonly<Record<string, BedSpec>> = {
           osc.stop(when + 0.35);
         }
       },
-    },
-  },
-
-  /* -------------------------------------------------- recorded tracks */
-
-  wind_ambience: {
-    gain: 0.55,
-    note: 'the wind track the asset pipeline publishes',
-    noise: {
-      noise: 'pink',
-      filter: 'bandpass',
-      freq: 520,
-      q: 0.5,
-      sweep: { rate: 0.06, depth: 260 },
-      swell: { rate: 0.1, depth: 0.3 },
-    },
-  },
-
-  floorboard_creak_haunted: {
-    gain: 0.5,
-    note: 'the floorboard track the asset pipeline publishes',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 170,
-      q: 0.7,
-    },
-    events: {
-      interval: [6, 18],
-      make: (ctx, out, at, rand) => {
-        const voice = doorCreak(ctx, { gain: 0.18, rate: 0.6 + rand() * 0.35 });
-        voice.output.connect(out);
-        setTimeout(() => {
-          voice.dispose();
-        }, 2200);
-      },
-    },
-  },
-
-  horror_ambience: {
-    gain: 0.5,
-    note: 'the horror track the asset pipeline publishes',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 220,
-      q: 0.8,
-      tones: [{ freq: 52, gain: 0.12, type: 'sine' }],
-      hiss: { noise: 'white', filter: 'highpass', freq: 4000, gain: 0.05 },
-    },
-  },
-
-  terror_night: {
-    gain: 0.5,
-    note: 'the night track the asset pipeline publishes',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 300,
-      q: 0.7,
-      swell: { rate: 0.06, depth: 0.2 },
-    },
-  },
-
-  scary_woods_night: {
-    gain: 0.55,
-    note: 'the woods track the asset pipeline publishes',
-    noise: {
-      noise: 'pink',
-      filter: 'bandpass',
-      freq: 620,
-      q: 0.5,
-      sweep: { rate: 0.05, depth: 280 },
-      swell: { rate: 0.11, depth: 0.3 },
-      hiss: { noise: 'white', filter: 'highpass', freq: 2400, gain: 0.07 },
-    },
-  },
-
-  rain_ambience: {
-    gain: 0.6,
-    note: 'the rain track the asset pipeline publishes',
-    noise: {
-      noise: 'white',
-      filter: 'highpass',
-      freq: 850,
-      q: 0.6,
-      hiss: { noise: 'white', filter: 'highpass', freq: 4400, gain: 0.28 },
-      swell: { rate: 0.06, depth: 0.13 },
-    },
-  },
-
-  clock_tick: {
-    gain: 0.4,
-    note: 'the clock track the asset pipeline publishes',
-    noise: {
-      noise: 'brown',
-      filter: 'lowpass',
-      freq: 120,
-      q: 0.6,
-    },
-    events: {
-      interval: [1, 1],
-      make: (ctx, out, at) => {
-        // The clock in the corridor: one tick, once a second.
-        const src = ctx.createBufferSource();
-        src.buffer = getNoiseBuffer(ctx, 'white', 0.1);
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.value = 2000;
-        bp.Q.value = 7;
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.0001, at);
-        env.gain.exponentialRampToValueAtTime(0.05, at + 0.002);
-        env.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
-        src.connect(bp);
-        bp.connect(env);
-        env.connect(out);
-        src.start(at);
-        src.stop(at + 0.08);
-      },
-    },
-  },
-
-  rain_heavy: {
-    gain: 0.6,
-    note: 'the heavy rain track the asset pipeline publishes',
-    noise: {
-      noise: 'white',
-      filter: 'lowpass',
-      freq: 1800,
-      q: 0.5,
-      gain: 0.6,
-      swell: { rate: 0.09, depth: 0.38 },
-      hiss: { noise: 'white', filter: 'highpass', freq: 3600, gain: 0.2 },
     },
   },
 

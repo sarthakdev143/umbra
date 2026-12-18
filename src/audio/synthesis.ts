@@ -19,14 +19,19 @@
  * This module depends on nothing but the DOM lib.
  */
 
-import { ghostVoiceParams, type GhostVoiceParams } from './ghost-voices.js';
+import type { GhostAudioCue, GhostVoiceNoise } from '../core/types';
+import { ghostVoiceParams } from './ghost-voices.js';
 import { contextRandom, randomFor } from './rng.js';
 
 /* -------------------------------------------------------------------------- */
 /* types                                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type NoiseKind = 'white' | 'pink' | 'brown';
+/** The colour of a noise source. */
+export type NoiseKind = GhostVoiceNoise;
+
+/** Every noise colour, for reading one back off the wire. */
+export const GHOST_NOISES: readonly NoiseKind[] = ['white', 'pink', 'brown'];
 
 /** A live procedural voice. `output` is the node the caller wires onwards. */
 export interface ProceduralVoice {
@@ -1557,17 +1562,18 @@ export function footstep(
 /**
  * One ghost voice.
  *
- * The parameters come from ghost-voices.ts, which holds one profile per
- * ghost: the register it speaks in, the colour of the breath in it, how long
- * it rings and the shape it takes. The three moments are three shapes of the
+ * The cue is the voice: the register it speaks in, the colour of the breath
+ * in it, how long it rings and the shape it takes, as ghost-voices.ts
+ * encodes it off a ghost's profile. The three moments are three shapes of the
  * same throat — the idle breath, the hunt cry and the sound it makes when it
  * does something in the world — so a ghost is recognisable from all three.
+ * The cue names no ghost, and this does not need to know one.
  *
- * Nothing here is random: the same ghost always makes the same sound.
+ * Nothing here is random: the same cue always makes the same sound.
  */
 export function ghostVoice(
   ctx: AudioContext,
-  params: GhostVoiceParams,
+  params: GhostAudioCue,
   opts: SynthOptions = {},
 ): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
@@ -2568,8 +2574,27 @@ const registry: Record<string, GeneratorEntry> = {
   pillbottle: { kind: 'oneshot', duration: 0.7, create: (c, o) => pillBottle(c, o) },
 };
 
-/** Look up a procedural generator by sound id (case/spacing insensitive). */
-export function getGenerator(id: string): GeneratorEntry | undefined {
+/**
+ * The generator of one ghost voice, built from its numbers.
+ *
+ * A cue is all the synthesiser reads — the id is only what the host had to
+ * know — so the same entry serves the id lookup and the cue.
+ */
+function ghostVoiceEntry(cue: GhostAudioCue): GeneratorEntry {
+  return {
+    kind: 'oneshot',
+    duration: cue.length + 0.4,
+    create: (c, o) => ghostVoice(c, cue, o),
+  };
+}
+
+/**
+ * Look up a procedural generator by sound id (case/spacing insensitive), or
+ * by the cue a ghost voice arrives as.
+ */
+export function getGenerator(id: string | GhostAudioCue): GeneratorEntry | undefined {
+  // A cue is the voice itself: no roster id in it, and nothing to look up.
+  if (typeof id !== 'string') return ghostVoiceEntry(id);
   const key = id.toLowerCase().replace(/[\s_-]/g, '');
   const found = registry[key];
   if (found) return found;
@@ -2582,12 +2607,5 @@ export function getGenerator(id: string): GeneratorEntry | undefined {
   // thirty voices. Before this they were one cry in thirty costumes — the
   // same sound with a pitch nudged a little, which is not a voice at all.
   const params = ghostVoiceParams(id.trim());
-  if (params) {
-    return {
-      kind: 'oneshot',
-      duration: params.length + 0.4,
-      create: (c, o) => ghostVoice(c, params, o),
-    };
-  }
-  return undefined;
+  return params ? ghostVoiceEntry(params) : undefined;
 }

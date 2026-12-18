@@ -29,7 +29,7 @@
  */
 
 import type { AudioEngine, AudioHandle, AudioSubBus } from '../../audio/index.js';
-import type { Vec3 } from '../../core/types.js';
+import type { GhostAudioCue, GhostAudioView, Vec3 } from '../../core/types.js';
 import { ruleFor } from '../ghosts/rules.js';
 import { eventPosition, resolveEventSounds, resolveLocalSounds } from './events.js';
 import { LoopManager } from './loops.js';
@@ -73,6 +73,13 @@ export interface DirectorContext {
      * ghost's sounds carry as far as any other sound.
      */
     id?: string;
+    /**
+     * The ghost's three voices as numbers, with no roster id in them.
+     *
+     * When present the director plays these instead of looking the ghost
+     * up by id: the cue is the sound.
+     */
+    audio?: GhostAudioView;
     pos: Vec3;
     mode: string;
     distance: number;
@@ -82,6 +89,28 @@ export interface DirectorContext {
   active: boolean;
   events: DirectorEvents;
   dt: number;
+}
+
+/** A sound the director can ask for: a roster id or a ghost voice as numbers. */
+type SoundId = string | GhostAudioCue;
+
+/**
+ * The engine as the director calls it.
+ *
+ * The engine accepts a cue wherever it accepts a sound id; the shared
+ * AudioEngine interface still names only ids, so this is the wider view of
+ * the same object.
+ */
+interface CueAudioEngine {
+  playOneShot(
+    id: SoundId,
+    opts?: { gain?: number; rate?: number; bus?: AudioSubBus },
+  ): void;
+  playSpatial(
+    id: SoundId,
+    pos: Vec3,
+    opts?: { gain?: number; rate?: number; maxDistance?: number; bus?: AudioSubBus },
+  ): AudioHandle;
 }
 
 /** The director handed to the game. */
@@ -151,6 +180,11 @@ function voiceRangeFor(ev: {
   data?: Record<string, unknown>;
 }): number | undefined {
   if (!GHOST_VOICE_EVENTS.has(ev.kind)) return undefined;
+  // The event may carry the reach itself, beside a cue rather than an id.
+  const carried = ev.data?.voiceRange;
+  if (typeof carried === 'number' && Number.isFinite(carried) && carried > 0) {
+    return carried;
+  }
   const ghost = ev.data?.ghost;
   return typeof ghost === 'string' ? voiceRangeOf(ghost) : undefined;
 }
@@ -307,7 +341,7 @@ class AudioDirectorImpl implements AudioDirector {
           this.presenceTimer = this.jitter.range(PRESENCE_MIN, PRESENCE_MAX);
           // The ghost's own sounds are limited to the range its rule gives.
           const range = voiceRangeOf(ghost.id);
-          const voice = voiceFor(ghost.id, 'idle');
+          const voice = ghost.audio?.idle ?? voiceFor(ghost.id, 'idle');
           if (voice) {
             this.playSpatial(
               voice,
@@ -338,7 +372,7 @@ class AudioDirectorImpl implements AudioDirector {
         } else {
           this.huntTimer = HUNT_COOLDOWN;
           const range = voiceRangeOf(ghost.id);
-          const voice = voiceFor(ghost.id, 'hunt');
+          const voice = ghost.audio?.hunt ?? voiceFor(ghost.id, 'hunt');
           if (voice) {
             // The cry it comes with, on the voice bus: over the room, over
             // everything.
@@ -376,9 +410,10 @@ class AudioDirectorImpl implements AudioDirector {
         // further than that.
         const maxDistance = voiceRangeFor(ev);
         for (const sound of sounds) {
+          const soundId = sound.cue ?? sound.id;
           if (sound.space === 'spatial') {
             this.playSpatial(
-              sound.id,
+              soundId,
               pos,
               {
                 gain: sound.gain,
@@ -389,7 +424,7 @@ class AudioDirectorImpl implements AudioDirector {
               sound.duration,
             );
           } else {
-            this.playOneShot(sound.id, {
+            this.playOneShot(soundId, {
               gain: sound.gain,
               rate: sound.rate,
               bus: sound.bus,
@@ -416,10 +451,10 @@ class AudioDirectorImpl implements AudioDirector {
 
   /** Play a sound in the player's head. Never throws. */
   private playOneShot(
-    id: string,
+    id: SoundId,
     opts?: { gain?: number; rate?: number; bus?: AudioSubBus },
   ): void {
-    const audio = this.audio;
+    const audio: CueAudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playOneShot !== 'function') return;
     try {
@@ -436,12 +471,12 @@ class AudioDirectorImpl implements AudioDirector {
    * every spatial one-shot is released once it has had time to finish.
    */
   private playSpatial(
-    id: string,
+    id: SoundId,
     pos: Vec3,
     opts?: { gain?: number; rate?: number; maxDistance?: number; bus?: AudioSubBus },
     duration = 2,
   ): void {
-    const audio = this.audio;
+    const audio: CueAudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playSpatial !== 'function') return;
 
