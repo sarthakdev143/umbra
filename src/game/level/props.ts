@@ -103,8 +103,8 @@ export function boxGeometry(w: number, h: number, d: number): THREE.BufferGeomet
     tri(a, c, d2);
   };
 
-  face([1, 0, 0], [hw, -hh, hd], [hw, hh, -hd], [hw, hh, hd], [hw, -hh, -hd]);
-  face([-1, 0, 0], [-hw, -hh, -hd], [-hw, hh, hd], [-hw, hh, -hd], [-hw, -hh, hd]);
+  face([1, 0, 0], [hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]);
+  face([-1, 0, 0], [-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]);
   face([0, 1, 0], [-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]);
   face([0, -1, 0], [-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]);
   face([0, 0, 1], [-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]);

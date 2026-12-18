@@ -12,11 +12,12 @@
  * Usage: node tools/run-inspect.mjs tools/inspect-levels.ts
  */
 
+import type * as THREE from 'three';
 import { generateLevel, findPath, getFloorNavGrid } from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
 import type { PlacedRoom } from '../src/game/level/index.js';
-import { buildProp } from '../src/game/level/props.js';
+import { buildProp, boxGeometry } from '../src/game/level/props.js';
 import { FLOOR_HEIGHT } from '../src/game/level/rooms.js';
 
 const seed = 20251214;
@@ -596,6 +597,81 @@ allProblems.push(
         } else {
           seen.set(signature, spec.id);
         }
+      }
+    }
+    return problems;
+  }),
+);
+
+/* ------------------------------------------- every box face is wound outward */
+
+allProblems.push(
+  ...check('every box face is wound to face outward', () => {
+    const problems: string[] = [];
+    interface VecAttrs {
+      count: number;
+      getX: (i: number) => number;
+      getY: (i: number) => number;
+      getZ: (i: number) => number;
+    }
+    const invertedByNormal = (pos: VecAttrs, nor: VecAttrs): Map<string, number> => {
+      const bad = new Map<string, number>();
+      for (let t = 0; t + 2 < pos.count; t += 3) {
+        const u = [
+          pos.getX(t + 1) - pos.getX(t),
+          pos.getY(t + 1) - pos.getY(t),
+          pos.getZ(t + 1) - pos.getZ(t),
+        ];
+        const w = [
+          pos.getX(t + 2) - pos.getX(t),
+          pos.getY(t + 2) - pos.getY(t),
+          pos.getZ(t + 2) - pos.getZ(t),
+        ];
+        const gn = [
+          u[1] * w[2] - u[2] * w[1],
+          u[2] * w[0] - u[0] * w[2],
+          u[0] * w[1] - u[1] * w[0],
+        ];
+        const dn = [nor.getX(t), nor.getY(t), nor.getZ(t)];
+        if (gn[0] * dn[0] + gn[1] * dn[1] + gn[2] * dn[2] <= 0) {
+          const key = dn.map((x) => Math.round(x)).join(',');
+          bad.set(key, (bad.get(key) ?? 0) + 1);
+        }
+      }
+      return bad;
+    };
+
+    const unit = boxGeometry(2, 3, 4);
+    const unitPos = unit.getAttribute('position');
+    const unitNor = unit.getAttribute('normal');
+    if (unitPos.count !== 36)
+      problems.push(`a box has ${unitPos.count / 3} triangles, not 12`);
+    for (const [normal, count] of invertedByNormal(unitPos, unitNor))
+      problems.push(
+        `boxGeometry: ${count} triangle(s) with declared normal (${normal}) are wound inward`,
+      );
+
+    const spec = MAP_SPECS.find((m) => m.id === 'tanglewood');
+    if (!spec) {
+      problems.push('map "tanglewood" is missing');
+    } else {
+      const level = generateLevel(spec, seed);
+      let wallPos: VecAttrs | null = null;
+      let wallNor: VecAttrs | null = null;
+      level.group.traverse((obj) => {
+        if (wallPos || (obj as { name?: string }).name !== 'level:wall') return;
+        const geo = (obj as { geometry?: THREE.BufferGeometry }).geometry;
+        if (!geo || geo.getIndex()) return;
+        wallPos = geo.getAttribute('position');
+        wallNor = geo.getAttribute('normal');
+      });
+      if (!wallPos || !wallNor) {
+        problems.push('the tanglewood wall mesh was not found');
+      } else {
+        for (const [normal, count] of invertedByNormal(wallPos, wallNor))
+          problems.push(
+            `tanglewood wall mesh: ${count} triangle(s) with declared normal (${normal}) are wound inward`,
+          );
       }
     }
     return problems;
