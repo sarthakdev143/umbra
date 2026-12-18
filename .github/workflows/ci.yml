@@ -86,6 +86,13 @@ jobs:
   verify:
     needs: build
     runs-on: ubuntu-latest
+    # A hosted runner cancels a job at 360 minutes and does not honour more,
+    # while the validator ceilings in the contract add up to 1065 minutes
+    # (VAL-005 alone allows 350). 360 is therefore the largest ceiling there
+    # is; it is written out rather than left implicit, so the job's real bound
+    # is visible here. What bounds one validator is the timeout the gate passes
+    # to the runner, not this line.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -108,30 +115,23 @@ jobs:
       - name: Install the Gravitas reliability runtime
         run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
       - name: The rules still hold
-        run: |
-          node tools/run-inspect.mjs tools/inspect-rules.ts
-          node tools/run-inspect.mjs tools/inspect-hunt.ts
-          node tools/run-inspect.mjs tools/inspect-identify.ts
-          node tools/run-inspect.mjs tools/inspect-lights.ts
-          node tools/run-inspect.mjs tools/inspect-sanity.ts
-          node tools/run-inspect.mjs tools/inspect-sounds.ts
-          node tools/run-inspect.mjs tools/inspect-payout.ts
-          node tools/run-inspect.mjs tools/inspect-tier.ts
-          node tools/run-inspect.mjs tools/inspect-ghosts.ts
-          node tools/run-inspect.mjs tools/inspect-bots.ts
-          node tools/run-inspect.mjs tools/inspect-career.ts
-          node tools/run-inspect.mjs tools/inspect-objectives.ts
-          node tools/run-inspect.mjs tools/inspect-audio.ts
-          node tools/run-inspect.mjs tools/inspect-audio-director.ts
-          node tools/run-inspect.mjs tools/inspect-equipment.ts
-          node tools/run-inspect.mjs tools/inspect-level.ts
-          node tools/run-inspect.mjs tools/inspect-levels.ts
-          node tools/run-inspect.mjs tools/inspect-net.ts
-          node tools/run-inspect.mjs tools/inspect-text.ts
-          node tools/run-inspect.mjs tools/inspect-boot.ts
-          node tools/run-inspect.mjs tools/inspect-ui.ts
-          node tools/run-inspect.mjs tools/inspect-contracts.ts
-          node tools/run-inspect.mjs tools/inspect-perf.ts
+        # Every inspector in the repository, not a list of them.
+        #
+        # The list used to be written out here, and it was wrong: the round
+        # added five inspectors and this step still ran twenty-one, so the
+        # new proofs were proved locally and forgotten by CI. A written list
+        # is a list that goes stale the moment an inspector is written, and
+        # an inspector is registered by being written.
+        #
+        # tools/run-all-inspect.mjs finds the inspectors by globbing tools/,
+        # so the set it runs is the set in the repository, and it exits
+        # non-zero and names the inspector that failed.
+        run: node tools/run-all-inspect.mjs
+      - name: Two inspectors cannot collide
+        # run-all-inspect.mjs finds inspectors by globbing tools/inspect-*.ts;
+        # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot
+        # reach it and it is run here on its own.
+        run: node tools/prove-inspect-isolation.mjs --rounds 1
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4

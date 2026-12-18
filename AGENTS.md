@@ -45,7 +45,7 @@ long build runs on GitHub Actions.
 | Work | Where |
 ||:--|:--|
 | Type check, lint, format | local, seconds |
-| Production build | local, about a second |
+| Production build | local, a couple of seconds |
 | Playwright suite | GitHub Actions only |
 | Asset fetch and processing | GitHub Actions only |
 | Screenshots of the game | GitHub Actions only |
@@ -55,9 +55,16 @@ Local commands that are known to work:
 ```bash
 node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
 node node_modules/eslint/bin/eslint.js .
-node node_modules/prettier/bin/prettier.cjs --write . && node node_modules/prettier/bin/prettier.cjs --check .
+node node_modules/prettier/bin/prettier.cjs --write .
+node node_modules/prettier/bin/prettier.cjs --check .
 node node_modules/vite/bin/vite.js build
+node tools/check-data.mjs
+node tools/run-all-inspect.mjs
 ```
+
+The shell on the development machine is PowerShell, so the commands are one per
+line: PowerShell 5.1 has no `&&` and no `||`. The browser suite is not on
+that list because a browser never runs here.
 
 ## The completion gate
 
@@ -78,12 +85,32 @@ gate exits non-zero when it cannot prove that, and CI refuses to deploy.
 The browser suite is one of those validators, so a claim about the game playing
 correctly always rests on a real run on a hosted runner.
 
+The contract in `.gravitas/contracts/core-systems.json` is the shape of the
+round: **50 acceptance criteria** and **41 validators**, every validator
+required and every criterion bound to one that proves it. Alongside it the
+repository carries **30 inspectors** under `tools/`, each one runnable in node
+with `node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
+`node tools/run-all-inspect.mjs` runs all of them. The runner finds them by
+glob, so a new inspector is registered by being written, and the count on
+its screen is the count in the repository. An inspector is how a system proves
+itself without a browser.
+
 ## Branches and commits
 
 - `main` is trunk: always green, always deployable, never pushed to directly.
 - Short-lived branch, pull request, green CI, rebase merge, delete the branch.
 - Conventional Commits, one logical change per commit.
 - `git status` is clean before any push.
+
+## Line endings
+
+The repository stores LF and the working tree reads LF. `.gitattributes` says
+so (`* text=auto eol=lf`), the formatter's own rule is `endOfLine: "lf"` and
+`.editorconfig` says `end_of_line = lf`. Without the first of those, a
+machine with `core.autocrlf=true` checks the files out as CRLF while the
+formatter and the runner both expect LF, and `prettier --check .` fails on
+files nobody touched. Pictures, audio and archives are marked binary, so they
+are never translated.
 
 ## Assets
 
@@ -94,7 +121,7 @@ copied.
 ## Layout
 
 ```
-src/core                shared types, events, config, maths, seeded RNG
+src/core                shared types, config, maths, seeded RNG
 src/render              renderer, post-processing chain, night sky
 src/physics             Rapier world, character controller, occlusion tests
 src/net                 transports, protocol, the room ledger, voice chat
@@ -104,6 +131,7 @@ src/game/text           the text layer: every word the game shows
 src/game/rules          the tier table, the challenge rules, the payout
 src/game/audio-director the continuous layers and the world-event sounds
 src/game/objectives     the kinds of contract and the rules that finish them
+src/game/contracts      the contract generator and the four proofs it makes
 src/game/props          the props the game spawns, including the ones the ghost throws
 src/game/level          the building generator, the nav grid and the props
 src/game/player         the investigator and the ghost avatar

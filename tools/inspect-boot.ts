@@ -15,6 +15,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 import { UIController } from '../src/ui/ui.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import { createEconomy } from '../src/game/economy/index.js';
@@ -99,7 +100,7 @@ row('the props that can be spawned', Object.keys(props.PROP_FACTORIES ?? {}).len
 
 console.log('\nWHAT THE HOST CALLS');
 
-const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+const source = readFileSync(repoPath('src', 'main.ts'), 'utf8');
 
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
