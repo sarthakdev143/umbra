@@ -158,7 +158,6 @@ const GHOST_LIST = [
     difficulty: 3,
     abilities: {
       hideFromSpiritBox: true,
-      onlyMovesWhenUnobserved: true,
     },
     description:
       'Only shows itself in a D.O.T.S. state when no player is in the room, and its silhouette can only be seen through a Video Camera. It stays near its favourite room and rarely roams.',

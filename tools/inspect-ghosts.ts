@@ -422,14 +422,22 @@ console.log("\nThe ghost layer's own proof.");
 const abilityKeys = interfaceKeys(schemaSource, 'GhostAbilities');
 console.log(`\nability keys checked: ${abilityKeys.join(', ')}`);
 
+// Retired keys stay in the schema and the generic machinery that reads
+// them, but no ghost owns them any more. onlyMovesWhenUnobserved was the
+// Goryo's freeze-when-watched rule, which its roster and lore never
+// promised; the Goryo pin below proves it stays gone.
+const retiredAbilityKeys = new Set(['onlyMovesWhenUnobserved']);
+
 for (const key of abilityKeys) {
   const owners = GHOST_ROSTER.filter(
     (ghost) => (ghost.abilities as unknown as Record<string, unknown>)[key] === true,
   );
   check(
     `the ${key} ability belongs to a ghost`,
-    owners.length > 0,
-    owners.map((ghost) => ghost.id).join(', '),
+    owners.length > 0 || retiredAbilityKeys.has(key),
+    owners.length > 0
+      ? owners.map((ghost) => ghost.id).join(', ')
+      : 'retired: owned by no ghost',
   );
   const read = whereRead(key, files);
   check(
@@ -1027,6 +1035,50 @@ check(
     'the Goryo only shows its silhouette when nobody is in its room',
     sameRoom === 0 && nextRoom > 0,
     `${sameRoom} with a player in the room, ${nextRoom.toFixed(2)} on its own`,
+  );
+}
+
+{
+  // Being watched holds the Goryo to nothing: it does not freeze when a
+  // player can see it. Its roster promises only the empty-room silhouette
+  // and the camera, so its hunts go on under a player's eye. The player
+  // stands 15 m off in the same room, facing the ghost — watched, but
+  // beyond the 12 m stalk range — and the Goryo hunts straight at them.
+  const level = makeLevel([makeRoom('shrine', 'shrine', 0, 0, 20)]);
+  const watcher = makeSeeker('p1', { x: 15, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [watcher]);
+  const ghost = createGhostController(def('goryo'), rig.ctx);
+  const start = { ...ghost.position };
+  ghost.forceHunt();
+  drive(ghost, rig, 5);
+  const moved =
+    Math.abs(ghost.position.x - start.x) > 0.5 ||
+    Math.abs(ghost.position.z - start.z) > 0.5;
+  check(
+    'the Goryo does not freeze when a player is watching it',
+    ghost.state.mode !== 'frozen' && moved,
+    `mode ${ghost.state.mode}, moved ${Math.hypot(ghost.position.x - start.x, ghost.position.z - start.z).toFixed(1)}m in 5s under observation`,
+  );
+
+  // And the silhouette rule it does promise still holds: no D.O.T.S.
+  // signal with a player in its room, a signal once the room empties.
+  const dotsLevel = makeLevel([
+    makeRoom('shrine', 'shrine', 0, 0, 3),
+    makeRoom('kitchen', 'kitchen', 6, 0, 3),
+  ]);
+  const player = makePlayer('p1', { x: 4, y: 0, z: 0 });
+  const dotsRig = makeRig(dotsLevel, [player], undefined, () => 0.25);
+  dotsRig.ctx.playerPos = player.pos;
+  const dotsGhost = createGhostController(def('goryo'), dotsRig.ctx);
+  drive(dotsGhost, dotsRig, 0.5);
+  const emptyRoom = dotsGhost.evidenceSignals.get('dots') ?? 0;
+  player.pos = { x: 2, y: 0, z: 0 };
+  drive(dotsGhost, dotsRig, 0.5);
+  const sharedRoom = dotsGhost.evidenceSignals.get('dots') ?? 0;
+  check(
+    'the Goryo shows no D.O.T.S. signal while its room is occupied',
+    sharedRoom === 0 && emptyRoom > 0,
+    `${sharedRoom} occupied, ${emptyRoom.toFixed(2)} empty`,
   );
 }
 
