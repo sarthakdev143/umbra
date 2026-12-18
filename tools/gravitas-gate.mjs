@@ -171,7 +171,15 @@ for (const validator of declared) {
   run.push('--', ...validator.command);
 
   console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
+  const startedAt = Date.now();
   const result = spawnSync(python, run, { cwd: repo, stdio: 'inherit', shell: false });
+  console.log(
+    '--- ' +
+      validator.id +
+      ' took ' +
+      Math.round((Date.now() - startedAt) / 1000) +
+      's',
+  );
   if (result.status !== 0) {
     failed += 1;
     failedIds.push(validator.id);

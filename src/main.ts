@@ -17,7 +17,6 @@ import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import { FloorPlanMap, floorName, type MapMarker, type PlanLevel } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
-import { TrysteroTransport } from './net/trystero-transport';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
@@ -1107,7 +1106,14 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
     });
     return ws;
   }
-  return TrysteroTransport.create({
+  // Trystero is loaded on first use, not at boot: it is a few hundred kB
+  // of WebRTC plumbing the menu never needs. A chunk that fails to load
+  // rejects exactly like an unreachable transport, into the same join
+  // error the relay path produces — never a boot failure.
+  const trystero = await import('./net/trystero-transport').catch(() => {
+    throw new Error(t('menu.join.error.unreachable'));
+  });
+  return trystero.TrysteroTransport.create({
     baseRoomId: code.split('~')[0],
     joinRoomId: code,
     host,
@@ -3842,8 +3848,18 @@ function frame(now: number): void {
           return G.ghostLinger > 1.5;
         },
         random: () => G.session?.rng.next() ?? Math.random(),
-        emit: (event: { kind: string; pos?: Vec3 }) => {
-          G.session?.emit({ kind: event.kind as never, pos: event.pos });
+        emit: (event: {
+          kind: string;
+          pos?: Vec3;
+          id?: string;
+          data?: Record<string, unknown>;
+        }) => {
+          G.session?.emit({
+            kind: event.kind as never,
+            pos: event.pos,
+            id: event.id,
+            data: event.data,
+          });
         },
       });
 
@@ -4138,10 +4154,10 @@ function ghostDef(base: GhostDefLike): GhostDefLike {
     ...base,
     speed: base.speed * (profile?.ghostSpeed ?? 1),
     aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
-    huntSanityThreshold: Math.min(
-      1,
-      Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
-    ),
+    // The roster threshold passes through untouched: the ghost brain adds
+    // the tier bonus itself, on every threshold path, so conditional
+    // ghosts cannot silently ignore the tier.
+    huntSanityThreshold: base.huntSanityThreshold,
     // How often the ghost is allowed to come for somebody on its own, when
     // the team has not yet broken.
     huntFrequency: profile?.huntFrequency ?? 0.6,
@@ -4872,8 +4888,18 @@ function equipmentContext() {
     // The wallet owns the consumables, so the tool that is raised or lit asks
     // it first: a use the wallet cannot pay for is refused rather than given.
     spend: (id: string) => G.economy?.spend(id) ?? false,
-    emit: (event: { kind: string; pos?: Vec3 }) => {
-      G.session?.emit({ kind: event.kind as never, pos: event.pos });
+    emit: (event: {
+      kind: string;
+      pos?: Vec3;
+      id?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      G.session?.emit({
+        kind: event.kind as never,
+        pos: event.pos,
+        id: event.id,
+        data: event.data,
+      });
     },
     deploySalt: (pos: Vec3, radius: number) => {
       // The wallet owns the consumables: what the player has is what they
@@ -4893,7 +4919,7 @@ function equipmentContext() {
     burnSmudge: (pos: Vec3, seconds: number) => {
       // The stick is a consumable the wallet owns, so burning one spends it.
       if (!G.economy?.spend('smudge')) return false;
-      G.session?.emit({ kind: 'smudge', pos });
+      G.session?.emit({ kind: 'smudge', pos, id: G.selfId });
       // A burning smudge drives the ghost out of the room.
       G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
       // The ghost lives on the host, so the act has to travel there.
