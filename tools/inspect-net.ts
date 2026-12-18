@@ -698,6 +698,127 @@ check(
     ' readings from the guest',
 );
 
+/* ---------------------------------------------------------- the forged readings */
+
+console.log('\nTHE FORGED READINGS');
+
+// session.ts recordEvidence validates against the evidence/tool registries
+// and the value shape before anything reaches the journal.
+const journalBefore = evidence.length;
+guest.send('all', { t: 'evidence', id: 'bogus', tool: 'emf', value: 5 });
+guest.send('all', { t: 'evidence', id: 'spiritbox', tool: 'laser', value: 1 });
+guest.send('all', {
+  t: 'evidence',
+  id: 'uv',
+  tool: 'uv',
+  value: Number.POSITIVE_INFINITY,
+});
+guest.send('all', { t: 'evidence', id: 'dots', tool: 'dots', value: 'x'.repeat(65) });
+await sleep(150);
+check(
+  'a reading with an unknown evidence id is dropped',
+  evidence.length === journalBefore && !evidence.some((e) => e.evidence === 'bogus'),
+  evidence.length + ' readings at the owner',
+);
+check(
+  'a reading with an unknown tool, a non-finite value or an overlong value is dropped',
+  !evidence.some(
+    (e) => e.evidence === 'spiritbox' || e.evidence === 'uv' || e.evidence === 'dots',
+  ),
+  evidence.length + ' readings at the owner',
+);
+guest.send('all', { t: 'evidence', id: 'writing', tool: 'book', value: 1 });
+await waitFor(
+  () => evidence.some((e) => e.evidence === 'writing'),
+  'the honest reading to arrive',
+);
+check(
+  'an honest reading still reaches the journal past the gate',
+  evidence.filter((e) => e.evidence === 'writing').length === 1,
+  evidence.filter((e) => e.evidence === 'writing').length + ' writing readings',
+);
+
+/* ------------------------------------------------------------------ the poses */
+
+console.log('\nTHE POSES');
+
+// session.ts clamps sanity/stamina to their real maxima and only believes
+// a dead claim from a sender who has stopped moving (500 ms within 0.75 m).
+const poseOf = () => ownerSession.remotePoses()[guest.selfId];
+const sendPose = (pose: Record<string, unknown>) => guest.setUserValue('pose', pose);
+sendPose({
+  x: 1,
+  y: 1,
+  z: 1,
+  yaw: 0,
+  pitch: 0,
+  sanity: 9999,
+  stamina: -50,
+  dead: false,
+});
+await waitFor(() => poseOf() !== undefined, 'the guest pose to arrive');
+check(
+  'a claimed sanity of 9999 is clamped to the real maximum',
+  poseOf()?.sanity === 100,
+  String(poseOf()?.sanity),
+);
+check(
+  'a claimed stamina of -50 is clamped to zero',
+  poseOf()?.stamina === 0,
+  String(poseOf()?.stamina),
+);
+
+// Moving dead claims never confirm: each step re-anchors the claim.
+for (let i = 0; i < 10; i++) {
+  sendPose({
+    x: 10 + i * 2,
+    y: 1,
+    z: 10,
+    yaw: 0,
+    pitch: 0,
+    sanity: 50,
+    stamina: 50,
+    dead: true,
+  });
+  await sleep(70);
+}
+check(
+  'a dead claim from a sender still moving is not believed',
+  poseOf()?.dead === false,
+  String(poseOf()?.dead),
+);
+
+// A stationary dead claim confirms once it has been held for 500 ms.
+sendPose({ x: 30, y: 1, z: 10, yaw: 0, pitch: 0, sanity: 0, stamina: 0, dead: true });
+await sleep(150);
+sendPose({ x: 30, y: 1, z: 10, yaw: 0, pitch: 0, sanity: 0, stamina: 0, dead: true });
+await sleep(600);
+sendPose({ x: 30, y: 1, z: 10, yaw: 0, pitch: 0, sanity: 0, stamina: 0, dead: true });
+await sleep(120);
+check(
+  'a stationary dead claim is believed after 500 ms',
+  poseOf()?.dead === true,
+  String(poseOf()?.dead),
+);
+
+// Moving again revokes the confirmed claim.
+sendPose({ x: 40, y: 1, z: 10, yaw: 0, pitch: 0, sanity: 0, stamina: 0, dead: true });
+await sleep(150);
+check(
+  'a confirmed dead claim is revoked when the sender moves again',
+  poseOf()?.dead === false,
+  String(poseOf()?.dead),
+);
+
+// A non-finite input never reaches the stored inputs.
+const inputsBefore = ownerSession.remoteInputs.size;
+guest.send('all', { t: 'input', seq: 1, mx: Number.NaN, mz: 0, yaw: 0, pitch: 0 });
+await sleep(150);
+check(
+  'a non-finite input is dropped',
+  ownerSession.remoteInputs.size === inputsBefore,
+  ownerSession.remoteInputs.size + ' stored inputs',
+);
 // An act the investigator sent, twice.
 const act: NetMessage = {
   t: 'act',
