@@ -178,11 +178,11 @@ test.describe('the contract loop', () => {
     // the investigator, because a ghost that wanders out of the beam leaves no
     // reading behind and the test was passing on the luck of the draw.
     await boot(page, relayQuery());
-    await pinGhost(page, 'aswang');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'aswang');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
@@ -238,11 +238,11 @@ test.describe('the contract loop', () => {
     // three entries of its roster entry, which are unique per ghost. The
     // draw is pinned so the expectation names a particular ghost.
     await boot(page, relayQuery());
-    await pinGhost(page, 'wraith');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'wraith');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
@@ -316,11 +316,11 @@ test.describe('the contract loop', () => {
     // about a frame a second would let it walk out of the picture before the
     // camera came out of the bag. The draw is pinned and the ghost is held.
     await boot(page, relayQuery());
-    await pinGhost(page, 'dayan');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'dayan');
     await page.selectOption('#lobby-objective', 'photo');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {
@@ -369,11 +369,11 @@ test.describe('the contract loop', () => {
     // a ghost that hunts, so the test proves the kill and the coming back and
     // not the luck of the draw.
     await boot(page, relayQuery());
-    await pinGhost(page, 'spirit');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'spirit');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
@@ -591,11 +591,11 @@ test.describe('the contract loop', () => {
     // came from and what this investigator takes, and the wallet has to take
     // exactly that.
     await boot(page, relayQuery());
-    await pinGhost(page, 'dayan');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'dayan');
     await page.selectOption('#lobby-objective', 'photo');
 
     const before = await readWallet(page);

@@ -908,11 +908,11 @@ test.describe('the ghost rules', () => {
     // Insane for everything else, and the reading is certain to be a lie.
     await boot(page, relayQuery());
     await pinTierMislead(page, 1);
-    await pinGhost(page, 'wraith');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    await pinGhost(page, 'wraith');
     await page.selectOption('#lobby-diff', 'insane');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {

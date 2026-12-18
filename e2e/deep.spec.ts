@@ -180,7 +180,7 @@ const ownReadings = async (page: Page, tool: string): Promise<Reading[]> => {
     () => (window as unknown as { __umbra: Umbra }).__umbra.transport?.selfId ?? '',
   );
   const all = await readReadings(page, id === '' ? undefined : id);
-  return id === '' ? all.filter((reading) => reading.tool === tool) : all;
+  return all.filter((reading) => reading.tool === tool);
 };
 
 /** The card of one tool in the truck shop. */
@@ -408,14 +408,14 @@ test.describe('a smudge drives the ghost away', () => {
     test.setTimeout(480_000);
 
     await boot(page, relayQuery());
-    // The smudge reading belongs to the ghost that was blinded by the smoke,
-    // and only the ghosts whose evidence lists it leave that reading behind.
-    // The draw is pinned to one of them.
-    await pinGhost(page, 'spirit');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    // The smudge reading belongs to the ghost that was blinded by the smoke,
+    // and only the ghosts whose evidence lists it leave that reading behind.
+    // The draw is pinned to one of them.
+    await pinGhost(page, 'spirit');
 
     // Smudge sticks come from the truck, the way a player buys them.
     await page.click('#btn-shop');
@@ -620,10 +620,13 @@ test.describe('upgrades change how a tool behaves', () => {
     });
 
     // The truck shop: buy the tools and one upgrade level of each of three tracks.
+    // Two smudge containers are needed: each burn spends one stick, and the
+    // test burns one upgraded and one unupgraded.
     await page.click('#btn-shop');
     await expect(page.locator('#shop')).toHaveClass(/active/, {
       timeout: QUICK_TIMEOUT,
     });
+    await buyInShop(page, 'SMUDGE');
     await buyInShop(page, 'SMUDGE');
     await buyInShop(page, 'CRUCIFIX');
     await upgradeInShop(page, 'CRUCIFIX');
@@ -962,14 +965,14 @@ test.describe('the camera on the board', () => {
     test.setTimeout(480_000);
 
     await boot(page, relayQuery());
-    // The tier's lie is switched off: this test is about what the camera
-    // says, not about what the tier does to what it says.
-    await pinTierMislead(page, 0);
-    await pinGhost(page, 'dayan');
     await page.click('#btn-create');
     await expect(page.locator('#lobby')).toHaveClass(/active/, {
       timeout: LOBBY_TIMEOUT,
     });
+    // The tier's lie is switched off: this test is about what the camera
+    // says, not about what the tier does to what it says.
+    await pinTierMislead(page, 0);
+    await pinGhost(page, 'dayan');
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, {
       timeout: HUD_TIMEOUT,
@@ -1083,9 +1086,12 @@ test.describe('the camera on the board', () => {
             const ghost = g.G.ghost;
             const player = g.player;
             if (!ghost || !player) return -1;
+            // Wait for the published snapshot the equipment context reads,
+            // not the controller's raw position: the two agree only once the
+            // ghost has ticked.
             return Math.hypot(
-              ghost.position.x - player.position.x,
-              ghost.position.z - player.position.z,
+              ghost.state.pos.x - player.position.x,
+              ghost.state.pos.z - player.position.z,
             );
           }),
         { timeout: QUICK_TIMEOUT, intervals: [500] },
