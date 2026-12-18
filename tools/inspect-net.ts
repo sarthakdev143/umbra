@@ -26,6 +26,9 @@ import { GameSession } from '../src/game/session.js';
 import type { NetMessage } from '../src/net/protocol.js';
 import type { GhostSnapshot, JournalEntry } from '../src/core/types.js';
 import type { MessageAction, UserState } from 'trystero';
+import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import type { EquipmentContext } from '../src/game/equipment/index.js';
+import { createEconomy, TRUCK_KIT } from '../src/game/economy/index.js';
 
 /* -------------------------------------------------------------- the harness */
 
@@ -853,6 +856,100 @@ check(
   guestActs.length + ' acts applied',
 );
 
+/* -------------------------------------------------------------- the crucifix act */
+
+console.log('\nTHE CRUCIFIX ACT');
+
+// The sender half, with the real equipment and wallet: a guest whose kit
+// was granted at enterMatch can raise the crucifix (spend succeeds, the
+// event carries the raiser), and a second raise with no uses left cannot.
+const guestEconomy = createEconomy(250);
+guestEconomy.grantKit(TRUCK_KIT);
+const guestKit = createEquipmentSystem();
+guestKit.setLoadout([...TRUCK_KIT]);
+guestKit.equip('crucifix');
+const raisedEvents: {
+  kind: string;
+  pos?: { x: number; y: number; z: number };
+  id?: string;
+}[] = [];
+const guestCtx: EquipmentContext = {
+  playerId: guest.selfId,
+  position: { x: 5, y: 1, z: 5 },
+  forward: { x: 0, y: 0, z: -1 },
+  dt: 1 / 30,
+  time: 0,
+  ghostPos: null,
+  ghostDistance: Infinity,
+  ghostVisible: false,
+  flashlightOn: true,
+  signals: new Map(),
+  sanity: 100,
+  lineOfSight: () => true,
+  distanceToProp: () => Infinity,
+  nearestProp: () => null,
+  random: () => 0.5,
+  emit: (event) => {
+    raisedEvents.push(event);
+  },
+  spend: (id) => guestEconomy.spend(id),
+  deploySalt: () => true,
+  burnSmudge: () => true,
+  extinguishCandle: () => undefined,
+};
+const raiseReading = guestKit.use('crucifix', guestCtx);
+check(
+  'a guest with the granted truck kit raises the crucifix',
+  raiseReading === null &&
+    raisedEvents.some((e) => e.kind === 'crucifix') &&
+    guestEconomy.usesLeft('crucifix') === 0,
+  guestEconomy.usesLeft('crucifix') + ' crucifix uses left',
+);
+// The crucifix emit itself is unstamped by design (pos only,
+// equipment/system.ts useCrucifix): the guest send branch needs the pos,
+// and the actor identity is stamped by the transport on delivery.
+check(
+  'the raised crucifix event carries the raise position',
+  raisedEvents.find((e) => e.kind === 'crucifix')?.pos?.x === 5,
+  JSON.stringify(raisedEvents.find((e) => e.kind === 'crucifix')?.pos),
+);
+const refusedReading = guestKit.use('crucifix', guestCtx);
+check(
+  'a second raise with no uses left is refused without a new event',
+  refusedReading?.negative === true &&
+    raisedEvents.filter((e) => e.kind === 'crucifix').length === 1,
+  String(refusedReading?.negative),
+);
+
+// The wire half: the act the guest machine sends on that event reaches the
+// host session, from the same id the host knows the guest pose by.
+const crucifixActs: { from: string; radius?: number }[] = [];
+owner.on('message', ({ from, msg }) => {
+  if (msg.t === 'act' && msg.kind === 'crucifix') {
+    crucifixActs.push({ from, radius: (msg.payload as { radius?: number })?.radius });
+  }
+});
+guest.send('all', {
+  t: 'act',
+  kind: 'crucifix',
+  payload: { pos: { x: 5, y: 1, z: 5 }, radius: guestKit.protectionRadius },
+});
+await waitFor(() => crucifixActs.length > 0, 'the crucifix act to reach the host');
+check(
+  'the crucifix act reaches the host session from the guest',
+  crucifixActs.length === 1 && crucifixActs[0].from === guest.selfId,
+  crucifixActs.map((a) => a.from).join(','),
+);
+check(
+  'the act sender id is the id the host knows the guest pose by',
+  ownerSession.remotePoses()[crucifixActs[0]?.from ?? ''] !== undefined,
+  Object.keys(ownerSession.remotePoses()).join(','),
+);
+check(
+  'the host session dispatches the crucifix act to its handler seam',
+  acts.includes('crucifix'),
+  acts.join(','),
+);
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');

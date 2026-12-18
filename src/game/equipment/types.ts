@@ -140,6 +140,8 @@ export interface EquipmentSystem {
   readonly holderPosition: Vec3 | null;
   /** The ghost walked over a pile: the salt is gone. */
   scatterSaltAt(pos: Vec3): void;
+  /** The salt piles on the floor, broken ones included until swept. */
+  readonly saltPileStates: readonly { pos: Vec3; radius: number; broken: boolean }[];
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */

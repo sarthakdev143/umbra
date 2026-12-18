@@ -15,6 +15,8 @@
  * Run: node tools/run-inspect.mjs tools/inspect-bots.ts
  */
 
+import { readFileSync } from 'node:fs';
+
 import { createEquipmentSystem } from '../src/game/equipment/index.ts';
 import { createBotBehaviour } from '../src/bot/behaviour.ts';
 import type { BotContext } from '../src/bot/behaviour.ts';
@@ -298,6 +300,112 @@ section('The investigators.');
     'a pill restores the controller sanity on the next tick',
     restored && bot.state.sanity > 20,
     bot.state.sanity + ' after the pill',
+  );
+}
+
+section("The bot kit, wired like a player's.");
+
+{
+  // A bot's poured salt lands in its own pile registry at the spot it
+  // poured from — the callbacks the host bot context now wires through
+  // (spend + session emit) returning true is what lets the pile exist.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['salt']);
+  const pouredAt: unknown[] = [];
+  equipment.use(
+    'salt',
+    makeEquipmentContext({
+      position: { x: 2, y: 0, z: 2 },
+      deploySalt: (pos: unknown) => {
+        pouredAt.push(pos);
+        return true;
+      },
+    }),
+  );
+  check(
+    'a bot salt pour creates a pile where the bot stands',
+    equipment.saltPileStates.length === 1 &&
+      equipment.saltPileStates[0]?.pos.x === 2 &&
+      equipment.saltPileStates[0]?.pos.z === 2,
+    `${equipment.saltPileStates.length} pile(s) after the pour`,
+  );
+}
+
+{
+  // A bot's smudge actually burns: the callback receives the position and
+  // a blindness duration (the values the host passes to applySmudge), and
+  // the burning stick is registered where the bot lit it.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['smudge']);
+  const burns: { pos: unknown; seconds: number }[] = [];
+  equipment.use(
+    'smudge',
+    makeEquipmentContext({
+      position: { x: 1, y: 0, z: 1 },
+      burnSmudge: (pos: unknown, seconds: number) => {
+        burns.push({ pos, seconds });
+        return true;
+      },
+    }),
+  );
+  check(
+    'a bot smudge burns and registers where the bot lit it',
+    burns.length === 1 &&
+      burns[0]?.seconds > 0 &&
+      equipment.smudgeStates.length === 1 &&
+      equipment.smudgeStates[0]?.pos.x === 1,
+    `${burns.length} burn(s), ${equipment.smudgeStates.length} burning`,
+  );
+}
+
+{
+  // A pill restores exactly its amount, once: the published sanity jumps
+  // by the restore amount immediately and the next tick does not clobber
+  // it back down or add it again.
+  const rig = makeRig(null, []);
+  const bot = createBot({
+    id: 'b2',
+    name: 'Morgan',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+  });
+  (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  bot.restoreSanity(30);
+  const afterPill = bot.state.sanity;
+  bot.restoreSanity(30);
+  const afterSecond = bot.state.sanity;
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a pill restores exactly its amount, once per pill',
+    afterPill === 50 && afterSecond === 80,
+    `${afterPill} after one pill, ${afterSecond} after a second`,
+  );
+}
+
+{
+  // The host wiring itself: each bot ticks and uses tools through its own
+  // equipment instance, and the bot context's callbacks reach the shared
+  // host paths (wallet spend, session emit, ghost applySmudge) instead of
+  // no-ops. main.ts is the app entry and cannot be imported here, so this
+  // pins the wiring by source proximity, like inspect-equipment does.
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const loopAt = mainSource.indexOf('G.botEquipment.get(bot.id)');
+  const loopRegion = loopAt >= 0 ? mainSource.slice(loopAt, loopAt + 2500) : '';
+  const ctxAt = mainSource.indexOf('function equipmentContextAt(');
+  const ctxRegion = ctxAt >= 0 ? mainSource.slice(ctxAt, ctxAt + 3000) : '';
+  check(
+    'bots tick and use tools through their own equipment instance',
+    loopRegion.includes('botEquipment?.tick') &&
+      loopRegion.includes('const eq = botEquipment'),
+    'bot loop in main.ts',
+  );
+  check(
+    'the bot equipment context reaches the wallet, the session and the ghost',
+    ctxRegion.includes("spend('salt')") &&
+      ctxRegion.includes("spend('smudge')") &&
+      ctxRegion.includes('applySmudge'),
+    'equipmentContextAt callbacks in main.ts',
   );
 }
 

@@ -27,6 +27,7 @@ import {
   deductionProgress,
   identifyGhost,
   narrowGhosts,
+  reliableEvidence,
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
@@ -776,6 +777,21 @@ const G = {
   objectives: null as ObjectiveSystemLike | null,
   objectiveKind: 'identify' as ObjectiveKind,
   bots: [] as BotController[],
+  /**
+   * Each bot's own equipment system, keyed by bot id. Sharing the host
+   * player's instance let one investigator's tick overwrite another's
+   * crucifix anchor and held tool (holderPos follows whoever ticks).
+   */
+  botEquipment: new Map<
+    string,
+    ReturnType<typeof createEquipmentSystem> & {
+      readonly saltPileStates: readonly {
+        pos: Vec3;
+        radius: number;
+        broken: boolean;
+      }[];
+    }
+  >(),
   avatars: new Map<string, RemoteAvatar>(),
   ghostState: null as {
     id: string;
@@ -2750,6 +2766,12 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
 
   // The ground the house stands on, so the world does not end at a black void.
   addExteriorGround();
+
+  // Behind the loading screen, before the match is revealed: compile the
+  // building's shader programs now so the first revealed frames do not
+  // hitch on them. Bounded and failure-proof inside preloadScene — a slow
+  // or failed precompile never blocks the load.
+  await G.render?.preloadScene();
 }
 
 /**
@@ -3174,6 +3196,7 @@ function walkableSpots(count: number): Vec3[] {
 
 function spawnBots(): void {
   G.bots = [];
+  G.botEquipment.clear();
   if (!G.botFactory || !G.level) return;
   const humans = G.transport?.peers.size ?? 0;
   const wanted = Math.max(0, 3 - humans);
@@ -3189,6 +3212,22 @@ function spawnBots(): void {
       spawn: { x: at.x, y: at.y + 0.4, z: at.z },
     });
     G.bots.push(bot);
+    // The bot carries its own kit: same loadout as the host player, its
+    // own instance, so its tools never rewrite the player's state.
+    const botEquipment = createEquipmentSystem();
+    botEquipment.setLoadout(G.equipment?.inventory ?? []);
+    // The factory is typed by the narrow interface; the ghost context
+    // also reads the pile registry off the same instance.
+    G.botEquipment.set(
+      bot.id,
+      botEquipment as ReturnType<typeof createEquipmentSystem> & {
+        readonly saltPileStates: readonly {
+          pos: Vec3;
+          radius: number;
+          broken: boolean;
+        }[];
+      },
+    );
     if (G.session) {
       G.session.match.players[bot.id] = {
         id: bot.id,
@@ -3285,9 +3324,25 @@ function ghostContext() {
       ...(G.equipment?.saltPileStates ?? [])
         .filter((pile) => !pile.broken)
         .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
+      // Bots pour on the host too: their piles slow and scatter under the
+      // ghost exactly like the host player's do.
+      ...[...G.botEquipment.values()].flatMap((eq) =>
+        eq.saltPileStates
+          .filter((pile) => !pile.broken)
+          .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
+      ),
       ...G.remoteSalt.map((pile) => ({ ...pile, remote: true })),
     ],
-    protectedSpots: G.remoteCrucifix,
+    protectedSpots: [
+      ...G.remoteCrucifix,
+      // A bot's raised crucifix holds the ghost off where the bot stands.
+      ...[...G.botEquipment.entries()].flatMap(([id, eq]) => {
+        const holder = eq.holderPosition;
+        return holder && eq.protectedAt(holder)
+          ? [{ pos: holder, radius: eq.protectionRadius, by: id }]
+          : [];
+      }),
+    ],
     // Who is talking right now. The ghost cannot hear who is speaking on its
     // own, and the Yokai comes for a room that is being talked in.
     speaking: speakingIds(),
@@ -3827,6 +3882,8 @@ function frame(now: number): void {
     // The objective item: carried out of the building, or lost to the ghost.
     if (G.objectives && p) {
       G.objectives.update(dt, {
+        // Sealed-relic gate supply: distinct reliable readings on the board.
+        readingsCount: reliableEvidence(G.journalEntries).length,
         level: G.level,
         players: collectPlayerStates(),
         dt,
@@ -3894,6 +3951,9 @@ function frame(now: number): void {
     // AI investigators.
     if (G.transport?.isHost) {
       for (const bot of G.bots) {
+        const botEquipment = G.botEquipment.get(bot.id) ?? G.equipment;
+        const restore = (amount: number) => bot.restoreSanity(amount);
+        botEquipment?.tick(dt, equipmentContextAt(bot.state.pos, restore, bot.id));
         const botCtx = {
           level: G.level,
           dt,
@@ -3904,9 +3964,10 @@ function frame(now: number): void {
           findPath: (nav: unknown, from: Vec3, to: Vec3) =>
             G.levelGen?.findPath(nav as never, from, to) ?? null,
           random: () => G.session?.rng.next() ?? Math.random(),
-          // What the bot is holding, and what it has to hand.
-          carrying: G.equipment?.carrying ?? 'flashlight',
-          tools: G.equipment?.inventory ?? [],
+          // What the bot is holding, and what it has to hand — from its
+          // own kit, not the host player's.
+          carrying: botEquipment?.carrying ?? 'flashlight',
+          tools: botEquipment?.inventory ?? [],
           // Where the rest of the team is, so the bots can group up. The list
           // comes from every investigator in the room, this bot included, so
           // it is filtered: a bot that finds itself as its nearest teammate
@@ -3917,11 +3978,10 @@ function frame(now: number): void {
 
           // A bot uses a tool where it stands and records what it learns.
           useTool: (toolId: string) => {
-            const eq = G.equipment;
+            const eq = botEquipment;
             if (!eq) return false;
             // A pill puts the investigator who took it back on their feet. The
             // team shares its kit, but not its nerves.
-            const restore = (amount: number) => bot.restoreSanity(amount);
             const reading = eq.use(
               toolId,
               equipmentContextAt(bot.state.pos, restore, bot.id),
@@ -4828,10 +4888,39 @@ function equipmentContextAt(
     // Whoever is holding the tool gets their own nerve back: the pills are
     // sold in the truck shop, so they have to do something.
     restoreSanity,
-    emit: () => {},
-    deploySalt: () => false,
-    burnSmudge: () => false,
-    extinguishCandle: () => {},
+    // The shared wallet owns the consumables, whoever spends them.
+    spend: (id: string) => G.economy?.spend(id) ?? false,
+    // Bots only ever run on the host, so the human paths apply directly:
+    // session emits reach the ghost here, and no act has to travel.
+    emit: (event: {
+      kind: string;
+      pos?: Vec3;
+      id?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      G.session?.emit({
+        kind: event.kind as never,
+        pos: event.pos,
+        id: event.id,
+        data: event.data,
+      });
+    },
+    deploySalt: (pos: Vec3) => {
+      // The team shares one wallet: a bot's pour spends from it like any
+      // investigator's, and the pile lands in the bot's own registry.
+      if (!G.economy?.spend('salt')) return false;
+      G.session?.emit({ kind: 'saltBreak', pos });
+      return true;
+    },
+    burnSmudge: (pos: Vec3, seconds: number) => {
+      if (!G.economy?.spend('smudge')) return false;
+      G.session?.emit({ kind: 'smudge', pos, id: playerId ?? G.selfId });
+      G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
+      return true;
+    },
+    extinguishCandle: (pos: Vec3) => {
+      G.session?.emit({ kind: 'lightFlicker', pos });
+    },
   };
 }
 
