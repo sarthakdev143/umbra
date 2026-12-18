@@ -203,7 +203,11 @@ const runSerial = (validator) => {
 // Optional overlap (UMBRA_GATE_OVERLAP=1): VAL-005 and VAL-042 run at the
 // same time, each with its own preview/relay ports and artifacts root
 // (gravitas-e2e reads UMBRA_PREVIEW_PORT / UMBRA_RELAY_PORT /
-// UMBRA_ARTIFACTS). Sharing one session is safe: validator_runner appends
+// UMBRA_ARTIFACTS). UMBRA_BASE/UMBRA_RELAY are set explicitly per leg, to
+// exactly the URLs gravitas-e2e derives from the ports (its PREVIEW/RELAY_WS
+// defaults), because a parent UMBRA_BASE/UMBRA_RELAY would otherwise leak
+// identically into both legs and defeat the port separation. Sharing one
+// session is safe: validator_runner appends
 // evidence through append_evidence under the session file lock, which
 // serializes chain-verify, write and anchor per append; checkpoints are
 // written from this single thread between awaits; and both legs write only
@@ -214,11 +218,15 @@ const OVERLAP_ENV = {
     UMBRA_PREVIEW_PORT: '4173',
     UMBRA_RELAY_PORT: '8787',
     UMBRA_ARTIFACTS: 'e2e-artifacts',
+    UMBRA_BASE: 'http://127.0.0.1:4173',
+    UMBRA_RELAY: 'ws://127.0.0.1:8787/relay',
   },
   'VAL-042': {
     UMBRA_PREVIEW_PORT: '4273',
     UMBRA_RELAY_PORT: '9787',
     UMBRA_ARTIFACTS: 'e2e-artifacts-042',
+    UMBRA_BASE: 'http://127.0.0.1:4273',
+    UMBRA_RELAY: 'ws://127.0.0.1:9787/relay',
   },
 };
 const byId = new Map(declared.map((validator) => [validator.id, validator]));
