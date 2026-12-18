@@ -1892,29 +1892,46 @@ console.log('\nThe states.');
 }
 
 {
-  // During a hunt the Yokai can only hear voices and electronics within a
-  // short radius.
+  // The Yokai's hunt sense range gates picking up a victim, not starting
+  // the hunt: a hunt begun with everybody beyond 8 metres still runs and
+  // chases, but it cannot kill past 8 metres.
   const level = roomLevel('attic', 20);
   const far = makePlayer('p1', { x: 15, y: 0, z: 0 });
   const rig = makeRig(level, [far]);
   const yokai = createGhostController(def('yokai'), rig.ctx);
   yokai.forceHunt();
   drive(yokai, rig, 2);
-  const lost = yokai.state.mode !== 'hunt';
-  const near = makePlayer('p1', { x: 7, y: 0, z: 0 });
-  const rig2 = makeRig(level, [near]);
-  // The crucifix holds the ghost off, so the hunt cannot end with the ghost
-  // standing on top of its victim.
-  rig2.ctx.protectedSpots = [{ pos: near.pos, radius: 2 }];
+  check(
+    'a Yokai hunt begun beyond its sense range does not abort',
+    yokai.state.mode === 'hunt',
+    `still hunting after 2s with the victim fifteen metres away to begin with`,
+  );
+
+  // Kept 9 metres ahead of the ghost every frame, the victim is chased
+  // for the whole drive but never picked up: no kill past the range.
+  const fleeing = makePlayer('p1', { x: 9, y: 0, z: 0 });
+  const rig2 = makeRig(level, [fleeing]);
   const yokai2 = createGhostController(def('yokai'), rig2.ctx);
   yokai2.forceHunt();
-  drive(yokai2, rig2, 2);
-  const kept = yokai2.state.mode === 'hunt';
+  drive(yokai2, rig2, 2, () => {
+    fleeing.pos.x = yokai2.position.x + 9;
+    fleeing.pos.z = yokai2.position.z;
+  });
+  const killedAtNine = rig2.events.some((e) => e.kind === 'playerDeath');
   check(
-    'during a hunt the Yokai only hears what is close to it',
-    lost && kept,
-    `lost a victim at fifteen metres, kept one at four`,
+    'the Yokai cannot kill beyond its 8 metre sense range',
+    !killedAtNine && yokai2.state.mode === 'hunt',
+    `no death with the victim held 9 metres away`,
   );
+
+  // Inside the sense range the kill lands as usual.
+  const close = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const rig3 = makeRig(level, [close]);
+  const yokai3 = createGhostController(def('yokai'), rig3.ctx);
+  yokai3.forceHunt();
+  drive(yokai3, rig3, 1);
+  const killedClose = rig3.events.some((e) => e.kind === 'playerDeath');
+  check('the Yokai kills inside its sense range', killedClose, `death inside 8 metres`);
 }
 
 {

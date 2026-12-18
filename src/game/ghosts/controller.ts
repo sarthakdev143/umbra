@@ -879,7 +879,10 @@ class GhostBrain implements GhostController {
       }
     }
 
-    if (!held && d <= CONFIG.ghost.killRange) {
+    // A ghost with a hunt sense range can only pick up its victim inside
+    // that radius, however close the kill range would let it strike.
+    const sense = this.rule.huntSenseRange;
+    if (!held && d <= CONFIG.ghost.killRange && (sense === undefined || d <= sense)) {
       this.kill(ctx, target);
       return;
     }
@@ -1277,21 +1280,9 @@ class GhostBrain implements GhostController {
 
   /** The player the hunt chases: the lowest sanity first, then the closest. */
   private pickHuntTarget(ctx: GhostContext): PlayerId | null {
-    // The Yokai can only hear voices and electronics within a short radius
-    // once the hunt has started, so it goes for somebody it can hear.
-    const reach = this.rule.huntSenseRange;
-    if (this.mode === 'hunt' && reach !== undefined) {
-      let heard: PlayerId | null = null;
-      let heardDist = Infinity;
-      for (const p of ctx.players) {
-        if (p.dead) continue;
-        const d = dist3D(this.pos, p.pos);
-        if (d > reach || d >= heardDist) continue;
-        heardDist = d;
-        heard = p.id;
-      }
-      return heard;
-    }
+    // huntSenseRange does not filter this pick: a hunt begun with everybody
+    // beyond it still runs and chases its target. The range gates acquiring
+    // a new target mid-hunt (noticedPlayer) and the kill itself.
     // Some ghosts pick one investigator and leave the rest of the team alone.
     if (this.rule.onlyTargetsOne && this.targetId !== null) {
       for (const p of ctx.players) {
