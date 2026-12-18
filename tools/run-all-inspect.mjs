@@ -28,11 +28,14 @@ const RUNNER = join(HERE, 'run-inspect.mjs');
 /**
  * How long one inspector is given before it is killed.
  *
- * The slowest inspectors build a level and a ghost graph in a few seconds, so
- * three minutes is a hung process, not a slow one. It matches the cap
- * tools/prove-inspect-isolation.mjs gives the same inspectors.
+ * This matches the gate: the contract gives inspector validators 600 s (900 s
+ * for inspect-contracts and inspect-perf), so a local run must not kill what
+ * the gate would allow. Measured locally 2026-12-19: inspect-perf ~23 s at
+ * three seeds and growing, inspect-contracts builds 286 contracts — on a
+ * loaded machine the old 180 s cap could kill a legitimately slow inspector.
+ * At 600 s the kill means hung, not slow.
  */
-const TIMEOUT_MS = 180 * 1000;
+const TIMEOUT_MS = 600 * 1000;
 
 /**
  * The colour codes an inspector's output may carry.

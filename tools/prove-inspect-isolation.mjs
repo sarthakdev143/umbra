@@ -35,7 +35,16 @@ const ROOT = join(REPO, '.tmp-inspect');
 /** The two inspectors that are run side by side. */
 const PAIR = ['tools/inspect-sounds.ts', 'tools/inspect-audio.ts'];
 
-/** How long one spawned run is given before it is killed. */
+/**
+ * How long one spawned run is given before it is killed.
+ *
+ * The pair is fixed and fast: measured locally 2026-12-19 at ~1.6 s
+ * (inspect-sounds) and ~1.8 s (inspect-audio) through run-inspect.mjs. The
+ * 120 s cap keeps ~60x headroom for a cold or loaded CI runner while a hung
+ * run still dies in two minutes; it is deliberately not the gate's 600 s,
+ * which covers the slowest inspector in the open set. The shared-directory
+ * control worker uses the same cap.
+ */
 const TIMEOUT_MS = 120 * 1000;
 
 /** How many times the pair is run at the same time. */
