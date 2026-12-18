@@ -12,6 +12,7 @@ import type {
   JournalEntry,
   Phase,
   PlayerInfo,
+  Vec3,
 } from '../core/types';
 import { objectiveIsOffered, objectiveRule } from './objectives/rules.js';
 import type { ObjectiveKind } from './objectives/rules.js';
@@ -38,6 +39,29 @@ export interface Objective {
   carrierId?: string;
 }
 
+/**
+ * The contract of the night, as the host published it.
+ *
+ * The host proves the contract, and the contract says where the objective item
+ * goes. Every machine has to stand the item in the same place, so the placement
+ * travels with the night instead of being worked out again on each machine: a
+ * client that works the night out for itself can only hope to agree with the
+ * host, and a bone that is in two places is no bone at all.
+ *
+ * It travels inside the state rather than beside it, so a machine that joins
+ * late is told the placement by the same publication that tells it the night.
+ */
+export interface PublishedContract {
+  /** The seed the night was built from. */
+  seed: number;
+  /** The building the night is played in. */
+  mapId: string;
+  /** The kind of contract. */
+  objective: ObjectiveKind;
+  /** The object in the world, when the contract has one. */
+  item: { kind: ObjectiveKind; pos: Vec3 } | null;
+}
+
 export interface MatchState {
   phase: Phase;
   seed: number;
@@ -47,6 +71,13 @@ export interface MatchState {
   journal: JournalEntry[];
   objective: Objective | null;
   ghostId: GhostId | null;
+  /**
+   * The night's placement, published by the host.
+   *
+   * Null until the host has proved a contract, and null when it proved none:
+   * a machine with no placement places nothing rather than guessing a place.
+   */
+  contract?: PublishedContract | null;
   money: number;
   startedAt: number;
   endedAt: number;
@@ -89,6 +120,7 @@ export function emptyMatch(): MatchState {
     journal: [],
     objective: null,
     ghostId: null,
+    contract: null,
     money: 0,
     startedAt: 0,
     endedAt: 0,

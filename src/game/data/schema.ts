@@ -194,7 +194,6 @@ export interface DoorDef {
   width: number;
   height: number;
   open: boolean;
-  locked: boolean;
 }
 
 export interface LightInstance {

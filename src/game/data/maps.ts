@@ -585,7 +585,7 @@ export const MAP_SPECS: MapSpec[] = [
     propDensity: 0.45,
     ambience: ['amb_wind', 'amb_sea', 'amb_gull', 'amb_house_settle'],
     palette: { wall: 0x9aa8b8, floor: 0x6e737a, ceiling: 0xd6dce2, trim: 0x434a52 },
-    activityRooms: ['attic', 'bedroom', 'library'],
+    activityRooms: ['attic', 'master_bedroom', 'study'],
     rooms: [
       {
         type: 'foyer',

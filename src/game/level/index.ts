@@ -10,10 +10,11 @@ export type {
   PlacedRoom,
   Rect,
   SurfaceKind,
+  PropDropReason,
 } from './types';
 export type { NavGrid } from '../data/schema';
 
-export { generateLevel, applyLevelAtmosphere } from './generator';
+export { generateLevel, applyLevelAtmosphere, MENU_LEVEL_SEED } from './generator';
 export {
   buildNavGrid,
   findPath,

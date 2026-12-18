@@ -25,6 +25,7 @@
  */
 
 import type {
+  Difficulty,
   EvidenceId,
   GhostSnapshot,
   JournalEntry,
@@ -157,6 +158,24 @@ function clamp01(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
+/** The colour an investigator is drawn in when the room did not say a usable one. */
+const DEFAULT_PLAYER_COLOR = '#8fa3b8';
+
+/** A CSS hex colour, the only shape a player's colour may take. */
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+/**
+ * A colour that came from another machine, made safe.
+ *
+ * The lobby prints this colour into the roster, so a peer could have said
+ * anything at all. It is a hex colour or it is the default.
+ */
+function playerColor(value: unknown): string {
+  return typeof value === 'string' && HEX_COLOR.test(value)
+    ? value
+    : DEFAULT_PLAYER_COLOR;
+}
+
 /** The shortest way round from one angle to another, in radians. */
 function shortestAngle(from: number, to: number): number {
   let delta = (to - from) % (Math.PI * 2);
@@ -176,9 +195,11 @@ interface WorldFrame {
  * The ghost between two frames.
  *
  * The older frame decides what the ghost is (its mode, whether it can be seen); the
- * position is worked out between the two. A frame that says nothing about the ghost
- * leaves the ghost where it was: a ghost that has gone quiet is not a ghost that has
- * moved to the middle of the floor.
+ * position is worked out between the two. A newer frame without a ghost holds the ghost
+ * where it was for as long as the interpolation runs behind the owner: a ghost that has
+ * gone quiet is not a ghost that has moved to the middle of the floor. A despawn is not
+ * that case - it reaches the drawn moment when the frame carrying it does, and the ghost
+ * is cleared then.
  */
 function blendGhost(
   older: GhostSnapshot | null,
@@ -223,6 +244,8 @@ export class GameSession {
   private appliedOwner: string | null = null;
   /** The newest frame version this machine has applied. */
   private appliedSnapshot = -1;
+  /** The machine that wrote the frame this machine last applied. */
+  private appliedSnapOwner: string | null = null;
   /** The contracts this machine has already been paid for. */
   private paidContracts = new Set<string>();
   /** The act ids that have been applied, so a repeated act is applied once. */
@@ -418,6 +441,16 @@ export class GameSession {
       ghost?: GhostSnapshot | null;
       events?: WorldEvent[];
     };
+    // A frame version only means something inside one owner's term: when the
+    // room changes hands the new owner's frames are newer than anything the
+    // old owner sent, whatever seq they carry. The old frames are dropped so
+    // the handover does not blend two owners' worlds.
+    const writer = from ?? this.transport.ownerId ?? this.transport.selfId;
+    if (writer !== this.appliedSnapOwner) {
+      this.appliedSnapshot = -1;
+      this.appliedSnapOwner = writer;
+      this.frames.length = 0;
+    }
     if (typeof published.seq === 'number') {
       if (published.seq <= this.appliedSnapshot) return;
       this.appliedSnapshot = published.seq;
@@ -427,7 +460,10 @@ export class GameSession {
     const ghost = published.ghost ?? null;
     this.frames.push({ at, players, ghost });
     while (this.frames.length > SNAP_BUFFER) this.frames.shift();
-    if (ghost) this.lastGhost = ghost;
+    // A frame without a ghost is the owner saying the ghost is gone, so the last
+    // sighting goes with it: a despawned ghost must stop being drawn, and the
+    // fallback in interpolate() reads this value.
+    this.lastGhost = ghost;
     for (const ev of published.events ?? []) this.outEvents.push(ev);
     this.lastFrameAt = at;
     if (this.transport.isHost) {
@@ -516,6 +552,10 @@ export class GameSession {
       objective: this.match.objective,
       journal: this.journal.list(),
       ghostId: this.match.ghostId,
+      // The placement travels with the night, so a machine that joins late is
+      // told where the objective item stands by the same publication that
+      // tells it what the night is.
+      contract: this.match.contract ?? null,
       money: this.match.money,
       startedAt: this.match.startedAt,
       endedAt: this.match.endedAt,
@@ -534,7 +574,7 @@ export class GameSession {
       // frame goes and the chat, the evidence and the voice do not.
       return;
     }
-    this.snapSeq += 1;
+    this.snapSeq = Math.max(this.snapSeq, this.appliedSnapshot) + 1;
     this.transport.setAuthoritative(SNAPSHOT_KEY, {
       seq: this.snapSeq,
       tick: this.tick,
@@ -576,6 +616,7 @@ export class GameSession {
       this.actCounter +
       ':' +
       Math.floor(now()).toString(36);
+    this.rememberAct(id);
     this.transport.send('all', { t: 'act', kind, payload, id });
     this.cb.onAct?.(this.transport.selfId, kind, payload);
   }
@@ -611,6 +652,24 @@ export class GameSession {
     // triggered by this reading sees the evidence that caused it.
     this.cb.onJournal?.(this.match.journal);
     this.cb.onEvidence?.(entry);
+    this.publishState();
+  }
+
+  /**
+   * The tier the night is played on.
+   *
+   * The tier is the room's, not this machine's: the owner picks it in the
+   * lobby and every machine plays by it, so the state the room publishes has
+   * to name it. A client that read the state before the owner named the tier
+   * would play the wrong rules - no permadeath on a contract that has it, no
+   * permanent hunt, no ban on the medicine.
+   *
+   * @param difficulty the tier the owner chose
+   */
+  setDifficulty(difficulty: Difficulty): void {
+    if (!this.transport.isHost) return;
+    if (this.match.difficulty === difficulty) return;
+    this.match.difficulty = difficulty;
     this.publishState();
   }
 
@@ -652,7 +711,8 @@ export class GameSession {
           this.match.players[from] = {
             id: from,
             name: msg.name,
-            color: msg.color,
+            // The colour is checked here, at the boundary: the lobby prints it.
+            color: playerColor(msg.color),
             // The machine that owns the room is the host, whoever says hello:
             // a machine that took the contract over says hello too.
             isHost: from === this.transport.ownerId,
@@ -665,11 +725,12 @@ export class GameSession {
         break;
       }
       case 'payout': {
+        if (!this.fromOwner(from)) break;
         this.applyPayout(msg.payout);
         break;
       }
       case 'chat': {
-        this.cb.onChat?.(msg.id, msg.text);
+        this.cb.onChat?.(from, msg.text);
         break;
       }
       case 'evidence': {

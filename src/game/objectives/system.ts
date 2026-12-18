@@ -291,8 +291,14 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       return;
     }
 
-    // Settle onto the floor after a drop.
-    const floorY = this.floorFor(item.pos.x, item.pos.z, item.pos.y);
+    // Settle onto the floor after a drop. The reference is the surface the
+    // item already rests on, not its own lifted height: feeding pos.y back
+    // lifts it by the clearance every frame when no room contains the point.
+    const floorY = this.floorFor(
+      item.pos.x,
+      item.pos.z,
+      item.pos.y - ITEM_FLOOR_CLEARANCE,
+    );
     if (this.falling) {
       this.fallVelocity += GRAVITY * dt;
       this.fallHeight += this.fallVelocity * dt;

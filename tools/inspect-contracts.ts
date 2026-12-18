@@ -25,6 +25,7 @@
  * Run: node tools/run-inspect.mjs tools/inspect-contracts.ts
  */
 
+import { readFileSync } from 'node:fs';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
@@ -706,6 +707,103 @@ table(
   [...refusedReasons.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([reason, count]) => [reason, String(count)]),
+);
+
+/* ---------------------------------------------------------------- the host */
+
+console.log('\nTHE HOST');
+
+/**
+ * The body of one function in a source file, braces matched.
+ *
+ * The generator is proved above: it hands over a contract or it refuses one
+ * with a reason. The host is the other half of the claim - the machine that
+ * asks for the contract before the night starts and the machine that does
+ * not play a night it cannot prove - and that path is proved by reading it.
+ *
+ * @param source the source of the file
+ * @param name the name of the function
+ * @returns the body of the function, or an empty string when it is not there
+ */
+function functionBody(source: string, name: string): string {
+  const start = source.indexOf('function ' + name);
+  if (start < 0) return '';
+  const open = source.indexOf('{', start);
+  if (open < 0) return '';
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1;
+    else if (source[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, index + 1);
+    }
+  }
+  return '';
+}
+
+const mainSource = readFileSync('src/main.ts', 'utf8');
+const startMatch = functionBody(mainSource, 'startMatch');
+const enterMatch = functionBody(mainSource, 'enterMatch');
+const publishContract = functionBody(mainSource, 'publishContract');
+const placementFor = functionBody(mainSource, 'placementFor');
+
+const askedAt = startMatch.indexOf('generateContract(');
+const enteredAt = startMatch.indexOf('enterMatch(');
+check(
+  'the host asks for a contract before the night starts',
+  askedAt >= 0 && enteredAt > 0 && askedAt < enteredAt,
+  askedAt >= 0 && enteredAt > askedAt
+    ? 'the contract is asked for first and the match is entered after it'
+    : 'the host asks for no contract, or enters the match without one',
+);
+
+// A refused contract has to stop the night: the lobby says why, and the
+// match is never entered.
+const refusedAt = startMatch.search(/!\s*contract[^\n]*\.ok/);
+const errorAt = startMatch.indexOf('setLobbyError(');
+const stoppedAt = startMatch.indexOf('return;', Math.max(refusedAt, 0));
+check(
+  'a refused contract stops the night before it starts',
+  refusedAt >= 0 && errorAt > refusedAt && stoppedAt > errorAt && stoppedAt < enteredAt,
+  refusedAt >= 0 && stoppedAt > errorAt && stoppedAt < enteredAt
+    ? 'the lobby is told why, and the match is not entered'
+    : 'a refused contract does not stop the night',
+);
+
+// The host is the machine that proved the contract, so it is the machine
+// that says where the objective item goes - and it says so before the
+// night begins, so the item is in the same place on every machine. The
+// placement travels inside the published state, not on a channel of its
+// own: the write lands in the match state and the state is published.
+const publishedAt = startMatch.indexOf('publishContract(');
+const contractWrittenAt = publishContract.search(
+  /session\.match\.contract\s*=\s*published/,
+);
+const statePublishedAt = publishContract.indexOf('publishState()');
+check(
+  'the host tells the room where the item goes before the night starts',
+  publishedAt >= 0 &&
+    publishedAt < enteredAt &&
+    contractWrittenAt >= 0 &&
+    statePublishedAt > contractWrittenAt &&
+    !mainSource.includes('CONTRACT_KEY'),
+  publishedAt >= 0 && publishedAt < enteredAt
+    ? 'the placement is written into the shared state, then the state is published'
+    : 'the room is told nothing, or too late',
+);
+
+check(
+  'the clients place the item where the host published it',
+  !mainSource.includes('onAuthoritative(CONTRACT_KEY') &&
+    /session\??\.match\.contract/.test(placementFor) &&
+    /published\.seed\s*!==\s*seed/.test(placementFor) &&
+    /published\.mapId\s*!==\s*mapId/.test(placementFor) &&
+    /OBJECTIVE_LABELS\[published\.objective\]/.test(placementFor) &&
+    /OBJECTIVE_LABELS\[item\.kind\]/.test(placementFor) &&
+    /Number\.isFinite\(p\.[xyz]\)/.test(placementFor) &&
+    /item\?\.pos/.test(enterMatch) &&
+    /published/.test(enterMatch),
+  'the client reads the placement from the state, keeps it to its own night, checks its shape, and puts the item there',
 );
 
 /* ---------------------------------------------------------------- the sample */

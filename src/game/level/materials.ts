@@ -61,8 +61,6 @@ export interface SlotSpec {
   transparent?: boolean;
   opacity?: number;
   side?: THREE.Side;
-  /** Roughness is driven by a map, so the scalar value is ignored in that case. */
-  roughnessFromMap?: boolean;
 }
 
 export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
@@ -123,7 +121,9 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.7,
   },
   trim: {
-    match: [['wood', 'trim'], ['trim'], ['wood']],
+    // Never a bare 'wood' group: it matches wood_floor's id and hands the floor
+    // texture to the trim, while floorWood already claims that texture.
+    match: [['wood', 'trim'], ['trim']],
     color: 0x6b4d31,
     roughness: 0.55,
     metalness: 0,
@@ -368,7 +368,7 @@ export class MaterialLibrary {
   readonly materials = new Map<MatSlot, THREE.MeshStandardMaterial>();
   manifest: AssetManifest | null = null;
   private readonly loaded = new Set<string>();
-  private readonly pending: Promise<void>[] = [];
+  private readonly warned = new Set<string>();
 
   private constructor(manifest: AssetManifest | null) {
     this.manifest = manifest;
@@ -400,7 +400,6 @@ export class MaterialLibrary {
       this.manifest = manifest;
       const textures = this.collectTextures(manifest);
       if (textures.length === 0) return;
-      await Promise.all(this.pending);
       for (const slot of Object.keys(SLOT_SPECS) as MatSlot[]) {
         const spec = SLOT_SPECS[slot];
         const tex = findManifestTexture(textures, spec);
@@ -515,8 +514,18 @@ export class MaterialLibrary {
       if (!url) return Promise.resolve(null);
       const key = `${slot}|${url}|${srgb ? 's' : 'l'}`;
       if (this.loaded.has(key)) return Promise.resolve(null);
-      this.loaded.add(key);
-      return load(url, srgb).catch(() => null);
+      return load(url, srgb)
+        .then((t) => {
+          this.loaded.add(key);
+          return t;
+        })
+        .catch(() => {
+          if (!this.warned.has(key)) {
+            this.warned.add(key);
+            console.warn(`[materials] failed to load ${slot} texture: ${url}`);
+          }
+          return null;
+        });
     };
 
     const [color, normal, roughness, ao] = await Promise.all([

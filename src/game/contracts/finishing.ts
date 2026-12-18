@@ -22,12 +22,15 @@
 import type { Difficulty, EvidenceId, PlayerState, Vec3 } from '../../core/types.js';
 import { TOOL_DEFS } from '../data/equipment.js';
 import type { GhostDef } from '../data/schema.js';
+import { SHOP_CATALOGUE, TRUCK_KIT } from '../economy/economy.js';
 import { BASE_RANGE, createEquipmentSystem } from '../equipment/index.js';
 import type { EquipmentContext } from '../equipment/index.js';
 import { resolveVisibility } from '../ghosts/index.js';
 import { ruleFor } from '../ghosts/rules.js';
+import type { GhostRule } from '../ghosts/rules.js';
 import { cellToWorld, findPath, getFloorNavGrid, isWalkable } from '../level/index.js';
 import type { LevelData, PlacedRoom } from '../level/types.js';
+import { ITEM_FLOOR_CLEARANCE } from '../objectives/index.js';
 import { objectiveRule } from '../objectives/rules.js';
 import type { ObjectiveKind } from '../objectives/rules.js';
 import { createObjectiveSystem } from '../objectives/system.js';
@@ -85,6 +88,7 @@ export function proveFinishable(input: FinishInput): FinishResult {
 function proveDelivery(input: FinishInput): FinishResult {
   const kind = input.kind;
   const level = input.level;
+  const van = level.vanSpawn;
 
   // The way out: the truck the investigators start from and finish at. A
   // building with no truck is a building nobody can leave.
@@ -100,76 +104,90 @@ function proveDelivery(input: FinishInput): FinishResult {
   // night. The placement used to be the objective system's own random one,
   // which could put the bone in the investigators' laps.
   const truckRoom = entranceRoom(level);
-  let chosen: { room: PlacedRoom; pos: Vec3 } | null = null;
+  const objectives = createObjectiveSystem();
   for (const candidate of level.rooms) {
     if (candidate === truckRoom) continue;
     const spot = nearestWalkable(level, candidate.floor, candidate.pos);
     if (!spot) continue;
     if (reachFailure(level, candidate, spot)) continue;
-    chosen = { room: candidate, pos: spot };
-    break;
-  }
-  if (!chosen) {
-    return fail('item-unreachable', 'no room of this building could hold the ' + kind);
+
+    const item = objectives.spawn(kind, level, input.seed, spot);
+    if (!item) {
+      return fail('item-not-placed', 'the ' + kind + ' was not placed in the building');
+    }
+
+    // The placement, taken while the item is still lying where it was put.
+    //
+    // The proof carries the item to the truck to show that it can be carried
+    // out, and the item travels with the carrier: its own position ends up
+    // at the van. The place the contract publishes is the place the item was
+    // PUT, so the position is copied here, before the carry, and the carry
+    // is never allowed to move it.
+    //
+    // The height is the height the item rests at and not the height of the
+    // floor: the objective system settles the item a clearance above the
+    // floor on its first frame, so publishing the floor would publish a
+    // place the item is not in.
+    const placement: Vec3 = {
+      x: item.pos.x,
+      y: item.pos.y + ITEM_FLOOR_CLEARANCE,
+      z: item.pos.z,
+    };
+
+    const room = roomAtHeight(level, placement);
+    if (!room) {
+      return fail(
+        'item-unreachable',
+        'the ' + kind + ' was placed outside every room of the building',
+      );
+    }
+
+    const problem = reachFailure(level, room, placement);
+    if (problem) {
+      return fail(
+        'item-unreachable',
+        'the ' + kind + ' was placed in the ' + room.name + ' and ' + problem,
+      );
+    }
+
+    if (!objectives.tryPickup(INVESTIGATOR, placement)) {
+      return fail('item-unreachable', 'the ' + kind + ' could not be picked up');
+    }
+
+    // The item must not be lying where the truck can already reach it:
+    // picked up there, the contract would be over before the investigators
+    // had opened a door. The carrier is standing on the spot, and the
+    // objective system owns the truck's reach, so it can answer that
+    // itself. This has to be asked after the pickup: an item that is still
+    // on the floor is never delivered, however close to the truck it lies.
+    if (objectives.isDelivered(van)) {
+      // Too close to the truck: the next room is tried instead.
+      continue;
+    }
+
+    // The carrier walks to the truck: the item rides with them.
+    objectives.update(1 / 60, objectiveContext(level, van));
+    if (!objectives.isDelivered(van)) {
+      return fail(
+        'item-unreachable',
+        'the ' + kind + ' could not be carried out to the truck',
+      );
+    }
+
+    return {
+      ok: true,
+      code: null,
+      detail:
+        'the ' +
+        kind +
+        ' is in the ' +
+        room.name +
+        ', an investigator can walk there, pick it up and carry it to the truck',
+      item: { kind, room: room.name, pos: placement, reachable: true },
+    };
   }
 
-  const objectives = createObjectiveSystem();
-  const item = objectives.spawn(kind, level, input.seed, chosen.pos);
-  if (!item) {
-    return fail('item-not-placed', 'the ' + kind + ' was not placed in the building');
-  }
-
-  const room = roomAtHeight(level, item.pos);
-  if (!room) {
-    return fail(
-      'item-unreachable',
-      'the ' + kind + ' was placed outside every room of the building',
-    );
-  }
-
-  // The last thing to check: the item must not be lying where the truck can
-  // already see it. Picked up there, the contract would be over before the
-  // investigators had opened a door.
-  if (objectives.isDelivered(item.pos)) {
-    return fail(
-      'item-unreachable',
-      'the ' + kind + ' is lying within reach of the truck',
-    );
-  }
-
-  const problem = reachFailure(level, room, item.pos);
-  if (problem) {
-    return fail(
-      'item-unreachable',
-      'the ' + kind + ' was placed in the ' + room.name + ' and ' + problem,
-    );
-  }
-
-  if (!objectives.tryPickup(INVESTIGATOR, item.pos)) {
-    return fail('item-unreachable', 'the ' + kind + ' could not be picked up');
-  }
-
-  // The carrier walks to the truck: the item rides with them.
-  const van = level.vanSpawn;
-  objectives.update(1 / 60, objectiveContext(level, van));
-  if (!objectives.isDelivered(van)) {
-    return fail(
-      'item-unreachable',
-      'the ' + kind + ' could not be carried out to the truck',
-    );
-  }
-
-  return {
-    ok: true,
-    code: null,
-    detail:
-      'the ' +
-      kind +
-      ' is in the ' +
-      room.name +
-      ', an investigator can walk there, pick it up and carry it to the truck',
-    item: { kind, room: room.name, pos: { ...item.pos }, reachable: true },
-  };
+  return fail('item-unreachable', 'no room of this building could hold the ' + kind);
 }
 
 /**
@@ -231,6 +249,14 @@ function nearestWalkable(level: LevelData, floor: number, pos: Vec3): Vec3 | nul
   return null;
 }
 
+/** True when a point falls on a walkable cell of its floor's grid. */
+function standsOnFloor(level: LevelData, floor: number, pos: Vec3): boolean {
+  const grid = getFloorNavGrid(level.nav, floor);
+  const cx = Math.floor((pos.x - grid.origin.x) / grid.cell);
+  const cz = Math.floor((pos.z - grid.origin.z) / grid.cell);
+  return isWalkable(grid, cx, cz);
+}
+
 /**
  * True when an investigator can walk from the front door to a point in a room.
  *
@@ -244,10 +270,10 @@ export function canWalkTo(level: LevelData, room: PlacedRoom, target: Vec3): boo
 /**
  * Why a point in a room cannot be walked to, or null when it can.
  *
- * The two reasons are different problems. A point with no walkable cell near
- * it is a spot inside a piece of furniture, and the object was placed there.
- * A point that can be stood on but cannot be reached is a room that is cut
- * off from the building.
+ * The two reasons are different problems. A point that is not on a walkable
+ * cell of its floor is a spot inside a wall or a piece of furniture, and the
+ * object was placed there. A point that can be stood on but cannot be reached
+ * is a room that is cut off from the building.
  */
 export function reachFailure(
   level: LevelData,
@@ -256,11 +282,25 @@ export function reachFailure(
 ): string | null {
   const entrance = entranceRoom(level);
   if (!entrance) return 'the building has no rooms';
+  // findPath() snaps its endpoints to nearby walkable cells, so a goal that is
+  // not itself on a walkable cell must not be allowed to borrow a neighbour.
+  if (!standsOnFloor(level, room.floor, target)) {
+    return 'nobody can stand where it was put';
+  }
   const start = nearestWalkable(level, entrance.floor, entrance.pos);
-  if (!start) return 'the front door is walled in';
+  if (!start || !standsOnFloor(level, entrance.floor, start)) {
+    return 'the front door is walled in';
+  }
   const end = nearestWalkable(level, room.floor, target);
-  if (!end) return 'nobody can stand where it was put';
-  if (findPath(level.nav, start, end) === null) {
+  if (!end || !standsOnFloor(level, room.floor, end)) {
+    return 'nobody can stand where it was put';
+  }
+  // The endpoints were checked on these floors' grids, so route on those same
+  // floors rather than whichever floor their Y happens to round to.
+  if (
+    findPath(level.nav, { ...start, y: entrance.baseY }, { ...end, y: room.baseY }) ===
+    null
+  ) {
     return 'there is no way from the front door to it';
   }
   return null;
@@ -316,6 +356,13 @@ function proveBoard(input: FinishInput): FinishResult {
         'the ' + reading + ' reading cannot be produced here: ' + obstacle,
       );
     }
+    const unreachable = readingReachFailure(input.level, reading);
+    if (unreachable) {
+      return fail(
+        'reading-not-obtainable',
+        'the ' + reading + ' reading cannot be gathered here: ' + unreachable,
+      );
+    }
   }
   const tools = toolsForReadings(input.readings);
   for (const tool of tools) {
@@ -326,16 +373,30 @@ function proveBoard(input: FinishInput): FinishResult {
 
   // A tier that hands the team a kit has to hand it the kit the contract
   // needs. The tiers that leave the team with the gear it already owns say
-  // nothing about what it owns, so nothing is claimed about them.
+  // nothing about what it owns, so the check there is the other half: the
+  // tool has to be one the team can hold at all - in the kit the truck hands
+  // out, or on sale in the truck shop. Whether the player can afford it is
+  // the wallet's business and not something the contract can see, so it is
+  // not claimed here.
   const kit = getDifficultyProfile(input.difficulty).startLoadout;
-  if (kit.length > 0) {
-    for (const tool of tools) {
+  for (const tool of tools) {
+    if (kit.length > 0) {
       if (!kit.includes(tool)) {
         return fail(
           'reading-not-obtainable',
           'the ' + input.difficulty + ' tier hands out a kit without the ' + tool,
         );
       }
+      continue;
+    }
+    if (
+      !TRUCK_KIT.includes(tool) &&
+      !SHOP_CATALOGUE.some((entry) => entry.id === tool)
+    ) {
+      return fail(
+        'reading-not-obtainable',
+        'the team does not own the ' + tool + ' and the shop does not sell one',
+      );
     }
   }
 
@@ -349,6 +410,52 @@ function proveBoard(input: FinishInput): FinishResult {
       (tools.length ? tools.join(', ') : 'their own eyes'),
     item: null,
   };
+}
+
+/**
+ * The prop kinds a ghost orb can be, as the readings module has them.
+ *
+ * The orb is the one reading that lives somewhere in the building: the ghost
+ * pushes a ball that is already lying there, and the camera finds the orb on
+ * the ball. Every other reading is the ghost's own, and the ghost walks the
+ * whole building.
+ */
+const ORB_KINDS = ['ball', 'ghost_orb', 'orb'];
+
+/**
+ * Why a reading cannot be gathered where it is, or null when it can.
+ *
+ * The orb needs a ball, and a ball nobody can walk to is an orb nobody can
+ * photograph: the question is the one the delivery proof asks of its item.
+ */
+function readingReachFailure(level: LevelData, reading: EvidenceId): string | null {
+  if (reading !== 'ball') return null;
+  let problem = 'the building has no ball in it';
+  for (const prop of level.props) {
+    if (!ORB_KINDS.includes(prop.kind)) continue;
+    const room = roomAtHeight(level, prop.pos);
+    if (!room) {
+      problem = 'the ball is outside every room of the building';
+      continue;
+    }
+    const spot = nearestWalkable(level, room.floor, prop.pos);
+    // nearestWalkable reaches eight cells out, so it can leave the room: a
+    // cell outside the room is no floor of the room to stand on.
+    if (
+      !spot ||
+      spot.x < room.rect.minX ||
+      spot.x > room.rect.maxX ||
+      spot.z < room.rect.minZ ||
+      spot.z > room.rect.maxZ
+    ) {
+      problem = 'the ball is in the ' + room.name + ' and nobody can stand beside it';
+      continue;
+    }
+    const why = reachFailure(level, room, spot);
+    if (!why) return null;
+    problem = 'the ball is in the ' + room.name + ' and ' + why;
+  }
+  return problem;
 }
 
 /* ------------------------------------------------------------------ event */
@@ -365,13 +472,49 @@ function proveEvent(input: FinishInput): FinishResult {
  * The ghost can be held still long enough to be photographed.
  *
  * The camera takes the picture when the ghost is on the feed and inside its
- * range, and the ghost is on the feed while it hunts: a hunting ghost
- * manifests. The one ghost that hides itself from the eye - the Phantom -
- * still comes out to hunt, and the photograph is what makes it vanish.
+ * range. The feed is the ghost's own business: the controller answers "can a
+ * camera see it" with its vanish clock - `isVisibleToCamera` is
+ * `vanishSeconds <= 0`, and the only thing that starts that clock is being
+ * filmed, for the seconds the rule's own `vanishesWhenFilmed` names
+ * (controller.ts). Nothing has filmed this ghost, so the clock is at zero and
+ * it is on the feed; the rule is how long the photograph takes it off the
+ * feed, not a reason the photograph cannot be taken.
+ *
+ * Whether the ghost shows itself to the camera is the ghost's rule, read the
+ * way the rest of the game reads it: a ghost that walks the building resolves
+ * only if it has the silhouette the beam finds, or the camera is the one
+ * thing that ever finds it (presence.ts). A ghost that resolves to nothing
+ * has nothing in frame, and a hunt is not something a contract can promise.
  */
 function provePhoto(input: FinishInput): FinishResult {
   const rule = ruleFor(input.ghost.id);
   const distance = Math.max(1, Math.min(3, BASE_RANGE.camera / 2));
+  // controller.ts `isVisibleToCamera`: the ghost is on the feed while its
+  // vanish clock is at zero, and the clock only starts when something films
+  // it, for the seconds the rule's own `vanishesWhenFilmed` names. Nothing
+  // has filmed this ghost yet, so the clock is at zero.
+  const vanishSecondsLeft = 0;
+  const onFeed = isVisibleToCamera(vanishSecondsLeft);
+
+  const resolved = resolveVisibility({
+    mode: 'roam',
+    beam: 1,
+    distance,
+    areaLit: false,
+    camera: true,
+    vanished: vanishSecondsLeft > 0,
+    hasSilhouette: input.ghost.evidence.includes('dots'),
+    rule,
+  });
+  if (resolved <= 0) {
+    return fail(
+      'item-unreachable',
+      'the ' +
+        input.ghost.name +
+        ' does not show itself to the camera while it walks the building',
+    );
+  }
+
   let photographed = false;
   const equipment = createEquipmentSystem();
   equipment.setLoadout(['camera']);
@@ -381,8 +524,8 @@ function provePhoto(input: FinishInput): FinishResult {
     equipmentContext({
       ghostDistance: distance,
       ghostPos: { x: 0, y: 1, z: distance },
-      ghostVisible: true,
-      ghostVisibleToCamera: true,
+      ghostVisible: resolved > 0,
+      ghostVisibleToCamera: onFeed,
       emit: (event) => {
         if (event.kind === 'photograph') photographed = true;
       },
@@ -390,23 +533,6 @@ function provePhoto(input: FinishInput): FinishResult {
   );
   if (!photographed) {
     return fail('item-unreachable', 'the camera could not take the photograph');
-  }
-
-  const resolved = resolveVisibility({
-    mode: 'hunt',
-    beam: 1,
-    distance,
-    areaLit: false,
-    camera: true,
-    vanished: false,
-    hasSilhouette: input.ghost.evidence.includes('dots'),
-    rule,
-  });
-  if (resolved <= 0) {
-    return fail(
-      'item-unreachable',
-      'the ' + input.ghost.name + ' never shows itself to a camera',
-    );
   }
 
   const vanish = rule.vanishesWhenFilmed
@@ -424,6 +550,15 @@ function provePhoto(input: FinishInput): FinishResult {
       vanish,
     item: null,
   };
+}
+
+/**
+ * Whether the camera has the ghost on its feed, in the words of the ghost's
+ * own controller (controller.ts, `isVisibleToCamera`): the photograph itself
+ * starts the vanish clock, and until then the ghost is on the feed.
+ */
+function isVisibleToCamera(vanishSecondsLeft: number): boolean {
+  return vanishSecondsLeft <= 0;
 }
 
 /**
@@ -450,11 +585,10 @@ function proveSmudge(input: FinishInput): FinishResult {
     return fail('item-unreachable', 'there was no smudge stick to burn');
   }
 
-  // The ghost's own rule says how long the smoke holds it. A resist of one
-  // is the ordinary ghost; the numbers around it only make the smoke hold
-  // longer or shorter, never not at all.
-  const resist = ruleFor(input.ghost.id).smudgeResist ?? 1;
-  const stunned = blindSeconds * resist;
+  // The ghost's own rule says how long the smoke holds it: the hold is the
+  // controller's own stun, so the proof cannot promise a hold the game does
+  // not give.
+  const stunned = smudgeStun(blindSeconds, ruleFor(input.ghost.id));
   if (!(stunned > 0)) {
     return fail(
       'item-unreachable',
@@ -472,6 +606,18 @@ function proveSmudge(input: FinishInput): FinishResult {
       ' s',
     item: null,
   };
+}
+
+/**
+ * How long a smudge holds the ghost still, in seconds.
+ *
+ * This is the arithmetic the ghost's own controller does when the smoke
+ * reaches it (controller.ts, `blind`): the burn's own seconds, scaled by the
+ * rule's resistance. A ghost that resists the smoke to nothing is not held at
+ * all.
+ */
+function smudgeStun(seconds: number, rule: GhostRule): number {
+  return seconds * (rule.smudgeResist ?? 1);
 }
 
 /**

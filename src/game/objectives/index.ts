@@ -11,6 +11,16 @@
  */
 
 export { createObjectiveSystem, hintRange } from './system.js';
+/**
+ * The clearance between the model and the floor.
+ *
+ * The item lies on the floor, not in it: the model needs a little room so
+ * it does not z-fight with the floorboards, and the objective system
+ * settles it exactly this far above the floor. It is published here
+ * because the contract has to say where the item actually lies, and the
+ * place it lies is the floor plus this, not the floor.
+ */
+export { ITEM_FLOOR_CLEARANCE } from './item.js';
 export {
   OBJECTIVE_KINDS,
   OBJECTIVE_RULES,

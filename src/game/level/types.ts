@@ -8,6 +8,7 @@
 
 import type * as THREE from 'three';
 import type { Vec3 } from '../../core/types';
+import type { MaterialLibrary } from './materials';
 import type {
   BoxCollider,
   DoorDef,
@@ -67,10 +68,46 @@ export interface LevelAtmosphere {
   ambientColor: number;
 }
 
+/**
+ * Why a piece of furniture the archetype asked for is not in the room.
+ *
+ * A room can lose its defining furniture to any of these, and until the
+ * counts were kept nothing said so: the building simply had one fewer table
+ * than the room was laid out with.
+ */
+export type PropDropReason =
+  'unknown-kind' | 'density' | 'oversized' | 'doorway' | 'overlap';
+
 /** Everything the game needs to render, collide with and navigate a generated map. */
 export interface LevelData {
+  /**
+   * The seed the night was built from.
+   *
+   * The building says which night it is, so a building that was built for
+   * one seed cannot be passed off as the building of another. Left out by
+   * a level that was not built from a seed - a test rig, a room with
+   * nothing in it.
+   */
+  seed?: number;
+  /**
+   * The map the building was made from, when it was made from one.
+   *
+   * A level built from a map says so, so the ghost's building is worked
+   * out from that rather than from the rooms it happens to share with the
+   * other seven maps.
+   */
+  mapId?: string;
   /** All meshes and lights for the level. */
   group: THREE.Group;
+  /**
+   * The materials the group was built from.
+   *
+   * The group's meshes point at them, so removing the group from the scene
+   * does not free them: a rebuild has to dispose this library too or the old
+   * building's materials and textures stay on the GPU. Left out by a level
+   * that was not built by the generator.
+   */
+  materials?: MaterialLibrary;
   /** Static colliders for the physics engine. */
   colliders: BoxCollider[];
   /** Walkable navigation grid (ground floor). */
@@ -83,6 +120,15 @@ export interface LevelData {
   vanSpawn: Vec3;
   /** Furniture instances. */
   props: PropInstance[];
+  /**
+   * How many pieces of furniture were dropped while the building was
+   * furnished, by reason.
+   *
+   * The count travels with the building so that a check can read what the
+   * generator threw away without reading the log. Left out by a level that
+   * was not built by the generator.
+   */
+  propDrops?: Readonly<Record<PropDropReason, number>>;
   /** Interactive doors. */
   doors: DoorDef[];
   /** Point / spot light rig: the lights the ghost's rules know about. */

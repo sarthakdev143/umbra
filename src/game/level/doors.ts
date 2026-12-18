@@ -100,10 +100,12 @@ export function buildDoor(
     localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY),
   );
 
-  // Leaf, hinged on the left jamb and standing slightly open.
+  // Leaf, hinged on the left jamb: an open door stands ajar, a closed one sits
+  // in its frame.
   const leafW = width - jamb * 2 - 0.01;
   const leafH = height - jamb - 0.02;
-  const theta = rng.float(0.22, 1.15);
+  const open = rng.bool(0.55);
+  const theta = open ? rng.float(0.22, 1.15) : 0;
   const hinge = -width / 2 + jamb;
   const leaf = boxGeometry(leafW, leafH, 0.045);
   leaf.translate(leafW / 2, leafH / 2, 0);
@@ -143,8 +145,7 @@ export function buildDoor(
     rotY,
     width,
     height,
-    open: rng.bool(0.55),
-    locked: false,
+    open,
   };
 }
 

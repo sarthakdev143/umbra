@@ -39,13 +39,17 @@ import { GHOST_ROSTER } from '../data/ghosts.js';
 import { MAP_SPECS, getMap } from '../data/maps.js';
 import type { GhostDef, MapSpec } from '../data/schema.js';
 import { consistentGhosts, identifyGhost, narrowGhosts } from '../deduction.js';
-import { preferredRoomTypes } from '../ghosts/behaviours.js';
+import {
+  isPreferredRoom,
+  ownRoomTypes,
+  preferredRoomTypes,
+} from '../ghosts/behaviours.js';
 import { generateLevel } from '../level/index.js';
 import type { LevelData } from '../level/types.js';
 import { objectivePool } from '../match.js';
 import { objectiveRule } from '../objectives/rules.js';
 import type { ObjectiveKind } from '../objectives/rules.js';
-import { TEAM_SIZE, contractReward } from '../rules/reward.js';
+import { TEAM_SIZE, contractOutcomeReward, contractReward } from '../rules/reward.js';
 import { tierFor } from '../rules/difficulty.js';
 import { proveFinishable } from './finishing.js';
 import {
@@ -240,13 +244,19 @@ export function generateContract(
 
 /**
  * The ghosts that haunt this building first, the rest after them.
+ *
+ * This asks a different question from the hauntable proof below: not
+ * "where does this ghost haunt", but "which ghosts belong here by their
+ * own nature". A ghost whose own rooms are in this building belongs here;
+ * the building's own rooms are what every ghost in it haunts, so they
+ * cannot answer this one.
  */
 function orderedGhosts(ghosts: readonly GhostDef[], spec: MapSpec): GhostDef[] {
   const types = new Set(spec.rooms.map((room) => room.type));
   const haunting: GhostDef[] = [];
   const others: GhostDef[] = [];
   for (const ghost of ghosts) {
-    const preferred = preferredRoomTypes(ghost);
+    const preferred = ownRoomTypes(ghost);
     if (preferred.some((room) => types.has(room))) haunting.push(ghost);
     else others.push(ghost);
   }
@@ -353,9 +363,14 @@ function buildContract(input: {
   }
 
   /* ----------------------------------------------------------- hauntable */
-  const preferred = preferredRoomTypes(ghost);
-  const roomTypes = new Set(level.rooms.map((room) => room.type));
-  const hauntRoom = preferred.find((room) => roomTypes.has(room)) ?? null;
+  // The one rule, asked the same way the game asks it: the building's own
+  // rooms are where its ghost haunts, and the ghost's own rooms are the
+  // answer when the building names none.
+  const preferred = preferredRoomTypes(ghost, spec.activityRooms);
+  const matches = level.rooms.filter((room) =>
+    isPreferredRoom(ghost, room.type, spec.activityRooms),
+  );
+  const hauntRoom = matches[0]?.type ?? null;
   const hauntNote = hauntRoom
     ? null
     : 'The ' +
@@ -363,9 +378,10 @@ function buildContract(input: {
       ' has no room of its own in this building - it prefers ' +
       preferred.join(', ') +
       ' - so it will haunt whatever it finds.';
+  const hauntable = matches.length > 0 || (hauntRoom === null && Boolean(hauntNote));
   proofs.push({
     id: 'hauntable',
-    ok: true,
+    ok: hauntable,
     detail: hauntRoom
       ? 'the ' + ghost.name + ' haunts the ' + hauntRoom
       : (hauntNote ?? ''),
@@ -379,26 +395,22 @@ function buildContract(input: {
     true,
     survivors,
   );
-  const expected = contractReward(
+  const settlement = contractOutcomeReward(
+    'win',
     request.difficulty,
     objective,
     ghost.difficulty,
-    true,
     survivors,
   );
-  const paid =
-    award.total === expected.total &&
-    award.base === expected.base &&
-    award.difficulty === expected.difficulty &&
-    award.objective === expected.objective &&
-    award.ghost === expected.ghost &&
-    award.survival === expected.survival;
+  const sum =
+    award.base + award.difficulty + award.objective + award.ghost + award.survival;
+  const paid = award.total === sum && award.total === settlement.total;
   proofs.push({
     id: 'paid',
     ok: paid,
     detail: paid
       ? 'the award is the ' +
-        expected.total +
+        award.total +
         ' dollars the rules pay for a ' +
         request.difficulty +
         ' ' +

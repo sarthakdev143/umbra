@@ -23,6 +23,7 @@ import type {
   FloorPlan,
   LevelData,
   PlacedRoom,
+  PropDropReason,
   Rect,
   SurfaceKind,
   WallRun,
@@ -394,16 +395,33 @@ interface PlacedProp {
   blocker: NavBlocker | null;
 }
 
+/**
+ * Places the archetype's furniture, counting what it could not place.
+ *
+ * The counts go back with the props so that the building carries them (see
+ * LevelData.propDrops) and are reported once, rather than a line per item.
+ */
 function buildProps(
   plan: BuildingPlan,
   geo: GeoBuilder,
   rng: Rng,
   spec: MapSpec,
   doorways: Array<{ floor: number; roomIndex: number; pos: Vec3 }>,
-): { props: PropInstance[]; blockers: NavBlocker[] } {
+): {
+  props: PropInstance[];
+  blockers: NavBlocker[];
+  drops: Record<PropDropReason, number>;
+} {
   const density = spec.propDensity;
   const props: PropInstance[] = [];
   const blockers: NavBlocker[] = [];
+  const drops: Record<PropDropReason, number> = {
+    'unknown-kind': 0,
+    density: 0,
+    oversized: 0,
+    doorway: 0,
+    overlap: 0,
+  };
 
   for (const floor of plan.floors) {
     for (let r = 0; r < floor.rooms.length; r++) {
@@ -442,13 +460,19 @@ function buildProps(
 
       for (const blueprint of blueprints) {
         const model = buildProp(blueprint.kind);
-        if (!model) continue;
+        if (!model) {
+          drops['unknown-kind']++;
+          continue;
+        }
         // The furniture a room is for is always there: a kitchen keeps its
         // sink and its table whatever the map's density is, because a kitchen
         // without a sink is not a kitchen. Only the clutter around it is
         // thinned out — and never the things a ghost can pick up and throw,
         // or a room the Poltergeist hunts would hold nothing worth throwing.
-        if (blueprint.clutter && !model.throwable && rng.next() > density) continue;
+        if (blueprint.clutter && !model.throwable && rng.next() > density) {
+          drops.density++;
+          continue;
+        }
 
         const scale = blueprint.scale ?? 1;
         const localHalf = model.half;
@@ -464,7 +488,10 @@ function buildProps(
         const maxZ = room.size.z / 2 - hz - margin;
         let ox = blueprint.x;
         let oz = blueprint.z;
-        if (maxX < 0 || maxZ < 0) continue;
+        if (maxX < 0 || maxZ < 0) {
+          drops.oversized++;
+          continue;
+        }
         ox = Math.max(-maxX, Math.min(maxX, ox));
         oz = Math.max(-maxZ, Math.min(maxZ, oz));
 
@@ -488,7 +515,10 @@ function buildProps(
               break;
             }
           }
-          if (blocked) continue;
+          if (blocked) {
+            drops.doorway++;
+            continue;
+          }
         }
 
         // Do not overlap other furniture.
@@ -515,7 +545,10 @@ function buildProps(
           overlap = true;
           break;
         }
-        if (overlap) continue;
+        if (overlap) {
+          drops.overlap++;
+          continue;
+        }
         taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw, minY, maxY });
 
         const id = `${key}-p${props.length}`;
@@ -619,7 +652,21 @@ function buildProps(
     }
   }
 
-  return { props, blockers };
+  const dropped =
+    drops['unknown-kind'] +
+    drops.density +
+    drops.oversized +
+    drops.doorway +
+    drops.overlap;
+  if (dropped > 0) {
+    console.warn(
+      `level "${spec.id}": ${dropped} furniture placement(s) dropped — ` +
+        `unknown kind ${drops['unknown-kind']}, density ${drops.density}, ` +
+        `oversized ${drops.oversized}, doorway ${drops.doorway}, overlap ${drops.overlap}`,
+    );
+  }
+
+  return { props, blockers, drops };
 }
 
 /* ------------------------------------------------------------- lights */
@@ -987,6 +1034,14 @@ function buildLightRig(
 
 /* ------------------------------------------------------------ generator */
 
+/**
+ * The seed the menu's building is built from.
+ *
+ * The menu shows a building as a preview of a place. It is not the night:
+ * a contract is played in the building its own seed names.
+ */
+export const MENU_LEVEL_SEED = 20251214;
+
 /** Builds a complete, playable level from a map spec and a seed. */
 export function generateLevel(spec: MapSpec, seed: number): LevelData {
   const rng = new Rng((hashSeed(spec.id) ^ (seed >>> 0)) >>> 0);
@@ -1090,23 +1145,16 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
 
   // Furniture.
-  const { props, blockers } = buildProps(plan, geo, rng, spec, doorwayMarks);
+  const { props, blockers, drops } = buildProps(plan, geo, rng, spec, doorwayMarks);
 
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
 
-  // Navigation grid. Doorway approaches are protected from furniture so a
-  // chest of drawers can never seal a room off.
-  const doorKeepClear: NavBlocker[] = plan.doorways.map((edge) => {
-    const cx = edge.axis === 'x' ? edge.along : edge.fixed;
-    const cz = edge.axis === 'x' ? edge.fixed : edge.along;
-    const pad = 0.75;
-    return { minX: cx - pad, maxX: cx + pad, minZ: cz - pad, maxZ: cz + pad };
-  });
+  // Navigation grid. Furniture already keeps clear of every doorway through
+  // buildProps, so a chest of drawers can never seal a room off.
   const nav = buildNavGrid({
     plan,
     blockers,
-    doorways: doorKeepClear,
     stairs: stairData,
   });
   // The navigation grid of every floor, so the floor plan can draw the
@@ -1146,13 +1194,22 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   };
 
   return {
+    // The building says which night it is, and which map named it.
+    seed,
+    mapId: spec.id,
     group,
+    // The group's meshes borrow these materials, so whoever tears the
+    // building down has to dispose them as well as the group.
+    materials: lib,
     colliders: geo.colliders,
     nav,
     navFloors,
     spawnPoints,
     vanSpawn,
     props,
+    // What the furnishing could not place, so a check can read it from the
+    // building instead of from the warning the build printed.
+    propDrops: drops,
     doors,
     lights,
     practicals,
