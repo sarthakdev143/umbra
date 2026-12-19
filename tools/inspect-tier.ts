@@ -964,6 +964,13 @@ check(
     enterRegion.includes('grantKit(tierKit)') && enterRegion.includes('console.warn'),
     'enterMatch tier grant in main.ts',
   );
+  check(
+    'enterMatch toasts kit refusals where the player can see them',
+    enterRegion.includes("t('toast.kitRefused'") &&
+      enterRegion.includes('starterRefused.length > 0') &&
+      enterRegion.includes('tierRefused.length > 0'),
+    'toast.kitRefused at both grant sites in main.ts',
+  );
 }
 
 // Single grant path (wave 34): grantTierKit used to swallow grantKit's

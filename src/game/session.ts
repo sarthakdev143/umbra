@@ -12,10 +12,12 @@
  *    order, and the session believes a published state only when it came from that
  *    owner. A peer that answers a peer's write cannot take the contract away.
  *  - A contract that carries on. When the owner leaves, the room's next peer owns it
- *    and the contract moves with it: the ghost, the journal, the objective and the
+ *    and the contract moves with it: the journal, the objective and the
  *    phase all stay, on the relay and in a peer-to-peer room alike.
+ *  - A host secret. The ghost's identity is the host's alone until the night ends:
+ *    it is published only in post_game, and is an explicit null before then.
  *  - A whole state. The contract travels as one value: the players, the journal, the
- *    objective, the ghost, the phase and the payout. A machine that joins late is told
+ *    objective, the phase and the payout. A machine that joins late is told
  *    what the room is instead of waiting for the room to change.
  *  - Once only. The same night is paid once, the same reading is recorded once and the
  *    same act is applied once, whatever order the messages arrive in.
@@ -129,6 +131,26 @@ export interface SessionCallbacks {
 }
 
 const STATE_KEY = 'match';
+/**
+ * The match fields a published contract may overwrite locally. The journal is
+ * rebuilt separately below, and the version (`seq`) is not match state.
+ */
+const STATE_FIELDS = [
+  'phase',
+  'seed',
+  'mapId',
+  'difficulty',
+  'players',
+  'objective',
+  'ghostId',
+  'contract',
+  'money',
+  'startedAt',
+  'endedAt',
+  'outcome',
+  'resultReason',
+  'payout',
+] as const satisfies readonly (keyof MatchState)[];
 const SNAPSHOT_KEY = 'snapshot';
 /** The key the game publishes each investigator's position under. */
 const POSE_KEY = 'pose';
@@ -178,8 +200,13 @@ function playerColor(value: unknown): string {
     : DEFAULT_PLAYER_COLOR;
 }
 
-/** Evidence ids and tools the registries know; anything else is not a reading. */
-const KNOWN_EVIDENCE = new Set(EVIDENCE_DEFS.map((d) => d.id));
+/**
+ * The tool each evidence id is credited to, and the tools the registry
+ * knows. Every honest producer pairs per EvidenceDef.tool (equipment
+ * readings, ghost tells and witnessed tells alike), so the pair is the
+ * registry check: a known id with the wrong tool is not a reading.
+ */
+const EVIDENCE_TOOL = new Map(EVIDENCE_DEFS.map((d) => [d.id, d.tool] as const));
 const KNOWN_TOOLS = new Set(TOOL_DEFS.map((d) => d.id));
 
 /** The shortest way round from one angle to another, in radians. */
@@ -423,7 +450,16 @@ export class GameSession {
       this.appliedState = published.seq;
     }
     this.appliedOwner = writer;
-    Object.assign(this.match, published);
+    // The host hears its own publication back; its local match is already the
+    // truth, so only the journal rebuild and callbacks below apply.
+    const hostEcho = writer === this.transport.selfId && this.transport.isHost;
+    if (!hostEcho) {
+      for (const field of STATE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(published, field)) {
+          (this.match as unknown as Record<string, unknown>)[field] = published[field];
+        }
+      }
+    }
     // The journal arrives whole with the contract. The local record is rebuilt
     // from it, so the next reading does not wipe the night's evidence.
     const entries = Array.isArray(published.journal) ? published.journal : [];
@@ -560,7 +596,9 @@ export class GameSession {
       players: this.match.players,
       objective: this.match.objective,
       journal: this.journal.list(),
-      ghostId: this.match.ghostId,
+      // Host secret until the night ends: the identity is revealed only in
+      // post_game, and is an explicit null before then.
+      ghostId: this.match.phase === 'post_game' ? this.match.ghostId : null,
       // The placement travels with the night, so a machine that joins late is
       // told where the objective item stands by the same publication that
       // tells it what the night is.
@@ -584,11 +622,14 @@ export class GameSession {
       return;
     }
     this.snapSeq = Math.max(this.snapSeq, this.appliedSnapshot) + 1;
+    // The roster id never travels: clients get the evidence and audio
+    // capability, never which ghost it is. The host's own copy is untouched.
+    const { id: _hostOnlyId, ...wireGhost } = ghost ?? {};
     this.transport.setAuthoritative(SNAPSHOT_KEY, {
       seq: this.snapSeq,
       tick: this.tick,
       players,
-      ghost,
+      ghost: ghost ? wireGhost : null,
       events: this.pendingEvents,
     });
     this.pendingEvents.length = 0;
@@ -648,7 +689,8 @@ export class GameSession {
     unreliable?: boolean,
   ): void {
     // Boundary check, the one choke point for local and wire readings
-    // alike: an evidence id or tool no registry knows is not a reading.
+    // alike: the (evidence, tool) pair must be the registered pairing
+    // and the tool must be known, or it is not a reading.
     // Values are levels, temperatures, flags or short labels, so finite /
     // length checks are the whole sane range available - EvidenceDef
     // carries no per-evidence range to clamp to.
@@ -659,7 +701,8 @@ export class GameSession {
       typeof value === 'number'
         ? Number.isFinite(value)
         : typeof value === 'string' && value.length > 0 && value.length <= 64;
-    if (!KNOWN_EVIDENCE.has(id) || !KNOWN_TOOLS.has(tool) || !valueOk) {
+    const pairOk = EVIDENCE_TOOL.get(id) === tool;
+    if (!pairOk || !KNOWN_TOOLS.has(tool) || !valueOk) {
       console.warn(
         '[session] rejected evidence ' +
           String(id) +

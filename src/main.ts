@@ -12,7 +12,7 @@ import {
 } from './render/perf/index';
 import type { LevelLight, QualityAction } from './render/perf/index';
 import { CONFIG } from './core/config';
-import { PhysicsWorld } from './physics/world';
+import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import {
@@ -27,7 +27,7 @@ import { ThrownProps } from './game/props/thrown';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
-import { PlayerController, PLAYER_FOOT_OFFSET } from './game/player/controller';
+import type { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
 import {
@@ -55,8 +55,8 @@ import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js'
 import { lightLevelAt } from './game/sanity.js';
 import { swingDoor } from './game/level/doors.js';
 import type {
-  GhostAudioView,
   GhostMode,
+  GhostSnapshot,
   JournalEntry,
   Phase,
   PlayerState,
@@ -801,18 +801,9 @@ const G = {
     }
   >(),
   avatars: new Map<string, RemoteAvatar>(),
-  ghostState: null as {
-    id: string;
-    pos: Vec3;
-    mode: string;
-    visible: boolean;
-    /** True when a camera can see the ghost right now. */
-    cameraVisible?: boolean;
-    /** The evidence this ghost can leave, published by the host. */
-    evidence?: readonly string[];
-    /** What the ghost sounds like, with no roster id in it. */
-    audio?: GhostAudioView;
-  } | null,
+  ghostState: null as GhostSnapshot | null,
+  /** Last ghost frame held when a takeover could not rebuild the ghost. */
+  frozenGhostFrame: null as GhostSnapshot | null,
   lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
   last: performance.now(),
@@ -1025,9 +1016,8 @@ async function boot(): Promise<void> {
   // frame costs and what the renderer may be asked to give up.
   governor = new AdaptiveQuality(render);
 
-  ui.setLoading(20, t('loading.physics'));
-  const physics = await PhysicsWorld.create();
-  G.physics = physics;
+  // Physics (Rapier) loads at the first match start, not at boot: the menu
+  // never steps it. See ensurePhysics() at the enterMatch funnel.
 
   ui.setLoading(34, t('loading.audio'));
   try {
@@ -2503,7 +2493,7 @@ async function startMatch(): Promise<void> {
   // the one the contract names.
   publishContract(seed, G.mapId);
 
-  await enterMatch(G.mapId, seed);
+  if (!(await enterMatch(G.mapId, seed))) return;
 
   // The ghost is made once the building is there: it needs the level to
   // walk in.
@@ -2536,18 +2526,59 @@ async function startMatch(): Promise<void> {
   G.session.publishState();
 }
 
+/** PlayerController class once its chunk has loaded; null until the first match. */
+let PlayerControllerClass: typeof PlayerController | null = null;
+/** PLAYER_FOOT_OFFSET from the lazily loaded controller module; read only in_game. */
+let playerFootOffset = 0;
+
+/**
+ * Loads Rapier (via the physics world and the player controller) on first use.
+ * Both host and client funnels pass through enterMatch, so this runs once;
+ * later matches reuse G.physics and the cached class. A failed load latches
+ * nothing: G.physics/class stay null and the next start attempt retries.
+ *
+ * @returns true when physics and the controller class are ready
+ */
+async function ensurePhysics(): Promise<boolean> {
+  if (G.physics && PlayerControllerClass) return true;
+  try {
+    if (!G.physics) {
+      const { PhysicsWorld } = await import('./physics/world');
+      G.physics = await PhysicsWorld.create();
+    }
+    if (!PlayerControllerClass) {
+      const mod = await import('./game/player/controller');
+      PlayerControllerClass = mod.PlayerController;
+      playerFootOffset = mod.PLAYER_FOOT_OFFSET;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[main] physics unavailable, match not started', err);
+    return false;
+  }
+}
+
 /**
  * Enter the running match: build the level, spawn the player, and switch the HUD on.
  * The host calls this directly; clients call it when the shared state says the match
  * has started, which rebuilds the identical level from the shared seed.
+ *
+ * @returns true when the match was entered (or is being entered by another call)
  */
-async function enterMatch(mapId: string, seed: number): Promise<void> {
-  if (G.phase === 'in_game' || G.entering) return;
+async function enterMatch(mapId: string, seed: number): Promise<boolean> {
+  if (G.phase === 'in_game' || G.entering) return true;
   G.entering = true;
+  if (!(await ensurePhysics()) || PlayerControllerClass === null) {
+    G.entering = false;
+    G.ui?.toast(t('toast.levelGeneratorUnavailable'));
+    return false;
+  }
+  const PlayerCtor = PlayerControllerClass;
   await buildLevel(mapId, seed);
   if (!G.level) {
+    G.entering = false;
     G.ui?.toast(t('toast.levelGeneratorUnavailable'));
-    return;
+    return false;
   }
 
   // Place the objective item, if this contract needs one.
@@ -2588,10 +2619,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
 
   const spawn = insideSpawn();
   G.spawnPoint = spawn;
-  G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
+  G.player = new PlayerCtor(G.physics!, G.render!, G.input, spawn);
   G.player.placeAt({
     x: spawn.x,
-    y: spawn.y + PLAYER_FOOT_OFFSET,
+    y: spawn.y + playerFootOffset,
     z: spawn.z,
   });
   faceIntoTheBuilding(spawn);
@@ -2618,8 +2649,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   if (starterRefused.length > 0) {
     // The loadout below is built from the kit lists whether the wallet
     // granted them or not, so a silent refusal is inventory/wallet
-    // divergence. Named out loud here; no toast key exists for it.
+    // divergence. Named in the console and shown to the player as a
+    // count - the ids themselves are wallet-internal.
     console.warn('[main] truck kit refused by the wallet:', starterRefused.join(', '));
+    G.ui?.toast(t('toast.kitRefused', { count: starterRefused.length }));
   }
   saveWallet();
   // The loadout is what the player owns, not a fixed list.
@@ -2643,6 +2676,7 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     const tierRefused = G.economy?.grantKit(tierKit) ?? [];
     if (tierRefused.length > 0) {
       console.warn('[main] tier kit refused by the wallet:', tierRefused.join(', '));
+      G.ui?.toast(t('toast.kitRefused', { count: tierRefused.length }));
     }
     // The kit is in the wallet now, so the wallet is written down now: a
     // reload before the shop is visited must not take the kit away again.
@@ -2689,6 +2723,7 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.ghostLinger = 0;
   // A new building: nobody has heard anything in it yet.
   G.lastGhostPos = null;
+  G.frozenGhostFrame = null;
   G.objectivePhotographed = false;
   G.objectiveSmudged = false;
   G.photographedBy.clear();
@@ -2726,6 +2761,7 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     if (bell) G.session?.emit({ kind: 'bell', pos: bell });
   }
   cueSound('contractStart');
+  return true;
 }
 
 /**
@@ -3971,7 +4007,11 @@ function frame(now: number): void {
       const ghost = G.ghost;
       G.session?.publishSnapshot(
         players,
-        ghost ? { ...ghost.state, cameraVisible: cameraCanSeeGhost() } : null,
+        ghost
+          ? { ...ghost.state, cameraVisible: cameraCanSeeGhost() }
+          : G.frozenGhostFrame
+            ? { ...G.frozenGhostFrame, cameraVisible: false }
+            : null,
       );
     }
 
@@ -4107,7 +4147,7 @@ function frame(now: number): void {
       if (p.y < floor - 1.2 || p.y < G.spawnPoint.y - 3) {
         G.player.placeAt({
           x: G.spawnPoint.x,
-          y: G.spawnPoint.y + PLAYER_FOOT_OFFSET,
+          y: G.spawnPoint.y + playerFootOffset,
           z: G.spawnPoint.z,
         });
         // Rescue the player quietly; the toast would fire on every step of a gap.
@@ -4438,14 +4478,46 @@ function takeOverContract(whoLeft: string): void {
  * the contract's own record - the ghost the contract drew and the tier it is
  * played on - and it starts again where it was standing.
  */
-function takeOverGhost(): void {
+/** The roster entry for the ghost in the last frame, or undefined if none is certain. */
+function resolveGhostBase(
+  snapshot: Pick<GhostSnapshot, 'id' | 'evidence'> | null | undefined,
+): GhostDefLike | undefined {
   const ghostId = G.session?.match.ghostId;
-  if (!ghostId || !G.ghostFactory) return;
-  const base = G.ghostDefs.find((g) => g.id === ghostId);
-  if (!base) return;
+  const byMatch = ghostId ? G.ghostDefs.find((g) => g.id === ghostId) : undefined;
+  if (byMatch) return byMatch;
+  const byId = snapshot?.id ? G.ghostDefs.find((g) => g.id === snapshot.id) : undefined;
+  if (byId) return byId;
+  const evidence = snapshot?.evidence;
+  if (evidence && evidence.length > 0) {
+    const key = (list: readonly string[]): string => [...list].sort().join('|');
+    const full = G.ghostDefs.filter((g) => key(g.evidence) === key(evidence));
+    if (full.length === 1) return full[0];
+    const first3 = [...evidence].sort().slice(0, 3).join('|');
+    const hits = G.ghostDefs.filter(
+      (g) => [...g.evidence].sort().slice(0, 3).join('|') === first3,
+    );
+    if (hits.length === 1) return hits[0];
+  }
+  return undefined;
+}
+
+function takeOverGhost(): void {
+  if (!G.ghostFactory) return;
+  const snapshot = G.ghostState;
+  const base = resolveGhostBase(snapshot);
+  if (!base) {
+    // Nothing certain to rebuild from: hold the last frame instead of
+    // letting the ghost vanish from the new owner's world.
+    if (snapshot) G.frozenGhostFrame = snapshot;
+    return;
+  }
+  if (G.session && G.session.match.ghostId !== base.id) {
+    G.session.match.ghostId = base.id;
+  }
   G.ghost = G.ghostFactory.createGhostController(ghostDef(base), ghostContext());
+  G.frozenGhostFrame = null;
   // It carries on from where it was standing.
-  const pos = G.ghostState?.pos;
+  const pos = snapshot?.pos;
   if (pos) {
     G.ghost.position.x = pos.x;
     G.ghost.position.y = pos.y;
@@ -4873,7 +4945,7 @@ function respawnPlayer(): void {
   G.player.stamina = 100;
   G.player.placeAt({
     x: spawn.x,
-    y: spawn.y + PLAYER_FOOT_OFFSET,
+    y: spawn.y + playerFootOffset,
     z: spawn.z,
   });
   G.ui?.toast(t('toast.wakeAtTruck'));

@@ -626,7 +626,9 @@ ownerSession.recordEvidence('emf5', 'emf', 5, owner.selfId);
 ownerSession.publishState();
 
 await waitFor(
-  () => guestSession.match.ghostId === 'revenant',
+  () =>
+    guestSession.match.phase === 'in_game' &&
+    guestSession.match.objective?.kind === 'bone',
   'the guest to be told the contract',
 );
 
@@ -641,8 +643,8 @@ check(
   String(guestSession.match.objective?.label),
 );
 check(
-  'a late joiner is told the ghost',
-  guestSession.match.ghostId === 'revenant',
+  'a late joiner is not told the ghost until post_game',
+  !guestSession.match.ghostId && guestSession.match.phase === 'in_game',
   String(guestSession.match.ghostId),
 );
 check(
@@ -741,6 +743,36 @@ check(
   evidence.filter((e) => e.evidence === 'writing').length + ' writing readings',
 );
 
+// Pairing (wave 20): a known evidence id with the wrong tool is still forged.
+const journalBeforePair = evidence.length;
+guest.send('all', { t: 'evidence', id: 'freezing', tool: 'book', value: 1 });
+await sleep(150);
+check(
+  'a reading whose tool does not match its evidence is dropped',
+  evidence.length === journalBeforePair &&
+    !evidence.some((e) => e.evidence === 'freezing'),
+  evidence.length + ' readings at the owner',
+);
+// Every honest pair class still records: an equipment pair (dots), a
+// witnessed-tell pair (ball via camera, TELL_TOOL in main.ts) and a
+// uv-family pair (fingerprints via uv, def tool differs from evidence id).
+guest.send('all', { t: 'evidence', id: 'dots', tool: 'dots', value: 1 });
+guest.send('all', { t: 'evidence', id: 'ball', tool: 'camera', value: 1 });
+guest.send('all', { t: 'evidence', id: 'fingerprints', tool: 'uv', value: 1 });
+await waitFor(
+  () =>
+    evidence.some((e) => e.evidence === 'dots') &&
+    evidence.some((e) => e.evidence === 'ball') &&
+    evidence.some((e) => e.evidence === 'fingerprints'),
+  'the honest pairs to arrive',
+);
+check(
+  'honest equipment, tell and uv-family pairs still reach the journal',
+  evidence.filter((e) => e.evidence === 'dots').length === 1 &&
+    evidence.filter((e) => e.evidence === 'ball').length === 1 &&
+    evidence.filter((e) => e.evidence === 'fingerprints').length === 1,
+  evidence.map((e) => e.evidence).join(','),
+);
 /* ------------------------------------------------------------------ the poses */
 
 console.log('\nTHE POSES');
@@ -1050,10 +1082,11 @@ check(
 );
 check(
   'the machine that came back is told the contract again',
-  guestSession.match.ghostId === 'revenant' &&
+  !guestSession.match.ghostId &&
+    guestSession.match.phase === 'in_game' &&
     guestSession.match.objective?.kind === 'bone' &&
     guestSession.match.journal.length >= 1,
-  'the ghost, the objective and ' + guestSession.match.journal.length + ' readings',
+  'no ghost id, the objective and ' + guestSession.match.journal.length + ' readings',
 );
 check(
   'the room still has one owner after the rejoin',
@@ -1255,18 +1288,19 @@ handOwnerSession.publishState();
 
 await waitFor(
   () =>
-    handSecondSession.match.ghostId === 'revenant' &&
-    handThirdSession.match.ghostId === 'revenant',
+    handSecondSession.match.phase === 'in_game' &&
+    handThirdSession.match.phase === 'in_game' &&
+    handThirdSession.match.objective?.kind === 'bone',
   'the peer room to be told the contract',
 );
 
 check(
   'a late joiner is told the whole contract in a peer room',
-  handThirdSession.match.ghostId === 'revenant' &&
+  !handThirdSession.match.ghostId &&
     handThirdSession.match.objective?.kind === 'bone' &&
     handThirdSession.match.journal.length === 1 &&
     handThirdSession.match.phase === 'in_game',
-  'the ghost, the objective, ' +
+  'no ghost id, the objective, ' +
     handThirdSession.match.journal.length +
     ' reading and the phase ' +
     handThirdSession.match.phase,
@@ -1314,29 +1348,30 @@ check(
 
 await waitFor(
   () =>
-    handSecondSession.match.ghostId === 'revenant' &&
-    handThirdSession.match.ghostId === 'revenant',
+    handSecondSession.match.phase === 'in_game' &&
+    handThirdSession.match.phase === 'in_game' &&
+    handThirdSession.match.objective?.kind === 'bone',
   'the contract to carry on',
 );
 
 check(
   'the contract carries on with the new owner',
-  handSecondSession.match.ghostId === 'revenant' &&
+  !handSecondSession.match.ghostId &&
     handSecondSession.match.objective?.kind === 'bone' &&
     handSecondSession.match.journal.length === 1 &&
     handSecondSession.match.phase === 'in_game',
-  'the ghost, the objective, ' +
+  'no ghost id, the objective, ' +
     handSecondSession.match.journal.length +
     ' reading and the phase ' +
     handSecondSession.match.phase,
 );
 check(
   'the room keeps the contract after the handover',
-  handThirdSession.match.ghostId === 'revenant' &&
+  !handThirdSession.match.ghostId &&
     handThirdSession.match.objective?.kind === 'bone' &&
     handThirdSession.match.journal.length === 1 &&
     handThirdSession.match.phase === 'in_game',
-  'the ghost, the objective, ' +
+  'no ghost id, the objective, ' +
     handThirdSession.match.journal.length +
     ' reading and the phase ' +
     handThirdSession.match.phase,
@@ -1367,8 +1402,10 @@ handOwner.setAuthoritative('match', {
 await sleep(80);
 check(
   'the machine that left cannot write the contract',
-  handThirdSession.match.ghostId === 'revenant',
-  'the contract still names ' + String(handThirdSession.match.ghostId),
+  handThirdSession.match.objective?.kind === 'urn' &&
+    !handThirdSession.match.ghostId &&
+    handOwnerSession.match.ghostId === 'revenant',
+  'the contract still holds the urn and names no ghost to the room',
 );
 
 // A peer that does not own the room cannot write it either.
@@ -1379,8 +1416,10 @@ handThird.setAuthoritative('match', {
 await sleep(80);
 check(
   'a peer that does not own the room cannot write the contract',
-  handThirdSession.match.ghostId === 'revenant',
-  'the contract still names ' + String(handThirdSession.match.ghostId),
+  handThirdSession.match.objective?.kind === 'urn' &&
+    !handThirdSession.match.ghostId &&
+    handOwnerSession.match.ghostId === 'revenant',
+  'the contract still holds the urn and names no ghost to the room',
 );
 
 // A write forged on the wire is refused: the writer is read off the
@@ -1396,8 +1435,10 @@ handHub
 await sleep(80);
 check(
   'a write forged on the wire is refused',
-  handThirdSession.match.ghostId === 'revenant',
-  'the contract still names ' + String(handThirdSession.match.ghostId),
+  handThirdSession.match.objective?.kind === 'urn' &&
+    !handThirdSession.match.ghostId &&
+    handOwnerSession.match.ghostId === 'revenant',
+  'the contract still holds the urn and names no ghost to the room',
 );
 
 /* ------------------------------------------------------- the relay's handover */
@@ -1462,7 +1503,7 @@ relayHandOwnerSession.recordEvidence('emf5', 'emf', 5, relayHandOwner.selfId);
 relayHandOwnerSession.publishState();
 
 await waitFor(
-  () => relayHandThirdSession.match.ghostId === 'revenant',
+  () => relayHandThirdSession.match.phase === 'in_game',
   'the relay room to be told the contract',
 );
 
@@ -1470,8 +1511,9 @@ relayHandOwner.close();
 await waitFor(() => relayHandSecond.isHost, 'the relay room to change hands');
 await waitFor(
   () =>
-    relayHandSecondSession.match.ghostId === 'revenant' &&
-    relayHandThirdSession.match.ghostId === 'revenant',
+    relayHandSecondSession.match.phase === 'in_game' &&
+    relayHandThirdSession.match.phase === 'in_game' &&
+    relayHandThirdSession.match.objective?.kind === 'bone',
   'the relay contract to carry on',
 );
 
@@ -1479,11 +1521,11 @@ check(
   'the relay room hands the contract to the next peer in the order',
   relayHandSecond.isHost &&
     !relayHandThird.isHost &&
-    relayHandSecondSession.match.ghostId === 'revenant' &&
+    !relayHandSecondSession.match.ghostId &&
     relayHandSecondSession.match.objective?.kind === 'bone' &&
     relayHandSecondSession.match.journal.length === 1 &&
     relayHandSecondSession.match.phase === 'in_game',
-  'the ghost, the objective, ' +
+  'no ghost id, the objective, ' +
     relayHandSecondSession.match.journal.length +
     ' reading and the phase ' +
     relayHandSecondSession.match.phase,
@@ -1518,7 +1560,7 @@ handThirdSession.match.journal = [];
 const handThirdId = handThird.selfId;
 await handThirdSession.reconnect();
 await waitFor(
-  () => handThirdSession.match.ghostId === 'revenant',
+  () => handThirdSession.match.objective?.kind === 'urn',
   'the peer room to answer the rejoin',
 );
 
@@ -1529,11 +1571,11 @@ check(
 );
 check(
   'the machine that came back is told the contract again',
-  handThirdSession.match.ghostId === 'revenant' &&
+  !handThirdSession.match.ghostId &&
     handThirdSession.match.objective?.kind === 'urn' &&
     handThirdSession.match.journal.length === 1 &&
     handThirdSession.match.phase === 'in_game',
-  'the ghost, the objective, ' +
+  'no ghost id, the objective, ' +
     handThirdSession.match.journal.length +
     ' reading and the phase ' +
     handThirdSession.match.phase,
@@ -1900,7 +1942,7 @@ console.log('\nTHE DESPAWN');
 
   despawnOwnerSession.publishSnapshot([], revenant);
   const firstSighting = await waitFor(
-    () => drawn.some((g) => g?.id === 'revenant'),
+    () => drawn.some((g) => g?.visible === true),
     'the ghost to be drawn on the guest',
   );
   check(
@@ -1940,13 +1982,13 @@ console.log('\nTHE DESPAWN');
   // The ghost comes back: the owner's next frame with a ghost is drawn again.
   despawnOwnerSession.publishSnapshot([], revenant);
   const drawnAgain = await waitFor(
-    () => drawn[drawn.length - 1]?.id === 'revenant',
+    () => drawn[drawn.length - 1]?.visible === true,
     'the ghost to be drawn again',
   );
   check(
     'a ghost that comes back is drawn again',
     drawnAgain,
-    String(drawn[drawn.length - 1]?.id),
+    String(drawn[drawn.length - 1]?.visible),
   );
 
   despawnGuestSession.dispose();

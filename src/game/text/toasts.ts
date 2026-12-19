@@ -63,4 +63,6 @@ export const TOASTS = {
   'toast.connectionStruggling': 'The connection is struggling',
   /** The pipe is full and the world frames are being dropped. */
   'toast.connectionBackedUp': 'The connection is backed up',
+  /** Some kit items could not be added to the wallet at contract start. */
+  'toast.kitRefused': '{count} kit items could not be added to your wallet',
 } as const;

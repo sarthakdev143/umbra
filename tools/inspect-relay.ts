@@ -545,7 +545,7 @@ interface PublishedContract {
       ', the seed ' +
       String(toldState.seed) +
       ', the ghost ' +
-      String(toldState.ghostId) +
+      (toldState.ghostId ? String(toldState.ghostId) : 'withheld') +
       ', the contract ' +
       String(toldState.objective?.kind) +
       ' and ' +
@@ -564,8 +564,8 @@ interface PublishedContract {
     toldState.mapId + ' / ' + toldState.seed,
   );
   check(
-    'the client is told the ghost',
-    toldState.ghostId === 'wraith',
+    'the client is not told the ghost until post_game',
+    !toldState.ghostId && hostSession.match.ghostId === 'wraith',
     String(toldState.ghostId),
   );
   check(
