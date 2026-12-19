@@ -70,10 +70,18 @@ interface Rig {
 }
 
 /** A player above a thin floor slab whose top surface sits at y = 0. */
-async function makeRig(centreY: number): Promise<Rig> {
+async function makeRig(centreY: number, ceilingBottom?: number): Promise<Rig> {
   const physics = await PhysicsWorld.create();
   // Thin floor: 10 cm slab, top at y = 0.
   physics.addStaticBox({ x: 0, y: -0.05, z: 0 }, { x: 10, y: 0.05, z: 10 });
+  if (ceilingBottom !== undefined) {
+    // A low obstruction slab over the spawn spot (10 cm thick), present
+    // only in the headroom rig.
+    physics.addStaticBox(
+      { x: 0, y: ceilingBottom + 0.1, z: 0 },
+      { x: 3, y: 0.1, z: 3 },
+    );
+  }
   const render = fakeRender();
   const player = new PlayerController(physics, render, fakeInput(), {
     x: 0,
@@ -184,7 +192,10 @@ console.log('\nThe crouch: collider and eye height together.');
   check(
     'the eye eases down when crouching, with no snap frame',
     crouchDrop > 0.4 && maxFrameJump < 0.16 && maxRise < 0.01,
-    `eye fell ${crouchDrop.toFixed(2)}m, largest frame ${maxFrameJump.toFixed(3)}m, largest rise ${maxRise.toFixed(3)}m at frame ${worstRiseFrame} (centre head ${centreHead})`,
+    `eye fell ${crouchDrop.toFixed(2)}m, largest frame ${maxFrameJump.toFixed(3)}m, largest rise ${maxRise.toFixed(3)}m at frame ${worstRiseFrame} (eye head ${eyePath
+      .slice(0, 4)
+      .map((y) => y.toFixed(3))
+      .join(',')}; centre head ${centreHead})`,
   );
 
   // The feet stay on the floor through the resize: the body centre sits
@@ -194,6 +205,46 @@ console.log('\nThe crouch: collider and eye height together.');
     'the feet stay planted through the crouch resize',
     Math.abs(rig.player.position.y - crouchRest) < 0.06,
     `centre y ${rig.player.position.y.toFixed(3)} against crouched rest ${crouchRest.toFixed(2)}`,
+  );
+}
+
+/* ------------------------------------------------------- the low ceiling */
+
+console.log('\nThe low ceiling: standing up waits for headroom.');
+
+// Under a slab whose underside (1.5 m) clears the crouched capsule
+// (1.37 m) but not the standing one (2.02 m), releasing crouch must hold
+// the crouched height — and the eye — until the way up is clear. Moving
+// out from under the slab lets the stand-up complete with no input change.
+{
+  const CEILING = 1.5;
+  const rig = await makeRig(FOOT_REST, CEILING);
+  inputState.crouch = true;
+  rig.drive(1);
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+
+  inputState.crouch = false;
+  rig.drive(1.5);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  check(
+    'standing up under a low ceiling holds the crouched height',
+    Math.abs(crouchedHalf - 0.365) < 0.02 && Math.abs(heldHalf - crouchedHalf) < 0.02,
+    `half-height ${crouchedHalf.toFixed(3)} crouched, ${heldHalf.toFixed(3)} after release under the slab`,
+  );
+  check(
+    'the eye stays below the obstruction while held',
+    rig.camera.position.y < CEILING,
+    `eye y ${rig.camera.position.y.toFixed(3)} against slab underside ${CEILING}`,
+  );
+
+  rig.player.placeAt({ x: 8, y: rig.player.position.y, z: 0 });
+  rig.drive(1.5);
+  const stoodHalf = capsuleHalfHeight(rig.player);
+  check(
+    'clear of the obstruction the stand-up completes on its own',
+    Math.abs(stoodHalf - 0.69) < 0.02 &&
+      Math.abs(rig.player.position.y - FOOT_REST) < 0.06,
+    `half-height ${stoodHalf.toFixed(3)} back at standing, centre y ${rig.player.position.y.toFixed(3)}`,
   );
 }
 

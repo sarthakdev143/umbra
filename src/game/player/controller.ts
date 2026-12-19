@@ -87,6 +87,15 @@ export class PlayerController {
   private eyeHeight: number = CONFIG.world.playerHeight;
   /** Live capsule half-height, eased with the crouch like the eye height. */
   private capsuleHalfHeight: number = CAPSULE_HALF_HEIGHT;
+  /** True while a low obstruction is holding the stand-up down. */
+  private headBlocked = false;
+  /**
+   * Vertical velocity, owned by the controller. Reading it back from the
+   * kinematic body's linvel would feed last frame's movement (including
+   * the crouch half-height delta riding in desired.y) back in as fresh
+   * velocity — an upward stand-up would compound until launch.
+   */
+  private vy = 0;
 
   constructor(
     physics: PhysicsWorld,
@@ -135,6 +144,11 @@ export class PlayerController {
   /** Teleport (used on respawn and on map load). */
   placeAt(p: { x: number; y: number; z: number }): void {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    // A teleport must not read back as velocity: the vertical velocity
+    // is worked out from linvel(), and a kinematic body derives that
+    // from the last step's displacement — including this jump.
+    this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
+    this.vy = 0;
     this.lastPos.set(p.x, p.y, p.z);
   }
 
@@ -157,10 +171,24 @@ export class PlayerController {
     if (!this.dead) {
       const halfTarget = this.crouch ? CROUCH_HALF_HEIGHT : CAPSULE_HALF_HEIGHT;
       const prevHalf = this.capsuleHalfHeight;
-      this.capsuleHalfHeight += (halfTarget - prevHalf) * Math.min(1, dt * 10);
-      halfDelta = this.capsuleHalfHeight - prevHalf;
-      if (Math.abs(halfDelta) > 1e-5) {
-        this.collider.setHalfHeight(this.capsuleHalfHeight);
+      // Standing up under a low obstruction must not grow the capsule
+      // through it: probe the full stand-up movement with the same sweep
+      // the walk uses, and hold the crouched height while it is blocked.
+      // Shrinking never needs the probe — there is always room smaller.
+      let blocked = false;
+      if (halfTarget > prevHalf) {
+        const probe = this.physics.getController();
+        const needed = halfTarget - prevHalf;
+        probe.computeColliderMovement(this.collider, { x: 0, y: needed, z: 0 });
+        blocked = probe.computedMovement().y < needed - 0.011;
+      }
+      this.headBlocked = blocked;
+      if (!blocked) {
+        this.capsuleHalfHeight += (halfTarget - prevHalf) * Math.min(1, dt * 10);
+        halfDelta = this.capsuleHalfHeight - prevHalf;
+        if (Math.abs(halfDelta) > 1e-5) {
+          this.collider.setHalfHeight(this.capsuleHalfHeight);
+        }
       }
     }
 
@@ -186,20 +214,20 @@ export class PlayerController {
     // Vertical velocity is our own, and it goes through the same sweep as the
     // walk: a jump that is added to the position afterwards passes through
     // ceilings, and a fall added afterwards passes through floors.
-    let vy = this.body.linvel().y + CONFIG.world.gravity * dt;
+    this.vy += CONFIG.world.gravity * dt;
     if (this.dead) {
-      vy = 0;
+      this.vy = 0;
     } else if (s.jump && this.grounded && this.stamina > 8) {
-      vy = CONFIG.world.jumpSpeed;
+      this.vy = CONFIG.world.jumpSpeed;
       this.stamina -= 8;
     }
     // While standing on ground gravity must not build up, or the first frame
     // after a step down would already be a fall.
-    if (this.grounded && vy < 0) vy = 0;
+    if (this.grounded && this.vy < 0) this.vy = 0;
 
     const desired = {
       x: dx * target * dt,
-      y: vy * dt + halfDelta,
+      y: this.vy * dt + halfDelta,
       z: dz * target * dt,
     };
 
@@ -285,9 +313,13 @@ export class PlayerController {
     this.sway.lerp(this.swayTarget, Math.min(1, dt * 6));
 
     const pos = this.body.translation();
-    const eyeTarget = this.crouch
-      ? CONFIG.world.playerCrouchHeight
-      : CONFIG.world.playerHeight;
+    // The eye follows the held capsule, not just the crouch input: while
+    // a low ceiling holds the stand-up down, the eye stays down with it
+    // instead of rising into the obstruction the body cannot enter.
+    const eyeTarget =
+      this.crouch || this.headBlocked
+        ? CONFIG.world.playerCrouchHeight
+        : CONFIG.world.playerHeight;
     this.eyeHeight += (eyeTarget - this.eyeHeight) * Math.min(1, dt * 10);
 
     // The rigid body's origin is the CENTRE of the capsule, so the feet sit a
