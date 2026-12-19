@@ -348,7 +348,7 @@ export class GhostAvatar {
       emissiveIntensity: 0.3,
       transparent: true,
       opacity: 0.9,
-      roughness: 0.95,
+      roughness: 1,
       metalness: 0,
       depthWrite: false,
       // The cowl has to be seen from the inside: the hollow under the hood is
@@ -451,9 +451,11 @@ export class GhostAvatar {
 
     // Two cold eyes. They only burn when the ghost is hunting. They are not
     // tone mapped, so the additive dots stay at full brightness against the
-    // black hollow instead of being compressed down with the room.
+    // black hollow instead of being compressed down with the room. The
+    // colour stays under the white clip (0.85x the pale blue, not 1.5x):
+    // at 1.5x they rendered as flat white discs, cartoon eyes on a shroud.
     this.eyeMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color).multiplyScalar(1.5),
+      color: new THREE.Color(color).multiplyScalar(0.85),
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -526,11 +528,12 @@ export class GhostAvatar {
       }
     }
 
-    // Two cold eyes in the hollow, in one mesh. They are larger than they
-    // were and sit in front of the void so the dark hollow frames them.
-    const eyeLGeo = new THREE.SphereGeometry(0.031, 12, 8);
+    // Two cold eyes in the hollow, in one mesh. Small now (0.022 m): at
+    // 0.031 m they read as cartoon discs from across the room. They sit
+    // in front of the void so the dark hollow frames them.
+    const eyeLGeo = new THREE.SphereGeometry(0.022, 12, 8);
     eyeLGeo.translate(0.05, 1.56, -0.13);
-    const eyeRGeo = new THREE.SphereGeometry(0.031, 12, 8);
+    const eyeRGeo = new THREE.SphereGeometry(0.022, 12, 8);
     eyeRGeo.translate(-0.05, 1.56, -0.13);
     const mergedEyes = mergeGeometries([eyeLGeo, eyeRGeo], false);
     if (mergedEyes) {
@@ -598,7 +601,7 @@ export class GhostAvatar {
     const next = this.resolution * falloff * (hunting ? HUNT_OPACITY : ROAM_OPACITY);
     this.material.opacity = next;
     this.voidMaterial.opacity = next;
-    this.eyeMaterial.opacity = next * (hunting ? 1 : 0.25);
+    this.eyeMaterial.opacity = next * (hunting ? 1 : 0.15);
     // Close enough to be a body, the figure hides its own far side; far out
     // it thins into a shape again.
     const solid = next > SOLID_OPACITY;
