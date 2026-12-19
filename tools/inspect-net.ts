@@ -1133,6 +1133,23 @@ check(
     ' m at jumpSpeed ' +
     driftJump,
 );
+// Pose cadence (wave 52): the publish gate in main.ts is accumulator-based
+// on CONFIG.net.inputHz with remainder carry, not per-frame and not a
+// hardcoded divisor. Source-proximity only: main frame loop is not
+// node-driveable from this harness, so cadence itself is not exercised.
+const cadenceSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const cadenceBlock = cadenceSrc.slice(
+  cadenceSrc.indexOf('Publish our own pose'),
+  cadenceSrc.indexOf('setUserValue(POSE_KEY'),
+);
+check(
+  'pose publish is gated by CONFIG.net.inputHz with remainder carry',
+  cadenceBlock.includes('1 / CONFIG.net.inputHz') &&
+    cadenceBlock.includes('poseAccum -=') &&
+    !cadenceBlock.includes('1 / 20'),
+  cadenceBlock.split('\\n').slice(0, 8).join(' | '),
+);
+
 // Moving dead claims never confirm: each step re-anchors the claim.
 for (let i = 0; i < 10; i++) {
   sendPose({
@@ -1433,6 +1450,99 @@ check(
 );
 voiceHost.close();
 voiceGuest.close();
+/* ---------------------------------------------------------------- the churn */
+
+console.log('\nTHE CHURN');
+
+// Per-peer bookkeeping lifecycle (wave 51): leave deletes the peerIds /
+// peers entries, so a targeted send to a departed userId goes nowhere
+// (and never to a later joiner); reconnect cycles rebuild the maps to
+// the same size and targeted routing keeps working.
+const churnHub = new FakeHub();
+const churnHost = await TrysteroTransport.create(
+  { baseRoomId: 'churn-room', host: true },
+  fakeDeps(churnHub, 'churn-host'),
+);
+const churnGuest = await TrysteroTransport.create(
+  { baseRoomId: 'churn-room', host: false, joinRoomId: churnHost.roomId },
+  fakeDeps(churnHub, 'churn-guest'),
+);
+const churnThird = await TrysteroTransport.create(
+  { baseRoomId: 'churn-room', host: false, joinRoomId: churnHost.roomId },
+  fakeDeps(churnHub, 'churn-third'),
+);
+const thirdHeard: string[] = [];
+churnThird.on('message', ({ msg }) => {
+  if (msg.t === 'chat') thirdHeard.push(msg.text);
+});
+churnGuest.send(churnThird.selfId, {
+  t: 'chat',
+  id: churnGuest.selfId,
+  text: 'before-leave',
+});
+await sleep(150);
+check(
+  'a targeted send reaches the named peer before it leaves',
+  thirdHeard.length === 1,
+  thirdHeard.join(','),
+);
+const thirdId = churnThird.selfId;
+churnThird.close();
+await sleep(150);
+check(
+  'after leave the departed peer is gone from the public peers maps',
+  !churnHost.peers.has(thirdId) &&
+    !churnGuest.peers.has(thirdId) &&
+    churnHost.peers.size === 1 &&
+    churnGuest.peers.size === 1,
+  'host peers ' +
+    [...churnHost.peers.keys()].join(',') +
+    ' / guest peers ' +
+    [...churnGuest.peers.keys()].join(','),
+);
+const churnNew = await TrysteroTransport.create(
+  { baseRoomId: 'churn-room', host: false, joinRoomId: churnHost.roomId },
+  fakeDeps(churnHub, 'churn-new'),
+);
+const newHeard: string[] = [];
+churnNew.on('message', ({ msg }) => {
+  if (msg.t === 'chat') newHeard.push(msg.text);
+});
+await sleep(100);
+churnGuest.send(thirdId, { t: 'chat', id: churnGuest.selfId, text: 'after-leave' });
+await sleep(150);
+check(
+  'a targeted send to a departed peer reaches nobody (no stale route)',
+  newHeard.length === 0 && churnHost.peers.has(churnNew.selfId),
+  newHeard.join(',') +
+    ' heard by the new peer; host peers ' +
+    [...churnHost.peers.keys()].join(','),
+);
+const guestHeard: string[] = [];
+churnGuest.on('message', ({ msg }) => {
+  if (msg.t === 'chat') guestHeard.push(msg.text);
+});
+for (let i = 0; i < 3; i++) await churnHost.reconnect();
+await sleep(150);
+check(
+  'reconnect cycles keep peer map sizes stable',
+  churnHost.peers.size === 2 && churnGuest.peers.size === 2,
+  'host ' + churnHost.peers.size + ' / guest ' + churnGuest.peers.size,
+);
+churnHost.send(churnGuest.selfId, {
+  t: 'chat',
+  id: churnHost.selfId,
+  text: 'after-cycles',
+});
+await sleep(150);
+check(
+  'targeted routing still reaches the guest after reconnect cycles',
+  guestHeard.includes('after-cycles'),
+  guestHeard.join(','),
+);
+churnHost.close();
+churnGuest.close();
+churnNew.close();
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');

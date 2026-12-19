@@ -4002,7 +4002,7 @@ function frame(now: number): void {
     // the remainder carried so cadence holds at any frame rate. One
     // publish per frame maximum, so a stalled frame cannot burst.
     poseAccum += dt;
-    const poseStep = 0; // MUTATION (tests only, restored immediately)
+    const poseStep = 1 / CONFIG.net.inputHz;
     if (poseAccum >= poseStep && G.player) {
       poseAccum -= poseStep;
       const f = G.player.frame();
