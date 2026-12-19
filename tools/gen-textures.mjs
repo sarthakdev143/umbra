@@ -869,9 +869,17 @@ async function generateSky(opts, outDir) {
   if (at >= 0) manifest.hdri[at] = entry;
   else manifest.hdri.push(entry);
   manifest.generated = new Date().toISOString();
-  const tmpPath = manifestPath + '.tmp';
-  await writeFile(tmpPath, JSON.stringify(manifest, null, 2) + '\n');
-  await rename(tmpPath, manifestPath);
+  // Same pid-unique temp + atomic rename as mergeManifest below: concurrent
+  // --sky runs (or a --sky racing a texture merge) would otherwise interleave
+  // on one shared `.tmp` name. Failed write/rename cleans up and rethrows.
+  const tmpPath = manifestPath + '.tmp-' + process.pid;
+  try {
+    await writeFile(tmpPath, JSON.stringify(manifest, null, 2) + '\n');
+    await rename(tmpPath, manifestPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
   console.log('[gen-textures] merged hdri into ' + toPosix(manifestPath));
 }
 
