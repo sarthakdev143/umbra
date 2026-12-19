@@ -27,6 +27,8 @@ import type { NetMessage } from '../src/net/protocol.js';
 import type { GhostSnapshot, JournalEntry } from '../src/core/types.js';
 import type { MessageAction, UserState } from 'trystero';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
 import { createEconomy, TRUCK_KIT } from '../src/game/economy/index.js';
 
@@ -862,6 +864,83 @@ check(
   'a pose exactly at the bound is recorded',
   poseOf()?.x === 88 && poseOf()?.y === 32 && poseOf()?.z === 72,
   JSON.stringify(poseOf()),
+);
+// Drift guard (wave 43): session.ts duplicates the pose bounds as literals
+// sourced from the level planner. Recompute them from the sources and
+// assert the literals still match, so a clamp change upstream fails here
+// instead of silently loosening or tightening the bound. Source-parsed
+// (the established inspector pattern) rather than importing rooms.ts,
+// whose planner+props chain is not needed for four scalar constants.
+const driftNum = (src: string, re: RegExp, label: string): number => {
+  const m = src.match(re);
+  if (!m) throw new Error('drift guard: source pattern not found: ' + label);
+  return Number(m[1]);
+};
+const driftRooms = readFileSync(repoPath('src', 'game', 'level', 'rooms.ts'), 'utf8');
+const driftMaps = readFileSync(repoPath('src', 'game', 'data', 'maps.ts'), 'utf8');
+const driftConfig = readFileSync(repoPath('src', 'core', 'config.ts'), 'utf8');
+const driftSession = readFileSync(repoPath('src', 'game', 'session.ts'), 'utf8');
+const driftCell = driftNum(driftRooms, /export const CELL = ([\d.]+);/, 'CELL');
+const driftGridW = driftNum(
+  driftRooms,
+  /gridW = clamp\([^,]+, \d+, (\d+)\)/,
+  'gridW max',
+);
+const driftGridD = driftNum(
+  driftRooms,
+  /gridD = clamp\([^,]+, \d+, (\d+)\)/,
+  'gridD max',
+);
+const driftFloorH = driftNum(
+  driftRooms,
+  /export const FLOOR_HEIGHT = ([\d.]+);/,
+  'FLOOR_HEIGHT',
+);
+const driftMaxFloors = Math.max(
+  ...[...driftMaps.matchAll(/floors: (\d+),/g)].map((m) => Number(m[1])),
+);
+const driftJump = driftNum(driftConfig, /jumpSpeed: ([\d.]+),/, 'jumpSpeed');
+// 8 m exterior margin and -3/+2 y headroom as documented in session.ts.
+const driftBounds = driftSession.match(
+  /if \(x < (-?\d+) \|\| x > (-?\d+) \|\| z < (-?\d+) \|\| z > (-?\d+) \|\| y < (-?\d+) \|\| y > (-?\d+)\)/,
+);
+check(
+  'pose bound literals match the level planner sources (drift guard)',
+  driftBounds !== null &&
+    Number(driftBounds[1]) === -8 &&
+    Number(driftBounds[2]) === driftGridW * driftCell + 8 &&
+    Number(driftBounds[3]) === -8 &&
+    Number(driftBounds[4]) === driftGridD * driftCell + 8 &&
+    Number(driftBounds[5]) === -3 &&
+    Number(driftBounds[6]) === driftMaxFloors * driftFloorH + 2,
+  (driftBounds ? driftBounds[0] : 'bounds line not found') +
+    ' vs derived x[-8,' +
+    (driftGridW * driftCell + 8) +
+    '] z[-8,' +
+    (driftGridD * driftCell + 8) +
+    '] y[-3,' +
+    (driftMaxFloors * driftFloorH + 2) +
+    '] (cell ' +
+    driftCell +
+    ', grid ' +
+    driftGridW +
+    'x' +
+    driftGridD +
+    ', floors ' +
+    driftMaxFloors +
+    ' x ' +
+    driftFloorH +
+    'm)',
+);
+// The +2 m y headroom must cover the jump apex (jumpSpeed^2 / 2g, g=9.81
+// per objectives/system.ts GRAVITY).
+check(
+  'the y headroom covers the jump apex',
+  (driftJump * driftJump) / (2 * 9.81) <= 2,
+  'apex ' +
+    ((driftJump * driftJump) / (2 * 9.81)).toFixed(2) +
+    ' m at jumpSpeed ' +
+    driftJump,
 );
 // Moving dead claims never confirm: each step re-anchors the claim.
 for (let i = 0; i < 10; i++) {
