@@ -198,6 +198,11 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('switchClick', { space: 'local', gain: 0.6, duration: 0.12 })],
   },
 
+  /* A carried urn rattles under sustained sprinting: stop before it breaks. */
+  objectiveWarn: {
+    sounds: [proc('switchClick', { space: 'local', gain: 0.8, duration: 0.12 })],
+  },
+
   /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
     sounds: [
@@ -335,6 +340,8 @@ const EVENT_ALIASES: Record<string, string> = {
   objectbreak: 'objectBreak',
   ghostevent: 'ghostEvent',
   objectivehint: 'objectiveHint',
+  objectivewarn: 'objectiveWarn',
+  objectivesealed: 'objectiveSealed',
 };
 
 /** Sounds the player makes themselves, keyed by the local event kind. */

@@ -374,14 +374,16 @@ already at the truck, and that it can still be carried out.
 | `photo`    | `event`    | the `photograph` event                                    | yes                 | easy, medium, insane |
 | `smudge`   | `event`    | the `smudge` event                                        | yes                 | easy, medium, insane |
 | `bone`     | `delivery` | carrying the bone to the truck                            | yes                 | all four             |
-| `urn`      | `delivery` | carrying the urn to the truck                             | yes                 | all four             |
+| `urn`      | `delivery` | carrying the urn to the truck (walk, don't sprint)        | yes                 | all four             |
 | `relic`    | `delivery` | carrying the sealed relic to the truck (2 readings first) | yes                 | all four             |
 | `escape`   | `delivery` | carrying the keys to the truck                            | yes                 | easy, medium         |
 
 Four of the seven are physical: the bone, the urn, the relic and the house
 keys are objects in the world that an investigator finds, picks up and carries
 out to the van. The ghost can break the bone and the urn while they lie on the
-floor; it cannot break the relic or the keys. The relic is sealed instead: it
+floor, and the urn also shatters if its carrier sprints continuously for more
+than 1.5 s (a rattle warns at half that; stopping resets the timer), so the
+urn is walked out. It cannot break the relic or the keys. The relic is sealed instead: it
 cannot be picked up until the team holds two reliable readings, so the ghost
 defends it by hunting the witnesses. It pays 1.45x like the bone and the urn.
 

@@ -158,6 +158,8 @@ export type WorldEventKind =
   | 'objectiveHint'
   /** A pickup was refused because the relic's seal needs more readings. */
   | 'objectiveSealed'
+  /** A carried urn has been sprinted too long and is about to shatter. */
+  | 'objectiveWarn'
   /** The ghost pushed a ball across the floor. */
   | 'ghostBall'
   /** The ghost put a lit candle or lamp out. */

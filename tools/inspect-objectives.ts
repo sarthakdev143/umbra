@@ -162,17 +162,22 @@ for (const kind of OBJECTIVE_KINDS) {
 /* ------------------------------------------------- distinct predicates */
 
 console.log('\nDISTINCT PREDICATES');
-// A kind's completion predicate: route + completion event + destroyable +
-// readings required + tiers. Bone and urn are the one named collision -
-// identical on every axis, differing only in the prop - and every other
-// pair must differ. (Destroyable mirrors DESTROYABLE_KINDS in system.ts.)
+// A kind's completion predicate: route + completion event + destroyable-by
+// + readings required + tiers. Every pair must differ. (Destroyable-by
+// mirrors system.ts: bone and urn by the ghost's linger; the urn also by
+// the carrier's sustained sprint.)
 const predicateOf = (kind: (typeof OBJECTIVE_KINDS)[number]): string => {
   const rule = objectiveRule(kind);
-  const destroyable = kind === 'bone' || kind === 'urn';
+  const destroyableBy =
+    kind === 'bone'
+      ? 'ghost-linger'
+      : kind === 'urn'
+        ? 'ghost-linger+sprint'
+        : 'indestructible';
   return [
     rule.route,
     rule.completionEvent ?? '-',
-    destroyable ? 'destroyable' : 'indestructible',
+    destroyableBy,
     String(rule.requiresReadings ?? 0),
     rule.tiers.join(','),
   ].join('|');
@@ -186,8 +191,8 @@ for (let i = 0; i < OBJECTIVE_KINDS.length; i++) {
   }
 }
 check(
-  'every kind has a distinct completion predicate (bone/urn the named pair)',
-  collisions.length === 1 && collisions[0] === 'bone=urn',
+  'every kind has a distinct completion predicate',
+  collisions.length === 0,
   collisions.join(', ') || 'none',
 );
 check(
@@ -212,6 +217,52 @@ console.log('\nTHE SEALED RELIC');
     );
     sealed.update(1 / 60, makeContext({ readingsCount: 2 }));
     check('the relic opens at two readings', sealed.tryPickup('p1', sealed.item!.pos));
+  }
+}
+
+console.log('\nTHE FRAGILE URN');
+{
+  // Warning event capture: the rattle must fire before the shatter.
+  const warnings: string[] = [];
+  const sprintCtx = (sprint: boolean): ObjectiveContext =>
+    makeContext({
+      players: [{ ...playerAt(van), sprint }],
+      emit: (event) => {
+        if (event.kind === 'objectiveWarn') warnings.push(event.kind);
+      },
+    });
+  const urn = createObjectiveSystem();
+  const urnItem = urn.spawn('urn', level, 4242);
+  check('the urn is placed', urnItem !== null);
+  if (urnItem) {
+    urn.tryPickup('p1', urnItem.pos);
+    // Brief sprint burst (1.0 s total across short bursts with a stop
+    // between) does not shatter: the consecutive timer resets.
+    for (let i = 0; i < 5; i++) urn.update(0.2, sprintCtx(true));
+    urn.update(1 / 60, sprintCtx(false));
+    for (let i = 0; i < 5; i++) urn.update(0.2, sprintCtx(true));
+    check(
+      'brief sprint bursts do not shatter the urn (timer resets)',
+      !urn.destroyed(),
+      'destroyed after bursts: ' + urn.destroyed(),
+    );
+    check(
+      'the urn rattles a warning before it can shatter',
+      warnings.length >= 1,
+      warnings.length + ' objectiveWarn event(s)',
+    );
+    // Sustained sprint past the threshold shatters it.
+    for (let i = 0; i < 20 && !urn.destroyed(); i++) urn.update(0.2, sprintCtx(true));
+    check('sustained sprint shatters the urn', urn.destroyed());
+  }
+
+  // The bone is untouched by sprinting: only the ghost's linger breaks it.
+  const bone = createObjectiveSystem();
+  const boneItem = bone.spawn('bone', level, 4242);
+  if (boneItem) {
+    bone.tryPickup('p1', boneItem.pos);
+    for (let i = 0; i < 20; i++) bone.update(0.2, sprintCtx(true));
+    check('sustained sprint does not shatter the bone', !bone.destroyed());
   }
 }
 

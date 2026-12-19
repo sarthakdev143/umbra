@@ -272,9 +272,7 @@ function worldEventKinds(): string[] {
   if (!match) return [];
   // Strip comments first: an apostrophe in prose ("the relic's seal") would
   // otherwise pair with the next kind's quote and invent a bogus kind.
-  const body = match[1]
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
+  const body = match[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const kinds: string[] = [];
   const re = /'([^']+)'/g;
   let found = re.exec(body);

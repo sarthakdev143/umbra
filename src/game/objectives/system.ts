@@ -138,6 +138,14 @@ const HINT_RANGE_MAX = 30;
 const DESTROYABLE_KINDS: readonly ObjectiveKind[] = ['bone', 'urn'];
 
 /**
+ * Sustained carrier sprint that shatters the urn, in seconds - mirroring
+ * the ghost-linger time in main's ghostNear pressure (1.5 s), so the two
+ * fragilities read at the same tempo. A warning rattles at half of it.
+ */
+const URN_SPRINT_SHATTER_SECONDS = 1.5;
+const URN_SPRINT_WARN_SECONDS = URN_SPRINT_SHATTER_SECONDS / 2;
+
+/**
  * How far the objective calls for help on this night, in metres.
  *
  * Pure arithmetic on the match clock, so the host and every client agree.
@@ -196,6 +204,10 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   private falling = false;
   /** Latest readings count from the host context; absent stays 0 (sealed). */
   private readings = 0;
+  /** Consecutive seconds the urn's carrier has been sprinting. */
+  private sprintTimer = 0;
+  /** Whether the urn has already rattled its warning this sprint run. */
+  private sprintWarned = false;
 
   spawn(
     kind: ObjectiveKind,
@@ -220,6 +232,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     this.falling = false;
     this.fallHeight = 0;
     this.fallVelocity = 0;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     this.jitterRng = new Rng((mixed ^ 0x9e3779b9) >>> 0);
     return item;
   }
@@ -277,6 +291,31 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       : undefined;
 
     if (item.carried) {
+      // The urn is fragile in the carrier's hands: sustained sprinting
+      // rattles it (warning at half the limit), then shatters it. The
+      // timer is consecutive - any non-sprint frame resets it, so brief
+      // bursts are safe. The bone has no such pressure.
+      if (item.kind === 'urn' && carrier?.sprint) {
+        this.sprintTimer += dt;
+        if (this.sprintTimer >= URN_SPRINT_WARN_SECONDS && !this.sprintWarned) {
+          this.sprintWarned = true;
+          ctx.emit({
+            kind: 'objectiveWarn',
+            pos: { ...item.pos },
+            id: item.id,
+            data: { kind: 'urn', sprintFor: this.sprintTimer },
+          });
+        }
+        if (this.sprintTimer > URN_SPRINT_SHATTER_SECONDS) {
+          this.sprintTimer = 0;
+          this.sprintWarned = false;
+          this.destroyItem(item, ctx);
+          return;
+        }
+      } else {
+        this.sprintTimer = 0;
+        this.sprintWarned = false;
+      }
       if (carrier) {
         // The item rides in front of the carrier, at chest height.
         const forwardX = -Math.sin(carrier.yaw);
@@ -371,6 +410,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
 
     item.carried = false;
     item.carrierId = null;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     item.pos.x = x;
     item.pos.z = z;
     item.pos.y = floorY + ITEM_FLOOR_CLEARANCE;

@@ -189,6 +189,26 @@ function proveDelivery(input: FinishInput): FinishResult {
       );
     }
 
+    // The urn's own fragility: brief sprinting intact (and the timer
+    // resets), sustained sprinting shatters it. Proven after delivery so
+    // the placement above is unaffected - the copy was taken first.
+    if (kind === 'urn') {
+      objectives.update(0.5, objectiveContext(level, van, 0, true));
+      objectives.update(1 / 60, objectiveContext(level, van));
+      if (objectives.destroyed()) {
+        return fail('item-unreachable', 'the urn shattered under a brief sprint');
+      }
+      for (let i = 0; i < 8 && !objectives.destroyed(); i++) {
+        objectives.update(0.5, objectiveContext(level, van, 0, true));
+      }
+      if (!objectives.destroyed()) {
+        return fail(
+          'item-unreachable',
+          'the urn did not shatter under sustained sprinting',
+        );
+      }
+    }
+
     return {
       ok: true,
       code: null,
@@ -329,10 +349,11 @@ function objectiveContext(
   level: LevelData,
   van: Vec3,
   readingsCount = 0,
+  sprint = false,
 ): ObjectiveContext {
   return {
     level,
-    players: [playerAt(van)],
+    players: [playerAt(van, sprint)],
     dt: 1 / 60,
     time: 0,
     vanPos: van,
@@ -345,14 +366,14 @@ function objectiveContext(
 }
 
 /** An investigator standing where the caller says. */
-function playerAt(pos: Vec3): PlayerState {
+function playerAt(pos: Vec3, sprint = false): PlayerState {
   return {
     id: INVESTIGATOR,
     pos: { x: pos.x, y: pos.y, z: pos.z },
     yaw: 0,
     pitch: 0,
     crouch: false,
-    sprint: false,
+    sprint,
     sanity: 100,
     stamina: 100,
     flashlightOn: true,

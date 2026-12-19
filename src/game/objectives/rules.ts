@@ -168,7 +168,7 @@ export const OBJECTIVE_RULES: readonly ObjectiveRule[] = [
     tools: ['flashlight'],
     ghostCanDefend: true,
     defence:
-      'The ghost breaks the urn while it lies on the floor, so somebody has to be standing over it.',
+      'The ghost breaks the urn while it lies on the floor, and the carrier\u2019s sprinting spills it - walk, don\u2019t run, with the urn.',
     route: 'delivery',
     completionEvent: null,
     physical: true,
