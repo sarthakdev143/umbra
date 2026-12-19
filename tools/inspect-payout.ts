@@ -144,6 +144,30 @@ check(
   wallet.money + ' after the second night',
 );
 
+// Across a reload (wave 62): the paid-contracts guard is persisted in the
+// wallet snapshot, so a fresh economy object rebuilt from it - the page
+// reloaded, the host payout replayed from room state on rejoin - still
+// credits that night exactly once. The credit and its guard are written
+// together by saveWallet, one synchronous localStorage write.
+{
+  const reloadedWallet = createEconomy(wallet.snapshot());
+  const replayed = reloadedWallet.applyPayout({ ...split, contractId: 'night-1' }, 'a');
+  check(
+    'the same payout replayed after a reload is not credited twice',
+    replayed === 0 && reloadedWallet.money === wallet.money,
+    reloadedWallet.money + ' after the replay, against ' + wallet.money,
+  );
+  const nextAfterReload = reloadedWallet.applyPayout(
+    { total: split.total, shares: split.shares, contractId: 'night-3' },
+    'a',
+  );
+  check(
+    'a new night still pays after the reload',
+    nextAfterReload === mine && reloadedWallet.money === wallet.money + mine,
+    reloadedWallet.money + ' after night-3',
+  );
+}
+
 /* ------------------------------------------- id-less payouts pay nothing */
 
 console.log('\nNO ID, NO MONEY');
