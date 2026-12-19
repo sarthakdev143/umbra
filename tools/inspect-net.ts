@@ -865,6 +865,76 @@ check(
   poseOf()?.x === 88 && poseOf()?.y === 32 && poseOf()?.z === 72,
   JSON.stringify(poseOf()),
 );
+// Boundary pins (wave 44): the van zone and the floor/min edges a future
+// literal tweak could eat. Van spawn sits 4 m beyond bounds.min.z, so a
+// truck-area pose at z=-6 is honest and must record.
+sendPose({
+  x: 40,
+  y: 1,
+  z: -6,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.z === -6, 'the van-zone pose to arrive');
+check(
+  'a van-zone pose (z=-6, truck area) is recorded',
+  poseOf()?.x === 40 && poseOf()?.z === -6,
+  JSON.stringify(poseOf()),
+);
+// The y floor bound is the fall-rescue dip allowance: exactly -3 records,
+// anything below drops whole with the last good pose kept.
+sendPose({
+  x: 40,
+  y: -3,
+  z: -6,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.y === -3, 'the at-floor pose to arrive');
+check(
+  'a pose exactly at the y floor bound (-3) is recorded',
+  poseOf()?.y === -3 && poseOf()?.x === 40,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 41,
+  y: -3.1,
+  z: -6,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await sleep(150);
+check(
+  'a pose below the y floor bound (-3.1) is dropped (last good kept)',
+  poseOf()?.x === 40 && poseOf()?.y === -3,
+  JSON.stringify(poseOf()),
+);
+// Min-side exact bounds record, like the max side pinned above.
+sendPose({
+  x: -8,
+  y: 1,
+  z: -8,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.x === -8, 'the min-bound pose to arrive');
+check(
+  'a pose exactly at the min bounds (-8,-8) is recorded',
+  poseOf()?.x === -8 && poseOf()?.z === -8,
+  JSON.stringify(poseOf()),
+);
 // Drift guard (wave 43): session.ts duplicates the pose bounds as literals
 // sourced from the level planner. Recompute them from the sources and
 // assert the literals still match, so a clamp change upstream fails here
