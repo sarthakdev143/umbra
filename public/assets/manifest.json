@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:02:10.215Z",
+  "generated": "2026-12-19T06:04:56.941Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -336,6 +336,84 @@
       "sourceAssetId": null,
       "provider": "procedural",
       "title": "fabric",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "metal",
+      "path": "textures/metal",
+      "maps": {
+        "color": "textures/metal/Color.png",
+        "normal": "textures/metal/NormalGL.png",
+        "roughness": "textures/metal/Roughness.png",
+        "ao": "textures/metal/AmbientOcclusion.png",
+        "displacement": "textures/metal/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 138586,
+        "normal": 135882,
+        "roughness": 101277,
+        "ao": 80969,
+        "displacement": 159036
+      },
+      "size": 615750,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "metal",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "metal_dark",
+      "path": "textures/metal_dark",
+      "maps": {
+        "color": "textures/metal_dark/Color.png",
+        "normal": "textures/metal_dark/NormalGL.png",
+        "roughness": "textures/metal_dark/Roughness.png",
+        "ao": "textures/metal_dark/AmbientOcclusion.png",
+        "displacement": "textures/metal_dark/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 92538,
+        "normal": 158806,
+        "roughness": 107232,
+        "ao": 96348,
+        "displacement": 167417
+      },
+      "size": 622341,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "metal dark",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "wood_trim",
+      "path": "textures/wood_trim",
+      "maps": {
+        "color": "textures/wood_trim/Color.png",
+        "normal": "textures/wood_trim/NormalGL.png",
+        "roughness": "textures/wood_trim/Roughness.png",
+        "ao": "textures/wood_trim/AmbientOcclusion.png",
+        "displacement": "textures/wood_trim/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 117842,
+        "normal": 230773,
+        "roughness": 104613,
+        "ao": 115097,
+        "displacement": 193997
+      },
+      "size": 762322,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "wood trim",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
     }

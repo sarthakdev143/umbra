@@ -31,7 +31,7 @@
  * The generator is deterministic: the same seed always produces the same bytes.
  */
 
-import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rename, stat } from 'node:fs/promises';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -234,6 +234,37 @@ const PROFILES = {
     colorVariation: 0.26,
     aoStrength: 0.55,
     stripes: { count: 4, depth: 0.38, sharp: 0.09 },
+  },
+  wood_trim: {
+    base: [107, 74, 49],
+    tint: [70, 48, 30],
+    roughness: [0.5, 0.72],
+    octaves: 6,
+    freq: 7,
+    strength: 2.2,
+    colorVariation: 0.2,
+    aoStrength: 0.5,
+    stripes: { count: 6, depth: 0.3, sharp: 0.08 },
+  },
+  metal: {
+    base: [138, 142, 148],
+    tint: [96, 88, 76],
+    roughness: [0.35, 0.8],
+    octaves: 6,
+    freq: 5,
+    strength: 2.6,
+    colorVariation: 0.22,
+    aoStrength: 0.5,
+  },
+  metal_dark: {
+    base: [64, 66, 72],
+    tint: [44, 40, 36],
+    roughness: [0.5, 0.9],
+    octaves: 6,
+    freq: 5,
+    strength: 2.4,
+    colorVariation: 0.2,
+    aoStrength: 0.55,
   },
   plaster_wall: {
     base: [198, 193, 184],
@@ -607,7 +638,7 @@ async function main() {
   } catch (err) {
     console.error('[gen-textures] ' + err.message);
     console.error(HELP);
-    process.exit(0);
+    process.exit(2);
   }
   if (opts.help) {
     console.log(HELP);
@@ -715,6 +746,8 @@ async function main() {
         MAPS.join(',') +
         '}.png',
     );
+  // Every write above was awaited to completion (fs.promises resolves after
+  // write + close), so this exit cannot truncate a file or strand a handle.
   process.exit(0);
 }
 
@@ -791,7 +824,14 @@ async function mergeManifest(written, outDir) {
 
   manifest.generated = new Date().toISOString();
   await mkdir(dirname(manifestPath), { recursive: true });
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  // Write to a sibling temp file, then rename over the manifest: the merge
+  // target is shared with concurrent asset work, and a direct in-place write
+  // there is the one await in this tool that can block indefinitely on a
+  // locked file (observed as a hang on exit with the CPU idle). The rename
+  // either lands atomically or fails fast and loud.
+  const tmpManifestPath = manifestPath + '.tmp';
+  await writeFile(tmpManifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  await rename(tmpManifestPath, manifestPath);
   console.log('[gen-textures] merged into ' + toPosix(manifestPath));
 }
 
@@ -803,5 +843,5 @@ function hashString(s) {
 
 main().catch((err) => {
   console.error('[gen-textures] fatal: ' + (err && err.stack ? err.stack : err));
-  process.exit(0);
+  process.exit(1);
 });

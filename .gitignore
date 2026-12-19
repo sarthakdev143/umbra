@@ -17,6 +17,9 @@ public/assets/textures/*
 !public/assets/textures/plaster_accent/
 !public/assets/textures/gravel/
 !public/assets/textures/fabric/
+!public/assets/textures/metal/
+!public/assets/textures/metal_dark/
+!public/assets/textures/wood_trim/
 public/assets/hdri
 public/assets/audio
 public/assets/models
