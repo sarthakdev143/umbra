@@ -1211,6 +1211,27 @@ check(
   );
 }
 
+// Shop/lobby/menu economy wording (wave 26 audit): kits are granted once
+// ever and consumables deplete until repurchased (544dcc0), and the award
+// is per investigator, never a pot split (73db507). No string in these
+// modules may promise a refill/restock or speak of shares/splits/cuts.
+// Scoped to shop.*/lobby.*/menu.* values only - the audit found no stale
+// string in this corpus; this pin guards reintroduction.
+{
+  const scopedKeys = TEXT_KEYS.filter(
+    (key) =>
+      key.startsWith('shop.') || key.startsWith('lobby.') || key.startsWith('menu.'),
+  );
+  const staleEconomy = scopedKeys.filter((key) =>
+    /refill|restock|split|your cut|\bshare\b/i.test(String(TEXT[key])),
+  );
+  check(
+    'no shop/lobby/menu string promises refill or a split payout',
+    staleEconomy.length === 0,
+    staleEconomy.map((key) => key + ': ' + String(TEXT[key])).join('; '),
+  );
+}
+
 /* ------------------------------------------------------ the lore and the night */
 
 console.log('\nTHE LORE AND THE NIGHT');
