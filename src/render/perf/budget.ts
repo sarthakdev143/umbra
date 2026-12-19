@@ -147,6 +147,19 @@ export const MIN_RENDER_SCALE = 0.4;
 /** How much of the canvas is given up at a time. */
 export const RENDER_SCALE_STEP = 0.15;
 
+/**
+ * The shortest interval between two governor-driven quality-level changes.
+ *
+ * A render-scale step is cheap (a resize), but a quality flip rebuilds the
+ * composer and recompiles programs, so flips are rate-limited separately
+ * from the governor's short all-change cooldown: 5 s is 300 frames at the
+ * 60 fps target, several meter windows over which a borderline frame time
+ * has to prove itself before the level moves again. A flip refused inside
+ * the interval is dropped, not deferred — the next governor evaluation
+ * re-decides from fresh readings. Manual quality choices are not gated.
+ */
+export const GOVERNOR_QUALITY_FLIP_INTERVAL_MS = 5000;
+
 /** The quality levels, cheapest first. */
 export const QUALITY_ORDER: readonly QualityLevel[] = [
   'low',

@@ -38,6 +38,8 @@ import {
 import {
   CANDLE_POOL_POINTS,
   FRAME_BUDGET,
+  GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
+  MIN_RENDER_SCALE,
   QUALITY_ORDER,
   lightsAllowed,
 } from '../src/render/perf/budget.js';
@@ -838,6 +840,8 @@ check(
   `quality ${system.getQuality()}, scale ${system.getRenderScale()}`,
 );
 
+// Let the flip interval pass so the restore is not rate-limited.
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
 const restore = step(FRAME_BUDGET.frameMs * 0.4);
 check(
   'the adaptive quality gives the level back when the frame is under the budget',
@@ -850,6 +854,53 @@ check(
   'the adaptive quality gives the resolution back when the frame is under the budget',
   system.getRenderScale() >= system.getMaxRenderScale() - 1e-6,
   `scale ${system.getRenderScale()} of ${system.getMaxRenderScale()}`,
+);
+
+/* ------------------------------------------- the governor flip interval */
+
+// An oscillating trace around the thresholds: without the flip interval
+// every evaluation flips the quality level (each flip rebuilds the composer
+// and recompiles), so flips must stay at most one per interval window.
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
+// Ramp the resolution to its floor so slow readings propose quality drops.
+for (let i = 0; i < 8 && system.getRenderScale() > MIN_RENDER_SCALE + 1e-6; i++) {
+  step(FRAME_BUDGET.frameMs * 2.4);
+}
+const flipTimes: number[] = [];
+for (let i = 0; i < 18; i++) {
+  const before = system.getQuality();
+  step(i % 2 === 0 ? FRAME_BUDGET.frameMs * 2.4 : FRAME_BUDGET.frameMs * 0.4);
+  if (system.getQuality() !== before) flipTimes.push(clock);
+}
+let minFlipGap = Number.POSITIVE_INFINITY;
+for (let i = 1; i < flipTimes.length; i++) {
+  minFlipGap = Math.min(minFlipGap, flipTimes[i] - flipTimes[i - 1]);
+}
+check(
+  'governor quality flips are rate-limited under an oscillating trace',
+  flipTimes.length >= 2 &&
+    flipTimes.length <= 8 &&
+    minFlipGap >= GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
+  `${flipTimes.length} flips in 18 oscillating evaluations, min gap ` +
+    `${minFlipGap} ms of ${GOVERNOR_QUALITY_FLIP_INTERVAL_MS} ms`,
+);
+
+// Force one governor flip (scale to the floor, interval elapsed, one slow
+// reading), then choose manually inside the interval: setQuality bypasses.
+for (let i = 0; i < 8 && system.getRenderScale() > MIN_RENDER_SCALE + 1e-6; i++) {
+  step(FRAME_BUDGET.frameMs * 2.4);
+}
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
+step(FRAME_BUDGET.frameMs * 2.4);
+const lastFlip = clock;
+const governorFlipped = system.getQuality() !== 'high';
+system.setQuality('low');
+const manualApplied = system.getQuality() === 'low';
+system.setQuality('high');
+check(
+  'manual setQuality bypasses the governor flip interval',
+  governorFlipped && manualApplied && system.getQuality() === 'high',
+  `manual choice applied ${clock - lastFlip} ms after a governor flip`,
 );
 
 /* ------------------------------------------------------------ the overlay */

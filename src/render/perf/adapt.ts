@@ -22,6 +22,7 @@
 import type { QualityLevel } from '../../core/types';
 import {
   FRAME_BUDGET,
+  GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
   MIN_RENDER_SCALE,
   QUALITY_ORDER,
   RENDER_SCALE_STEP,
@@ -83,6 +84,8 @@ export class AdaptiveQuality {
   private readonly target: QualityTarget;
   private readonly budget: FrameBudget;
   private cooldownUntil = 0;
+  /** Reading time of the last quality-level flip; flips are rate-limited apart from scale steps. */
+  private lastQualityFlipAt = Number.NEGATIVE_INFINITY;
 
   /**
    * @param target the renderer the governor drives
@@ -130,6 +133,10 @@ export class AdaptiveQuality {
       // The resolution is as low as it goes. The quality level goes next.
       const index = QUALITY_ORDER.indexOf(this.target.getQuality());
       if (index > 0) {
+        if (reading.at - this.lastQualityFlipAt < GOVERNOR_QUALITY_FLIP_INTERVAL_MS) {
+          return null;
+        }
+        this.lastQualityFlipAt = reading.at;
         this.cooldownUntil = reading.at + ADAPT_COOLDOWN_MS;
         return { kind: 'quality', level: QUALITY_ORDER[index - 1] };
       }
@@ -141,6 +148,10 @@ export class AdaptiveQuality {
       const index = QUALITY_ORDER.indexOf(this.target.getQuality());
       const ceiling = QUALITY_ORDER.indexOf(this.target.getQualityCeiling());
       if (index < ceiling) {
+        if (reading.at - this.lastQualityFlipAt < GOVERNOR_QUALITY_FLIP_INTERVAL_MS) {
+          return null;
+        }
+        this.lastQualityFlipAt = reading.at;
         this.cooldownUntil = reading.at + ADAPT_COOLDOWN_MS;
         return { kind: 'quality', level: QUALITY_ORDER[index + 1] };
       }
