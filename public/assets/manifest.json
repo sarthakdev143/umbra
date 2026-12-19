@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:14:08.653Z",
+  "generated": "2026-12-19T06:22:41.803Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -492,6 +492,32 @@
       "sourceAssetId": null,
       "provider": "procedural",
       "title": "leather",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "plastic",
+      "path": "textures/plastic",
+      "maps": {
+        "color": "textures/plastic/Color.png",
+        "normal": "textures/plastic/NormalGL.png",
+        "roughness": "textures/plastic/Roughness.png",
+        "ao": "textures/plastic/AmbientOcclusion.png",
+        "displacement": "textures/plastic/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 278122,
+        "normal": 112088,
+        "roughness": 128539,
+        "ao": 91754,
+        "displacement": 201292
+      },
+      "size": 811795,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "plastic",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
     }

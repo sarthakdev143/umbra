@@ -367,6 +367,16 @@ const PROFILES = {
     colorVariation: 0.16,
     aoStrength: 0.45,
   },
+  plastic: {
+    base: [235, 238, 240],
+    tint: [200, 205, 212],
+    roughness: [0.25, 0.5],
+    octaves: 5,
+    freq: 10,
+    strength: 0.8,
+    colorVariation: 0.08,
+    aoStrength: 0.3,
+  },
   gravel: {
     base: [124, 118, 108],
     tint: [88, 84, 76],
