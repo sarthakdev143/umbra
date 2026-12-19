@@ -3133,7 +3133,11 @@ function addExteriorGround(): void {
   if (previous) {
     scene.remove(previous);
     previous.geometry.dispose();
-    (previous.material as THREE.Material).dispose();
+    const prevMat = previous.material as THREE.MeshStandardMaterial;
+    prevMat.map?.dispose();
+    prevMat.normalMap?.dispose();
+    prevMat.roughnessMap?.dispose();
+    prevMat.dispose();
   }
   const w = 160;
   const cx = (bounds.min.x + bounds.max.x) / 2;
@@ -3150,6 +3154,57 @@ function addExteriorGround(): void {
   ground.receiveShadow = true;
   ground.name = 'exterior:ground';
   scene.add(ground);
+  // The gravel set at the exterior slot's 8 m tile, loaded the same way
+  // the material library loads its maps. The library material itself
+  // cannot serve here (it expects vertex colours this plane has not got),
+  // so the maps go on this plain material directly; any failure leaves
+  // the plain ground exactly as it was.
+  const gravelLoader = new THREE.TextureLoader();
+  const loadGravel = (name: string, srgb: boolean) =>
+    new Promise<THREE.Texture | null>((resolve) => {
+      gravelLoader.load(
+        'assets/textures/gravel/' + name,
+        (t) => {
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
+          t.anisotropy = 8;
+          t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          t.repeat.set(w / 8, w / 8);
+          t.needsUpdate = true;
+          resolve(t);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+  void Promise.all([
+    loadGravel('Color.png', true),
+    loadGravel('NormalGL.png', false),
+    loadGravel('Roughness.png', false),
+  ]).then(([color, normal, roughness]) => {
+    if (!ground.parent) {
+      color?.dispose();
+      normal?.dispose();
+      roughness?.dispose();
+      return;
+    }
+    if (!color) {
+      normal?.dispose();
+      roughness?.dispose();
+      return;
+    }
+    mat.map = color;
+    mat.color.setHex(0x80857e);
+    if (normal) {
+      mat.normalMap = normal;
+      mat.normalScale = new THREE.Vector2(0.15, 0.15);
+    }
+    if (roughness) {
+      mat.roughnessMap = roughness;
+      mat.roughness = 1;
+    }
+    mat.needsUpdate = true;
+  });
   // Without a collider the player walks off the edge of the world.
   G.physics?.addStaticBox(
     { x: cx, y: bounds.min.y - 0.2, z: cz },
