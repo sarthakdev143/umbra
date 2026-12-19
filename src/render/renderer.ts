@@ -75,6 +75,9 @@ const LIGHT_COUNT_CACHE_MS = 1000;
 /** Longest a level-load shader precompile may hold the loading screen. */
 const PRELOAD_COMPILE_BUDGET_MS = 2000;
 
+/** Rapid governor flips coalesce into one quality-change preload after this quiet gap. */
+const QUALITY_PRELOAD_DEBOUNCE_MS = 150;
+
 /* ------------------------------------------------------------------ the beam */
 
 /**
@@ -284,6 +287,11 @@ export class RenderSystem {
   private composerEpoch = 0;
   /** Whether a precompile timeout or failure has already warned (it warns once). */
   private preloadWarned = false;
+  /** Set by dispose(): a late quality-change preload must not act afterwards. */
+  private disposed = false;
+  /** Bumped per quality-change preload (and on dispose) to coalesce rapid flips. */
+  private qualityPreloadEpoch = 0;
+  private qualityPreloadTimer: ReturnType<typeof setTimeout> | null = null;
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
   private quality: QualityLevel = 'medium';
@@ -649,7 +657,7 @@ export class RenderSystem {
     scene: THREE.Object3D = this.scene,
     camera: THREE.Camera = this.camera,
   ): Promise<void> {
-    if (!this.renderer) return;
+    if (!this.renderer || this.disposed) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timedOut = new Promise<'timeout'>((resolve) => {
@@ -661,14 +669,14 @@ export class RenderSystem {
       // If the timeout wins, a later compile rejection must not float.
       compiled.catch(() => undefined);
       const outcome = await Promise.race([compiled, timedOut]);
-      if (outcome === 'timeout' && !this.preloadWarned) {
+      if (outcome === 'timeout' && !this.disposed && !this.preloadWarned) {
         this.preloadWarned = true;
         console.warn(
           '[render] scene precompile exceeded its budget; remaining programs finish in the background',
         );
       }
     } catch (err) {
-      if (!this.preloadWarned) {
+      if (!this.disposed && !this.preloadWarned) {
         this.preloadWarned = true;
         console.warn('[render] scene precompile failed; continuing load', err);
       }
@@ -734,6 +742,7 @@ export class RenderSystem {
   }
 
   private applyQuality(q: QualityLevel, adoptScale: boolean): void {
+    const prevProfile = this.profile;
     this.quality = q;
     this.profile = PROFILES[q];
     if (adoptScale) {
@@ -778,7 +787,33 @@ export class RenderSystem {
       }
       this.buildComposer();
       this.resize();
+      // A pass-chain or shadow change recompiles programs on the next frame;
+      // warm them off the frame loop. Same-profile calls schedule nothing.
+      if (
+        prevProfile.ssao !== this.profile.ssao ||
+        prevProfile.bloom !== this.profile.bloom ||
+        prevProfile.shadows !== this.profile.shadows ||
+        prevProfile.shadowMapSize !== this.profile.shadowMapSize
+      ) {
+        this.scheduleQualityPreload();
+      }
     }
+  }
+
+  /**
+   * Fire-and-forget scene precompile after a quality change, debounced so
+   * rapid governor flips coalesce into one run. Never awaited by the quality
+   * path; failures keep preloadScene's own warn-once semantics.
+   */
+  private scheduleQualityPreload(): void {
+    if (this.disposed) return;
+    const epoch = ++this.qualityPreloadEpoch;
+    if (this.qualityPreloadTimer !== null) clearTimeout(this.qualityPreloadTimer);
+    this.qualityPreloadTimer = setTimeout(() => {
+      this.qualityPreloadTimer = null;
+      if (this.disposed || epoch !== this.qualityPreloadEpoch) return;
+      void this.preloadScene();
+    }, QUALITY_PRELOAD_DEBOUNCE_MS);
   }
 
   /**
@@ -1049,6 +1084,12 @@ export class RenderSystem {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.qualityPreloadEpoch += 1;
+    if (this.qualityPreloadTimer !== null) {
+      clearTimeout(this.qualityPreloadTimer);
+      this.qualityPreloadTimer = null;
+    }
     this.composer?.dispose();
     this.pmrem?.dispose();
     this.envTexture?.dispose();
