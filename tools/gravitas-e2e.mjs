@@ -234,25 +234,29 @@ start('preview', 'node', [
 
 // The relay has to be listening before the game opens its socket. A game
 // that cannot reach the relay fails for a reason that has nothing to do
-// with the game, and a retry would quietly hide it.
-const relay = await waitFor(
-  'http://127.0.0.1:' + RELAY_PORT + '/health',
-  (body) => {
-    try {
-      return JSON.parse(body).ok === true;
-    } catch {
-      return false;
-    }
-  },
-  'the relay',
-);
+// with the game, and a retry would quietly hide it. Both health polls run
+// together: neither check depends on the other server, and serially every
+// leg paid both waits one after another. Failure reporting stays
+// relay-first, and both children are already tracked for cleanup.
+const [relay, preview] = await Promise.all([
+  waitFor(
+    'http://127.0.0.1:' + RELAY_PORT + '/health',
+    (body) => {
+      try {
+        return JSON.parse(body).ok === true;
+      } catch {
+        return false;
+      }
+    },
+    'the relay',
+  ),
+  waitFor(PREVIEW, (body) => body.length > 0, 'the preview server'),
+]);
 if (!relay.up) {
   console.error('the relay never came up: ' + relay.why);
   await shutdown(1);
 }
 console.log('the relay is up: ' + relay.why);
-
-const preview = await waitFor(PREVIEW, (body) => body.length > 0, 'the preview server');
 if (!preview.up) {
   console.error('the preview server never came up: ' + preview.why);
   await shutdown(1);
