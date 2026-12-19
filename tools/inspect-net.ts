@@ -449,7 +449,9 @@ class FakeHub {
     const peerId = 'peer-' + this.counter;
     const first = !this.adminId;
     if (first) this.adminId = userId;
-    const full = first ? roomId.split('~')[0] + '~' + userId : roomId;
+    // Bare room names become self-certifying on every join (real lib
+    // effectiveRoomId): a reconnecting host re-passes the base name.
+    const full = roomId.includes('~') ? roomId : roomId + '~' + userId;
     const room = new FakeRoom(this, peerId, userId, full);
     this.rooms.set(peerId, room);
     for (const [otherId, other] of this.rooms) {
@@ -1333,6 +1335,104 @@ check(
   acts.includes('crucifix'),
   acts.join(','),
 );
+/* ---------------------------------------------------------- the trystero rewire */
+
+console.log('\nTHE TRYSTERO REWIRE');
+
+// (a) The room config the transport hands the library: identity must be
+// 'none' (ephemeral per-tab), never the persisted 'local' two tabs share.
+const cfgHub = new FakeHub();
+let capturedConfig: Record<string, unknown> | null = null;
+const cfgTransport = await TrysteroTransport.create(
+  { baseRoomId: 'cfg-room', host: true },
+  {
+    joinRoom: (config, roomId) => {
+      capturedConfig = config;
+      return cfgHub.join(roomId, 'cfg-user');
+    },
+    roles: () => ({}),
+  },
+);
+check(
+  'the trystero room config uses ephemeral per-tab identity (none)',
+  capturedConfig?.identity === 'none',
+  'identity: ' + String(capturedConfig?.identity),
+);
+cfgTransport.close();
+
+// (b)+(c) Voice-signal callbacks survive a reconnect exactly once, and
+// unsubscribe stops them. The fake hub routes only to live rooms, so a
+// stale dispatch on the dead room cannot double-fire by construction.
+const voiceHub = new FakeHub();
+const voiceHost = await TrysteroTransport.create(
+  { baseRoomId: 'voice-room', host: true },
+  fakeDeps(voiceHub, 'voice-host'),
+);
+const voiceGuest = await TrysteroTransport.create(
+  { baseRoomId: 'voice-room', host: false, joinRoomId: voiceHost.roomId },
+  fakeDeps(voiceHub, 'voice-guest'),
+);
+const voiceHeard: string[] = [];
+const offVoice = voiceHost.onVoiceSignal((peerId, signal) => {
+  voiceHeard.push(peerId + ':' + signal.kind);
+});
+const sendVoice = () =>
+  voiceGuest.sendVoiceSignal('all', {
+    kind: 'state',
+    talking: true,
+    muted: false,
+  } as never);
+sendVoice();
+await sleep(100);
+check(
+  'a voice signal reaches the registered callback',
+  voiceHeard.length === 1 && voiceHeard[0] === 'voice-guest:state',
+  voiceHeard.join(','),
+);
+await voiceHost.reconnect();
+sendVoice();
+await sleep(150);
+check(
+  'after reconnect the same callback fires exactly once more (no double-subscribe)',
+  voiceHeard.length === 2 && voiceHeard[1] === 'voice-guest:state',
+  voiceHeard.join(','),
+);
+offVoice();
+sendVoice();
+await sleep(150);
+check(
+  'after unsubscribe a voice signal does not fire',
+  voiceHeard.length === 2,
+  voiceHeard.join(','),
+);
+
+// (d) Reconnect re-opens the value and user-state channels that were open
+// before: a pose value from the guest and an authoritative write from the
+// reconnected host both flow again without re-registering anything.
+const poseHeard: unknown[] = [];
+voiceHost.onUserValue('pose', (_id, value) => poseHeard.push(value));
+const authHeard: unknown[] = [];
+voiceGuest.onAuthoritative('match', (value) => authHeard.push(value));
+await voiceHost.reconnect();
+voiceGuest.setUserValue('pose', { x: 7, y: 1, z: 7 });
+await sleep(150);
+check(
+  'reconnect restores the user-state subscription (pose flows again)',
+  poseHeard.length === 1 && (poseHeard[0] as { x?: number } | undefined)?.x === 7,
+  JSON.stringify(poseHeard),
+);
+voiceHost.setAuthoritative('match', { phase: 'lobby', marker: 'after-reconnect' });
+
+await sleep(150);
+check(
+  'reconnect restores the value channel (authoritative write flows again)',
+  authHeard.some(
+    (v) => (v as { marker?: string } | undefined)?.marker === 'after-reconnect',
+  ),
+  JSON.stringify(authHeard),
+);
+voiceHost.close();
+voiceGuest.close();
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');
