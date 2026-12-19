@@ -1619,8 +1619,11 @@ function pictureModel(): PropModel {
   const p: PropPart[] = [];
   const w = 0.58;
   const h = 0.44;
-  // A painting, not a white card. The canvas is dim and warm, so the torch
-  // does not blow it out into a bright rectangle in the middle of the wall.
+  // A painting, not a white card. The canvas vertex colour is near-white
+  // warm: the paper slot colour and map multiply it to just under the
+  // wall plaster's brightness, so it reads as a picture in torchlight
+  // without blowing out or sinking to a dark rectangle (the old dim
+  // 0x6a6152 stacked all three multipliers to near-black).
   p.push(
     rboxPart(
       'paper',
@@ -1632,7 +1635,7 @@ function pictureModel(): PropModel {
       0,
       0.012,
       0,
-      new THREE.Color(0x6a6152),
+      new THREE.Color(0xbeb9b7),
     ),
   );
   p.push(boxPart('trim', w, 0.05, 0.035, 0, h / 2 - 0.025, 0.014, 0, C.woodDark));
