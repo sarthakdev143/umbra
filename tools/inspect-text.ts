@@ -1307,13 +1307,20 @@ check(
   !sessionSource.includes('loreFor') && !sessionSource.includes('GHOST_LORE'),
 );
 
-const loreInState = sessionSource.includes('ghostId: this.match.ghostId');
-if (loreInState) {
-  note(
-    "the ghost's id is published to every client",
-    'src/game/session.ts publishes ghostId in the state, so a client can work out which ghost it is. The lore itself only reaches the report, but the id it is filed under does not: the host should publish ghostId only once the phase is post_game.',
-  );
-}
+const ghostIdGated = sessionSource.includes(
+  "this.match.phase === 'post_game' ? this.match.ghostId : null",
+);
+const ghostIdUngated = /ghostId:\s*this\.match\.ghostId,/.test(sessionSource);
+check(
+  'the ghost id is published only in post_game',
+  ghostIdGated && !ghostIdUngated,
+  ghostIdGated ? 'gated on post_game' : 'no post_game gate found',
+);
+check(
+  'snapshot frames never carry the roster id',
+  /id:\s*_hostOnlyId/.test(sessionSource),
+  'the id is stripped at the wire boundary',
+);
 
 /* --------------------------------------------------- the board and the ruling */
 
