@@ -49,6 +49,7 @@ const MAP_KEY = {
   Roughness: 'roughness',
   AmbientOcclusion: 'ao',
   Displacement: 'displacement',
+  Alpha: 'alpha',
 };
 
 const toPosix = (p) => p.split('\\').join('/');
@@ -377,6 +378,28 @@ const PROFILES = {
     colorVariation: 0.08,
     aoStrength: 0.3,
   },
+  leaf: {
+    base: [225, 235, 215],
+    tint: [170, 185, 160],
+    roughness: [0.7, 0.9],
+    octaves: 6,
+    freq: 8,
+    strength: 1.6,
+    colorVariation: 0.18,
+    aoStrength: 0.4,
+    alpha: { vein: { centre: 0.5, width: 0.06, depth: 0.8 } },
+  },
+  glass: {
+    base: [230, 238, 245],
+    tint: [190, 200, 215],
+    roughness: [0.08, 0.3],
+    octaves: 5,
+    freq: 6,
+    strength: 0.5,
+    colorVariation: 0.05,
+    aoStrength: 0.15,
+    alpha: { min: 0.82 },
+  },
   gravel: {
     base: [124, 118, 108],
     tint: [88, 84, 76],
@@ -448,6 +471,29 @@ function buildHeight(size, p, seed) {
     }
   }
   return h;
+}
+
+/**
+ * Optional alpha map from the height field, emitted only by sets that
+ * define `alpha`. Two shapes: `vein` cuts a soft band along a height
+ * contour (leaf veins / cracks, for alphaTest), `grime` keeps alpha in
+ * [min, 1] (glass dulling, where transparency stays material-level).
+ */
+function buildAlpha(height, size, alpha) {
+  const out = new Uint8Array(size * size);
+  for (let i = 0; i < height.length; i++) {
+    const h = height[i];
+    let a;
+    if (alpha.vein) {
+      const d = (h - alpha.vein.centre) / alpha.vein.width;
+      a = 1 - alpha.vein.depth * Math.exp(-d * d);
+    } else {
+      const min = alpha.min ?? 0.85;
+      a = min + (1 - min) * h;
+    }
+    out[i] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+  }
+  return out;
 }
 
 /**
@@ -759,7 +805,12 @@ async function main() {
       await writeFile(join(setDir, name + '.png'), png);
       total += png.length;
     }
-    written.push({ id: spec.id, size, total, use: spec.use });
+    if (p.alpha) {
+      const png = encodePng(size, size, 1, buildAlpha(height, size, p.alpha));
+      await writeFile(join(setDir, 'Alpha.png'), png);
+      total += png.length;
+    }
+    written.push({ id: spec.id, size, total, use: spec.use, alpha: !!p.alpha });
     console.log(
       '  ok    ' +
         spec.id.padEnd(22) +
@@ -767,7 +818,7 @@ async function main() {
         'px  ' +
         (total / 1048576).toFixed(2) +
         'MB  ' +
-        MAPS.length +
+        (MAPS.length + (p.alpha ? 1 : 0)) +
         ' maps',
     );
   }
@@ -783,7 +834,7 @@ async function main() {
         ' -> ' +
         toPosix(join(relative(REPO_ROOT, outDir), w.id)) +
         '/{' +
-        MAPS.join(',') +
+        (w.alpha ? [...MAPS, 'Alpha'] : MAPS).join(',') +
         '}.png',
     );
   // Every write above was awaited to completion (fs.promises resolves after
@@ -832,6 +883,14 @@ async function mergeManifest(written, outDir) {
       }
       mapSizes[MAP_KEY[name]] = bytes;
       total += bytes;
+    }
+    try {
+      const bytes = (await stat(join(outDir, w.id, 'Alpha.png'))).size;
+      maps[MAP_KEY.Alpha] = rel + '/Alpha.png';
+      mapSizes[MAP_KEY.Alpha] = bytes;
+      total += bytes;
+    } catch {
+      /* sets without an alpha map keep the five-map entry */
     }
     const existing = manifest.textures.findIndex((t) => t.id === w.id);
     const entry = {

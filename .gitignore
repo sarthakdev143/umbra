@@ -24,6 +24,8 @@ public/assets/textures/*
 !public/assets/textures/cardboard/
 !public/assets/textures/leather/
 !public/assets/textures/plastic/
+!public/assets/textures/leaf/
+!public/assets/textures/glass/
 public/assets/hdri
 public/assets/audio
 public/assets/models

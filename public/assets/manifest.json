@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:22:41.803Z",
+  "generated": "2026-12-19T06:25:56.696Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -518,6 +518,62 @@
       "sourceAssetId": null,
       "provider": "procedural",
       "title": "plastic",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "leaf",
+      "path": "textures/leaf",
+      "maps": {
+        "color": "textures/leaf/Color.png",
+        "normal": "textures/leaf/NormalGL.png",
+        "roughness": "textures/leaf/Roughness.png",
+        "ao": "textures/leaf/AmbientOcclusion.png",
+        "displacement": "textures/leaf/Displacement.png",
+        "alpha": "textures/leaf/Alpha.png"
+      },
+      "mapSizes": {
+        "color": 273037,
+        "normal": 197034,
+        "roughness": 95674,
+        "ao": 102811,
+        "displacement": 198459,
+        "alpha": 372756
+      },
+      "size": 1239771,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "leaf",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "glass",
+      "path": "textures/glass",
+      "maps": {
+        "color": "textures/glass/Color.png",
+        "normal": "textures/glass/NormalGL.png",
+        "roughness": "textures/glass/Roughness.png",
+        "ao": "textures/glass/AmbientOcclusion.png",
+        "displacement": "textures/glass/Displacement.png",
+        "alpha": "textures/glass/Alpha.png"
+      },
+      "mapSizes": {
+        "color": 211161,
+        "normal": 63591,
+        "roughness": 79126,
+        "ao": 40872,
+        "displacement": 159629,
+        "alpha": 70938
+      },
+      "size": 625317,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "glass",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
     }

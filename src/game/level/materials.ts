@@ -60,6 +60,8 @@ export interface SlotSpec {
   emissiveIntensity?: number;
   transparent?: boolean;
   opacity?: number;
+  /** Alpha below this is discarded; only meaningful with an alphaMap. */
+  alphaTest?: number;
   side?: THREE.Side;
 }
 
@@ -229,6 +231,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     metalness: 0,
     tile: 0.5,
     normalScale: 0.6,
+    alphaTest: 0.5,
   },
   emissiveWarm: {
     match: [['emissive'], ['lamp']],
@@ -276,6 +279,7 @@ export interface ManifestTexture {
   normal?: string;
   roughness?: string;
   ao?: string;
+  alpha?: string;
   /** Metres covered by one repeat of this texture. */
   tile?: number;
 }
@@ -330,6 +334,7 @@ function normaliseTexture(raw: unknown, fallbackId: string): ManifestTexture | n
     normal: pick(['normalgl', 'normal', 'norm']),
     roughness: pick(['roughness', 'rough']),
     ao: pick(['ambientocclusion', 'ao', 'occlusion']),
+    alpha: pick(['alpha', 'alphamap', 'opacity']),
     tile: typeof obj.tile === 'number' ? obj.tile : undefined,
   };
 }
@@ -488,6 +493,7 @@ export class MaterialLibrary {
       mat.opacity = spec.opacity ?? 1;
       mat.depthWrite = false;
     }
+    if (spec.alphaTest !== undefined) mat.alphaTest = spec.alphaTest;
     if (spec.side !== undefined) mat.side = spec.side;
     mat.name = slot;
     return mat;
@@ -544,17 +550,18 @@ export class MaterialLibrary {
         });
     };
 
-    const [color, normal, roughness, ao] = await Promise.all([
+    const [color, normal, roughness, ao, alpha] = await Promise.all([
       need(tex.color, true),
       need(tex.normal, false),
       need(tex.roughness, false),
       need(tex.ao, false),
+      need(tex.alpha, false),
     ]);
 
     // dispose() ran while the textures were loading: release them rather than
     // attaching them to materials the library no longer owns.
     if (this.disposed) {
-      for (const tex of [color, normal, roughness, ao]) tex?.dispose();
+      for (const tex of [color, normal, roughness, ao, alpha]) tex?.dispose();
       return;
     }
 
@@ -573,13 +580,22 @@ export class MaterialLibrary {
       mat.aoMap.channel = 1;
       mat.aoMapIntensity = 0.85;
     }
+    // Alpha modulates opacity (glass grime) or feeds alphaTest cutout
+    // (leaf veins) depending on the slot; absent a file nothing changes.
+    if (alpha) mat.alphaMap = alpha;
     mat.needsUpdate = true;
   }
 
   dispose(): void {
     this.disposed = true;
     for (const mat of this.materials.values()) {
-      for (const key of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) {
+      for (const key of [
+        'map',
+        'normalMap',
+        'roughnessMap',
+        'aoMap',
+        'alphaMap',
+      ] as const) {
         const tex = mat[key];
         if (tex) tex.dispose();
       }
