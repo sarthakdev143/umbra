@@ -258,7 +258,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
    * that were put there, and nothing multiplies them.
    */
   exterior: {
-    match: [['sky'], ['backdrop'], ['exterior']],
+    match: [['sky'], ['backdrop'], ['exterior'], ['gravel']],
     color: 0xffffff,
     roughness: 0.95,
     metalness: 0,

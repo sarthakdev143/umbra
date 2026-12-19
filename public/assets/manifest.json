@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-18T18:01:29.442Z",
+  "generated": "2026-12-19T05:55:14.482Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -232,6 +232,58 @@
       "sourceAssetId": null,
       "provider": "procedural",
       "title": "plaster accent",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "gravel",
+      "path": "textures/gravel",
+      "maps": {
+        "color": "textures/gravel/Color.png",
+        "normal": "textures/gravel/NormalGL.png",
+        "roughness": "textures/gravel/Roughness.png",
+        "ao": "textures/gravel/AmbientOcclusion.png",
+        "displacement": "textures/gravel/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 242104,
+        "normal": 538154,
+        "roughness": 132467,
+        "ao": 179098,
+        "displacement": 269490
+      },
+      "size": 1361313,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "gravel",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "water_puddle",
+      "path": "textures/water_puddle",
+      "maps": {
+        "color": "textures/water_puddle/Color.png",
+        "normal": "textures/water_puddle/NormalGL.png",
+        "roughness": "textures/water_puddle/Roughness.png",
+        "ao": "textures/water_puddle/AmbientOcclusion.png",
+        "displacement": "textures/water_puddle/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 231828,
+        "normal": 179976,
+        "roughness": 58259,
+        "ao": 104439,
+        "displacement": 218467
+      },
+      "size": 792969,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "water puddle",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
     }
