@@ -145,7 +145,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     noMedication: false,
     label: t('tier.easy.label'),
     description:
-      'The ghost hunts rarely and moves 15% slower, the evidence never lies and the gear lasts a third longer than it should. Contracts pay 0.7x the base award.',
+      'The ghost hunts rarely and moves 15% slower, the evidence never lies and the consumables last a third longer than they should. Contracts pay 0.7x the base award.',
   },
   medium: {
     difficulty: 'medium',
@@ -165,7 +165,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     noMedication: false,
     label: t('tier.medium.label'),
     description:
-      'The intended night. The ghost hunts once the team breaks - sooner than its own threshold would suggest - one reading in twenty lies and the gear lasts exactly as long as it should. Contracts pay 1x the base award.',
+      'The intended night. It comes on its patience, and sooner once the team breaks - one reading in twenty lies and the gear lasts exactly as long as it should. Contracts pay 1x the base award.',
   },
   insane: {
     difficulty: 'insane',
@@ -185,7 +185,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     noMedication: false,
     label: t('tier.insane.label'),
     description:
-      'The ghost hunts constantly and moves 15% faster, sooner than its own threshold would suggest, one reading in five lies and the gear burns through 40% faster. Contracts pay 1.6x the base award.',
+      "The ghost comes often and moves 15% faster, sooner still once the team's nerve breaks, one reading in five lies and the consumables burn through 40% faster. Contracts pay 1.6x the base award.",
   },
   challenge: {
     difficulty: 'challenge',
@@ -210,7 +210,7 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     noMedication: CHALLENGE_RULES.noMedication,
     label: t('tier.challenge.label'),
     description:
-      'One death ends your night, the medicine does nothing and the ghost never stops hunting, coming sooner than its own threshold would allow. You start with the whole kit, the ghost is 30% faster and angrier, three readings in ten lie and the gear burns through almost twice as fast. Contracts pay 2.1x the base award, and a team that comes out whole takes half the base award again.',
+      'One death ends your night, the medicine does nothing and the ghost hunts again moments after the last hunt ends, whatever holds the team together - sooner than its own threshold would allow. You start with the whole kit, the ghost is 30% faster and angrier, three readings in ten lie and the consumables burn through almost twice as fast. Contracts pay 2.1x the base award, and each survivor takes half the base award again.',
   },
 };
 

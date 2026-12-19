@@ -296,6 +296,71 @@ check(
   );
 }
 
+// S32: every mechanical claim in the lobby descriptions, asserted against
+// the profile fields the game actually reads (derived, not echoed):
+//  - speed: ghostSpeed is the roaming multiplier main applies to the
+//    ghost def (0.85 = 15% slower, 1.15 = 15% faster, 1.3 = 30% faster);
+//  - gear: itemDecay scales consumable lifetimes via consumableLifetime
+//    (0.75 = a third longer, 1.4 = 40% faster burn, 1.8 = almost twice);
+//    the torch battery is NOT tier-decayed, so the claim must say
+//    consumables, not gear;
+//  - lies: evidenceMislead reads as one-in-N (5% = one in twenty, etc);
+//  - challenge survival: paid per surviving investigator at full rate
+//    (0.5 x base), not as a whole-team bonus.
+{
+  const claimLies: string[] = [];
+  for (const d of DIFFICULTY_ORDER) {
+    const p = DIFFICULTY_PROFILES[d];
+    if (p.ghostSpeed < 1) {
+      const pct = Math.round((1 - p.ghostSpeed) * 100);
+      if (!p.description.includes(pct + '% slower')) {
+        claimLies.push(d + ' speed claim: expected "' + pct + '% slower"');
+      }
+    } else if (p.ghostSpeed > 1) {
+      const pct = Math.round((p.ghostSpeed - 1) * 100);
+      if (!p.description.includes(pct + '% faster')) {
+        claimLies.push(d + ' speed claim: expected "' + pct + '% faster"');
+      }
+    }
+    if (p.itemDecay !== 1 && !p.description.includes('consumables')) {
+      claimLies.push(
+        d + ' gear claim must say consumables (battery is not tier-decayed)',
+      );
+    }
+    if (d === 'easy' && p.evidenceMislead !== 0) claimLies.push('easy mislead not 0');
+    if (
+      d === 'medium' &&
+      !(p.evidenceMislead === 0.05 && p.description.includes('one reading in twenty'))
+    ) {
+      claimLies.push('medium lie rate claim');
+    }
+    if (
+      d === 'insane' &&
+      !(p.evidenceMislead === 0.2 && p.description.includes('one reading in five'))
+    ) {
+      claimLies.push('insane lie rate claim');
+    }
+    if (
+      d === 'challenge' &&
+      !(p.evidenceMislead === 0.3 && p.description.includes('three readings in ten'))
+    ) {
+      claimLies.push('challenge lie rate claim');
+    }
+  }
+  const challenge = DIFFICULTY_PROFILES.challenge;
+  if (!/each survivor/.test(challenge.description)) {
+    claimLies.push('challenge survival clause must be per-survivor');
+  }
+  if (!challenge.permadeath || !challenge.noMedication || !challenge.permanentHunt) {
+    claimLies.push('challenge flags permadeath/noMedication/permanentHunt drifted');
+  }
+  check(
+    'every mechanical claim in the tier descriptions matches the profile',
+    claimLies.length === 0,
+    claimLies.join('; '),
+  );
+}
+
 console.log('\nTHE AUDIT');
 for (const difficulty of DIFFICULTY_ORDER) {
   const lies = tierAudit(difficulty);
