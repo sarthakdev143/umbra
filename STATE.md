@@ -455,5 +455,10 @@ exploit audit, Perf chunk-split build verification.
 
 Next push gate: Net slice committed + Reviewer wave-13 PASS →
 single push → CI must confirm VAL-044 green (Myling) with
-VAL-005/042 still green serially. Overlap stays disabled until
-Tools GO verdict + one green overlapped run proves exit isolation.
+VAL-005/042 still green serially. Overlap: **NO-GO** (Tools wave-60:
+harness exit propagation proven correct by simulation, but the
+50451836586 failure mechanism — playwright killed under two-leg
+SwiftShader saturation — is untouched; measured overlapped pair
+1150 s red vs 1171 s green serial = ≈21 s saving at 1/1 failure.
+Revisit only with a lighter partner leg from fresh timings, larger
+runners, or explicit risk acceptance; flip site is ci.yml:164-165.)
