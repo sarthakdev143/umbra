@@ -101,6 +101,7 @@ class Conn {
     /** Per-kind flood buckets for chat/evidence (wave 45). */
     this.chatBucket = { tokens: 4, at: Date.now() };
     this.evidenceBucket = { tokens: 8, at: Date.now() };
+    this.actBucket = { tokens: 8, at: Date.now() };
   }
 
   send(str) {
@@ -271,8 +272,9 @@ function handle(conn, msg) {
     // are the only kinds with no downstream dedupe/backpressure and a
     // human/tool-paced honest rate, so buckets mirroring the session
     // bounds (chat 4 burst / 1 per s, evidence 8 / 2 per s) drop floods
-    // here before they consume room egress. Poses/snapshots/acts are
-    // never bucketed: their honest rates are the stream itself.
+    // here before they consume room egress. Poses/snapshots are never
+    // bucketed: their honest rates are the stream itself. Acts joined
+    // in wave 54 with their own bucket below.
     const inner =
       msg.payload && typeof msg.payload === 'object' ? msg.payload.msg : null;
     if (inner && inner.t === 'chat' && !rateOk(conn.chatBucket, 4, 1)) {
@@ -281,6 +283,17 @@ function handle(conn, msg) {
     }
     if (inner && inner.t === 'evidence' && !rateOk(conn.evidenceBucket, 8, 2)) {
       console.log('[relay] dropping flooded evidence from ' + String(conn.id));
+      return;
+    }
+    // Act flood bound (wave 54), mirroring the session dispatch bucket
+    // (8 burst / 2 per s, session.ts act case): every honest act producer
+    // is human/tool-paced or one-shot (tool uses seconds apart;
+    // objective/identify/permadeath single-shot; host saltScatter acts
+    // are ghost-event-paced), so no kind is exempt. Silent drop: the
+    // wire protocol has no notice shape for this, and receivers drop
+    // over-budget acts again at their own sessions regardless.
+    if (inner && inner.t === 'act' && !rateOk(conn.actBucket, 8, 2)) {
+      console.log('[relay] dropping flooded act from ' + String(conn.id));
       return;
     }
     const data = JSON.stringify({ t: 'relay', from: conn.id, payload: msg.payload });

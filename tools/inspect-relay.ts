@@ -1274,6 +1274,50 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
       floodCount('evidence') - evidenceBeforeFlood <= 8,
       floodCount('evidence') - evidenceBeforeFlood + ' of 12 evidence forwarded',
     );
+    // Act flood (wave 54): 16 fresh acts in one burst from one socket; the
+    // relay forwards at most the bucket (8 burst / 2 per s), and a paced
+    // act after refill forwards again.
+    const actsBeforeFlood = floodCount('act');
+    for (let i = 0; i < 16; i++) {
+      a2.send({
+        t: 'to',
+        payload: {
+          kind: 'msg',
+          msg: {
+            t: 'act',
+            kind: 'crucifix',
+            payload: { pos: { x: 5, y: 1, z: 5 }, radius: 4 },
+            id: 'relay-flood-' + i,
+          },
+        },
+      });
+    }
+    await sleep(200);
+    check(
+      'an act flood is rate-limited at the relay (<=8 forwarded)',
+      floodCount('act') - actsBeforeFlood <= 8,
+      floodCount('act') - actsBeforeFlood + ' of 16 acts forwarded',
+    );
+    await sleep(600);
+    const actsBeforePaced = floodCount('act');
+    a2.send({
+      t: 'to',
+      payload: {
+        kind: 'msg',
+        msg: {
+          t: 'act',
+          kind: 'crucifix',
+          payload: { pos: { x: 5, y: 1, z: 5 }, radius: 4 },
+          id: 'relay-paced-1',
+        },
+      },
+    });
+    await sleep(200);
+    check(
+      'a paced act after refill is forwarded by the relay',
+      floodCount('act') === actsBeforePaced + 1,
+      floodCount('act') - actsBeforePaced + ' forwarded after refill',
+    );
     const thief = await connect();
     const claimed = await join(thief, {
       t: 'join',
