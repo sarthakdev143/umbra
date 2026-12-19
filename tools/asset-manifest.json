@@ -1517,14 +1517,6 @@
       "reason": "No clean human-body-drop recording; mixkit only has generic falls.",
       "proxy": "body_fall_heavy (mixkit 753) is the intended substitute.",
       "fallback": "Procedural: 70 Hz sine thump with 0.12 s decay plus a broadband cloth rustle."
-    },
-    {
-      "id": "water_puddle",
-      "category": "textures",
-      "kind": "texture",
-      "reason": "Neither ambientCG nor Poly Haven publishes a photogrammetry water/puddle PBR set (both catalogues searched).",
-      "proxy": "none",
-      "fallback": "Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO."
     }
   ],
   "playback": {
