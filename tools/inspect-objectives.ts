@@ -25,6 +25,7 @@ import {
   PHYSICAL_OBJECTIVE_KINDS,
 } from '../src/game/objectives/index.js';
 import type { ObjectiveContext } from '../src/game/objectives/index.js';
+import { DESTROYABLE_KINDS } from '../src/game/objectives/system.js';
 import { objectivePool } from '../src/game/match.js';
 
 const failures: string[] = [];
@@ -77,6 +78,19 @@ for (const difficulty of ['easy', 'medium', 'insane', 'challenge'] as const) {
       : extra.length
         ? 'extra: ' + extra.join(', ')
         : pool.join(', '),
+  );
+  // Order too, not just membership: the pool is the lobby list and the
+  // generator's pick order, read straight out of OBJECTIVE_KINDS. A
+  // second ordered list drifting from the first would pass the sorted
+  // check above and still change both.
+  const orderedPool = objectivePool(difficulty);
+  const orderedOffered = OBJECTIVE_KINDS.filter((kind) =>
+    objectiveIsOffered(kind, difficulty),
+  );
+  check(
+    'the ' + difficulty + ' pool reads out in OBJECTIVE_KINDS order',
+    orderedPool.join('|') === orderedOffered.join('|'),
+    orderedPool.join(', '),
   );
 }
 
@@ -168,12 +182,11 @@ console.log('\nDISTINCT PREDICATES');
 // the carrier's sustained sprint.)
 const predicateOf = (kind: (typeof OBJECTIVE_KINDS)[number]): string => {
   const rule = objectiveRule(kind);
-  const destroyableBy =
-    kind === 'bone'
-      ? 'ghost-linger'
-      : kind === 'urn'
-        ? 'ghost-linger+sprint'
-        : 'indestructible';
+  const destroyableBy = !DESTROYABLE_KINDS.includes(kind)
+    ? 'indestructible'
+    : kind === 'urn'
+      ? 'ghost-linger+sprint'
+      : 'ghost-linger';
   return [
     rule.route,
     rule.completionEvent ?? '-',

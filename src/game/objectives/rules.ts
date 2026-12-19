@@ -93,15 +93,18 @@ export function isPhysicalObjective(
 }
 
 /**
- * Every objective kind, in the order the lobby lists them.
+ * Every objective kind, in the order the lobby lists them and pools are
+ * read out. This is the single ordered list: match.ts filters it into
+ * per-tier pools, so the lobby, the generator and this table cannot
+ * drift into different orders.
  */
 export const OBJECTIVE_KINDS: readonly ObjectiveKind[] = [
   'identify',
-  'photo',
-  'smudge',
   'bone',
   'urn',
   'relic',
+  'photo',
+  'smudge',
   'escape',
 ];
 

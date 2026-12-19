@@ -14,7 +14,7 @@ import type {
   PlayerInfo,
   Vec3,
 } from '../core/types';
-import { objectiveIsOffered, objectiveRule } from './objectives/rules.js';
+import { OBJECTIVE_KINDS, objectiveIsOffered, objectiveRule } from './objectives/rules.js';
 import type { ObjectiveKind } from './objectives/rules.js';
 
 /**
@@ -155,32 +155,16 @@ export class Journal {
 }
 
 /**
- * The order the lobby lists the contracts in.
- *
- * The table says which kinds a tier offers; this says how they are read
- * out. The relic is in every pool because the table offers it on every
- * tier: it used to be on offer at every tier while it was in no pool at
- * all, so it was on offer and legal nowhere.
- */
-const OBJECTIVE_ORDER: readonly ObjectiveKind[] = [
-  'identify',
-  'bone',
-  'urn',
-  'relic',
-  'photo',
-  'smudge',
-  'escape',
-];
-
-/**
  * Which objective kinds are legal for a given difficulty.
  *
- * The pool is read out of the objective table, so the lobby and the table
- * cannot drift apart: a kind the table takes off a tier is off that tier's
- * pool the same day.
+ * The pool is read out of the objective table, in the table's own order
+ * (OBJECTIVE_KINDS in rules.ts — the single ordered list), so the lobby,
+ * the generator and the table cannot drift apart: a kind the table takes
+ * off a tier is off that tier's pool the same day, and the reading order
+ * is the same everywhere it is read.
  */
 export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
-  return OBJECTIVE_ORDER.filter((kind) => objectiveIsOffered(kind, difficulty));
+  return OBJECTIVE_KINDS.filter((kind) => objectiveIsOffered(kind, difficulty));
 }
 
 /**
