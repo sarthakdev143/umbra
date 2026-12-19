@@ -793,7 +793,10 @@ test.describe('the ghost rules', () => {
         const g = (window as unknown as { __umbra: Record<string, never> })
           .__umbra as never as {
           G: {
-            ghost: { position: { x: number; z: number } } | null;
+            ghost: {
+              position: { x: number; z: number };
+              forceHunt?: () => void;
+            } | null;
             player: {
               position: { x: number; y: number; z: number };
               placeAt(pos: { x: number; y: number; z: number }): void;
@@ -843,9 +846,20 @@ test.describe('the ghost rules', () => {
           w.__spatialCalls?.push({ id, maxDistance: opts?.maxDistance });
           return original(id, pos, opts);
         };
+        // Start the hunt now, after the wrapper is in, so the hunt voice is
+        // captured. The hunt cry carries the Myling's own voice range
+        // (audio-director: voiceRangeOf on the hunt voice), and the player
+        // is safe to stand this close for it: the kill range is 1.15 m
+        // (config) and the investigator is held 2 m away with the ghost
+        // frozen there, so the hunt cannot reach them while it sounds.
+        g.G.ghost?.forceHunt?.();
       });
 
-      // The ghost's presence is a breathing sound every ten seconds or so. The
+      // The hunt trigger above replaces waiting on the ambient presence
+      // cadence (a breathing sound every ten seconds or so of GAME time):
+      // under software rendering game time dilates far behind wall time, so
+      // that wait can starve inside this poll. The presence-breathing path
+      // itself stays covered by the audio-director inspector's pins. The
       // Myling's own voice carries twelve metres and no further.
       await expect
         .poll(
