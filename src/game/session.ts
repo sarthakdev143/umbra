@@ -854,19 +854,22 @@ export class GameSession {
         break;
       }
       case 'act': {
-        // The same act twice is the same act once.
-        if (msg.id) {
-          if (this.seenActIds.has(msg.id)) break;
-          this.rememberAct(msg.id);
-        }
-        // Flood bound (wave 46), AFTER dedupe so retransmits never
-        // spend tokens: honest acts are human/tool-paced (tool uses
-        // seconds apart; objective/identify/permadeath one-shot), so
-        // 8 burst / 2 per s has wide headroom and never touches them.
+        // The same act twice is the same act once. Dedupe is checked
+        // WITHOUT remembering first (wave 48): an act dropped by the
+        // flood bound must not burn its id, or a same-id retry after
+        // refill would dedupe forever and sender/host diverge with no
+        // recovery. The id is remembered only on accept; id-less acts
+        // skip both, as before.
+        if (msg.id && this.seenActIds.has(msg.id)) break;
+        // Flood bound (wave 46), AFTER the dedupe check so retransmits
+        // never spend tokens: honest acts are human/tool-paced (tool
+        // uses seconds apart; objective/identify/permadeath one-shot),
+        // so 8 burst / 2 per s has wide headroom and never touches them.
         if (!this.rateOk(from + ':act', 8, 2)) {
           console.warn('[session] rate-limited act from ' + from);
           break;
         }
+        if (msg.id) this.rememberAct(msg.id);
         this.onAct(from, msg.kind, msg.payload);
         break;
       }

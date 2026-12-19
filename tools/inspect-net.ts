@@ -859,6 +859,41 @@ check(
   acts.length - actsBeforeFlood === 9,
   acts.length - actsBeforeFlood + ' acts accepted in total',
 );
+// Burned-id regression (wave 48): an act dropped by the bucket must not
+// have its id remembered, or a same-id retry after refill would dedupe
+// forever. Drain the bucket with fresh acts until one drops: that act
+// is the probe, and its id must survive a retry after refill.
+let probeId = '';
+let probeDrained = 0;
+for (let i = 0; i < 4 && !probeId; i++) {
+  const id = 'flood-retry-probe-' + i;
+  const before = acts.length;
+  sendCrucifixAct(id);
+  await sleep(120);
+  if (acts.length === before) probeId = id;
+  else probeDrained++;
+}
+check(
+  'a rate-dropped act is found by draining the bucket (probe act dropped)',
+  probeId !== '',
+  probeDrained + ' drained accepts before the drop',
+);
+const actsBeforeProbeRetry = acts.length;
+await sleep(600);
+sendCrucifixAct(probeId);
+await sleep(150);
+check(
+  'the same act id retried after refill is applied exactly once',
+  acts.length === actsBeforeProbeRetry + 1,
+  acts.length - actsBeforeProbeRetry + ' applied after retry',
+);
+sendCrucifixAct(probeId);
+await sleep(150);
+check(
+  'the retried act then dedupes normally',
+  acts.length === actsBeforeProbeRetry + 1,
+  acts.length - actsBeforeProbeRetry + ' applied after duplicate',
+);
 /* ------------------------------------------------------------------ the poses */
 
 console.log('\nTHE POSES');
