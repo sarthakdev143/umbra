@@ -9,7 +9,7 @@
 
 export const REWARD = {
   /** The statement of a night that was paid. */
-  'reward.statement.paid': 'The contract paid ${amount}.',
+  'reward.statement.paid': 'Each survivor was paid ${amount}.',
   /** The statement of a night that was abandoned. */
   'reward.statement.abandoned': 'The contract was abandoned. It paid nothing.',
   /** The statement of a night that was lost. */

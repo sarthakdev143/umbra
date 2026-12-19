@@ -112,10 +112,10 @@ export const RESULTS = {
   'results.payout.survivorAward': 'Survival bonus',
   /** The label over the part of the payout the ghost's rating sets. */
   'results.payout.ghostRating': 'Ghost rating',
-  /** The label over the whole payout of the night. */
-  'results.payout.total': 'Total',
-  /** The label over this investigator's share of the payout. */
-  'results.payout.yourShare': 'Your share',
+  /** The label over a surviving investigator's whole award (the breakdown sum). */
+  'results.payout.total': 'A survivor’s total',
+  /** The label over what this investigator was actually paid. */
+  'results.payout.yourShare': 'You were paid',
   /** What a night that paid nothing says it paid. */
   'results.payout.nothing': 'Nothing',
 } as const;

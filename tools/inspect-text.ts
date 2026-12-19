@@ -1178,6 +1178,39 @@ check(
   abandoned.statement,
 );
 
+// Per-investigator payout wording (wave 24): the award stopped being a
+// pot split between the team in wave 14 - every living investigator
+// receives the whole breakdown, a dead one the same without the survival
+// component. The results Total row sums the (survivor's) breakdown and
+// the own-amount row is what this player actually took, so no
+// results/reward string may speak pot-split ("share", "split between",
+// "the rest went to…"), the total label must name whose total it is, and
+// the paid statement must say the amount belongs to a survivor - a dead
+// reader's own amount is on their row, not in the statement.
+{
+  const payoutKeys = TEXT_KEYS.filter(
+    (key) => key.startsWith('results.payout.') || key === 'reward.statement.paid',
+  );
+  const stale = payoutKeys.filter((key) =>
+    /split|share|rest went/i.test(String(TEXT[key])),
+  );
+  check(
+    'no results/reward string speaks pot-split',
+    stale.length === 0,
+    stale.map((key) => key + ': ' + String(TEXT[key])).join('; '),
+  );
+  check(
+    'the total label says whose total it is',
+    /survivor/i.test(String(TEXT['results.payout.total'])),
+    String(TEXT['results.payout.total']),
+  );
+  check(
+    'the paid statement says the amount belongs to a survivor',
+    /survivor/i.test(String(TEXT['reward.statement.paid'])),
+    String(TEXT['reward.statement.paid']),
+  );
+}
+
 /* ------------------------------------------------------ the lore and the night */
 
 console.log('\nTHE LORE AND THE NIGHT');
