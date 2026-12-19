@@ -179,6 +179,31 @@ console.log('\nTHE FLOOR PLAN');
   );
 }
 
+/* ------------------------------------------------------------ the results fit */
+
+// The report body is two columns and compacts on short screens, so the
+// whole night fits the panel at 720p instead of scrolling its last
+// payout rows below the edge. The scroll region stays as the net.
+{
+  const bodyAt = html.indexOf('#results-body');
+  const bodyRegion = bodyAt >= 0 ? html.slice(bodyAt, bodyAt + 1200) : '';
+  check(
+    'the results body lays out in two columns with full-width lead and verdict',
+    bodyRegion.includes('grid-template-columns: 1fr 1fr') &&
+      bodyRegion.includes('grid-column: 1 / -1'),
+    'index.html #results-body',
+  );
+  const shortAt = html.indexOf('@media (max-height: 780px)');
+  const shortRegion = shortAt >= 0 ? html.slice(shortAt, shortAt + 2500) : '';
+  check(
+    'short screens compact the report rows',
+    shortRegion.includes('.result-payout li') &&
+      shortRegion.includes('.result-readings li') &&
+      shortRegion.includes('#results .panel-head'),
+    'index.html max-height media block',
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   for (const f of failures) console.error('  - ' + f);

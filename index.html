@@ -1235,6 +1235,37 @@
         border-left-color: var(--red);
         color: var(--red);
       }
+      /* The report body in two columns: lead, facts, note and verdict
+         span the width; the money and the readings sit side by side.
+         Stacked, they are taller than a short screen's panel and the
+         last payout rows fall below the scroll edge of a screenshot;
+         side by side the whole report fits the panel at 720p, and the
+         scroll region above remains the safety net when it does not. */
+      #results-body {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: var(--s6);
+      }
+      #results-body > .result-lead,
+      #results-body > .result-grid,
+      #results-body > .result-note,
+      #results-body > .result-verdict {
+        grid-column: 1 / -1;
+      }
+      /* Rows set their own line height instead of inheriting the
+         resultline's 1.9, which at this size is mostly air. */
+      .result-payout li,
+      .result-readings li,
+      .result-grid span,
+      .result-grid b,
+      .result-verdict {
+        line-height: 1.35;
+      }
+      @media (max-width: 640px) {
+        #results-body {
+          grid-template-columns: 1fr;
+        }
+      }
       /* The career record reuses the report's blocks: the headline, the
          journal, the ghosts and the total share its type and rules. A
          journal line is a sentence rather than a reading, so the list is
@@ -1687,6 +1718,38 @@
       @media (max-height: 780px) {
         .panel {
           padding: var(--s4) var(--s5);
+        }
+        /* Short screens: the report compacts so the whole night fits
+           the panel without scrolling where it can. */
+        #results .panel-head {
+          padding-bottom: var(--s2);
+          margin-bottom: var(--s2);
+        }
+        .result-lead {
+          margin-bottom: var(--s2);
+        }
+        .result-grid {
+          margin-bottom: var(--s3);
+        }
+        .result-note {
+          margin-bottom: var(--s3);
+        }
+        .result-payout {
+          margin-bottom: var(--s2);
+        }
+        .result-payout li {
+          padding: 3px 0;
+        }
+        .result-payout .share {
+          padding: 7px var(--s3);
+          margin-top: var(--s2);
+        }
+        .result-readings li {
+          padding: 3px 0;
+        }
+        .result-verdict {
+          padding: 6px var(--s3);
+          margin-top: var(--s2);
         }
         #journal-body {
           height: min(38vh, 340px);
