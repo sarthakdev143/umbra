@@ -1044,10 +1044,13 @@ const FULL_TEAM = 4;
 /**
  * What a night costs the investigator, at the prices the shop sells them.
  *
- * The truck hands out the kit, so the salt comes with the night. The rest is
- * what an investigator buys: a stick of incense to break a hunt, a flame to
- * hold the nerve, and a pill for a long run. The medicine does nothing on
- * the tier that forbids it, so it is not part of the night's cost there.
+ * What an investigator buys for a night: a stick of incense to break a
+ * hunt, a flame to hold the nerve, and a pill for a long run, at full
+ * container prices. Kits are granted once ever and consumables deplete
+ * until repurchased, so the curve below adjusts this to the standard-night
+ * model (salt at half a container, pills at half on tiers that allow
+ * them). The medicine does nothing on the tier that forbids it, so it is
+ * not part of the night's cost there.
  */
 function nightCost(difficulty: Difficulty): number {
   let total = 0;
@@ -1102,31 +1105,48 @@ for (const tier of DIFFICULTY_ORDER) {
   const cost = nightCost(tier);
   const parts = CONTRACT_KINDS.map((kind) => {
     const breakdown = contractReward(tier, kind, CURVE_GHOST, true, FULL_TEAM);
-    return (
-      kind +
-      ' $' +
-      breakdown.total +
-      ' ($' +
-      (breakdown.total / FULL_TEAM).toFixed(2) +
-      ' each)'
-    );
+    return kind + ' $' + breakdown.total;
   });
-  note(tier, parts.join(', ') + ' - a night costs $' + cost);
-  // The floor: the commonest kind of contract has to pay for the night it
-  // took. The share is the worst case, four investigators with four
-  // wallets, because the award is split between them.
-  const each =
-    contractReward(tier, 'identify', CURVE_GHOST, true, FULL_TEAM).total / FULL_TEAM;
+  note(
+    tier,
+    parts.join(', ') +
+      ' per living investigator - a standard night costs $' +
+      (cost - (tier === 'challenge' ? 0 : 10) + 7.5),
+  );
+  // The floor, per-investigator truth (wave 14+27): contractReward's total
+  // IS one living investigator's whole award - party size divides nothing.
+  // Standard-night consumable model: smudge $15 + candle $15 + salt half a
+  // container $7.50 (one pile a night, two uses a container) + pills half a
+  // container $10 (challenge forbids pills, so $37.50 there). nightCost()
+  // above prices smudge+candle+pills at full containers; adjust it to the
+  // model: halves the pill, adds the salt. Nights to the whole catalogue
+  // at each tier's identify net, computed from the real reward path:
+  // easy 209-47.5 -> 31, medium 300-47.5 -> 20, insane 482-47.5 -> 12,
+  // challenge 674-37.5 -> 8.
+  const standardCost = cost - (tier === 'challenge' ? 0 : 10) + 7.5;
+  const gross = contractReward(tier, 'identify', CURVE_GHOST, true, FULL_TEAM).total;
+  const net = gross - standardCost;
+  const catalogueNights = Math.ceil(CATALOGUE_COST / net);
+  const expectedNights: Record<string, number> = {
+    easy: 31,
+    medium: 20,
+    insane: 12,
+    challenge: 8,
+  };
   check(
-    'the ' + tier + ' tier pays for the night it took',
-    each >= cost,
+    'the ' + tier + ' tier pays for the night it took, per investigator',
+    net > 0 && catalogueNights === expectedNights[tier],
     '$' +
-      each.toFixed(2) +
-      ' an investigator against a $' +
-      cost +
-      ' night - the whole catalogue of tracks takes ' +
-      (CATALOGUE_COST / each).toFixed(0) +
-      ' such nights',
+      gross +
+      ' gross, $' +
+      standardCost.toFixed(2) +
+      ' consumables, net $' +
+      net.toFixed(2) +
+      ' - catalogue in ' +
+      catalogueNights +
+      ' such nights (expected ' +
+      expectedNights[tier] +
+      ')',
   );
 }
 

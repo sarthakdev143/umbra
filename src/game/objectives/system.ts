@@ -229,6 +229,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     this.vanPos = null;
     this.carrierPos = null;
     this.readings = 0;
+    this.hintTimer = 0;
     this.pending.length = 0;
     this.falling = false;
     this.fallHeight = 0;
