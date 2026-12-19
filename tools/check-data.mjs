@@ -2,13 +2,18 @@
 /**
  * Standalone data validator for the Umbra game data layer.
  *
- *   node --experimental-strip-types tools/check-data.mjs
+ *   node tools/check-data.mjs
  *
  * No npm dependencies, no build step: it imports the TypeScript data tables
  * directly and prints a readable report. Exits with code 1 on any failure.
+ *
+ * On node 22 the type stripping has to be asked for
+ * (node --experimental-strip-types tools/check-data.mjs); on node 24 and
+ * later it is on by default.
  */
 
 import { readFile } from 'node:fs/promises';
+import { register } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
@@ -20,6 +25,16 @@ import {
   ROOM_TYPES,
   getMap,
 } from '../src/game/data/index.ts';
+import { CONFIG } from '../src/core/config.ts';
+
+// The rules layer imports its siblings the way a compiled build would, with
+// the '.js' extension, and node does not rewrite those to the '.ts' files
+// that are really there. The resolver does what the bundler does, so the
+// tier table is read from the same source the game reads it from.
+register('./ts-import-hook.mjs', import.meta.url);
+
+const { DIFFICULTY_ORDER, DIFFICULTY_PROFILES, tierAudit } =
+  await import('../src/game/rules/difficulty.ts');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DOC_PATH = resolve(HERE, '../docs/reference/mechanics.md');
@@ -32,9 +47,50 @@ const DOC_PATH = resolve(HERE, '../docs/reference/mechanics.md');
  */
 const NON_EVIDENCE_TOOLS = new Set(['crucifix', 'pills']);
 
+/**
+ * The sizes of the tables this round settled on.
+ *
+ * A table that loses a row has changed, and the change is either a mistake
+ * or a decision nobody made. Either way the checker says so, instead of
+ * reporting a smaller table as a pass.
+ */
+const EXPECTED = {
+  ghosts: 30,
+  evidence: 14,
+  tools: 13,
+  maps: 8,
+  tiers: 4,
+};
+
+/** How many rows each of the tables has. */
+const sizes = {
+  ghosts: GHOST_ROSTER.length,
+  evidence: EVIDENCE_DEFS.length,
+  tools: TOOL_DEFS.length,
+  maps: MAP_SPECS.length,
+  tiers: DIFFICULTY_ORDER.length,
+};
+
 const failures = [];
 const notes = [];
 const fail = (msg) => failures.push(msg);
+
+// S14: the base award lives only in BASE_REWARD (src/game/rules/reward.ts).
+// A field here had no reader; this pin stops a second copy creeping back.
+if ('baseReward' in CONFIG.economy) {
+  fail(
+    'CONFIG.economy.baseReward exists again: BASE_REWARD in src/game/rules/reward.ts is the sole source',
+  );
+}
+// S13 redux: the ghost proximity drain rate lives only in
+// GHOST_PROXIMITY_DRAIN_PER_SEC (src/game/sanity.ts), sourced from
+// CONFIG.sanity.decayNearGhost. The old CONFIG.ghost.sanityDrainPerSec
+// had no reader after the aliasing; this pin stops it creeping back.
+if ('sanityDrainPerSec' in CONFIG.ghost) {
+  fail(
+    'CONFIG.ghost.sanityDrainPerSec exists again: GHOST_PROXIMITY_DRAIN_PER_SEC in src/game/sanity.ts is the sole source',
+  );
+}
 
 const pad = (s, n) => String(s).padEnd(n, ' ');
 const line = (label, value) => `  ${pad(label, 34)}${value}`;
@@ -136,6 +192,55 @@ for (const tool of TOOL_DEFS) {
   if (tool.maxCarry < 1) fail(`tool "${tool.id}" has a maxCarry below 1`);
 }
 
+/* ------------------------------------------------------------------ tiers */
+
+/*
+ * The tier table is the other table the round settled on, and it is read
+ * from the source the game reads it from: the table is imported, not copied.
+ */
+
+for (const difficulty of DIFFICULTY_ORDER) {
+  if (!DIFFICULTY_PROFILES[difficulty]) {
+    fail('the tier "' + difficulty + '" is ordered but has no profile');
+  }
+}
+
+const unknownTiers = Object.keys(DIFFICULTY_PROFILES).filter(
+  (tier) => !DIFFICULTY_ORDER.includes(tier),
+);
+if (unknownTiers.length > 0) {
+  fail('tiers that no order names: ' + unknownTiers.join(', '));
+}
+
+// The audit is the table's own conscience: it lists every way a tier can
+// lie. A tier that fails it is a tier the lobby cannot promise.
+for (const difficulty of DIFFICULTY_ORDER) {
+  const lies = tierAudit(difficulty);
+  if (lies.length > 0) {
+    for (const lie of lies) fail('the "' + difficulty + '" tier lies: ' + lie);
+  }
+}
+
+if (DIFFICULTY_ORDER.length !== EXPECTED.tiers) {
+  fail(
+    'the tier table has ' +
+      DIFFICULTY_ORDER.length +
+      ' tiers (expected ' +
+      EXPECTED.tiers +
+      ')',
+  );
+}
+
+/* ------------------------------------------------------------ table sizes */
+
+for (const [name, expected] of Object.entries(EXPECTED)) {
+  if (sizes[name] !== expected) {
+    fail(
+      'the ' + name + ' table has ' + sizes[name] + ' rows (expected ' + expected + ')',
+    );
+  }
+}
+
 /* ------------------------------------------------------------------ maps */
 
 const roomTypeSet = new Set(ROOM_TYPES);
@@ -229,6 +334,21 @@ out.push(line('evidence types', EVIDENCE_DEFS.length));
 out.push(line('tools', TOOL_DEFS.length));
 out.push(line('maps', MAP_SPECS.length));
 out.push(line('room type vocabulary', ROOM_TYPES.length));
+out.push(line('difficulty tiers', DIFFICULTY_ORDER.length));
+out.push('');
+out.push('Table sizes');
+out.push('------------');
+for (const [name, expected] of Object.entries(EXPECTED)) {
+  const actual = sizes[name];
+  out.push(
+    line(
+      name,
+      actual === expected
+        ? actual + ' (as expected)'
+        : actual + ' (expected ' + expected + ')',
+    ),
+  );
+}
 out.push('');
 out.push('Ghost roster');
 out.push('------------');
@@ -261,6 +381,26 @@ for (const tool of TOOL_DEFS) {
       ? 'no identifying evidence (real game accurate)'
       : produced.join(', ');
   out.push(line(`${tool.id} $${tool.price}`, `max=${tool.maxCarry} ${pad(tag, 60)}`));
+}
+out.push('');
+out.push('Difficulty tiers');
+out.push('----------------');
+for (const difficulty of DIFFICULTY_ORDER) {
+  const profile = DIFFICULTY_PROFILES[difficulty];
+  out.push(
+    line(
+      difficulty,
+      pad(profile.label, 12) +
+        'reward=' +
+        profile.reward +
+        ' hunt=' +
+        profile.huntFrequency +
+        ' mislead=' +
+        profile.evidenceMislead +
+        ' audit=' +
+        (tierAudit(difficulty).length === 0 ? 'honest' : 'lying'),
+    ),
+  );
 }
 out.push('');
 out.push('Map rooms');

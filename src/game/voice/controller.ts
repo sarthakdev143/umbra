@@ -117,6 +117,8 @@ class VoiceControllerImpl implements VoiceController {
   private status: VoiceStatus = 'idle';
   private statusDetail: string | undefined;
   private enabling: Promise<void> | null = null;
+  /** Bumped by enable()/disable()/dispose(); a stale enable() must not report 'live'. */
+  private enableGen = 0;
 
   private readonly peerStates = new Map<string, PeerState>();
   private peersView: readonly VoicePeer[] = [];
@@ -138,6 +140,7 @@ class VoiceControllerImpl implements VoiceController {
     this.unsubs.push(
       this.voice.onPeerTalking((id, talking) => this.handlePeerTalking(id, talking)),
       this.voice.onPeerStream((id, stream) => this.handlePeerStream(id, stream)),
+      this.voice.onPeerLeave((id) => this.handlePeerLeave(id)),
       this.voice.onLevel((level) => this.emitLevel(level)),
     );
 
@@ -177,15 +180,24 @@ class VoiceControllerImpl implements VoiceController {
       return Promise.resolve();
     }
     if (!this.enabling) {
-      this.enabling = this.runEnable().finally(() => {
-        this.enabling = null;
-      });
+      const gen = ++this.enableGen;
+      const run = this.runEnable(gen);
+      this.enabling = run;
+      // Identity-checked, so a stale run cannot clear a newer one.
+      const clear = (): void => {
+        if (this.enabling === run) this.enabling = null;
+      };
+      void run.then(clear, clear);
     }
     return this.enabling;
   }
 
   disable(): void {
     if (this.disposed) return;
+    // Cancels an enable() whose microphone request is still in flight, and
+    // releases the shared promise so the next enable() actually starts again.
+    this.enableGen++;
+    this.enabling = null;
     this.voice.disable();
     this.releaseRemoteAudio();
     this.clearPeers();
@@ -234,6 +246,7 @@ class VoiceControllerImpl implements VoiceController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.enableGen++;
     this.setStatus('idle');
     this.voice.dispose();
     this.releaseRemoteAudio();
@@ -251,16 +264,20 @@ class VoiceControllerImpl implements VoiceController {
 
   /* --- lifecycle ----------------------------------------------------------- */
 
-  private async runEnable(): Promise<void> {
+  private async runEnable(gen: number): Promise<void> {
     this.setStatus('requesting');
     try {
       await this.voice.enable();
-      this.setStatus('live');
     } catch (err) {
+      // A disable()/dispose() overtook this request; its outcome is moot.
+      if (this.disposed || gen !== this.enableGen) return;
       // The match stays playable: voice is simply off.
       const detail = describeError(err);
       this.setStatus(looksDenied(detail) ? 'denied' : 'failed', detail);
+      return;
     }
+    if (this.disposed || gen !== this.enableGen) return;
+    this.setStatus('live');
   }
 
   private readonly onBlur = (): void => {
@@ -278,7 +295,9 @@ class VoiceControllerImpl implements VoiceController {
   /* --- remote peers -------------------------------------------------------- */
 
   private handlePeerTalking(peerId: string, talking: boolean): void {
-    if (this.disposed || peerId === this.transport.selfId) return;
+    // A signal that arrives after disable() is about a channel we left.
+    if (this.disposed || !this.voice.enabled) return;
+    if (peerId === this.transport.selfId) return;
     const known = this.peerStates.has(peerId);
     const state = this.peerState(peerId);
     const changed = state.talking !== talking;
@@ -288,11 +307,31 @@ class VoiceControllerImpl implements VoiceController {
   }
 
   private handlePeerStream(peerId: string, stream: MediaStream): void {
-    if (this.disposed || peerId === this.transport.selfId) return;
+    if (this.disposed || !this.voice.enabled) return;
+    if (peerId === this.transport.selfId) return;
     this.peerState(peerId);
     this.attachAudio(peerId, stream);
     this.startPeerMeter(peerId, stream);
     this.rebuildPeers();
+  }
+
+  /** The peer left: its element, meter and state go with it. */
+  private handlePeerLeave(peerId: string): void {
+    if (this.disposed) return;
+    this.stopPeerMeter(peerId);
+    const el = this.audioEls.get(peerId);
+    if (el) {
+      this.audioEls.delete(peerId);
+      this.pendingPlayback.delete(el);
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch (err) {
+        console.warn('[voice] could not release an audio element:', err);
+      }
+    }
+    if (this.peerStates.delete(peerId)) this.rebuildPeers();
   }
 
   private peerState(peerId: string): PeerState {
@@ -341,17 +380,17 @@ class VoiceControllerImpl implements VoiceController {
 
   /** Start playback; a refusal is remembered until the next user gesture. */
   private tryPlay(el: HTMLAudioElement): void {
+    // A peer that left while play() was still settling took its element with
+    // it: re-adding that detached element would keep it alive for ever.
+    const refused = (): void => {
+      if (!this.disposed && el.isConnected) this.pendingPlayback.add(el);
+    };
     try {
-      void el.play().then(
-        () => {
-          this.pendingPlayback.delete(el);
-        },
-        () => {
-          this.pendingPlayback.add(el);
-        },
-      );
+      void el.play().then(() => {
+        if (!this.disposed) this.pendingPlayback.delete(el);
+      }, refused);
     } catch (err) {
-      this.pendingPlayback.add(el);
+      refused();
       console.warn('[voice] playback refused:', err);
     }
   }
@@ -398,6 +437,7 @@ class VoiceControllerImpl implements VoiceController {
     const previous = this.peerMeters.get(peerId);
     if (previous) {
       previous.source.disconnect();
+      previous.analyser.disconnect();
       this.peerMeters.delete(peerId);
     }
     try {
@@ -414,6 +454,19 @@ class VoiceControllerImpl implements VoiceController {
       return;
     }
     this.startMeterLoop();
+  }
+
+  private stopPeerMeter(peerId: string): void {
+    const meter = this.peerMeters.get(peerId);
+    if (!meter) return;
+    this.peerMeters.delete(peerId);
+    try {
+      meter.source.disconnect();
+      meter.analyser.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    if (this.peerMeters.size === 0) this.stopMeterLoop();
   }
 
   private stopPeerMeters(): void {

@@ -5,6 +5,12 @@ procedural where it does not. This document is the catalogue; the machine-readab
 version is [tools/asset-manifest.json](../../tools/asset-manifest.json), and the
 shipped-assets credits are regenerated into [public/assets/CREDITS.md](../../../public/assets/CREDITS.md).
 
+The catalogue in `tools/asset-manifest.json` holds **16** texture sets, **4** HDRIs and
+**83** recorded sounds, and names the **11** assets it could not source. The
+published manifest in `public/assets/manifest.json` is what the renderer and the
+audio engine read; the full pull runs in CI, so the repository itself holds only
+the plank floor and the procedural puddle.
+
 ## Pipeline
 
 ```bash
@@ -100,12 +106,12 @@ and Poly Haven (CC0 scans).
 
 Used for image-based lighting of the night map (PMREM-prefiltered at load time).
 
-| Asset                   | Source            | Source URL                                                                          | Licence           | Path                                  | In-game use                               |
-| ----------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----------------- | ------------------------------------- | ----------------------------------------- |
-| Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
-| Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
-| Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
-| Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
+| Asset                   | Source                  | Source URL        | Licence                                                                             | Path              | In-game use                           |
+| ----------------------- | ----------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----------------- | ------------------------------------- |
+| moonless_golf           | Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
+| narrow_moonlit_road     | Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
+| industrial_wooden_attic | Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
+| pond_bridge_night       | Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
 
 ## Audio
 
@@ -197,6 +203,14 @@ Real recorded sound effects from mixkit. Files are `<category>/<name>.mp3` under
 | `clockwork`                | props     | Clockwork mechanism sound             | https://assets.mixkit.co/active_storage/sfx/2822/2822-preview.mp3 | Mixkit Sound Effects Free License | `audio/props/clockwork.mp3`               | Clockwork mechanism, old house                     |
 | `toy_drop`                 | props     | Tv remote control or plastic toy drop | https://assets.mixkit.co/active_storage/sfx/3088/3088-preview.mp3 | Mixkit Sound Effects Free License | `audio/props/toy_drop.mp3`                | Toy or remote dropped on the floor                 |
 | `plastic_objects_fall`     | props     | Plastic rubbish objects falling       | https://assets.mixkit.co/active_storage/sfx/397/397-preview.mp3   | Mixkit Sound Effects Free License | `audio/props/plastic_objects_fall.mp3`    | Plastic objects falling                            |
+
+The beds are not catalogue assets. The thirteen beds the eight locations are
+made of and the three the investigator's own state drives are built in code,
+from filtered noise, the tone underneath it and the occasional event
+(`src/audio/ambience.ts`), so a build without the published assets still has a
+room to be in. The five moments that bracket a night - the van, the truck, the
+school bell, the contract beginning and the contract ending - are synthesised
+the same way (`src/audio/synthesis.ts`).
 
 ## Missing and procedurally substituted
 

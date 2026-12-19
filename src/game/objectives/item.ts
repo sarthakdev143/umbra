@@ -36,7 +36,7 @@ import { createObjectiveMesh, type ObjectiveItemKind } from './meshes.js';
 /** The physical objective item. */
 export interface ObjectiveItem {
   id: string;
-  kind: 'bone' | 'urn' | 'relic';
+  kind: 'bone' | 'urn' | 'relic' | 'escape';
   pos: Vec3;
   mesh: THREE.Object3D;
   carried: boolean;
@@ -53,6 +53,7 @@ const ROOM_PREFERENCE: Record<ObjectiveItemKind, readonly string[]> = {
   bone: ['study', 'living_room', 'bedroom', 'master_bedroom'],
   urn: ['attic', 'basement', 'utility_room', 'laundry_room'],
   relic: ['library', 'stairwell'],
+  escape: ['foyer', 'hallway', 'kitchen', 'living_room'],
 };
 
 /** Clearance between the model and the floor so it never z-fights with it. */
@@ -63,6 +64,7 @@ const SPIN_RATE: Record<ObjectiveItemKind, number> = {
   bone: 0.5,
   urn: 0.28,
   relic: 0.22,
+  escape: 0.34,
 };
 
 /** Bob amplitude and frequency of the idle animation. */
@@ -163,14 +165,20 @@ export function createObjectiveItem(
   kind: ObjectiveItemKind,
   level: LevelData,
   seed: number,
+  place?: Vec3,
 ): ObjectiveItem | null {
-  if (kind !== 'bone' && kind !== 'urn' && kind !== 'relic') return null;
+  if (kind !== 'bone' && kind !== 'urn' && kind !== 'relic' && kind !== 'escape')
+    return null;
 
   const rng = new Rng(seed >>> 0);
   const room = chooseRoom(kind, level, rng);
 
   let pos: Vec3;
-  if (room) {
+  if (place) {
+    // The contract says where the item goes: the generator put it in a room
+    // the investigators can walk to, so the objective can be finished.
+    pos = { x: place.x, y: place.y, z: place.z };
+  } else if (room) {
     pos = pointInsideRoom(room, rng);
   } else {
     // No rooms at all: fall back to the level bounds.

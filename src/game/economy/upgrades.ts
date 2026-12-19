@@ -118,8 +118,16 @@ const TRACK_LENGTH = 5;
 /** Cost multipliers applied to the track base cost, per level. */
 const COST_MULTIPLIERS: readonly number[] = [1, 1.5, 2.1, 2.9, 3.9];
 
-/** A track base costs this fraction of the tool's shop price. */
-const BASE_COST_RATE = 0.45;
+/**
+ * A track base costs this fraction of the tool's shop price.
+ *
+ * The rate is the same fraction the award is measured in: when the award was
+ * raised so that a night pays for the consumables it needs, the tracks were
+ * raised with it, so the number of nights the progression takes is the same
+ * as it was before. What the player buys at the end of a night is the same
+ * number of levels for the same number of nights.
+ */
+const BASE_COST_RATE = 0.9;
 
 /** Per-level increments and the bonus granted by the final level. */
 interface TrackSpec {

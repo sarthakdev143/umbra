@@ -8,6 +8,7 @@
 
 import type * as THREE from 'three';
 import type { Vec3 } from '../../core/types';
+import type { MaterialLibrary } from './materials';
 import type {
   BoxCollider,
   DoorDef,
@@ -49,6 +50,13 @@ export interface PlacedRoom {
   baseY: number;
   /** Subtle per-room colour variation (multiplied into wall vertex colours). */
   tint: number;
+  /**
+   * What the room is for, in a sentence.
+   *
+   * The archetype says it, and it travels with the room so that the floor
+   * plan and the journal can say why the room holds what it holds.
+   */
+  purpose?: string;
 }
 
 /** Atmosphere parameters produced by the generator and applied by the render system. */
@@ -60,22 +68,69 @@ export interface LevelAtmosphere {
   ambientColor: number;
 }
 
+/**
+ * Why a piece of furniture the archetype asked for is not in the room.
+ *
+ * A room can lose its defining furniture to any of these, and until the
+ * counts were kept nothing said so: the building simply had one fewer table
+ * than the room was laid out with.
+ */
+export type PropDropReason =
+  'unknown-kind' | 'density' | 'oversized' | 'doorway' | 'overlap';
+
 /** Everything the game needs to render, collide with and navigate a generated map. */
 export interface LevelData {
+  /**
+   * The seed the night was built from.
+   *
+   * The building says which night it is, so a building that was built for
+   * one seed cannot be passed off as the building of another. Left out by
+   * a level that was not built from a seed - a test rig, a room with
+   * nothing in it.
+   */
+  seed?: number;
+  /**
+   * The map the building was made from, when it was made from one.
+   *
+   * A level built from a map says so, so the ghost's building is worked
+   * out from that rather than from the rooms it happens to share with the
+   * other seven maps.
+   */
+  mapId?: string;
   /** All meshes and lights for the level. */
   group: THREE.Group;
+  /**
+   * The materials the group was built from.
+   *
+   * The group's meshes point at them, so removing the group from the scene
+   * does not free them: a rebuild has to dispose this library too or the old
+   * building's materials and textures stay on the GPU. Left out by a level
+   * that was not built by the generator.
+   */
+  materials?: MaterialLibrary;
   /** Static colliders for the physics engine. */
   colliders: BoxCollider[];
   /** Walkable navigation grid (ground floor). */
   nav: NavGrid;
   /** The walkable navigation grid of every floor, ground floor first. */
   navFloors?: NavGrid[];
+  /** Stair flights joining the floors, for the floor plan. */
+  stairs?: PlanStair[];
   /** Where players spawn in the van. */
   spawnPoints: Vec3[];
   /** Van anchor position. */
   vanSpawn: Vec3;
   /** Furniture instances. */
   props: PropInstance[];
+  /**
+   * How many pieces of furniture were dropped while the building was
+   * furnished, by reason.
+   *
+   * The count travels with the building so that a check can read what the
+   * generator threw away without reading the log. Left out by a level that
+   * was not built by the generator.
+   */
+  propDrops?: Readonly<Record<PropDropReason, number>>;
   /** Interactive doors. */
   doors: DoorDef[];
   /** Point / spot light rig: the lights the ghost's rules know about. */
@@ -108,6 +163,14 @@ export interface OpeningSpec {
   sill: number;
   height: number;
   kind: 'door' | 'window' | 'arch';
+  /**
+   * Which way is out of the opening.
+   *
+   * The world beyond a window is placed on the far side of it, so the view
+   * out of the window of a prison is a yard and the view out of the window
+   * of a camp is a forest.
+   */
+  outward?: { x: number; z: number };
 }
 
 /**
@@ -161,6 +224,22 @@ export interface FloorPlan {
   rooms: PlacedRoom[];
   /** Space id assigned to each room (parallel to `rooms`). */
   roomSpace: number[];
+}
+
+/**
+ * A built stair flight as the floor plan needs it: the floors it joins
+ * and the landing centres on each, projected to the floor plane. Mapped
+ * honestly from StairPlan + StairGeometry at generation time.
+ */
+export interface PlanStair {
+  /** Floor the flight starts on. */
+  fromFloor: number;
+  /** Floor the flight arrives on. */
+  toFloor: number;
+  /** Lower landing centre, projected to the floor plane. */
+  bottom: { x: number; z: number };
+  /** Upper landing centre, projected to the floor plane. */
+  top: { x: number; z: number };
 }
 
 /** A reserved staircase shaft connecting two floors. */

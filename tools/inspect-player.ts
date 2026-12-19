@@ -1,0 +1,447 @@
+/**
+ * The local player controller, measured headlessly.
+ *
+ * Rapier runs in node (the compat build is plain JS + WASM inlined), so the
+ * real PlayerController can be driven against a real PhysicsWorld here: a
+ * thin floor, a fall, a corpse, a crouch. The render system and input
+ * manager are faked with the real THREE objects the controller touches —
+ * the controller only sets camera position/rotation and light properties.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-player.ts
+ */
+
+import { readFileSync } from 'node:fs';
+
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+
+import { CONFIG } from '../src/core/config.js';
+import type { InputManager, InputState } from '../src/game/input.js';
+import { PLAYER_FOOT_OFFSET, PlayerController } from '../src/game/player/controller.js';
+import { PhysicsWorld } from '../src/physics/world.js';
+import type { RenderSystem } from '../src/render/renderer.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failures.push(label);
+}
+
+const DT = 1 / 60;
+const FLOOR_TOP = 0;
+const FOOT_REST = FLOOR_TOP + PLAYER_FOOT_OFFSET;
+
+/** The render surface the controller writes to, with real THREE objects. */
+function fakeRender(): RenderSystem {
+  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 220);
+  const flashlight = new THREE.SpotLight(0xffffff, 1, 10, 0.5, 0.5, 1);
+  const torchSpill = new THREE.PointLight(0xffffff, 1, 5);
+  const torchBeam = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial(),
+  );
+  camera.add(flashlight, torchSpill, torchBeam);
+  return { camera, flashlight, torchSpill, torchBeam } as unknown as RenderSystem;
+}
+
+/** Mutable input state the rig drives directly. */
+const inputState: InputState = {
+  forward: 0,
+  right: 0,
+  sprint: false,
+  crouch: false,
+  jump: false,
+  interact: false,
+  yawDelta: 0,
+  pitchDelta: 0,
+};
+
+function fakeInput(): InputManager {
+  return {
+    takeLook: () => ({ yaw: 0, pitch: 0 }),
+    sample: () => ({ ...inputState }),
+  } as unknown as InputManager;
+}
+
+interface Rig {
+  physics: PhysicsWorld;
+  player: PlayerController;
+  camera: THREE.PerspectiveCamera;
+  /** Runs the real loop order: controller move, then physics step. */
+  drive(seconds: number, onFrame?: (player: PlayerController) => void): void;
+}
+
+/** A player above a thin floor slab whose top surface sits at y = 0. */
+async function makeRig(centreY: number, ceilingBottom?: number): Promise<Rig> {
+  const physics = await PhysicsWorld.create();
+  // Thin floor: 10 cm slab, top at y = 0.
+  physics.addStaticBox({ x: 0, y: -0.05, z: 0 }, { x: 10, y: 0.05, z: 10 });
+  if (ceilingBottom !== undefined) {
+    // A low obstruction slab over the spawn spot (10 cm thick), present
+    // only in the headroom rig.
+    physics.addStaticBox(
+      { x: 0, y: ceilingBottom + 0.1, z: 0 },
+      { x: 3, y: 0.1, z: 3 },
+    );
+  }
+  const render = fakeRender();
+  const player = new PlayerController(physics, render, fakeInput(), {
+    x: 0,
+    y: centreY,
+    z: 0,
+  });
+  const drive = (seconds: number, onFrame?: (p: PlayerController) => void) => {
+    const steps = Math.round(seconds / DT);
+    for (let i = 0; i < steps; i++) {
+      player.update(DT);
+      physics.stepWorld(DT);
+      onFrame?.(player);
+    }
+  };
+  return { physics, player, camera: render.camera, drive };
+}
+
+function capsuleHalfHeight(player: PlayerController): number {
+  return player.collider.halfHeight();
+}
+
+/* ------------------------------------------------------------ the fall */
+
+console.log('\nThe fall: vertical motion through the sweep.');
+
+// Spawned 5 m above a 10 cm floor, the investigator must land on it and
+// stay there: the fall goes through the same swept character-controller
+// move as walking, so no frame of the fall puts the feet under the slab.
+{
+  const rig = await makeRig(FOOT_REST + 5);
+  inputState.crouch = false;
+  let minY = Infinity;
+  rig.drive(4, (p) => {
+    minY = Math.min(minY, p.position.y);
+  });
+  const restY = rig.player.position.y;
+  check(
+    'a falling investigator lands on a thin floor and rests there',
+    Math.abs(restY - FOOT_REST) < 0.06 && minY >= FOOT_REST - 0.05,
+    `rest centre y ${restY.toFixed(3)} (floor rest ${FOOT_REST.toFixed(2)}), lowest ${minY.toFixed(3)}`,
+  );
+}
+
+/* ------------------------------------------------------------ the corpse */
+
+console.log('\nThe corpse: death stops the fall where it happens.');
+
+// A player who dies mid-air stops there: no sinking through the floor and
+// no fall-rescue teleport cycle repeating for the rest of the contract.
+{
+  const rig = await makeRig(FOOT_REST + 4);
+  rig.player.dead = true;
+  const startY = rig.player.position.y;
+  let maxDrift = 0;
+  rig.drive(5, (p) => {
+    maxDrift = Math.max(maxDrift, Math.abs(p.position.y - startY));
+  });
+  check(
+    'a dead investigator neither sinks nor teleports for five seconds',
+    maxDrift < 0.02,
+    `drifted ${maxDrift.toFixed(4)}m from the death position in 5s`,
+  );
+}
+
+/* ------------------------------------------------------------ the crouch */
+
+console.log('\nThe crouch: collider and eye height together.');
+
+// Crouching shrinks the capsule (doorways and low cover stop being lies)
+// and the eye eases down to match instead of snapping in one frame. The
+// feet stay planted on the floor through the whole motion.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  const standingHalf = capsuleHalfHeight(rig.player);
+  const standingEye = rig.camera.position.y;
+
+  inputState.crouch = true;
+  const eyePath: number[] = [rig.camera.position.y];
+  const centrePath: number[] = [rig.player.position.y];
+  rig.drive(1, (p) => {
+    eyePath.push(rig.camera.position.y);
+    centrePath.push(p.position.y);
+  });
+  inputState.crouch = false;
+
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+  let maxFrameJump = 0;
+  let maxRise = 0;
+  for (let i = 1; i < eyePath.length; i++) {
+    maxFrameJump = Math.max(maxFrameJump, Math.abs(eyePath[i]! - eyePath[i - 1]!));
+    maxRise = Math.max(maxRise, eyePath[i]! - eyePath[i - 1]!);
+  }
+  const crouchDrop = standingEye - (eyePath[eyePath.length - 1] ?? standingEye);
+  const worstRiseFrame = eyePath.findIndex(
+    (y, i) => i > 0 && y - eyePath[i - 1]! === maxRise,
+  );
+  const centreHead = centrePath
+    .slice(Math.max(0, worstRiseFrame - 2), worstRiseFrame + 3)
+    .map((y) => y.toFixed(3))
+    .join(',');
+  check(
+    'crouching shrinks the collider half-height',
+    crouchedHalf < standingHalf - 0.2,
+    `half-height ${standingHalf.toFixed(2)} standing, ${crouchedHalf.toFixed(2)} crouched`,
+  );
+  check(
+    'the eye eases down when crouching, with no snap frame',
+    crouchDrop > 0.4 && maxFrameJump < 0.16 && maxRise < 0.01,
+    `eye fell ${crouchDrop.toFixed(2)}m, largest frame ${maxFrameJump.toFixed(3)}m, largest rise ${maxRise.toFixed(3)}m at frame ${worstRiseFrame} (eye head ${eyePath
+      .slice(0, 4)
+      .map((y) => y.toFixed(3))
+      .join(',')}; centre head ${centreHead})`,
+  );
+
+  // The feet stay on the floor through the resize: the body centre sits
+  // exactly one crouched capsule-height above the slab, no hover, no sink.
+  const crouchRest = FLOOR_TOP + crouchedHalf + CONFIG.world.playerRadius;
+  check(
+    'the feet stay planted through the crouch resize',
+    Math.abs(rig.player.position.y - crouchRest) < 0.06,
+    `centre y ${rig.player.position.y.toFixed(3)} against crouched rest ${crouchRest.toFixed(2)}`,
+  );
+}
+
+/* ------------------------------------------------------- the low ceiling */
+
+console.log('\nThe low ceiling: standing up waits for headroom.');
+
+// Under a slab whose underside (1.5 m) clears the crouched capsule
+// (1.37 m) but not the standing one (2.02 m), releasing crouch must hold
+// the crouched height — and the eye — until the way up is clear. Moving
+// out from under the slab lets the stand-up complete with no input change.
+{
+  const CEILING = 1.5;
+  const rig = await makeRig(FOOT_REST, CEILING);
+  inputState.crouch = true;
+  rig.drive(1);
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+
+  inputState.crouch = false;
+  rig.drive(1.5);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  check(
+    'standing up under a low ceiling holds the crouched height',
+    Math.abs(crouchedHalf - 0.365) < 0.02 && Math.abs(heldHalf - crouchedHalf) < 0.02,
+    `half-height ${crouchedHalf.toFixed(3)} crouched, ${heldHalf.toFixed(3)} after release under the slab`,
+  );
+  check(
+    'the eye stays below the obstruction while held',
+    rig.camera.position.y < CEILING,
+    `eye y ${rig.camera.position.y.toFixed(3)} against slab underside ${CEILING}`,
+  );
+
+  rig.player.placeAt({ x: 8, y: rig.player.position.y, z: 0 });
+  rig.drive(1.5);
+  const stoodHalf = capsuleHalfHeight(rig.player);
+  check(
+    'clear of the obstruction the stand-up completes on its own',
+    Math.abs(stoodHalf - 0.69) < 0.02 &&
+      Math.abs(rig.player.position.y - FOOT_REST) < 0.06,
+    `half-height ${stoodHalf.toFixed(3)} back at standing, centre y ${rig.player.position.y.toFixed(3)}`,
+  );
+}
+
+/* ------------------------------------------------------------ the teleport */
+
+console.log('\nThe teleport: placeAt must not carry velocity with it.');
+
+// A jump in flight carries upward velocity; placeAt to a ground spot
+// must drop it, or the sweep replays that velocity as a launch from the
+// destination. The same in reverse for a fall: no sink-through after.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  inputState.jump = false;
+  rig.drive(0.5);
+  inputState.jump = true;
+  rig.drive(DT);
+  inputState.jump = false;
+  rig.drive(0.15);
+  rig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  let maxY = -Infinity;
+  rig.drive(1.5, (p) => {
+    maxY = Math.max(maxY, p.position.y);
+  });
+  check(
+    'placeAt mid-jump does not launch from the destination',
+    maxY <= FOOT_REST + 0.05 && Math.abs(rig.player.position.y - FOOT_REST) < 0.06,
+    `rose to ${maxY.toFixed(3)} after teleport (rest ${FOOT_REST.toFixed(2)}), settled ${rig.player.position.y.toFixed(3)}`,
+  );
+
+  // Mid-fall, teleported to a spot 2 m ABOVE the floor — not onto it,
+  // where the sweep's floor stop would absorb any carried velocity and
+  // hide a missing reset. With velocity zeroed, the first 0.1 s of fall
+  // is gravity only: sum(g*dt*k*dt for k=1..6) ≈ 0.057 m. Carried fall
+  // velocity (~-6.9 m/s after 0.7 s) would drop over 0.11 m in the very
+  // first frame alone, so the early drop discriminates the mechanism.
+  const fallRig = await makeRig(FOOT_REST + 6);
+  inputState.jump = false;
+  fallRig.drive(0.7);
+  const dropStartY = FOOT_REST + 2;
+  fallRig.player.placeAt({ x: 5, y: dropStartY, z: 0 });
+  let minY = Infinity;
+  let dropFrames = 0;
+  let dropBy01 = 0;
+  fallRig.drive(1.5, (p) => {
+    dropFrames++;
+    minY = Math.min(minY, p.position.y);
+    if (dropFrames === 6) dropBy01 = dropStartY - p.position.y;
+  });
+  const gravityOnlyDrop = -CONFIG.world.gravity * DT * DT * (1 + 2 + 3 + 4 + 5 + 6);
+  check(
+    'placeAt mid-fall restarts the fall from zero velocity',
+    dropBy01 <= gravityOnlyDrop + 0.03 &&
+      minY >= FOOT_REST - 0.06 &&
+      Math.abs(fallRig.player.position.y - FOOT_REST) < 0.06,
+    `dropped ${dropBy01.toFixed(3)}m in first 0.1s (gravity-only ${gravityOnlyDrop.toFixed(3)}), lowest ${minY.toFixed(3)}, settled ${fallRig.player.position.y.toFixed(3)} (rest ${FOOT_REST.toFixed(2)})`,
+  );
+}
+
+{
+  // A stand-up held by a low ceiling before the teleport must not stay
+  // held after it: headBlocked is recomputed from the probe every frame,
+  // so a clear destination stands up on its own.
+  const rig = await makeRig(FOOT_REST, 1.5);
+  inputState.crouch = true;
+  rig.drive(1);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  rig.player.placeAt({ x: 8, y: rig.player.position.y, z: 0 });
+  rig.drive(1.5);
+  check(
+    'placeAt clear of the obstruction releases a held stand-up',
+    Math.abs(heldHalf - 0.365) < 0.02 &&
+      Math.abs(capsuleHalfHeight(rig.player) - 0.69) < 0.02,
+    `held ${heldHalf.toFixed(3)} under the slab, ${capsuleHalfHeight(rig.player).toFixed(3)} after teleport`,
+  );
+  inputState.crouch = false;
+}
+
+/* ------------------------------------------------------- the sloped ceiling */
+
+console.log('\nThe sloped ceiling: stand-up waits where the slope is low.');
+
+// A pitched slab (rotated about Z, underside rising with +x): at the
+// spawn spot its underside is ~1.6 m — above the crouched capsule
+// (1.37 m) but below the standing one (2.02 m). Releasing crouch there
+// must hold; walking up-slope to where the underside clears 2.02 m must
+// let the stand-up complete, with the eye never crossing the slope.
+{
+  const rig = await makeRig(FOOT_REST);
+  const slopeCentreY = 1.71;
+  const theta = (20 * Math.PI) / 180;
+  const quat = {
+    x: 0,
+    y: 0,
+    z: Math.sin(theta / 2),
+    w: Math.cos(theta / 2),
+  };
+  const slabBody = rig.physics.world.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed().setTranslation(0, slopeCentreY, 0).setRotation(quat),
+  );
+  rig.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(4, 0.1, 3), slabBody);
+  const undersideAt = (x: number) =>
+    slopeCentreY - 0.1 / Math.cos(theta) + Math.tan(theta) * x;
+
+  inputState.crouch = true;
+  inputState.forward = 0;
+  rig.drive(1);
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+
+  inputState.crouch = false;
+  rig.drive(1);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  check(
+    'stand-up holds where the slope is low',
+    Math.abs(crouchedHalf - 0.365) < 0.02 && Math.abs(heldHalf - crouchedHalf) < 0.02,
+    `half-height ${heldHalf.toFixed(3)} held under slope underside ${undersideAt(0).toFixed(2)}m`,
+  );
+
+  rig.player.yaw = -Math.PI / 2;
+  inputState.forward = 1;
+  let worstEyeClearance = -Infinity;
+  let stoodAtX: number | null = null;
+  rig.drive(3, (p) => {
+    worstEyeClearance = Math.max(
+      worstEyeClearance,
+      rig.camera.position.y - undersideAt(p.position.x),
+    );
+    if (stoodAtX === null && capsuleHalfHeight(p) > 0.6) stoodAtX = p.position.x;
+  });
+  inputState.forward = 0;
+  check(
+    'walking up-slope lets the stand-up complete under the eye line',
+    Math.abs(capsuleHalfHeight(rig.player) - 0.69) < 0.02 &&
+      worstEyeClearance < 0.02 &&
+      stoodAtX !== null &&
+      stoodAtX < 3.8,
+    `half-height ${capsuleHalfHeight(rig.player).toFixed(3)}, stood at x=${stoodAtX?.toFixed(1) ?? 'never'} (slab edge 4.0), worst eye-minus-slope ${worstEyeClearance.toFixed(3)}m`,
+  );
+}
+
+/* ------------------------------------------------- the teleport camera snap */
+
+console.log('\nThe teleport camera: placeAt moves the eye with the body.');
+
+// Falling below the floor (the fall-rescue situation), the camera rides
+// the fall down. placeAt must snap it to the destination eye height in
+// the same call — before any update tick — or the next rendered frame
+// (and any reader of the camera) still sees the fall.
+{
+  const rig = await makeRig(-20);
+  inputState.crouch = false;
+  inputState.jump = false;
+  rig.drive(0.3);
+  const fallenEyeY = rig.camera.position.y;
+  rig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  const expectedEyeY =
+    FOOT_REST +
+    CONFIG.world.playerHeight +
+    CONFIG.world.eyeOffset -
+    (0.69 + CONFIG.world.playerRadius);
+  check(
+    'placeAt snaps the camera to the destination eye height immediately',
+    fallenEyeY < -15 && Math.abs(rig.camera.position.y - expectedEyeY) < 0.03,
+    `eye ${fallenEyeY.toFixed(2)} falling, ${rig.camera.position.y.toFixed(3)} right after placeAt (expected ${expectedEyeY.toFixed(2)})`,
+  );
+}
+
+/* ------------------------------------------- the permadeath kill setup */
+
+// The challenge permadeath e2e clears the ghost's smudge stun in its
+// kill-step setup: bots legitimately smoke the ghost out (a blinded
+// ghost is frozen with its hunt cancelled, so forceHunt never
+// processes), and without the clear the step measures bot defence
+// instead of the permadeath rule. Pin the setup line so a future edit
+// that drops it fails here first, loudly, instead of as a 300 s timeout.
+{
+  const spec = readFileSync('e2e/contract.spec.ts', 'utf8');
+  const sectionAt = spec.lastIndexOf('and the dead stay dead');
+  const section = sectionAt >= 0 ? spec.slice(sectionAt, sectionAt + 3000) : '';
+  const stunAt = section.indexOf('stunTimer = 0');
+  const forceAt = section.indexOf('g.G.ghost.forceHunt()');
+  check(
+    'the permadeath kill setup clears ghost stun before forcing the hunt',
+    stunAt >= 0 && forceAt > stunAt && section.includes('stunTimer: number'),
+    'e2e/contract.spec.ts challenge kill step',
+  );
+}
+
+console.log('');
+if (failures.length) {
+  console.error(`${failures.length} check(s) failed:`);
+  for (const failure of failures) console.error('  - ' + failure);
+  process.exit(1);
+}
+console.log('Every player check passed.');

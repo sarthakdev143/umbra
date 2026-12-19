@@ -14,7 +14,7 @@ import {
   publishPayout,
   payoutShare,
 } from '../src/game/economy/index.js';
-import { contractReward } from '../src/game/rules/index.js';
+import { contractOutcomeReward, contractReward } from '../src/game/rules/index.js';
 import { GHOST_ROSTER } from '../src/game/data/index.js';
 
 let failures = 0;
@@ -37,17 +37,23 @@ const team = [
   { id: 'c', alive: true },
   { id: 'd', alive: false },
 ];
-const split = publishPayout(1000, team);
+// 1000 is one living investigator's whole breakdown; 100 of it is the
+// survival component a dead player does not take.
+const split = publishPayout(1000, team, 'night-split', 100);
 const summed = Object.values(split.shares).reduce((a, b) => a + b, 0);
-check('the split adds up to the whole award', summed === 1000, summed + ' of 1000');
 check(
-  'a living investigator takes the full share',
-  split.shares.a === split.shares.b && split.shares.b > split.shares.d,
-  split.shares.a + ' against ' + split.shares.d + ' for the one who died',
+  'the published total is the sum of the shares',
+  split.total === summed && summed === 3900,
+  summed + ' paid out over the party',
 );
 check(
-  'a dead investigator takes half of a living one',
-  split.shares.d * 2 === split.shares.a,
+  'a living investigator takes the whole award, whatever the party',
+  split.shares.a === 1000 && split.shares.b === 1000,
+  split.shares.a + ' each',
+);
+check(
+  'a dead investigator loses only the survival component',
+  split.shares.d === split.shares.a - 100,
   split.shares.d + ' against ' + split.shares.a,
 );
 check(
@@ -55,14 +61,48 @@ check(
   payoutShare(split, 'nobody') === 0,
 );
 
-const oneAlive = publishPayout(1000, [
-  { id: 'a', alive: true },
-  { id: 'b', alive: false },
-  { id: 'c', alive: false },
-  { id: 'd', alive: false },
-]);
+const oneAlive = publishPayout(
+  1000,
+  [
+    { id: 'a', alive: true },
+    { id: 'b', alive: false },
+    { id: 'c', alive: false },
+    { id: 'd', alive: false },
+  ],
+  'night-one-alive',
+  100,
+);
 const oneSummed = Object.values(oneAlive.shares).reduce((a, b) => a + b, 0);
-check('a team of one still adds up', oneSummed === 1000, oneSummed + ' of 1000');
+check(
+  'one living investigator still takes the whole award',
+  oneAlive.shares.a === 1000 && oneSummed === 3700,
+  oneSummed + ' paid out over the party',
+);
+
+// Party-size invariance, the pin of the per-player rule: the same fixed
+// win pays a living player identically at 1p, 2p and 4p, and a dead
+// player identically too (award minus survival, party size aside).
+const partyShare = (size: number, alive: boolean): number => {
+  const party = Array.from({ length: size }, (_, i) => ({
+    id: 'p' + i,
+    alive: i === 0 ? alive : true,
+  }));
+  return publishPayout(1000, party, 'night-party-' + size + '-' + alive, 100).shares.p0;
+};
+check(
+  'a living player is paid the same at 1p, 2p and 4p',
+  partyShare(1, true) === 1000 &&
+    partyShare(2, true) === 1000 &&
+    partyShare(4, true) === 1000,
+  [1, 2, 4].map((n) => partyShare(n, true)).join(', '),
+);
+check(
+  'a dead player is paid award-minus-survival at any party size',
+  partyShare(1, false) === 900 &&
+    partyShare(2, false) === 900 &&
+    partyShare(4, false) === 900,
+  [1, 2, 4].map((n) => partyShare(n, false)).join(', '),
+);
 
 /* -------------------------------------------------------------- the wallet */
 
@@ -95,13 +135,84 @@ check(
   wallet.money + ' after a second payout of the same night',
 );
 const secondNight = wallet.applyPayout(
-  { total: 1000, shares: split.shares, contractId: 'night-2' },
+  { total: split.total, shares: split.shares, contractId: 'night-2' },
   'a',
 );
 check(
   'the next night is paid',
   wallet.money === before + mine && secondNight === mine,
   wallet.money + ' after the second night',
+);
+
+/* ------------------------------------------- id-less payouts pay nothing */
+
+console.log('\nNO ID, NO MONEY');
+const idless = { ...split, contractId: '' };
+const idlessWallet = createEconomy(0);
+const idlessFirst = idlessWallet.applyPayout(idless, 'a');
+const idlessSecond = idlessWallet.applyPayout(idless, 'a');
+check(
+  'a payout with an empty contract id is refused, twice',
+  idlessFirst === 0 && idlessSecond === 0 && idlessWallet.money === 0,
+  idlessFirst + ' then ' + idlessSecond + ', wallet at ' + idlessWallet.money,
+);
+const idlessRestored = createEconomy(idlessWallet.snapshot());
+const idlessAfterReload = idlessRestored.applyPayout(idless, 'a');
+check(
+  'an id-less payout is still refused after a snapshot/restore cycle',
+  idlessAfterReload === 0 && idlessRestored.money === 0,
+  idlessAfterReload + ' after the reload, wallet at ' + idlessRestored.money,
+);
+
+/* --------------------------- grant once, never refill, never resurrect ---- */
+
+console.log('\nTHE KIT IS GRANTED ONCE');
+const kitWallet = createEconomy(500);
+kitWallet.grantKit(['crucifix', 'salt']);
+check(
+  'the first grant puts the kit in the wallet',
+  (kitWallet.owned['crucifix'] ?? 0) === 1 && kitWallet.usesLeft('salt') === 2,
+  kitWallet.usesLeft('salt') + ' uses of salt',
+);
+while (kitWallet.spend('salt')) {
+  // throw every granted use away
+}
+const afterThrow = kitWallet.usesLeft('salt');
+kitWallet.grantKit(['crucifix', 'salt']);
+check(
+  'a second grant does not refill thrown uses',
+  kitWallet.usesLeft('salt') === afterThrow,
+  kitWallet.usesLeft('salt') + ' uses after the second grant',
+);
+check(
+  'a second grant does not add a second container',
+  (kitWallet.owned['salt'] ?? 0) === 1 && (kitWallet.owned['crucifix'] ?? 0) === 1,
+  'salt ' +
+    (kitWallet.owned['salt'] ?? 0) +
+    ', crucifix ' +
+    (kitWallet.owned['crucifix'] ?? 0),
+);
+const cashBeforeSell = kitWallet.money;
+kitWallet.sell('crucifix');
+const cashAfterSell = kitWallet.money;
+check('selling the granted crucifix pays the refund', cashAfterSell > cashBeforeSell);
+kitWallet.grantKit(['crucifix']);
+check(
+  'selling a granted item is not undone by the next grant',
+  (kitWallet.owned['crucifix'] ?? 0) === 0 && kitWallet.money === cashAfterSell,
+  'crucifix owned ' + (kitWallet.owned['crucifix'] ?? 0) + ', cash ' + kitWallet.money,
+);
+const kitRestored = createEconomy(kitWallet.snapshot());
+kitRestored.grantKit(['crucifix']);
+check(
+  'the granted-set survives a snapshot/restore cycle',
+  (kitRestored.owned['crucifix'] ?? 0) === 0 && kitRestored.money === cashAfterSell,
+  'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after the reload',
+);
+check(
+  'repurchase after selling a granted item still works',
+  kitRestored.buy('crucifix') === true && (kitRestored.owned['crucifix'] ?? 0) === 1,
+  'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after buying it back',
 );
 
 /* ------------------------------------------------------------ the breakdown */
@@ -141,14 +252,48 @@ const bySurvivors = [4, 3, 2, 1, 0].map(
   (n) => contractReward('medium', 'identify', 3, true, n).total,
 );
 check(
-  'a team that came out whole is paid more',
-  bySurvivors.every((v, i) => i === 0 || v < bySurvivors[i - 1]),
-  bySurvivors.join(' > '),
+  'the per-investigator award does not scale with survivors standing',
+  bySurvivors.every((v) => v === bySurvivors[0]),
+  bySurvivors.join(' = '),
 );
+const lostReward = contractReward('medium', 'identify', 3, false, 0);
 check(
   'a contract that was lost pays nothing',
-  contractReward('medium', 'identify', 3, false, 0).total ===
-    contractReward('medium', 'identify', 3, false, 0).base,
+  lostReward.total === 0,
+  lostReward.total + ' was paid',
+);
+check(
+  'a lost contract has no breakdown to show',
+  lostReward.base === 0 &&
+    lostReward.difficulty === 0 &&
+    lostReward.objective === 0 &&
+    lostReward.ghost === 0 &&
+    lostReward.survival === 0,
+);
+
+// The host builds its payout from the outcome model, so the two have to
+// agree about what a night was worth.
+const lostOutcome = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
+check(
+  'the host and the rules agree that a lost contract pays nothing',
+  lostOutcome.total === 0 && lostOutcome.paid === false,
+  lostOutcome.statement,
+);
+const wonOutcome = contractOutcomeReward('win', 'medium', 'identify', 3, 4);
+const wonBreakdown = contractReward('medium', 'identify', 3, true, 4);
+check(
+  'the host and the rules agree on what a won contract pays',
+  wonOutcome.total === wonBreakdown.total && wonOutcome.paid === true,
+  wonOutcome.total + ' against ' + wonBreakdown.total,
+);
+check(
+  'the parts of the award add up to the total the host publishes',
+  wonOutcome.breakdown.base +
+    wonOutcome.breakdown.difficulty +
+    wonOutcome.breakdown.objective +
+    wonOutcome.breakdown.ghost +
+    wonOutcome.breakdown.survival ===
+    wonOutcome.total,
 );
 
 console.log('\nTHE AWARD, TIER BY TIER');

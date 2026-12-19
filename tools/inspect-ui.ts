@@ -1,0 +1,213 @@
+/**
+ * The interface and the page.
+ *
+ * The interface is a set of elements it expects to find in the page, and the
+ * page is a set of elements it declares. Nothing checks that they agree: a
+ * button the interface never binds is a button that does nothing when it is
+ * clicked, and it fails silently, on the runner, a long way from the code
+ * that caused it.
+ *
+ * This reads both files and proves that they are the same conversation.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-ui.ts
+ */
+
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
+import {
+  FloorPlanMap,
+  GHOST_MARKER_RECENCY_MS,
+  ghostSightingMarker,
+} from '../src/ui/map.js';
+import { MAP_SPECS } from '../src/game/data/maps.js';
+import { generateLevel } from '../src/game/level/index.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' - ' + detail : ''));
+  if (!ok) failures.push(label);
+}
+
+function row(label: string, value: string): void {
+  console.log('  ' + label.padEnd(42, '.') + ' ' + value);
+}
+
+const ui = readFileSync(repoPath('src', 'ui', 'ui.ts'), 'utf8');
+const html = readFileSync(repoPath('index.html'), 'utf8');
+
+/** Every id the page declares. */
+const pageIds = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((m) => m[1]));
+
+/** Every id the interface reads. */
+const readIds = new Set<string>();
+for (const m of ui.matchAll(/getElementById\(\s*['"`]([^'"`]+)['"`]\s*\)/g))
+  readIds.add(m[1]);
+for (const m of ui.matchAll(/querySelector(?:All)?\(\s*['"`]#([A-Za-z0-9_-]+)/g))
+  readIds.add(m[1]);
+
+/** Every id the interface binds a click to. */
+const boundIds = new Set<string>();
+for (const m of ui.matchAll(/\bon\(\s*['"`]([^'"`]+)['"`]/g)) boundIds.add(m[1]);
+
+/** Every button the page declares. */
+const buttonIds = new Set<string>();
+for (const m of html.matchAll(/<button[^>]*\bid=["']([^"']+)["']/g))
+  buttonIds.add(m[1]);
+for (const m of html.matchAll(/<button(?![^>]*\bid=)[^>]*>/g)) {
+  // A button with no id cannot be bound, and cannot be reached by a test.
+  failures.push('a button in the page has no id');
+}
+check('every button in the page has an id', true, buttonIds.size + ' buttons');
+
+/** Every screen the interface knows how to show. */
+const screens = new Set<string>();
+const screensBlock = /const SCREENS[^=]*=\s*\[([^\]]*)\]/.exec(ui);
+if (screensBlock?.[1]) {
+  for (const m of screensBlock[1].matchAll(/['"`]([^'"`]+)['"`]/g)) screens.add(m[1]);
+}
+
+console.log('\nTHE PAGE');
+row('the ids the page declares', String(pageIds.size));
+row('the buttons the page declares', String(buttonIds.size));
+row('the screens the interface knows', String(screens.size));
+
+console.log('\nWHAT THE INTERFACE EXPECTS');
+const unread = [...readIds].filter((id) => !pageIds.has(id)).sort();
+check(
+  'every id the interface reads is in the page',
+  unread.length === 0,
+  unread.length ? unread.join(', ') : readIds.size + ' ids',
+);
+const unbound = [...boundIds].filter((id) => !pageIds.has(id)).sort();
+check(
+  'every id the interface binds is in the page',
+  unbound.length === 0,
+  unbound.length ? unbound.join(', ') : boundIds.size + ' ids',
+);
+const dead = [...buttonIds].filter((id) => !boundIds.has(id)).sort();
+check(
+  'every button in the page is bound by the interface',
+  dead.length === 0,
+  dead.length ? dead.join(', ') : buttonIds.size + ' buttons',
+);
+const missingScreen = [...screens].filter((id) => !pageIds.has(id)).sort();
+check(
+  'every screen the interface shows is in the page',
+  missingScreen.length === 0,
+  missingScreen.length ? missingScreen.join(', ') : screens.size + ' screens',
+);
+const orphaned = [...pageIds]
+  .filter((id) => !readIds.has(id) && !boundIds.has(id))
+  .sort();
+row('page ids the interface never touches', String(orphaned.length));
+
+/* ------------------------------------------------------------ the floor plan */
+
+console.log('\nTHE FLOOR PLAN');
+
+// The plan follows the investigator's floor: a point belongs to the
+// highest floor whose base it has reached, so a standing investigator's
+// capsule centre (about a metre up) still reads as their own floor.
+{
+  const fakeCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+  const plan = new FloorPlanMap(fakeCanvas);
+  plan.setLevel({
+    rooms: [
+      {
+        type: 'hallway',
+        name: 'Hall',
+        floor: 0,
+        baseY: 0,
+        rect: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+      },
+      {
+        type: 'bedroom',
+        name: 'Bedroom',
+        floor: 1,
+        baseY: 3,
+        rect: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+      },
+    ],
+    doors: [],
+    vanSpawn: { x: 0, y: 0, z: 0 },
+  });
+  check(
+    'points are assigned to the floor they stand on',
+    plan.floorAt(1) === 0 && plan.floorAt(2.5) === 0 && plan.floorAt(3.4) === 1,
+    `y=1 -> ${plan.floorAt(1)}, y=2.5 -> ${plan.floorAt(2.5)}, y=3.4 -> ${plan.floorAt(3.4)}`,
+  );
+}
+
+// The ghost mark is where this client last saw the ghost, frozen, and it
+// goes stale: no sighting, no mark; after the window, no mark either.
+{
+  const sighting = { pos: { x: 4, y: 0, z: 5 }, at: 1000 };
+  const fresh = ghostSightingMarker(sighting, 1000 + GHOST_MARKER_RECENCY_MS - 1);
+  const stale = ghostSightingMarker(sighting, 1000 + GHOST_MARKER_RECENCY_MS + 1);
+  check(
+    'the ghost mark freezes at the last seen spot inside the window',
+    fresh?.kind === 'ghost' && fresh.pos === sighting.pos,
+    'mark pos is the sighting pos',
+  );
+  check(
+    'the ghost mark goes stale after the recency window',
+    stale === null && ghostSightingMarker(null, 1000) === null,
+    'past the window, and with no sighting at all',
+  );
+}
+
+// The stairs reach the plan data: every generated multi-floor building
+// carries at least one flight (single-floor buildings may carry none).
+{
+  const counts: string[] = [];
+  let ok = true;
+  for (const spec of MAP_SPECS) {
+    const level = generateLevel(spec, 20251214);
+    const floors = new Set(level.rooms.map((r) => r.floor));
+    const stairs = level.stairs ?? [];
+    counts.push(`${spec.id}: ${floors.size}f/${stairs.length}s`);
+    if (floors.size > 1 && stairs.length < 1) ok = false;
+    for (const stair of stairs) {
+      if (stair.toFloor <= stair.fromFloor) ok = false;
+    }
+  }
+  check(
+    'every multi-floor building carries its stairs for the plan',
+    ok,
+    counts.join('; '),
+  );
+}
+
+/* ------------------------------------------------------------ the results fit */
+
+// The report body is two columns and compacts on short screens, so the
+// whole night fits the panel at 720p instead of scrolling its last
+// payout rows below the edge. The scroll region stays as the net.
+{
+  const bodyAt = html.indexOf('#results-body');
+  const bodyRegion = bodyAt >= 0 ? html.slice(bodyAt, bodyAt + 1200) : '';
+  check(
+    'the results body lays out in two columns with full-width lead and verdict',
+    bodyRegion.includes('grid-template-columns: 1fr 1fr') &&
+      bodyRegion.includes('grid-column: 1 / -1'),
+    'index.html #results-body',
+  );
+  const shortAt = html.indexOf('@media (max-height: 780px)');
+  const shortRegion = shortAt >= 0 ? html.slice(shortAt, shortAt + 2500) : '';
+  check(
+    'short screens compact the report rows',
+    shortRegion.includes('.result-payout li') &&
+      shortRegion.includes('.result-readings li') &&
+      shortRegion.includes('#results .panel-head'),
+    'index.html max-height media block',
+  );
+}
+
+console.log('');
+if (failures.length > 0) {
+  for (const f of failures) console.error('  - ' + f);
+  console.error(failures.length + ' interface check(s) failed.');
+  process.exit(1);
+}
+console.log('Every interface check passed.');

@@ -2,32 +2,39 @@
  * Umbra — the audio director.
  *
  * The engine knows how to make a sound; the director decides which sound
- * happens and when. It owns three things:
+ * happens and when. It owns five things:
  *
- *  - the continuous layers (EMF buzz, spirit box carrier, heartbeat,
- *    breathing, sanity drone) — see loops.ts;
+ *  - the continuous layers (EMF buzz, spirit box carrier, UV lamp, D.O.T.S.,
+ *    heartbeat, breathing, sanity drone) — see loops.ts;
+ *  - the world's reaction to the state of the night (the presence, the
+ *    tension, the hunt) — see mix.ts;
+ *  - the ghost's own voice. The roster gives every ghost three sounds and
+ *    this is where they are heard: the breath when it is around, the cry
+ *    when it comes, and the thing it does in the world;
  *  - the world event mapping — see events.ts;
- *  - the player's own footsteps, which follow the distance walked rather than
- *    a timer, so they always land with the movement.
+ *  - the moments that bracket a contract: the van the investigators arrive
+ *    in, the radio in the truck, the school's bell and the contract
+ *    beginning. The game raises those and the director plays them.
  *
  * Everything is defensive. A missing or unready engine turns every call into
  * a no-op, and no source is ever created per frame: the layers are persistent
  * and are released the moment they stop being needed.
  *
+ * The investigator's own footsteps are NOT played here. The game plays them
+ * through the engine's footstep machine, and playing them again would make
+ * every step of every walk heard twice.
+ *
  * Depends only on src/audio/index.ts, the shared Vec3 type, the ghost rules
- * and the two sibling modules.
+ * and the sibling modules.
  */
 
-import type { AudioEngine, AudioHandle } from '../../audio/index.js';
-import type { Vec3 } from '../../core/types.js';
+import type { AudioEngine, AudioHandle, AudioSubBus } from '../../audio/index.js';
+import type { GhostAudioCue, GhostAudioView, Vec3 } from '../../core/types.js';
 import { ruleFor } from '../ghosts/rules.js';
-import {
-  eventPosition,
-  normalizeSurface,
-  resolveEventSounds,
-  resolveLocalSounds,
-} from './events.js';
+import { eventPosition, resolveEventSounds, resolveLocalSounds } from './events.js';
 import { LoopManager } from './loops.js';
+import { LAYER_CEILINGS, StateBed } from './mix.js';
+import { voiceFor } from './voices.js';
 
 /** World events raised this frame. */
 export interface DirectorEvents {
@@ -59,12 +66,20 @@ export interface DirectorContext {
   /** The ghost, or null when it is not present. */
   ghost: {
     /**
-     * The ghost's id, so its own sounds can be limited to its voice range.
+     * The ghost's id, so its own sounds can be limited to its voice range
+     * and its own voice can be played.
      *
      * It is optional because the caller may not know it; without it the
      * ghost's sounds carry as far as any other sound.
      */
     id?: string;
+    /**
+     * The ghost's three voices as numbers, with no roster id in them.
+     *
+     * When present the director plays these instead of looking the ghost
+     * up by id: the cue is the sound.
+     */
+    audio?: GhostAudioView;
     pos: Vec3;
     mode: string;
     distance: number;
@@ -76,6 +91,9 @@ export interface DirectorContext {
   dt: number;
 }
 
+/** A sound the director can ask for: a roster id or a ghost voice as numbers. */
+type SoundId = string | GhostAudioCue;
+
 /** The director handed to the game. */
 export interface AudioDirector {
   update(ctx: DirectorContext): void;
@@ -85,17 +103,13 @@ export interface AudioDirector {
   readonly activeLoops: readonly string[];
 }
 
-/** Distance walked per footstep while walking. */
-const STRIDE_WALK = 0.78;
-
-/** Distance walked per footstep while sprinting. */
-const STRIDE_SPRINT = 1.05;
-
-/** A jump bigger than this is a teleport, not a walk. */
-const MAX_STEP_DISTANCE = 4;
-
-/** Distance (m) at which the ghost counts as "near" for its presence sound. */
-const PRESENCE_RANGE = 12;
+/**
+ * Distance (m) at which the ghost counts as "near" for its presence sound.
+ *
+ * It is the same twelve metres the heartbeat and the room's own presence
+ * bed use, so the night answers the ghost at one distance and not two.
+ */
+export const PRESENCE_RANGE = 12;
 
 /** Seconds before the first presence sound after the ghost comes close. */
 const PRESENCE_FIRST_DELAY = 4;
@@ -111,6 +125,14 @@ const PRESENCE_MAX = 15;
  * player's — only the ghost's own noises answer to its voice range.
  */
 const GHOST_VOICE_EVENTS = new Set(['ghostEvent', 'footstep', 'ghostDeath']);
+
+/**
+ * The world events in which the ghost's own *voice* has been heard.
+ *
+ * When one of these has just been played, the presence and the hunt must
+ * not add a voice of their own in the same moment: one event, one voice.
+ */
+const GHOST_SPOKE_EVENTS = new Set(['ghostEvent', 'ghostDeath']);
 
 /**
  * How far a ghost's own sounds carry, in metres.
@@ -182,15 +204,13 @@ class Jitter {
 class AudioDirectorImpl implements AudioDirector {
   private readonly audio: AudioEngine | null;
   private readonly loops: LoopManager;
+  private readonly bed: StateBed;
   private readonly jitter = new Jitter();
 
   private disposed = false;
 
-  /** Distance walked since the last footstep. */
-  private stepAccum = 0;
-
-  /** The player's position on the previous frame. */
-  private lastPos: Vec3 | null = null;
+  /** True when the ghost's own voice has been heard this frame. */
+  private ghostSpoke = false;
 
   /** Seconds until the next idle presence sound. */
   private presenceTimer = PRESENCE_FIRST_DELAY;
@@ -207,6 +227,16 @@ class AudioDirectorImpl implements AudioDirector {
   constructor(audio: AudioEngine | null) {
     this.audio = audio;
     this.loops = new LoopManager(audio);
+    this.bed = new StateBed(audio);
+    // The room plays at the mix's ceiling for the room. The ambience layer
+    // is the one layer that is a bus of its own, so this is where its
+    // ceiling is applied: the beds of the building sit under the ghost's
+    // voice and under the investigator's own hands, as the mix says.
+    try {
+      audio?.setBus('ambience', LAYER_CEILINGS.ambience);
+    } catch {
+      /* an engine that is not ready yet keeps its own level */
+    }
   }
 
   get activeLoops(): readonly string[] {
@@ -220,62 +250,54 @@ class AudioDirectorImpl implements AudioDirector {
     const dt = Number.isFinite(ctx.dt) ? Math.max(0, Math.min(0.5, ctx.dt)) : 0;
 
     this.loops.update(ctx);
-    this.updateFootsteps(ctx);
-    this.updatePresence(ctx, dt);
+
+    // The room reacts to the state of the night: the presence swells as the
+    // ghost comes close, the tension tightens as the nerve goes, and the
+    // hunt pushes the room down so the cry is the loudest thing in it.
+    this.bed.update({
+      sanity: ctx.player.sanity,
+      ghostDistance: ctx.ghost ? ctx.ghost.distance : Infinity,
+      hunting: ctx.ghost?.mode === 'hunt',
+      active: ctx.active,
+    });
+
+    // The moments that bracket the night — the van the investigators arrive
+    // in, the radio in the truck, the school's bell and the contract
+    // beginning — are raised by the game and played here, one per frame,
+    // so they arrive in order and each is heard once.
+    //
+    // The director does not play them itself. A second copy of the
+    // contract-start sound on top of the first is a sound that belongs to
+    // nothing, and the contract-start sound used to carry the van and the
+    // radio inside it, so the van was heard three times over.
+
+    // The world's events come first, so that the ghost's own voice has been
+    // heard before the presence timer decides whether to add one of its own.
+    this.ghostSpoke = false;
     this.playEvents(ctx);
+    this.updatePresence(ctx, dt);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.loops.dispose();
+    this.bed.dispose();
     for (const timer of this.spatialTimers) clearTimeout(timer);
     this.spatialTimers.clear();
     for (const handle of this.pendingSpatial) this.stopHandle(handle);
     this.pendingSpatial.clear();
-    this.stepAccum = 0;
-    this.lastPos = null;
-  }
-
-  /* ---------------------------------------------------------- footsteps */
-
-  /**
-   * The player's own steps. They are driven by the distance walked, so they
-   * always land with the movement, and randomised in pitch and gain so a walk
-   * never sounds looped.
-   */
-  private updateFootsteps(ctx: DirectorContext): void {
-    const player = ctx.player;
-    const pos = player.pos;
-    const last = this.lastPos;
-    this.lastPos = { x: pos.x, y: pos.y, z: pos.z };
-
-    if (!ctx.active || !player.moving || !last) return;
-
-    const travelled = Math.hypot(pos.x - last.x, pos.z - last.z);
-    if (travelled <= 0) return;
-    if (travelled > MAX_STEP_DISTANCE) {
-      this.stepAccum = 0;
-      return;
-    }
-
-    this.stepAccum += travelled;
-    const stride = player.sprinting ? STRIDE_SPRINT : STRIDE_WALK;
-    if (this.stepAccum < stride) return;
-    this.stepAccum -= stride;
-
-    const surface = normalizeSurface(player.surface);
-    const rate = 0.9 + this.jitter.next() * 0.2;
-    const base = player.sprinting ? 0.55 : 0.42;
-    const gain = base * (0.85 + this.jitter.next() * 0.3);
-    this.playOneShot(`footstep:${surface}`, { gain, rate });
   }
 
   /* ---------------------------------------------------- ghost presence */
 
   /**
-   * The ghost's presence. Its idle sound is spaced out so it never becomes
+   * The ghost's presence. Its idle voice is spaced out so it never becomes
    * wallpaper, and its hunt cry is on its own, tighter cooldown.
+   *
+   * The voice is the ghost's own — the roster's `ghost_<id>_idle` and
+   * `ghost_<id>_hunt` — so that the thing hunting the investigator is the
+   * thing they heard wandering the house a minute ago.
    */
   private updatePresence(ctx: DirectorContext, dt: number): void {
     const ghost = ctx.ghost;
@@ -288,16 +310,31 @@ class AudioDirectorImpl implements AudioDirector {
     if (ghost.distance <= PRESENCE_RANGE) {
       this.presenceTimer -= dt;
       if (this.presenceTimer <= 0) {
-        this.presenceTimer = this.jitter.range(PRESENCE_MIN, PRESENCE_MAX);
-        // The ghost's own noises are limited to the range its rule gives.
-        const range = voiceRangeOf(ghost.id);
-        this.playSpatial(
-          'breathing_creature',
-          ghost.pos,
-          { gain: 0.45, maxDistance: range },
-          3.5,
-        );
-        this.playOneShot('breathing', { gain: 0.2 });
+        if (this.ghostSpoke) {
+          // The ghost has just been heard. One event, one voice.
+          this.presenceTimer = 1.5;
+        } else {
+          this.presenceTimer = this.jitter.range(PRESENCE_MIN, PRESENCE_MAX);
+          // The ghost's own sounds are limited to the range its rule gives.
+          const range = voiceRangeOf(ghost.id);
+          const voice = ghost.audio?.idle ?? voiceFor(ghost.id, 'idle');
+          if (voice) {
+            this.playSpatial(
+              voice,
+              ghost.pos,
+              { gain: 0.45, maxDistance: range, bus: 'voice' },
+              2,
+            );
+          }
+          // And the footfall, which is the warning the player gets before
+          // the ghost is seen.
+          this.playSpatial(
+            'ghostFootstep',
+            ghost.pos,
+            { gain: 0.55, maxDistance: range },
+            0.8,
+          );
+        }
       }
     } else {
       this.presenceTimer = Math.min(this.presenceTimer, PRESENCE_FIRST_DELAY);
@@ -306,20 +343,29 @@ class AudioDirectorImpl implements AudioDirector {
     if (ghost.mode === 'hunt') {
       this.huntTimer -= dt;
       if (this.huntTimer <= 0) {
-        this.huntTimer = HUNT_COOLDOWN;
-        const range = voiceRangeOf(ghost.id);
-        this.playSpatial(
-          'scream_monster',
-          ghost.pos,
-          { gain: 0.7, maxDistance: range },
-          2.5,
-        );
-        this.playSpatial(
-          'staticBurst',
-          ghost.pos,
-          { gain: 0.2, rate: 1.2, maxDistance: range },
-          0.6,
-        );
+        if (this.ghostSpoke) {
+          this.huntTimer = 1;
+        } else {
+          this.huntTimer = HUNT_COOLDOWN;
+          const range = voiceRangeOf(ghost.id);
+          const voice = ghost.audio?.hunt ?? voiceFor(ghost.id, 'hunt');
+          if (voice) {
+            // The cry it comes with, on the voice bus: over the room, over
+            // everything.
+            this.playSpatial(
+              voice,
+              ghost.pos,
+              { gain: 0.9, maxDistance: range, bus: 'voice' },
+              3,
+            );
+          }
+          this.playSpatial(
+            'staticBurst',
+            ghost.pos,
+            { gain: 0.2, rate: 1.2, maxDistance: range },
+            0.6,
+          );
+        }
       }
     } else {
       this.huntTimer = HUNT_FIRST_DELAY;
@@ -340,24 +386,39 @@ class AudioDirectorImpl implements AudioDirector {
         // further than that.
         const maxDistance = voiceRangeFor(ev);
         for (const sound of sounds) {
+          const soundId = sound.id;
           if (sound.space === 'spatial') {
             this.playSpatial(
-              sound.id,
+              soundId,
               pos,
-              { gain: sound.gain, rate: sound.rate, maxDistance },
+              {
+                gain: sound.gain,
+                rate: sound.rate,
+                maxDistance,
+                bus: sound.bus,
+              },
               sound.duration,
             );
           } else {
-            this.playOneShot(sound.id, { gain: sound.gain, rate: sound.rate });
+            this.playOneShot(soundId, {
+              gain: sound.gain,
+              rate: sound.rate,
+              bus: sound.bus,
+            });
           }
         }
+        if (GHOST_SPOKE_EVENTS.has(ev.kind)) this.ghostSpoke = true;
       }
     }
 
     const local = ctx.events?.local;
     if (local) {
       for (const sound of resolveLocalSounds(local.kind)) {
-        this.playOneShot(sound.id, { gain: sound.gain, rate: sound.rate });
+        this.playOneShot(sound.id, {
+          gain: sound.gain,
+          rate: sound.rate,
+          bus: sound.bus,
+        });
       }
     }
   }
@@ -365,8 +426,11 @@ class AudioDirectorImpl implements AudioDirector {
   /* ------------------------------------------------------------ playback */
 
   /** Play a sound in the player's head. Never throws. */
-  private playOneShot(id: string, opts?: { gain?: number; rate?: number }): void {
-    const audio = this.audio;
+  private playOneShot(
+    id: SoundId,
+    opts?: { gain?: number; rate?: number; bus?: AudioSubBus },
+  ): void {
+    const audio: AudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playOneShot !== 'function') return;
     try {
@@ -383,12 +447,12 @@ class AudioDirectorImpl implements AudioDirector {
    * every spatial one-shot is released once it has had time to finish.
    */
   private playSpatial(
-    id: string,
+    id: SoundId,
     pos: Vec3,
-    opts?: { gain?: number; rate?: number; maxDistance?: number },
+    opts?: { gain?: number; rate?: number; maxDistance?: number; bus?: AudioSubBus },
     duration = 2,
   ): void {
-    const audio = this.audio;
+    const audio: AudioEngine | null = this.audio;
     if (!audio) return;
     if (typeof audio.playSpatial !== 'function') return;
 

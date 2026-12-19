@@ -14,6 +14,8 @@
  */
 
 import type { Vec3 } from '../core/types';
+import type { PlanStair } from '../game/level/types.js';
+import { t } from '../game/text/index.js';
 
 /** A room, as the plan needs it. */
 export interface PlanRoom {
@@ -56,6 +58,8 @@ export interface PlanLevel {
   vanSpawn: Vec3;
   /** The walkable grid of each floor, ground floor first. */
   navs?: PlanNav[];
+  /** Stair flights joining the floors, drawn on both floors they join. */
+  stairs?: PlanStair[];
 }
 
 /** What a mark on the plan is. */
@@ -86,7 +90,7 @@ const INK = {
   corridor: '#161f28',
   corridorEdge: 'rgba(150, 195, 230, 0.22)',
   door: 'rgba(232, 205, 140, 0.85)',
-  doorClosed: 'rgba(232, 205, 140, 0.38)',
+  stair: 'rgba(214, 178, 255, 0.85)',
   player: '#7fd4ff',
   ally: '#68d391',
   ghost: '#ff6b6b',
@@ -102,11 +106,37 @@ const COLORS: Record<MarkerKind, string> = {
   objective: INK.objective,
 };
 
+/** A ghost sighting kept by one client: where it was seen, and when (ms). */
+export interface GhostSighting {
+  pos: Vec3;
+  at: number;
+}
+
+/**
+ * How long a last-seen ghost mark stays on the plan after the sighting.
+ * A hunt-speed ghost covers ground fast, so beyond a few seconds the
+ * frozen mark would be a lie about where to look.
+ */
+export const GHOST_MARKER_RECENCY_MS = 4000;
+
+/**
+ * The ghost mark for a sighting, or null once it has gone stale. The mark
+ * sits where the ghost was seen, frozen: the plan shows where the ghost
+ * was last seen, never where it is now.
+ */
+export function ghostSightingMarker(
+  sighting: GhostSighting | null,
+  now: number,
+): MapMarker | null {
+  if (!sighting || now - sighting.at > GHOST_MARKER_RECENCY_MS) return null;
+  return { kind: 'ghost', pos: sighting.pos };
+}
+
 /** How a floor is named on the plan. */
 export function floorName(floor: number): string {
-  if (floor === 0) return 'Ground floor';
-  if (floor === 1) return 'Upstairs';
-  return `Floor ${floor}`;
+  if (floor === 0) return t('map.floor.ground');
+  if (floor === 1) return t('map.floor.upstairs');
+  return t('map.floor.number', { floor });
 }
 
 /**
@@ -148,20 +178,26 @@ export class FloorPlanMap {
    * The floor a point stands on.
    *
    * The plan follows the investigator: it shows the floor they are on, so
-   * the upstairs is drawn when they go upstairs.
+   * the upstairs is drawn when they go upstairs. A mark's height is not its
+   * floor's height — a standing investigator's capsule centre is about a
+   * metre above the floor, a carried objective about two, and the ghost
+   * stands on the floor itself — so a point belongs to the highest floor
+   * whose floor level (baseY) it is at or above. Only a point below every
+   * floor falls back to the lowest one.
    */
   floorAt(y: number): number {
-    if (!this.level) return 0;
-    let best = 0;
-    let bestGap = Infinity;
-    for (const room of this.level.rooms) {
-      const gap = Math.abs(room.baseY - y);
-      if (gap < bestGap) {
-        bestGap = gap;
-        best = room.floor;
+    const rooms = this.level?.rooms ?? [];
+    if (rooms.length === 0) return 0;
+    let below: number | null = null;
+    let on: { baseY: number; floor: number } | null = null;
+    for (const room of rooms) {
+      if (below === null || room.baseY < below) below = room.baseY;
+      if (room.baseY <= y && (on === null || room.baseY > on.baseY)) {
+        on = { baseY: room.baseY, floor: room.floor };
       }
     }
-    return best;
+    if (on) return on.floor;
+    return rooms.find((room) => room.baseY === below)?.floor ?? 0;
   }
 
   /** Draw the plan for this frame. */
@@ -228,33 +264,70 @@ export class FloorPlanMap {
       ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
 
       // The name, at the top of the room, so the marks in the middle of it
-      // never sit on the lettering.
-      if (w > 54 && h > 22) {
-        ctx.fillStyle = INK.roomText;
-        ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const label = (room.name || room.type).toUpperCase();
-        ctx.fillText(label, x + w / 2, y + 5, w - 8);
+      // never sit on the lettering. It is drawn on a plate of its own and
+      // shrunk until it fits: a name that runs over the wall of the room it
+      // names is a name nobody can read.
+      if (w > 40 && h > 18) {
+        this.roomLabel(ctx, room.name || room.type, x, y, w);
       }
     }
 
     // The doorways, so the plan reads as a route and not as a set of boxes.
+    // A door is only cut on one floor's walls, and its pos.y is that floor's
+    // height, so only the doors of the floor being shown are drawn.
     for (const door of level.doors) {
+      if (this.floorAt(door.pos.y) !== state.floor) continue;
       const along = Math.cos(door.rotY) * (door.width / 2) * scale;
       const across = Math.sin(door.rotY) * (door.width / 2) * scale;
       const x = X(door.pos.x);
       const y = Z(door.pos.z);
-      ctx.strokeStyle = door.open ? INK.door : INK.doorClosed;
-      ctx.lineWidth = door.open ? 3 : 2;
+      ctx.strokeStyle = INK.door;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x - along, y - across);
       ctx.lineTo(x + along, y + across);
       ctx.stroke();
     }
 
-    // The marks.
+    // The stairs, so a multi-floor building reads as one building: the
+    // flight's projection hatched between its two landings, drawn on
+    // both floors it joins.
+    for (const stair of level.stairs ?? []) {
+      if (stair.fromFloor !== state.floor && stair.toFloor !== state.floor) continue;
+      const x1 = X(stair.bottom.x);
+      const z1 = Z(stair.bottom.z);
+      const x2 = X(stair.top.x);
+      const z2 = Z(stair.top.z);
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      ctx.strokeStyle = INK.stair;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, z1);
+      ctx.lineTo(x2, z2);
+      ctx.stroke();
+      if (len > 1) {
+        const px = (-dz / len) * 5;
+        const pz = (dx / len) * 5;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 1; i <= 4; i++) {
+          const t = i / 5;
+          const hx = x1 + dx * t;
+          const hz = z1 + dz * t;
+          ctx.moveTo(hx - px, hz - pz);
+          ctx.lineTo(hx + px, hz + pz);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // The marks. The truck is outside the building and is the way out, so it
+    // is drawn on every floor; every other mark stands at a height (pos.y),
+    // so it is only drawn on the floor it is actually on.
     for (const marker of state.markers) {
+      if (marker.kind !== 'van' && this.floorAt(marker.pos.y) !== state.floor) continue;
       this.drawMarker(ctx, marker, X, Z, scale);
     }
   }
@@ -348,7 +421,7 @@ export class FloorPlanMap {
       ctx.fillStyle = color;
       ctx.fillRect(-5, -5, 10, 10);
       ctx.restore();
-      if (marker.label) this.label(ctx, marker.label, x, y + 16, color);
+      if (marker.label) this.label(ctx, marker.label, x, y + 17, color);
       return;
     }
 
@@ -396,7 +469,46 @@ export class FloorPlanMap {
     if (marker.label) this.label(ctx, marker.label, x, y + 14, color);
   }
 
-  /** A small name beside a mark. */
+  /**
+   * The name of a room.
+   *
+   * The label is measured before it is drawn and shrunk until it fits inside
+   * the room. A room whose name does not fit is left unnamed rather than
+   * drawn across its own wall.
+   */
+  private roomLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+  ): void {
+    const label = (text || '').toUpperCase();
+    if (!label) return;
+    let size = 10;
+    ctx.font = '600 ' + size + 'px ui-monospace, "SF Mono", Menlo, monospace';
+    let width = ctx.measureText(label).width;
+    while (size > 7 && width > w - 10) {
+      size -= 0.5;
+      ctx.font = '600 ' + size + 'px ui-monospace, "SF Mono", Menlo, monospace';
+      width = ctx.measureText(label).width;
+    }
+    if (width > w - 6) return;
+    // A plate under the name, so the name reads over the room's fill.
+    ctx.fillStyle = 'rgba(8, 11, 15, 0.78)';
+    ctx.fillRect(x + w / 2 - width / 2 - 4, y + 3, width + 8, size + 6);
+    ctx.fillStyle = INK.roomText;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, x + w / 2, y + 5);
+  }
+
+  /**
+   * A small name beside a mark.
+   *
+   * The name is written on a plate as well, so it reads over the floor and
+   * over the walls instead of disappearing into them.
+   */
   private label(
     ctx: CanvasRenderingContext2D,
     text: string,
@@ -404,10 +516,14 @@ export class FloorPlanMap {
     y: number,
     color: string,
   ): void {
-    ctx.fillStyle = color;
+    const label = text.toUpperCase();
     ctx.font = '600 9px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text.toUpperCase(), x, y);
+    const width = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(8, 11, 15, 0.82)';
+    ctx.fillRect(x - width / 2 - 4, y - 7, width + 8, 14);
+    ctx.fillStyle = color;
+    ctx.fillText(label, x, y);
   }
 }

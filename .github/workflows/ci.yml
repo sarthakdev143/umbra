@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Fetch and process assets
@@ -37,10 +37,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
+      # The browser specs are a project of their own: the main tsconfig only
+      # covers src, so nothing else type checks the Playwright suite.
+      - name: Type check the browser specs
+        run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.e2e.json
       - run: npm run lint
       - run: npm run format:check
 
@@ -51,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
@@ -60,6 +64,35 @@ jobs:
           path: public/assets
       - name: Build
         run: npm run build
+      # Bundle-size gate for the entry chunks: vite.config.ts raises
+      # chunkSizeWarningLimit to 6144, so nothing alarms as they grow. The
+      # ceiling applies to the SUM of gzip sizes across dist/assets/index-*.js
+      # (a split into two entry chunks cannot double the bundle), and an empty
+      # glob fails rather than passing vacuously. Measured 2026-12-18 (HEAD
+      # cf810f2 tree, gzip level 6, single chunk so the sum is the same number):
+      # 1952548 bytes; ceiling is measured x1.1. To raise it honestly, name the
+      # deliberate change and update this comment and the number together.
+      - name: Index chunk gzip budget
+        run: |
+          ceiling=2147803
+          total=0
+          found=0
+          for chunk in dist/assets/index-*.js; do
+            [ -e "$chunk" ] || continue
+            found=1
+            size=$(gzip -cn "$chunk" | wc -c | tr -d ' ')
+            echo "index chunk $chunk gzip: $size bytes"
+            total=$((total + size))
+          done
+          if [ "$found" -ne 1 ]; then
+            echo "::error::no dist/assets/index-*.js chunk matched; the bundle gate cannot pass vacuously (chunk renamed or split?)"
+            exit 1
+          fi
+          echo "index chunks summed gzip: $total bytes (ceiling $ceiling bytes)"
+          if [ "$total" -gt "$ceiling" ]; then
+            echo "::error::summed index chunks gzip is $total bytes, above the $ceiling byte ceiling"
+            exit 1
+          fi
       # Pages rejects an artifact that contains symlinks or hard links, which the
       # zip extraction on the runner can introduce into the asset tree.
       - name: Flatten the built site
@@ -82,16 +115,33 @@ jobs:
   verify:
     needs: build
     runs-on: ubuntu-latest
+    # A hosted runner cancels a job at 360 minutes and does not honour more,
+    # while the validator ceilings in the contract add up to 1245 minutes
+    # (VAL-005 allows 300, VAL-044 200, VAL-006 and VAL-042 100 each). 360 is therefore the largest ceiling there
+    # is; it is written out rather than left implicit, so the job's real bound
+    # is visible here. What bounds one validator is the timeout the gate passes
+    # to the runner, not this line.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: npm ci --no-audit --no-fund
+      - name: Every inspector on disk is bound to the contract
+        run: >
+          node -e "const fs=require('fs');
+          const disk=new Set(fs.readdirSync('tools').filter(n=>/^inspect-.*\.ts$/.test(n)).map(n=>'tools/'+n));
+          const c=JSON.parse(fs.readFileSync('.gravitas/contracts/core-systems.json','utf8'));
+          const bound=new Set(c.validators.flatMap(v=>v.command.filter(t=>/^tools\/inspect-.*\.ts$/.test(t))));
+          const unbound=[...disk].filter(p=>!bound.has(p)).sort();
+          const missing=[...bound].filter(p=>!disk.has(p)).sort();
+          if(unbound.length||missing.length){console.error('inspectors on disk but unbound:',unbound.join(', ')||'(none)');console.error('bound in contract but missing on disk:',missing.join(', ')||'(none)');process.exit(1);}
+          console.log('inspectors bound exactly:',disk.size);"
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
@@ -103,17 +153,16 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Install the Gravitas reliability runtime
         run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
-      - name: The rules still hold
-        run: |
-          node tools/run-inspect.mjs tools/inspect-rules.ts
-          node tools/run-inspect.mjs tools/inspect-hunt.ts
-          node tools/run-inspect.mjs tools/inspect-identify.ts
-          node tools/run-inspect.mjs tools/inspect-lights.ts
-          node tools/run-inspect.mjs tools/inspect-sanity.ts
-          node tools/run-inspect.mjs tools/inspect-sounds.ts
-          node tools/run-inspect.mjs tools/inspect-payout.ts
-          node tools/run-inspect.mjs tools/inspect-tier.ts
-          node tools/run-inspect.mjs tools/inspect-ghosts.ts
+      - name: Two inspectors cannot collide
+        # run-all-inspect.mjs finds inspectors by globbing tools/inspect-*.ts;
+        # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot
+        # reach it and it is run here on its own.
+        run: node tools/prove-inspect-isolation.mjs --rounds 1
+      # Overlap (VAL-042 with VAL-005, distinct ports/artifacts per leg) is
+      # DISABLED as of run 50451836586: VAL-042's harness exited 1 despite
+      # 5/5 tests passing and VAL-005 stretched 721s -> 1150s under overlap.
+      # Re-enable by restoring UMBRA_GATE_OVERLAP=1 (and optionally
+      # UMBRA_GATE_OVERLAP_PAIRS) once the harness exit isolation is fixed.
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
@@ -141,11 +190,12 @@ jobs:
   shots:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
@@ -161,7 +211,8 @@ jobs:
         run: |
           node server/index.mjs &
           node node_modules/vite/bin/vite.js preview --port 4173 --host 127.0.0.1 &
-          sleep 8
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8787/health >/dev/null && curl -fs http://127.0.0.1:4173 >/dev/null && break; sleep 2; done
+          curl -fs http://127.0.0.1:8787/health >/dev/null && curl -fs http://127.0.0.1:4173 >/dev/null || { echo "servers never came up: relay :8787/health or preview :4173 unreachable after 60s"; exit 1; }
       - name: Capture the game
         run: node tools/capture-shots.mjs e2e-artifacts/shots
       - uses: actions/upload-artifact@v4

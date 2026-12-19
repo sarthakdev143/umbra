@@ -30,18 +30,22 @@ const BALL_RADIUS = 0.115;
 export function createBallMesh(): THREE.Group {
   const group = new THREE.Group();
 
+  // An old rubber ball, not a steel bearing: the shell is dull and warm,
+  // and the band round it is a worn leather strap. The faint emissive keeps
+  // it findable in the dark without making it a light source — and it is
+  // warm, because amber is the only colour that glows in this game.
   const shell = new THREE.MeshStandardMaterial({
-    color: 0xd9d5cc,
-    roughness: 0.55,
-    metalness: 0.03,
-    emissive: 0x1a2230,
-    emissiveIntensity: 0.25,
+    color: 0xc7bda9,
+    roughness: 0.82,
+    metalness: 0.0,
+    emissive: 0x241d13,
+    emissiveIntensity: 0.22,
   });
   const band = new THREE.MeshStandardMaterial({
-    color: 0x9aa0a6,
-    roughness: 0.42,
-    metalness: 0.6,
-    emissive: 0x11151b,
+    color: 0x6e5c46,
+    roughness: 0.74,
+    metalness: 0.12,
+    emissive: 0x1a140b,
     emissiveIntensity: 0.2,
   });
 

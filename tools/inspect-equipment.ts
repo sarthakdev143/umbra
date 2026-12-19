@@ -1,0 +1,314 @@
+/**
+ * The tools, measured.
+ *
+ * A tool's own description is a promise: the crucifix burns down near a
+ * ghost, the medicine puts the investigator's nerve back, the salt wears
+ * down under the ghost's feet, and a harder tier burns through the gear
+ * faster. This measures the promises a player can feel in ten seconds of a
+ * contract.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-equipment.ts
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import type { EquipmentContext } from '../src/game/equipment/index.js';
+import { getDifficultyProfile } from '../src/game/rules/index.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' - ' + detail : ''));
+  if (!ok) failures.push(label);
+}
+
+function row(label: string, value: string): void {
+  console.log('  ' + label.padEnd(38, '.') + ' ' + value);
+}
+
+/** A context for a lone investigator standing still in an empty house. */
+function makeContext(overrides: Partial<EquipmentContext> = {}): EquipmentContext {
+  return {
+    playerId: 'p1',
+    position: { x: 0, y: 0, z: 0 },
+    forward: { x: 0, y: 0, z: 1 },
+    dt: 1 / 30,
+    time: 0,
+    ghostPos: null,
+    ghostDistance: Infinity,
+    ghostVisible: false,
+    flashlightOn: true,
+    signals: new Map(),
+    sanity: 100,
+    lineOfSight: () => true,
+    distanceToProp: () => Infinity,
+    nearestProp: () => null,
+    random: () => 0.5,
+    emit: () => undefined,
+    deploySalt: () => true,
+    burnSmudge: () => true,
+    extinguishCandle: () => undefined,
+    ...overrides,
+  };
+}
+
+/** A kit with the tools this check needs. */
+function kit(
+  ...tools: EquipmentContext extends never ? never : string[]
+): ReturnType<typeof createEquipmentSystem> {
+  const eq = createEquipmentSystem();
+  eq.setLoadout(tools as never);
+  return eq;
+}
+
+/* ------------------------------------------------------------- the medicine */
+
+console.log('\nTHE MEDICINE');
+{
+  const eq = kit('pills');
+  let restored = 0;
+  const reading = eq.use(
+    'pills',
+    makeContext({
+      sanity: 40,
+      restoreSanity: (amount: number) => {
+        restored = amount;
+        return true;
+      },
+    }),
+  );
+  check(
+    'the medicine puts the investigator nerve back',
+    restored > 0,
+    restored + ' points',
+  );
+  check(
+    'the medicine says what it did',
+    /sanity/i.test(reading?.label ?? ''),
+    reading?.label ?? 'nothing',
+  );
+
+  // The Challenge tier forbids medicine, and says so instead of doing
+  // nothing quietly.
+  const challenge = getDifficultyProfile('challenge');
+  let restoredOnChallenge = 0;
+  const challengeReading = eq.use(
+    'pills',
+    makeContext({
+      sanity: 40,
+      tier: challenge,
+      restoreSanity: (amount: number) => {
+        restoredOnChallenge = amount;
+        return true;
+      },
+    }),
+  );
+  check(
+    'the medicine does nothing on the challenge tier',
+    restoredOnChallenge === 0,
+    restoredOnChallenge + ' points',
+  );
+  check(
+    'the medicine says why it did nothing',
+    /does nothing/i.test(challengeReading?.label ?? ''),
+    challengeReading?.label ?? 'nothing',
+  );
+}
+
+/* -------------------------------------------------------------- the crucifix */
+
+console.log('\nTHE CRUCIFIX');
+{
+  const eq = kit('crucifix');
+  const raised = { x: 10, y: 0, z: 10 };
+  eq.use('crucifix', makeContext({ position: raised }));
+  const radius = eq.protectionRadius;
+  row('the reach of a raised crucifix', radius.toFixed(1) + ' m');
+  check(
+    'the crucifix protects the place it was raised',
+    eq.protectedAt(raised) === true,
+  );
+  check(
+    'the crucifix does not protect the whole building',
+    eq.protectedAt({ x: raised.x + radius * 3, y: 0, z: raised.z }) === false,
+  );
+  check(
+    'the crucifix says where it was raised',
+    eq.holderPosition !== null && Math.abs(eq.holderPosition.x - raised.x) < 0.001,
+  );
+
+  // The tool's own description says it burns down near a ghost. Without
+  // that, one raised crucifix protected the investigator for the whole
+  // contract: the ghost could never come, so it never had to be raised
+  // again.
+  const near = {
+    x: raised.x + radius * 1.1,
+    y: 0,
+    z: raised.z,
+  };
+  const nearCtx = makeContext({
+    position: raised,
+    ghostPos: near,
+    ghostDistance: radius * 1.1,
+  });
+  let seconds = 0;
+  while (eq.protectedAt(raised) && seconds < 60) {
+    eq.tick(1 / 30, nearCtx);
+    seconds += 1 / 30;
+  }
+  check(
+    'the crucifix burns down near the ghost',
+    eq.protectedAt(raised) === false,
+    seconds.toFixed(1) + ' s of burning',
+  );
+
+  // Far away from the ghost it is still standing.
+  const eq2 = kit('crucifix');
+  eq2.use('crucifix', makeContext({ position: raised }));
+  const farCtx = makeContext({
+    position: raised,
+    ghostPos: { x: raised.x + 60, y: 0, z: raised.z + 60 },
+    ghostDistance: 85,
+  });
+  for (let i = 0; i < 30 * 60; i++) eq2.tick(1 / 30, farCtx);
+  check(
+    'the crucifix holds while the ghost is far away',
+    eq2.protectedAt(raised) === true,
+  );
+}
+
+/* ------------------------------------------------------------------ the salt */
+
+console.log('\nTHE SALT');
+{
+  const eq = kit('salt');
+  let deployed = 0;
+  eq.use(
+    'salt',
+    makeContext({
+      deploySalt: (_pos: unknown, radius: number) => {
+        deployed++;
+        row('the floor a pile covers', radius.toFixed(2) + ' m');
+        return true;
+      },
+    }),
+  );
+  check('the salt is poured on the floor', deployed === 1);
+  const piles = eq.saltPilePositions ?? [];
+  check('the pile is there afterwards', piles.length === 1);
+
+  // The ghost walks over the pile and the salt is gone: the pile is a thing
+  // in the world, not a number in the equipment.
+  eq.scatterSaltAt(piles[0] ?? { x: 0, y: 0, z: 0 });
+  check(
+    'the ghost scatters the pile it walks over',
+    (eq.saltPilePositions ?? []).length === 0,
+  );
+
+  // The break loop asks the salt signal first. A ghost that never disturbs
+  // salt (a zero signal: the Wraith, an enraged Gallu) stands in the pile
+  // for five seconds and leaves it whole, reading and all. A ghost that
+  // does disturb it breaks the pile and the salt reading goes pending.
+  const poured = () => {
+    const fresh = kit('salt');
+    fresh.use('salt', makeContext({ deploySalt: () => true }));
+    return fresh;
+  };
+  const standingInPile = (saltSignalValue: number) =>
+    makeContext({
+      ghostPos: { x: 0, y: 0, z: 0 },
+      signals: new Map([['salt', saltSignalValue]]),
+    });
+  const driveOverPile = (
+    fresh: ReturnType<typeof createEquipmentSystem>,
+    ctx: EquipmentContext,
+  ) => {
+    for (let i = 0; i < 30 * 5; i++) fresh.tick(1 / 30, ctx);
+  };
+
+  const immune = poured();
+  driveOverPile(immune, standingInPile(0));
+  check(
+    'a ghost that does not disturb salt leaves the pile whole',
+    immune.saltPileStates[0]?.broken === false && immune.takeGhostReading() === null,
+    'five seconds standing in the pile, signal zero',
+  );
+
+  const calmed = poured();
+  driveOverPile(calmed, standingInPile(1));
+  const calmedReading = calmed.takeGhostReading();
+  check(
+    'a ghost that disturbs salt breaks the pile and leaves the reading',
+    calmed.saltPileStates[0]?.broken === true && calmedReading?.evidence === 'salt',
+    `broken ${calmed.saltPileStates[0]?.broken}, reading ${calmedReading?.evidence ?? 'none'}`,
+  );
+
+  // The remote-pile path: the host scatters another investigator's pile
+  // from the ghost's say-so, so the host records the reading itself. The
+  // wrapper in main.ts is the app entry and cannot be imported here, so
+  // this pins its two halves: the recording call exists in the wrapper,
+  // and recording with a live salt signal puts the reading pending.
+  const remote = poured();
+  remote.noteSaltDisturbed(standingInPile(1));
+  check(
+    'recording a scattered remote pile puts the salt reading pending',
+    remote.takeGhostReading()?.evidence === 'salt',
+    'noteSaltDisturbed with the signal live',
+  );
+
+  // Cwd-relative, like inspect-ghosts' sourceFiles('src'): the inspector
+  // runner bundles this file into a temp dir, so import.meta.url lies.
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const wrapperAt = mainSource.indexOf('scatterSalt:');
+  const wrapperRegion =
+    wrapperAt >= 0 ? mainSource.slice(wrapperAt, wrapperAt + 900) : '';
+  check(
+    'the host records the salt reading when it scatters a remote pile',
+    wrapperRegion.includes('noteSaltDisturbed'),
+    'main.ts scatterSalt wrapper',
+  );
+}
+
+/* ---------------------------------------------------------------- the tier */
+
+console.log('\nTHE TIER');
+{
+  const base = kit('smudge');
+  let burned = 0;
+  base.use(
+    'smudge',
+    makeContext({
+      burnSmudge: (_pos: unknown, seconds: number) => {
+        burned = seconds;
+        return true;
+      },
+    }),
+  );
+  const challenge = kit('smudge');
+  let burnedOnChallenge = 0;
+  challenge.use(
+    'smudge',
+    makeContext({
+      tier: getDifficultyProfile('challenge'),
+      burnSmudge: (_pos: unknown, seconds: number) => {
+        burnedOnChallenge = seconds;
+        return true;
+      },
+    }),
+  );
+  row('the smudge on easy', burned.toFixed(1) + ' s');
+  row('the smudge on challenge', burnedOnChallenge.toFixed(1) + ' s');
+  check(
+    'a harder tier burns through the gear faster',
+    burnedOnChallenge < burned,
+    burned.toFixed(1) + ' s against ' + burnedOnChallenge.toFixed(1) + ' s',
+  );
+}
+
+console.log('');
+if (failures.length > 0) {
+  console.error(failures.length + ' equipment check(s) failed.');
+  process.exit(1);
+}
+console.log('Every equipment check passed.');

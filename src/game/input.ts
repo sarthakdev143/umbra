@@ -71,7 +71,9 @@ export class InputManager {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.enabled) return;
+        // The wheel walks the loadout, and only while the mouse is held:
+        // menus scroll natively and must not queue loadout steps behind them.
+        if (!this.enabled || !this.locked) return;
         // The scroll walks the loadout, so only the direction matters.
         this.wheelDelta += e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
       },

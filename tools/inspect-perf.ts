@@ -1,0 +1,1044 @@
+/**
+ * Proves the frame budget is real, without a browser.
+ *
+ * The development machine has no GPU, so no browser can be run here to count
+ * draw calls on a real GPU. What this does instead is build every map at
+ * three fixed seeds, count what the scene would submit the way three.js counts it,
+ * and hold the result against the budget in `src/render/perf/budget.ts` -
+ * the same budget the F3 overlay prints and the same one the adaptive
+ * quality acts on.
+ *
+ * It also proves the two things only the code can prove: that the light
+ * culling switches off the lights the player cannot see, and that the
+ * adaptive quality gives the resolution up first, steps the quality down
+ * when the frame is over the budget, and gives both back when it is under.
+ *
+ * Usage: node tools/run-inspect.mjs tools/inspect-perf.ts
+ */
+
+import * as THREE from 'three';
+import { generateLevel } from '../src/game/level/index.js';
+import { MAP_SPECS } from '../src/game/data/maps.js';
+import {
+  BEAM_ALPHA_GLSL,
+  BEAM_NEAR,
+  BEAM_NEAR_FADE,
+  BEAM_OPACITY,
+  RenderSystem,
+  beamAlpha,
+} from '../src/render/renderer.js';
+import { CONFIG } from '../src/core/config.js';
+import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
+import { measureScene } from '../src/render/perf/scene.js';
+import {
+  collectLevelLights,
+  cullLevelLights,
+  ruleFor,
+} from '../src/render/perf/lights.js';
+import {
+  CANDLE_POOL_POINTS,
+  FRAME_BUDGET,
+  GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
+  MIN_RENDER_SCALE,
+  QUALITY_ORDER,
+  lightsAllowed,
+} from '../src/render/perf/budget.js';
+import { PROP_FACTORIES } from '../src/game/props/index.js';
+import { CANDLE_POOL_SIZE } from '../src/game/props/candle.js';
+import { AdaptiveQuality } from '../src/render/perf/adapt.js';
+import { FrameMeter } from '../src/render/perf/measure.js';
+import { formatPerf } from '../src/render/perf/overlay.js';
+import type { PerfReading } from '../src/render/perf/measure.js';
+import type { QualityAction } from '../src/render/perf/adapt.js';
+import type { QualityLevel } from '../src/core/types.js';
+
+/**
+ * The seeds every map is measured at. Fixed and arbitrary, pinned so a
+ * failure reproduces: 20251214 is the original measurement seed (every
+ * number in this file's history was taken at it); the other two keep a
+ * map that only fits the budget for one lucky layout from passing. The
+ * full sweep runs at all three on all eight maps: the single-seed run
+ * took ~11 s wall, so tripling the seeds stays near half a minute and
+ * needs no sampling compromise.
+ */
+const SEEDS = [20251214, 987654321, 424242] as const;
+
+/** The original seed, still used by the candle-pool section below. */
+const seed = SEEDS[0];
+
+/** The height of the investigator's eye. */
+const EYE = 1.66;
+
+const pad = (s: string | number, n: number): string => String(s).padEnd(n);
+const num = (v: number): string => v.toLocaleString('en-US');
+
+let failures = 0;
+
+/**
+ * Runs one check and prints its line.
+ *
+ * @param label what is being checked
+ * @param ok whether it holds
+ * @param detail the numbers it was checked against
+ */
+function check(label: string, ok: boolean, detail?: string): void {
+  const line = label + (detail ? '  (' + detail + ')' : '');
+  if (ok) {
+    console.log('ok   ' + line);
+    return;
+  }
+  failures++;
+  console.error('FAIL ' + line);
+}
+
+/** The chain each quality is meant to run. */
+const EXPECTED_CHAIN: Record<QualityLevel, string[]> = {
+  low: ['render', 'grade', 'output'],
+  medium: ['render', 'bloom', 'grade', 'output'],
+  high: ['render', 'ssao', 'bloom', 'grade', 'output'],
+  ultra: ['render', 'ssao', 'bloom', 'grade', 'output'],
+};
+
+/** What one map at one seed costs. */
+interface MapReport {
+  id: string;
+  /** The seed this run was generated from. */
+  seed: number;
+  rooms: number;
+  objects: number;
+  meshes: number;
+  drawCalls: number;
+  triangles: number;
+  /** The lights the building put in its scene. */
+  lights: number;
+  /** The lights the rule leaves lit at the high preset. */
+  lightsDrawn: number;
+  /** The lights that cast a shadow. */
+  shadowCasters: number;
+  /** The shadow-map draws measureScene counted at the yaw-sweep maximum. */
+  shadowDrawCalls: number;
+  /** The post-processing passes the high preset runs. */
+  passes: number;
+  /** The lights the culling switched off. */
+  dropped: number;
+  /** The farthest light the culling kept, and the nearest it dropped. */
+  keptFarthest: number;
+  droppedNearest: number;
+}
+
+/**
+ * The shadow-map draws a level may cost in this measurement: none.
+ *
+ * Measured across all eight maps at the yaw-sweep maximum (2026-12-18):
+ * 0 on every map. That is structural, not luck — the inspector strips
+ * castShadow from every level mesh (the game does the same at load), and
+ * the RenderSystem's own meshes do not cast, so no shadow pass has
+ * anything to draw. If a future change gives a level mesh a caster, this
+ * bound fails and the caster must be justified here with a measured
+ * headroom rule, not silently allowed.
+ */
+const SHADOW_DRAW_BOUND = 0;
+
+const reports: MapReport[] = [];
+let anyDropped = false;
+
+/** Every map at every seed: the budget must hold for the worst layout, not the measured one. */
+const MAP_SEED_RUNS = MAP_SPECS.flatMap((spec) =>
+  SEEDS.map((runSeed) => ({ spec, runSeed })),
+);
+
+for (const { spec, runSeed } of MAP_SEED_RUNS) {
+  const level = generateLevel(spec, runSeed);
+  const system = new RenderSystem();
+  // The high preset is the one the numbers are reported at.
+  system.setQuality('high');
+  system.scene.add(level.group);
+  // The game turns the building's shadow casting off when it loads it, so
+  // the measurement does the same: it has to measure the game.
+  level.group.traverse((obj) => {
+    const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
+    if (mesh.isMesh) mesh.castShadow = false;
+  });
+
+  const camera = system.camera;
+  camera.aspect = 16 / 9;
+  camera.updateProjectionMatrix();
+
+  // The places a player stands: the spawn, and the middle of every room.
+  const spots: THREE.Vector3[] = [];
+  const spawn = level.spawnPoints[0];
+  if (spawn) spots.push(new THREE.Vector3(spawn.x, spawn.y + EYE, spawn.z));
+  for (const room of level.rooms) {
+    spots.push(new THREE.Vector3(room.pos.x, room.baseY + EYE, room.pos.z));
+  }
+
+  // The worst the map can cost: the most expensive place to stand in, and
+  // the most expensive way to face from it. The old fixed -Z facing never
+  // swept the long sightlines where merged geometry and loose props spike,
+  // so the asserts below run on the MAX across yaws, per spot and per map.
+  let drawCalls = 0;
+  let triangles = 0;
+  let objects = 0;
+  let meshes = 0;
+  let shadowDrawCalls = 0;
+  for (const spot of spots) {
+    for (const yawDeg of [0, 90, 180, 270]) {
+      camera.position.copy(spot);
+      camera.rotation.set(0, THREE.MathUtils.degToRad(yawDeg), 0);
+      const cost = measureScene(system.scene, camera);
+      drawCalls = Math.max(drawCalls, cost.drawCalls);
+      triangles = Math.max(triangles, cost.triangles);
+      objects = Math.max(objects, cost.objects);
+      meshes = Math.max(meshes, cost.meshes);
+      shadowDrawCalls = Math.max(shadowDrawCalls, cost.shadowDrawCalls);
+    }
+  }
+
+  // The lights, culled from the spawn the way the game culls them.
+  const lights = collectLevelLights(level.group);
+  const cameraAt = spawn
+    ? new THREE.Vector3(spawn.x, spawn.y + EYE, spawn.z)
+    : new THREE.Vector3();
+  const culled = cullLevelLights(lights, cameraAt, ruleFor('high'));
+
+  // The lights the shader would carry at every preset.
+  const drawnByQuality: Partial<Record<QualityLevel, number>> = {};
+  for (const quality of QUALITY_ORDER) {
+    cullLevelLights(lights, cameraAt, ruleFor(quality));
+    camera.position.copy(cameraAt);
+    drawnByQuality[quality] = measureScene(system.scene, camera).lightsDrawn;
+  }
+
+  // The shadow casters: the moon of the building and the torch of the player.
+  camera.position.copy(cameraAt);
+  const shadowCasters = measureScene(system.scene, camera).shadowCasters;
+
+  const keptOfKind = (kind: string): number[] =>
+    culled.kept.filter((l) => l.kind === kind).map((l) => l.distance);
+  const droppedOfKind = (kind: string): number[] =>
+    culled.droppedByDistance.filter((l) => l.kind === kind).map((l) => l.distance);
+
+  const pointsKept = keptOfKind('point');
+  const pointsDropped = droppedOfKind('point');
+  const spotsKept = keptOfKind('spot');
+  const spotsDropped = droppedOfKind('spot');
+
+  // The culling switches off the far lights: every light it dropped is
+  // farther away than every light of its kind it kept.
+  const farEnough = (kept: number[], dropped: number[]): boolean => {
+    if (dropped.length === 0) return true;
+    if (kept.length === 0) return false;
+    return Math.min(...dropped) > Math.max(...kept);
+  };
+
+  check(
+    `map "${spec.id}" seed ${runSeed}: the scene builds and its draw calls are inside the budget`,
+    drawCalls <= FRAME_BUDGET.drawCalls,
+    `${drawCalls} of ${FRAME_BUDGET.drawCalls}`,
+  );
+  check(
+    `map "${spec.id}" seed ${runSeed}: the triangles are inside the budget`,
+    triangles <= FRAME_BUDGET.triangles,
+    `${num(triangles)} of ${num(FRAME_BUDGET.triangles)}`,
+  );
+  check(
+    `map "${spec.id}" seed ${runSeed}: the shadow-casting lights are inside the budget`,
+    shadowCasters <= FRAME_BUDGET.shadowCasters,
+    `${shadowCasters} of ${FRAME_BUDGET.shadowCasters}`,
+  );
+  check(
+    `map "${spec.id}" seed ${runSeed}: the shadow-map draws are inside the bound`,
+    shadowDrawCalls <= SHADOW_DRAW_BOUND,
+    `${shadowDrawCalls} of ${SHADOW_DRAW_BOUND}`,
+  );
+  for (const quality of QUALITY_ORDER) {
+    const drawn = drawnByQuality[quality] ?? 0;
+    check(
+      `map "${spec.id}" seed ${runSeed}: the lights drawn at ${quality} are inside the budget`,
+      drawn <= lightsAllowed(quality),
+      `${drawn} of ${lightsAllowed(quality)}`,
+    );
+  }
+  check(
+    `map "${spec.id}" seed ${runSeed}: the culling switches off the point lights that are far away`,
+    farEnough(pointsKept, pointsDropped),
+    pointsDropped.length
+      ? `${pointsDropped.length} dropped, the nearest at ${pointsDropped
+          .reduce((a, b) => Math.min(a, b))
+          .toFixed(1)} m`
+      : 'nothing to drop',
+  );
+  check(
+    `map "${spec.id}" seed ${runSeed}: the culling switches off the spot lights that are far away`,
+    farEnough(spotsKept, spotsDropped),
+    spotsDropped.length
+      ? `${spotsDropped.length} dropped, the nearest at ${spotsDropped
+          .reduce((a, b) => Math.min(a, b))
+          .toFixed(1)} m`
+      : 'nothing to drop',
+  );
+  // The nearest room practical is guaranteed its slot: three nearer
+  // generic points must not crowd the lamp of the room the camera stands
+  // in out of the low preset, and the count must not move to do it.
+  {
+    const synthetic: LevelLight[] = [];
+    const syntheticLight = (name: string, dist: number): LevelLight => {
+      const light = new THREE.PointLight(0xffffff, 1);
+      light.name = name;
+      light.position.set(dist, 0, 0);
+      return { light, kind: 'point', position: new THREE.Vector3(dist, 0, 0) };
+    };
+    for (const dist of [1, 2, 3]) synthetic.push(syntheticLight('candle-ish', dist));
+    for (const dist of [5, 6, 7, 8])
+      synthetic.push(syntheticLight(`level:practical:r${dist}`, dist));
+    const reserved = cullLevelLights(
+      synthetic,
+      new THREE.Vector3(0, 0, 0),
+      ruleFor('low'),
+    );
+    const nearestPractical = synthetic[3];
+    const farPractical = synthetic[6];
+    check(
+      `map "${spec.id}" seed ${runSeed}: the nearest practical keeps its slot at low`,
+      nearestPractical.light.visible &&
+        !farPractical.light.visible &&
+        reserved.points === ruleFor('low').points &&
+        reserved.drawn === ruleFor('low').points,
+      `points ${reserved.points} of ${ruleFor('low').points}, nearest practical ${nearestPractical.light.visible ? 'lit' : 'dark'}`,
+    );
+  }
+  if (culled.dropped > 0) anyDropped = true;
+
+  reports.push({
+    id: spec.id,
+    seed: runSeed,
+    rooms: level.rooms.length,
+    objects,
+    meshes,
+    drawCalls,
+    triangles,
+    lights: lights.length,
+    lightsDrawn: culled.drawn,
+    shadowCasters,
+    shadowDrawCalls,
+    passes: system.passNames().length,
+    dropped: culled.dropped,
+    keptFarthest: pointsKept.length ? Math.max(...pointsKept) : 0,
+    droppedNearest: pointsDropped.length
+      ? Math.min(...pointsDropped)
+      : Number.POSITIVE_INFINITY,
+  });
+}
+
+check(
+  'the culling switches the far lights off on the maps that have them',
+  anyDropped,
+  'at least one map has lights beyond the rule',
+);
+
+/* --------------------------------------------------------- the candle pool */
+
+/**
+ * The candle light pool is inside the budget, not beside it.
+ *
+ * src/game/props/candle.ts borrows each candle's light from a shared pool
+ * that stays in the scene permanently once attached (intensity 0 when
+ * unused, so the shader's point-light count never moves mid-game). Those
+ * lights are invisible to collectLevelLights and to the cull, so without
+ * this section they would sit in the shader unbudgeted and unmeasured:
+ * this spawns real candles into a measured scene and holds the total —
+ * culled level lights plus the pool — against the pool-aware budget at
+ * every preset, then proves the stability the pool exists for: the scene
+ * point-light count does not move across a second spawn, a release or a
+ * snuff, and a released candle's light goes dark instead of leaving.
+ */
+{
+  const candleSystem = new RenderSystem();
+  candleSystem.setQuality('high');
+  const candleLevel = generateLevel(MAP_SPECS[0], seed);
+  candleSystem.scene.add(candleLevel.group);
+  const candleLevelLights = collectLevelLights(candleLevel.group);
+  const candleSpawn = candleLevel.spawnPoints[0] ?? { x: 0, y: 0, z: 0 };
+  const candleCam = new THREE.Vector3(
+    candleSpawn.x,
+    candleSpawn.y + EYE,
+    candleSpawn.z,
+  );
+
+  const pointsInScene = (): number => {
+    let n = 0;
+    candleSystem.scene.traverse((obj) => {
+      if ((obj as THREE.PointLight).isPointLight === true) n++;
+    });
+    return n;
+  };
+  const poolLights = (): THREE.PointLight[] => {
+    const found: THREE.PointLight[] = [];
+    candleSystem.scene.traverse((obj) => {
+      if (obj.name === 'prop:candleLight') found.push(obj as THREE.PointLight);
+    });
+    return found;
+  };
+  const litPoolLights = (): number =>
+    poolLights().filter((light) => light.intensity > 0.01).length;
+
+  check(
+    'the candle pool size and the budget reserve agree',
+    CANDLE_POOL_SIZE === CANDLE_POOL_POINTS,
+    `${CANDLE_POOL_SIZE} pooled lights, ${CANDLE_POOL_POINTS} reserved`,
+  );
+
+  const basePoints = pointsInScene();
+  check(
+    'no candle pool lights sit in the scene before the first candle',
+    poolLights().length === 0,
+    `${basePoints} point lights in the scene`,
+  );
+
+  const makeCandle = PROP_FACTORIES['candle'];
+  check('the candle prop factory exists', typeof makeCandle === 'function');
+  if (typeof makeCandle === 'function') {
+    const spawnCandle = (dx: number) => {
+      const prop = makeCandle();
+      prop.setPosition({ x: candleSpawn.x + dx, y: candleSpawn.y, z: candleSpawn.z });
+      candleSystem.scene.add(prop.group);
+      const candle = prop as typeof prop & { setLit?: (v: number) => void };
+      candle.setLit?.(1);
+      return candle;
+    };
+
+    const first = spawnCandle(0);
+    check(
+      'the first lit candle attaches the whole pool at once',
+      poolLights().length === CANDLE_POOL_SIZE &&
+        pointsInScene() === basePoints + CANDLE_POOL_SIZE,
+      `${poolLights().length} pool lights, ${pointsInScene()} point lights in the scene`,
+    );
+
+    const second = spawnCandle(2);
+    check(
+      'a second lit candle adds no lights',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE && litPoolLights() === 2,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+
+    for (const quality of QUALITY_ORDER) {
+      cullLevelLights(candleLevelLights, candleCam, ruleFor(quality));
+      candleSystem.camera.position.copy(candleCam);
+      const drawn = measureScene(candleSystem.scene, candleSystem.camera).lightsDrawn;
+      check(
+        `with lit candles, the lights drawn at ${quality} are inside the pool-aware budget`,
+        drawn <= lightsAllowed(quality),
+        `${drawn} of ${lightsAllowed(quality)}`,
+      );
+    }
+
+    first.dispose();
+    check(
+      'releasing a candle removes no lights and darkens its light',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE &&
+        poolLights().length === CANDLE_POOL_SIZE &&
+        litPoolLights() === 1,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+
+    second.setLit?.(0);
+    check(
+      'dousing the last candle keeps the count and leaves every pool light dark',
+      pointsInScene() === basePoints + CANDLE_POOL_SIZE && litPoolLights() === 0,
+      `${pointsInScene()} point lights, ${litPoolLights()} pool lights lit`,
+    );
+    second.dispose();
+  }
+}
+
+/* ------------------------------------------------ the post-processing chain */
+
+const chainSystem = new RenderSystem();
+for (const quality of QUALITY_ORDER) {
+  chainSystem.setQuality(quality);
+  const chain = chainSystem.passNames();
+  const expected = EXPECTED_CHAIN[quality];
+  check(
+    `the post-processing chain at ${quality} is the one the budget expects`,
+    chain.join(',') === expected.join(',') && chain.length <= FRAME_BUDGET.passes,
+    `${chain.join(' -> ')} (${chain.length} of ${FRAME_BUDGET.passes} passes)`,
+  );
+}
+
+/* ------------------------------------------------------------ the torch beam */
+
+/**
+ * The beam has to be in front of the camera and never around it.
+ *
+ * The cone used to start at the lens, which put the camera inside it: every
+ * fragment of the frame was behind the cone's surface, so the whole picture
+ * carried the beam's colour and the beam read as a veil over the game.
+ *
+ * The proof does not need a picture. The camera is the origin of the beam's
+ * own space, so the camera is inside the beam exactly when the beam's
+ * geometry reaches the origin, and the beam draws nothing at the lens
+ * exactly when the alpha there is zero.
+ */
+
+const beamSystem = new RenderSystem();
+const beamMesh = beamSystem.torchBeam;
+const beamGeometry = beamMesh.geometry;
+beamGeometry.computeBoundingBox();
+const beamBox = beamGeometry.boundingBox;
+
+check(
+  'the beam does not contain the camera',
+  beamBox !== null &&
+    beamBox.max.z < 0 &&
+    !beamBox.containsPoint(new THREE.Vector3(0, 0, 0)),
+  beamBox
+    ? 'the beam reaches from z=' +
+        beamBox.min.z.toFixed(2) +
+        ' to z=' +
+        beamBox.max.z.toFixed(2) +
+        ', the camera is at z=0'
+    : 'the beam has no bounds',
+);
+
+const beamPositions = beamGeometry.getAttribute('position');
+let nearestVertex = Infinity;
+let behindTheLens = 0;
+let baseRadius = 0;
+// The tip of the cone is the nearest point of it and its mouth the farthest.
+let nearZ = -Infinity;
+let farZ = Infinity;
+for (let i = 0; i < beamPositions.count; i += 1) {
+  const x = beamPositions.getX(i);
+  const y = beamPositions.getY(i);
+  const z = beamPositions.getZ(i);
+  if (z > -BEAM_NEAR + 1e-6) behindTheLens += 1;
+  nearestVertex = Math.min(nearestVertex, Math.hypot(x, y, z));
+  nearZ = Math.max(nearZ, z);
+  farZ = Math.min(farZ, z);
+  baseRadius = Math.max(baseRadius, Math.hypot(x, y));
+}
+
+check(
+  'every part of the beam is in front of the lens',
+  behindTheLens === 0,
+  beamPositions.count +
+    ' vertices, the nearest is ' +
+    nearestVertex.toFixed(2) +
+    ' m from the camera',
+);
+
+// The cone's own half angle, from its tip to its mouth.
+const halfAngle = (Math.atan2(baseRadius, nearZ - farZ) * 180) / Math.PI;
+check(
+  'the visible cone is as wide as the torch that lights it',
+  Math.abs(halfAngle - CONFIG.flashlight.angleDeg / 2) < 0.5,
+  halfAngle.toFixed(1) +
+    ' degrees either side, the torch is ' +
+    CONFIG.flashlight.angleDeg +
+    ' degrees wide',
+);
+
+// The angle the beam takes up in the frame, from the lens.
+const seenAngle = (Math.atan2(baseRadius, -farZ) * 180) / Math.PI;
+check(
+  'the beam takes up a part of the frame and not all of it',
+  seenAngle < 45,
+  seenAngle.toFixed(1) + ' degrees either side of the middle of the frame',
+);
+
+check(
+  'the alpha at the camera is zero',
+  beamAlpha(1, 0, 0) === 0 && beamAlpha(0, 1, 0) === 0,
+  'the beam draws nothing at the lens, whatever else it is doing',
+);
+
+const beamMaterial = beamMesh.material as THREE.ShaderMaterial;
+check(
+  'the beam shader draws the same alpha the arithmetic does',
+  beamMaterial.fragmentShader.includes(BEAM_ALPHA_GLSL) &&
+    beamMaterial.fragmentShader.includes('length(vView)') &&
+    beamMaterial.uniforms.uNearFade.value === BEAM_NEAR_FADE &&
+    beamMaterial.uniforms.uOpacity.value === BEAM_OPACITY,
+  'the near fade is ' + BEAM_NEAR_FADE + ' m and the peak opacity is ' + BEAM_OPACITY,
+);
+
+check(
+  'the beam starts in front of the lens',
+  BEAM_NEAR > 0 && BEAM_NEAR_FADE >= BEAM_NEAR,
+  'the cone starts ' +
+    BEAM_NEAR +
+    ' m ahead of the lens and the alpha is fully up at ' +
+    BEAM_NEAR_FADE +
+    ' m',
+);
+
+/* ------------------------------------------------------- the ghost's figure */
+
+/**
+ * The silhouette has to read as a figure.
+ *
+ * The figure was five meshes: the robe, the cowl, the brow and the two
+ * sleeves, each of them with its own cold rim around it and all of them
+ * drawn over each other. What the player saw was therefore a set of
+ * bright-edged pieces lying on top of one another rather than a person.
+ *
+ * Nothing here is a picture. What is measured is what a picture would show:
+ * the figure is one surface and one draw call; it is the size and the shape of
+ * a person, with a hem that flares, a waist that narrows and shoulders that
+ * widen again; its eyes sit in the hollow where a face is; and the game's own
+ * `update` makes it a solid body when it is near and a shape when it is far.
+ */
+
+/** What the figure's own vertices say about its size and its shape. */
+interface FigureShape {
+  minY: number;
+  maxY: number;
+  /** The widest the figure is at the hem, the waist and the shoulders. */
+  hem: number;
+  waist: number;
+  shoulders: number;
+}
+
+/**
+ * Measures the figure from the vertices it is drawn from.
+ *
+ * @param positions the body's position attribute
+ * @returns the size of the figure and its width at three heights
+ */
+function measureFigure(positions: THREE.BufferAttribute): FigureShape {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let hem = 0;
+  let waist = 0;
+  let shoulders = 0;
+  for (let i = 0; i < positions.count; i += 1) {
+    const radius = Math.hypot(positions.getX(i), positions.getZ(i));
+    const y = positions.getY(i);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    // The widest the figure is in each band, sleeves and all. The capsule
+    // sleeves carry vertices only in their caps, so the waist band holds the
+    // robe alone.
+    if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
+    if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
+    if (y >= 1.3 && y <= 1.4) shoulders = Math.max(shoulders, radius);
+  }
+  return { minY, maxY, hem, waist, shoulders };
+}
+
+// The figure the game draws.
+const avatar = new GhostAvatar();
+const ghostMeshes: THREE.Mesh[] = [];
+avatar.group.traverse((object) => {
+  const mesh = object as THREE.Mesh;
+  if (mesh.isMesh) ghostMeshes.push(mesh);
+});
+check(
+  'the ghost is drawn as one body, one hollow and one pair of eyes',
+  ghostMeshes.length === 3,
+  ghostMeshes.length +
+    ' meshes: ' +
+    ghostMeshes.map((mesh) => mesh.material.type).join(', '),
+);
+
+// The body is one surface: the robe, the cowl, the brow and the sleeves were
+// five meshes and are one now, so the rim belongs to the figure.
+const body = ghostMeshes[0];
+const bodyPositions = body?.geometry.getAttribute('position');
+const bodyVertices = bodyPositions?.count ?? 0;
+const bodyIsReal =
+  bodyPositions !== undefined &&
+  Array.from(bodyPositions.array).every((value) => Number.isFinite(value));
+check(
+  'the body is one surface and it is a real one',
+  bodyVertices > 0 && bodyIsReal,
+  bodyVertices + ' vertices in a single geometry',
+);
+
+// The body has to be dark, but not black: the torch's light has to land on
+// something for the robe to be cloth.
+const bodyMaterial = body?.material as THREE.MeshStandardMaterial | undefined;
+const luminance = bodyMaterial
+  ? 0.2126 * bodyMaterial.color.r +
+    0.7152 * bodyMaterial.color.g +
+    0.0722 * bodyMaterial.color.b
+  : 0;
+check(
+  'the body is dark enough to be a ghost and light enough to be lit',
+  luminance > 0.008 && luminance < 0.2,
+  'the body reflects ' +
+    luminance.toFixed(4) +
+    ' of the light, a body in black reflects 0.0030',
+);
+// The figure has to be the size and the shape of a person. The numbers are
+// read off the vertices the body is drawn from, so a profile edit that turns
+// the figure into a column or a traffic cone fails here, not in a picture.
+const shape = bodyPositions ? measureFigure(bodyPositions) : null;
+
+check(
+  'the figure is as tall as a person and its hem reaches below the floor',
+  shape !== null && shape.maxY > 1.95 && shape.maxY < 2.01 && shape.minY <= -0.02,
+  shape
+    ? `the peak of the cowl is at ${shape.maxY.toFixed(3)} m and the hem at ` +
+        `${shape.minY.toFixed(3)} m, ${(shape.maxY - shape.minY).toFixed(2)} m tall`
+    : 'the body has no vertices',
+);
+
+check(
+  'the hem is wide enough to read as a robe standing on the floor',
+  shape !== null && shape.hem * 2 > 0.62,
+  shape ? `${(shape.hem * 2).toFixed(2)} m across` : 'the body has no vertices',
+);
+
+// A figure that is as wide at the waist as at the hem is a column, and one
+// that is wider at the waist than at the shoulders is a barrel.
+check(
+  'the waist is narrower than the hem and the shoulders',
+  shape !== null &&
+    shape.hem >= 0.3 &&
+    shape.hem <= 0.36 &&
+    shape.waist <= 0.26 &&
+    shape.shoulders >= 0.26,
+  shape
+    ? `${(shape.hem * 2).toFixed(2)} m across the hem, ` +
+        `${(shape.waist * 2).toFixed(2)} at the waist and ` +
+        `${(shape.shoulders * 2).toFixed(2)} at the shoulders`
+    : 'the body has no vertices',
+);
+
+// The eyes are the only bright thing on the figure, so they have to be where a
+// face is: level with the hollow, set back inside it, one either side of the
+// middle.
+const eyes = ghostMeshes.find(
+  (mesh) => (mesh.material as THREE.Material).type === 'MeshBasicMaterial',
+);
+const hollow = ghostMeshes.find((mesh) => mesh !== body && mesh !== eyes);
+eyes?.geometry.computeBoundingBox();
+const eyesBox = eyes?.geometry.boundingBox ?? null;
+check(
+  'the eyes sit in the hollow where a face is, one either side of the middle',
+  eyesBox !== null &&
+    eyesBox.min.y >= 1.52 &&
+    eyesBox.max.y <= 1.6 &&
+    eyesBox.max.z < -0.09 &&
+    Math.abs(eyesBox.min.x + eyesBox.max.x) < 1e-6,
+  eyesBox
+    ? `y ${eyesBox.min.y.toFixed(3)}..${eyesBox.max.y.toFixed(3)}, ` +
+        `z ${eyesBox.min.z.toFixed(3)}..${eyesBox.max.z.toFixed(3)}, ` +
+        `x ${eyesBox.min.x.toFixed(3)}..${eyesBox.max.x.toFixed(3)}`
+    : 'the eyes have no bounds',
+);
+
+check(
+  'the figure is painted first, then the hollow, then the eyes',
+  body !== undefined &&
+    hollow !== undefined &&
+    eyes !== undefined &&
+    body.renderOrder < hollow.renderOrder &&
+    hollow.renderOrder < eyes.renderOrder,
+  `render order ${body?.renderOrder}, ${hollow?.renderOrder}, ${eyes?.renderOrder}`,
+);
+
+// The game's own `update` decides how solid the figure is. Close and hunting
+// it is a body: nearly opaque, and it writes depth so its near side hides its
+// far side. Far away it is a shape: see-through, and it blends with what is
+// behind it instead of cutting a hole in it.
+const HERE = { x: 0, y: 0, z: 0 };
+// One long frame, so the fade has settled before it is read.
+avatar.update(HERE, 'hunt', true, 1, { x: 0, y: 0, z: 1 });
+check(
+  'a ghost that is hunting and close to the player is a solid body',
+  bodyMaterial !== undefined && bodyMaterial.opacity > 0.75 && bodyMaterial.depthWrite,
+  bodyMaterial
+    ? `opacity ${bodyMaterial.opacity.toFixed(2)}, depthWrite ${bodyMaterial.depthWrite}`
+    : 'the body has no material',
+);
+
+avatar.update(HERE, 'roam', true, 1, { x: 0, y: 0, z: 40 });
+check(
+  'a ghost that is far away is a shape and not a body',
+  bodyMaterial !== undefined && bodyMaterial.opacity < 0.75 && !bodyMaterial.depthWrite,
+  bodyMaterial
+    ? `opacity ${bodyMaterial.opacity.toFixed(2)}, depthWrite ${bodyMaterial.depthWrite}`
+    : 'the body has no material',
+);
+
+check(
+  'the hollow and the eyes never write depth, near or far',
+  hollow !== undefined &&
+    eyes !== undefined &&
+    (hollow.material as THREE.Material).depthWrite === false &&
+    (eyes.material as THREE.Material).depthWrite === false,
+  `hollow ${(hollow?.material as THREE.Material | undefined)?.depthWrite}, ` +
+    `eyes ${(eyes?.material as THREE.Material | undefined)?.depthWrite}`,
+);
+
+avatar.dispose();
+
+/* ------------------------------------------------- the adaptive quality */
+
+const system = new RenderSystem();
+system.setQuality('high');
+const governor = new AdaptiveQuality(system);
+
+let clock = 0;
+/**
+ * A measurement of a frame that took the given milliseconds.
+ *
+ * @param frameMs the frame time the frame took
+ * @returns the measurement
+ */
+function reading(frameMs: number): PerfReading {
+  // The clock moves past the governor's cooldown every time, so a change
+  // is never blocked by the last one.
+  clock += 2000;
+  return {
+    fps: 1000 / frameMs,
+    frameMs,
+    jsMs: 1.2,
+    render: null,
+    quality: system.getQuality(),
+    renderScale: system.getRenderScale(),
+    at: clock,
+  };
+}
+
+/**
+ * Feeds a measurement to the governor and does what it asks for.
+ *
+ * @param frameMs the frame time the frame took
+ * @returns what the governor asked for
+ */
+function step(frameMs: number): QualityAction | null {
+  const action = governor.update(reading(frameMs));
+  if (!action) return null;
+  if (action.kind === 'scale') system.setRenderScale(action.value);
+  else system.setEffectiveQuality(action.level);
+  return action;
+}
+
+const startScale = system.getRenderScale();
+const first = step(FRAME_BUDGET.frameMs * 2.4);
+check(
+  'the adaptive quality gives the resolution up first',
+  first?.kind === 'scale' && system.getRenderScale() < startScale,
+  `scale ${startScale} -> ${system.getRenderScale()}`,
+);
+
+let qualityAction: QualityAction | null = null;
+for (let i = 0; i < 12; i++) {
+  const action = step(FRAME_BUDGET.frameMs * 2.4);
+  if (action?.kind === 'quality') {
+    qualityAction = action;
+    break;
+  }
+}
+check(
+  'the adaptive quality drops a level when the frame is over the budget',
+  qualityAction?.kind === 'quality' && system.getQuality() === 'medium',
+  `quality ${system.getQuality()}, scale ${system.getRenderScale()}`,
+);
+
+// Let the flip interval pass so the restore is not rate-limited.
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
+const restore = step(FRAME_BUDGET.frameMs * 0.4);
+check(
+  'the adaptive quality gives the level back when the frame is under the budget',
+  restore?.kind === 'quality' && system.getQuality() === 'high',
+  `quality ${system.getQuality()}`,
+);
+
+for (let i = 0; i < 12; i++) step(FRAME_BUDGET.frameMs * 0.4);
+check(
+  'the adaptive quality gives the resolution back when the frame is under the budget',
+  system.getRenderScale() >= system.getMaxRenderScale() - 1e-6,
+  `scale ${system.getRenderScale()} of ${system.getMaxRenderScale()}`,
+);
+
+/* ------------------------------------------- the governor flip interval */
+
+// An oscillating trace around the thresholds: without the flip interval
+// every evaluation flips the quality level (each flip rebuilds the composer
+// and recompiles), so flips must stay at most one per interval window.
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
+// Ramp the resolution to its floor so slow readings propose quality drops.
+for (let i = 0; i < 8 && system.getRenderScale() > MIN_RENDER_SCALE + 1e-6; i++) {
+  step(FRAME_BUDGET.frameMs * 2.4);
+}
+const flipTimes: number[] = [];
+for (let i = 0; i < 18; i++) {
+  const before = system.getQuality();
+  step(i % 2 === 0 ? FRAME_BUDGET.frameMs * 2.4 : FRAME_BUDGET.frameMs * 0.4);
+  if (system.getQuality() !== before) flipTimes.push(clock);
+}
+let minFlipGap = Number.POSITIVE_INFINITY;
+for (let i = 1; i < flipTimes.length; i++) {
+  minFlipGap = Math.min(minFlipGap, flipTimes[i] - flipTimes[i - 1]);
+}
+check(
+  'governor quality flips are rate-limited under an oscillating trace',
+  flipTimes.length >= 2 &&
+    flipTimes.length <= 8 &&
+    minFlipGap >= GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
+  `${flipTimes.length} flips in 18 oscillating evaluations, min gap ` +
+    `${minFlipGap} ms of ${GOVERNOR_QUALITY_FLIP_INTERVAL_MS} ms`,
+);
+
+// Force one governor flip (scale to the floor, interval elapsed, one slow
+// reading), then choose manually inside the interval: setQuality bypasses.
+for (let i = 0; i < 8 && system.getRenderScale() > MIN_RENDER_SCALE + 1e-6; i++) {
+  step(FRAME_BUDGET.frameMs * 2.4);
+}
+clock += GOVERNOR_QUALITY_FLIP_INTERVAL_MS;
+step(FRAME_BUDGET.frameMs * 2.4);
+const lastFlip = clock;
+const governorFlipped = system.getQuality() !== 'high';
+system.setQuality('low');
+const manualApplied = system.getQuality() === 'low';
+system.setQuality('high');
+check(
+  'manual setQuality bypasses the governor flip interval',
+  governorFlipped && manualApplied && system.getQuality() === 'high',
+  `manual choice applied ${clock - lastFlip} ms after a governor flip`,
+);
+
+/* ------------------------------------------------------------ the overlay */
+
+const sampleReading: PerfReading = {
+  fps: 60,
+  frameMs: 16.7,
+  jsMs: 2.5,
+  render: {
+    drawCalls: 71,
+    triangles: 85100,
+    frameCalls: 156,
+    frameTriangles: 170200,
+    lightsDrawn: 17,
+    shadowCasters: 2,
+    passes: 5,
+  },
+  quality: 'high',
+  renderScale: 1,
+  at: 0,
+};
+
+const overlayText = formatPerf(sampleReading);
+check(
+  'the overlay reports the frame rate, the frame time and the units',
+  /\d+ fps/.test(overlayText) &&
+    /ms\/frame/.test(overlayText) &&
+    /\d+ calls/.test(overlayText) &&
+    /tris/.test(overlayText) &&
+    /\d+ lights/.test(overlayText) &&
+    /shadow casters/.test(overlayText),
+  overlayText.replace(/\n/g, ' | '),
+);
+
+const missingText = formatPerf({ ...sampleReading, render: null });
+check(
+  'the overlay says so when the measurement is not there',
+  missingText.includes('not measured') && !/\b0 calls/.test(missingText),
+  missingText.replace(/\n/g, ' | '),
+);
+
+check(
+  'the overlay says it is measuring before it has a reading',
+  formatPerf(null) === 'measuring…',
+  formatPerf(null),
+);
+
+/* -------------------------------------------------------------- the meter */
+
+const meterClock = 0;
+const meter = new FrameMeter(null, () => meterClock);
+meter.beginFrame(0);
+meter.endFrame();
+check(
+  'the meter refuses to report a frame rate from a single frame',
+  meter.latestReading() === null,
+  'one frame is not a frame rate',
+);
+meter.beginFrame(16.7);
+meter.endFrame();
+check(
+  'the meter refuses to report a frame rate from one period',
+  meter.latestReading() === null,
+  'one period is not a frame rate',
+);
+meter.beginFrame(33.4);
+meter.endFrame();
+const meterReading = meter.latestReading();
+check(
+  'the meter reports once it has two periods',
+  meterReading !== null && Math.abs(meterReading.frameMs - 16.7) < 0.001,
+  meterReading ? meterReading.frameMs.toFixed(2) + ' ms' : 'no reading',
+);
+
+/* --------------------------------------------------------------- the report */
+
+console.log('');
+console.log('umbra frame budget');
+console.log('------------------');
+console.log(
+  `budget: ${FRAME_BUDGET.drawCalls} draw calls · ${num(FRAME_BUDGET.triangles)} triangles · ` +
+    `${FRAME_BUDGET.shadowCasters} shadow casters · ${FRAME_BUDGET.passes} passes · ` +
+    `${FRAME_BUDGET.jsFrameMs} ms of JavaScript · ${FRAME_BUDGET.targetFps} fps target`,
+);
+console.log('');
+console.log(
+  pad('map', 16) +
+    pad('seed', 11) +
+    pad('rooms', 7) +
+    pad('objects', 9) +
+    pad('meshes', 8) +
+    pad('calls', 7) +
+    pad('triangles', 11) +
+    pad('lights', 8) +
+    pad('drawn', 7) +
+    pad('shadow', 8) +
+    pad('shadraw', 9) +
+    pad('passes', 8) +
+    pad('dropped', 9) +
+    'against the budget',
+);
+for (const report of reports) {
+  console.log(
+    pad(report.id, 16) +
+      pad(report.seed, 11) +
+      pad(report.rooms, 7) +
+      pad(report.objects, 9) +
+      pad(report.meshes, 8) +
+      pad(report.drawCalls, 7) +
+      pad(num(report.triangles), 11) +
+      pad(report.lights, 8) +
+      pad(report.lightsDrawn, 7) +
+      pad(report.shadowCasters, 8) +
+      pad(report.shadowDrawCalls, 9) +
+      pad(report.passes, 8) +
+      pad(report.dropped, 9) +
+      `${FRAME_BUDGET.drawCalls} calls · ${num(FRAME_BUDGET.triangles)} tris`,
+  );
+}
+console.log('');
+console.log('the lights the shader would carry, by preset:');
+for (const quality of QUALITY_ORDER) {
+  console.log(
+    '  ' +
+      pad(quality, 8) +
+      pad(lightsAllowed(quality), 5) +
+      'lights allowed  (' +
+      ruleFor(quality).points +
+      ' point, ' +
+      ruleFor(quality).spots +
+      ' spot, 3 carried, 2 always)',
+  );
+}
+console.log('');
+
+if (failures > 0) {
+  console.error('FAIL: ' + failures + ' performance check(s) failed');
+  process.exit(1);
+} else {
+  console.log('Every performance check passed.');
+}

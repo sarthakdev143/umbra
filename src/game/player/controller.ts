@@ -29,6 +29,10 @@ export const PLAYER_FOOT_OFFSET =
 const CAPSULE_HALF_HEIGHT =
   (CONFIG.world.playerHeight - CONFIG.world.playerRadius) * 0.5;
 
+/** Capsule half-height while crouching, for the crouched body height. */
+const CROUCH_HALF_HEIGHT =
+  (CONFIG.world.playerCrouchHeight - CONFIG.world.playerRadius) * 0.5;
+
 export interface PlayerFrame {
   pos: { x: number; y: number; z: number };
   yaw: number;
@@ -77,6 +81,21 @@ export class PlayerController {
   private lastPos = new THREE.Vector3();
   private speedValue = 0;
   private breathPhase = 0;
+  /** Whether the last sweep ended on ground; the vertical velocity reads it. */
+  private grounded = false;
+  /** Eye height, eased between standing and crouching so the view does not snap. */
+  private eyeHeight: number = CONFIG.world.playerHeight;
+  /** Live capsule half-height, eased with the crouch like the eye height. */
+  private capsuleHalfHeight: number = CAPSULE_HALF_HEIGHT;
+  /** True while a low obstruction is holding the stand-up down. */
+  private headBlocked = false;
+  /**
+   * Vertical velocity, owned by the controller. Reading it back from the
+   * kinematic body's linvel would feed last frame's movement (including
+   * the crouch half-height delta riding in desired.y) back in as fresh
+   * velocity — an upward stand-up would compound until launch.
+   */
+  private vy = 0;
 
   constructor(
     physics: PhysicsWorld,
@@ -125,7 +144,32 @@ export class PlayerController {
   /** Teleport (used on respawn and on map load). */
   placeAt(p: { x: number; y: number; z: number }): void {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    // A teleport must not carry velocity with it. Vertical velocity is
+    // owned state (gravity accumulates it, a jump assigns it, grounded
+    // resets it), so the destination starts from zero — a jump in flight
+    // or a fall cannot relaunch or sink the investigator from here.
+    this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
+    this.vy = 0;
     this.lastPos.set(p.x, p.y, p.z);
+    // The camera follows the teleport in the same call: it is only
+    // written by updateCamera, so without this the frame after a rescue
+    // still renders (and reads) from the pre-teleport fall.
+    this.snapCamera(p);
+  }
+
+  /** Put the camera where updateCamera would put it for this body position. */
+  private snapCamera(pos: { x: number; y: number; z: number }): void {
+    const cam = this.render.camera;
+    const footOffset = this.capsuleHalfHeight + CONFIG.world.playerRadius;
+    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
+    cam.position.set(pos.x, pos.y + height, pos.z);
+    cam.rotation.set(0, 0, 0);
+    cam.rotateY(this.yaw + this.sway.x);
+    cam.rotateX(this.pitch + this.sway.y);
+    if (this.dead) {
+      cam.position.y =
+        pos.y - this.capsuleHalfHeight - CONFIG.world.playerRadius + 0.25;
+    }
   }
 
   update(dt: number): void {
@@ -136,6 +180,37 @@ export class PlayerController {
     const s = this.input.sample();
     this.crouch = s.crouch;
     this.sprint = s.sprint && !this.crouch && this.stamina > 1;
+
+    // The capsule follows the crouch: its half-height eases toward the
+    // crouched or standing value, and the same delta rides along in the
+    // sweep's desired movement below, so the feet stay planted instead
+    // of the collider hovering above the floor (or the camera dropping
+    // twice, once for each). Teleporting the body by the delta instead
+    // would fight the sweep's depenetration frame after frame.
+    let halfDelta = 0;
+    if (!this.dead) {
+      const halfTarget = this.crouch ? CROUCH_HALF_HEIGHT : CAPSULE_HALF_HEIGHT;
+      const prevHalf = this.capsuleHalfHeight;
+      // Standing up under a low obstruction must not grow the capsule
+      // through it: probe the full stand-up movement with the same sweep
+      // the walk uses, and hold the crouched height while it is blocked.
+      // Shrinking never needs the probe — there is always room smaller.
+      let blocked = false;
+      if (halfTarget > prevHalf) {
+        const probe = this.physics.getController();
+        const needed = halfTarget - prevHalf;
+        probe.computeColliderMovement(this.collider, { x: 0, y: needed, z: 0 });
+        blocked = probe.computedMovement().y < needed - 0.011;
+      }
+      this.headBlocked = blocked;
+      if (!blocked) {
+        this.capsuleHalfHeight += (halfTarget - prevHalf) * Math.min(1, dt * 10);
+        halfDelta = this.capsuleHalfHeight - prevHalf;
+        if (Math.abs(halfDelta) > 1e-5) {
+          this.collider.setHalfHeight(this.capsuleHalfHeight);
+        }
+      }
+    }
 
     const controller = this.physics.getController();
     const cur = this.body.translation();
@@ -156,33 +231,42 @@ export class PlayerController {
     else if (this.sprint) target = CONFIG.world.sprintSpeed;
     if (this.dead) target = 0;
 
-    const desired = { x: dx * target * dt, y: 0, z: dz * target * dt };
-    controller.computeColliderMovement(this.collider, desired);
-    const corrected = controller.computedMovement();
-
-    // Vertical velocity is our own (Rapier's controller handles ground contact only).
-    const velY = this.body.linvel().y;
-    let vy = velY + CONFIG.world.gravity * dt;
-    if (s.jump && !this.dead && this.stamina > 8 && controller.computedGrounded()) {
-      vy = CONFIG.world.jumpSpeed;
+    // Vertical velocity is our own, and it goes through the same sweep as the
+    // walk: a jump that is added to the position afterwards passes through
+    // ceilings, and a fall added afterwards passes through floors.
+    this.vy += CONFIG.world.gravity * dt;
+    if (this.dead) {
+      this.vy = 0;
+    } else if (s.jump && this.grounded && this.stamina > 8) {
+      this.vy = CONFIG.world.jumpSpeed;
       this.stamina -= 8;
     }
-    if (controller.computedGrounded() && vy < 0) vy = -1.2;
+    // While standing on ground gravity must not build up, or the first frame
+    // after a step down would already be a fall.
+    if (this.grounded && this.vy < 0) this.vy = 0;
+
+    const desired = {
+      x: dx * target * dt,
+      y: this.vy * dt + halfDelta,
+      z: dz * target * dt,
+    };
+
+    controller.computeColliderMovement(this.collider, desired);
+    const corrected = controller.computedMovement();
+    this.grounded = controller.computedGrounded();
 
     const next = {
       x: cur.x + corrected.x,
-      y: cur.y + corrected.y + vy * dt,
+      y: cur.y + corrected.y,
       z: cur.z + corrected.z,
     };
 
-    if (!this.dead) {
-      this.body.setNextKinematicTranslation(next);
+    if (this.dead) {
+      // The slump is the camera's, not the body's: a corpse that sinks through
+      // the floor leaves the level looking broken.
+      this.body.setNextKinematicTranslation({ x: cur.x, y: cur.y, z: cur.z });
     } else {
-      this.body.setNextKinematicTranslation({
-        x: cur.x,
-        y: cur.y - 0.6 * dt,
-        z: cur.z,
-      });
+      this.body.setNextKinematicTranslation(next);
     }
 
     const applied = this.body.translation();
@@ -226,16 +310,6 @@ export class PlayerController {
     this.sanity = clamp(this.sanity + rate * dt, 0, CONFIG.sanity.max);
   }
 
-  /** Extra sanity pressure from the ghost's proximity (host-driven). */
-  applyGhostPressure(amount: number, dt: number): void {
-    if (this.dead) return;
-    this.sanity = clamp(
-      this.sanity - CONFIG.sanity.decayNearGhost * amount * dt,
-      0,
-      CONFIG.sanity.max,
-    );
-  }
-
   private updateCamera(dt: number, _s: ReturnType<InputManager['sample']>): void {
     const cam = this.render.camera;
 
@@ -259,15 +333,20 @@ export class PlayerController {
     this.sway.lerp(this.swayTarget, Math.min(1, dt * 6));
 
     const pos = this.body.translation();
-    const eye = this.crouch
-      ? CONFIG.world.playerCrouchHeight
-      : CONFIG.world.playerHeight;
+    // The eye follows the held capsule, not just the crouch input: while
+    // a low ceiling holds the stand-up down, the eye stays down with it
+    // instead of rising into the obstruction the body cannot enter.
+    const eyeTarget =
+      this.crouch || this.headBlocked
+        ? CONFIG.world.playerCrouchHeight
+        : CONFIG.world.playerHeight;
+    this.eyeHeight += (eyeTarget - this.eyeHeight) * Math.min(1, dt * 10);
 
     // The rigid body's origin is the CENTRE of the capsule, so the feet sit a
     // capsule-height below it. The camera must be measured from the feet, or the
     // investigator's head ends up a metre too high — level with the ceiling.
-    const footOffset = CAPSULE_HALF_HEIGHT + CONFIG.world.playerRadius;
-    const height = eye + CONFIG.world.eyeOffset - footOffset;
+    const footOffset = this.capsuleHalfHeight + CONFIG.world.playerRadius;
+    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
 
     cam.position.set(pos.x + bobX, pos.y + height + bobY, pos.z);
     cam.rotation.set(0, 0, 0);
@@ -277,7 +356,8 @@ export class PlayerController {
 
     // Dead players slump to the floor.
     if (this.dead)
-      cam.position.y = pos.y - CAPSULE_HALF_HEIGHT - CONFIG.world.playerRadius + 0.25;
+      cam.position.y =
+        pos.y - this.capsuleHalfHeight - CONFIG.world.playerRadius + 0.25;
   }
 
   private updateTorch(dt: number): void {

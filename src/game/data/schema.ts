@@ -45,8 +45,6 @@ export interface ToolDef {
 export interface GhostAbilities {
   /** Spirit box never responds. */
   hideFromSpiritBox?: boolean;
-  /** Only moves while nobody is looking at it. */
-  onlyMovesWhenUnobserved?: boolean;
   /** Can pick up and relocate salt piles. */
   stealsSalt?: boolean;
   /** Mimics player voices through the spirit box. */
@@ -83,6 +81,13 @@ export interface GhostDef {
   description: string;
   /** Sound ids the audio engine should play for this ghost. */
   sound: { idle: string; hunt: string; event: string };
+  /**
+   * The voice of this ghost, when the real game gives it one.
+   *
+   * The Banshee and the Dayan are female only. Every other ghost has both a
+   * male and a female version, so they carry no voice of their own here.
+   */
+  voice?: 'male' | 'female';
   /**
    * The difficulty tier this ghost is hunting under.
    *
@@ -187,7 +192,15 @@ export interface DoorDef {
   width: number;
   height: number;
   open: boolean;
-  locked: boolean;
+  /**
+   * How far the leaf swings when the door is opened, in radians.
+   *
+   * The leaf is built on a hinge at the door's edge and turned by this angle,
+   * so a door the ghost opens has a swing of its own. It is the angle the door
+   * is open by when `open` is true, and the angle it opens to when it is not.
+   * Left out by a door that was not built by the generator.
+   */
+  theta?: number;
 }
 
 export interface LightInstance {

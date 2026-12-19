@@ -8,7 +8,10 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
-    chunkSizeWarningLimit: 4096,
+    // The entry chunk is ~5.4 MB: three, rapier and trystero are all eagerly in
+    // its graph and cannot be split without a load-order rewrite. Accepted; the
+    // size warning is advisory only.
+    chunkSizeWarningLimit: 6144,
   },
   // Rapier ships its wasm inlined as base64, so it must not be pre-bundled.
   optimizeDeps: { exclude: ['@dimforge/rapier3d-compat'] },

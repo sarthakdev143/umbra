@@ -48,6 +48,8 @@ import {
   mixObjectiveSeed,
 } from './item.js';
 import type { ObjectiveItem } from './item.js';
+import { isPhysicalObjective, objectiveRule } from './rules.js';
+import type { ObjectiveKind } from './rules.js';
 
 export type { ObjectiveItem };
 
@@ -63,6 +65,12 @@ export interface ObjectiveContext {
   ghostPos: Vec3 | null;
   /** True when the ghost is close enough to destroy the item. */
   ghostNear: (pos: Vec3) => boolean;
+  /**
+   * Reliable evidence readings the team currently holds. Absent means 0:
+   * a gated item (the sealed relic) stays sealed until a host supplies a
+   * count - the seal holds by default, never by accident of omission.
+   */
+  readingsCount?: number;
   random: () => number;
   /** Emit a world event so clients can play the matching sound. */
   emit: (event: {
@@ -77,15 +85,23 @@ export interface ObjectiveContext {
 export interface ObjectiveSystem {
   /** Place the item for a contract. Returns null when the objective needs no item. */
   spawn(
-    kind: 'bone' | 'urn' | 'relic',
+    kind: ObjectiveKind,
     level: LevelData,
     seed: number,
+    place?: Vec3,
   ): ObjectiveItem | null;
   update(dt: number, ctx: ObjectiveContext): void;
   /** Try to pick the item up. Returns true when it was picked up. */
   tryPickup(playerId: PlayerId, pos: Vec3): boolean;
   /** Drop the item where the player stands. */
   drop(playerId: PlayerId, pos: Vec3): boolean;
+  /**
+   * Adopt a carrier from the published contract after a host takeover:
+   * the item was picked up on another machine, so this replica starts
+   * carried by that player at that position. Refuses (false) when there
+   * is no live item, it is already carried, or the kind does not match.
+   */
+  restoreCarrier(playerId: PlayerId, pos: Vec3, kind?: ObjectiveKind): boolean;
   /** True when the carried item is inside the van radius: the contract is complete. */
   isDelivered(pos: Vec3, radius?: number): boolean;
   /** The item destroyed by the ghost: the contract is lost. */
@@ -99,12 +115,52 @@ export interface ObjectiveSystem {
 const PICKUP_RANGE = 1.6;
 
 /**
- * How close the investigator has to be to hear the objective.
+ * How close the investigator has to be to hear the objective, in metres.
  *
  * A contract where the bone cannot be found is a contract nobody finishes,
  * so the objective makes itself known when they are close.
  */
 const HINT_RANGE = 5.5;
+
+/**
+ * How much further the objective calls as the night goes on, in metres a
+ * minute.
+ *
+ * An objective nobody has found after ten minutes is an objective in a room
+ * nobody has walked into. The night says so rather than leaving the contract
+ * unwinnable.
+ */
+const HINT_GROWTH_PER_MINUTE = 2.5;
+
+/** The furthest the objective ever calls, in metres. */
+const HINT_RANGE_MAX = 30;
+
+/**
+ * The kinds of item the ghost can break while they lie on the floor.
+ *
+ * The bone and the urn can be taken away from the team. The relic and the
+ * keys cannot: the relic is the hard objective and the keys are the way out,
+ * and neither of them is lost to a ghost that happens to walk past.
+ */
+export const DESTROYABLE_KINDS: readonly ObjectiveKind[] = ['bone', 'urn'];
+
+/**
+ * Sustained carrier sprint that shatters the urn, in seconds - mirroring
+ * the ghost-linger time in main's ghostNear pressure (1.5 s), so the two
+ * fragilities read at the same tempo. A warning rattles at half of it.
+ */
+const URN_SPRINT_SHATTER_SECONDS = 1.5;
+const URN_SPRINT_WARN_SECONDS = URN_SPRINT_SHATTER_SECONDS / 2;
+
+/**
+ * How far the objective calls for help on this night, in metres.
+ *
+ * Pure arithmetic on the match clock, so the host and every client agree.
+ */
+export function hintRange(time: number): number {
+  const minutes = Math.max(0, time) / 60;
+  return Math.min(HINT_RANGE_MAX, HINT_RANGE + minutes * HINT_GROWTH_PER_MINUTE);
+}
 
 /** How often the hint repeats, in seconds. */
 const HINT_INTERVAL = 7;
@@ -148,19 +204,30 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   /** How long until the objective speaks again. */
   private hintTimer = 0;
   /** Which objective this contract hides. */
-  private kind: 'bone' | 'urn' | 'relic' = 'bone';
+  private kind: ObjectiveKind = 'bone';
   /** Height of the item above the floor while it falls after a drop. */
   private fallHeight = 0;
   private fallVelocity = 0;
   private falling = false;
+  /** Latest readings count from the host context; absent stays 0 (sealed). */
+  private readings = 0;
+  /** Consecutive seconds the urn's carrier has been sprinting. */
+  private sprintTimer = 0;
+  /** Whether the urn has already rattled its warning this sprint run. */
+  private sprintWarned = false;
 
   spawn(
-    kind: 'bone' | 'urn' | 'relic',
+    kind: ObjectiveKind,
     level: LevelData,
     seed: number,
+    place?: Vec3,
   ): ObjectiveItem | null {
+    // Only the objectives with an object in the world have anything to
+    // spawn: the board, the camera, the smoke and the capture are finished
+    // by the team, not by a prop on the floor.
+    if (!isPhysicalObjective(kind)) return null;
     const mixed = mixObjectiveSeed(seed, kind);
-    const item = createObjectiveItem(kind, level, mixed);
+    const item = createObjectiveItem(kind, level, mixed, place);
     if (!item) return null;
 
     this.current = item;
@@ -168,15 +235,20 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     this.level = level;
     this.vanPos = null;
     this.carrierPos = null;
+    this.readings = 0;
+    this.hintTimer = 0;
     this.pending.length = 0;
     this.falling = false;
     this.fallHeight = 0;
     this.fallVelocity = 0;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     this.jitterRng = new Rng((mixed ^ 0x9e3779b9) >>> 0);
     return item;
   }
 
   update(dt: number, ctx: ObjectiveContext): void {
+    if (ctx.readingsCount !== undefined) this.readings = ctx.readingsCount;
     const item = this.current;
     if (!item) return;
 
@@ -186,12 +258,14 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       this.pending.length = 0;
     }
 
-    // The objective makes itself known when the investigator is close.
+    // The objective makes itself known when the investigator is close, and
+    // it calls a little further as the night goes on.
     if (!item.carried && !item.destroyed) {
+      const range = hintRange(ctx.time);
       let close = false;
       for (const player of ctx.players) {
         if (player.dead) continue;
-        if (distance2D(item.pos, player.pos) <= HINT_RANGE) {
+        if (distance2D(item.pos, player.pos) <= range) {
           close = true;
           break;
         }
@@ -225,7 +299,51 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       ? ctx.players.find((player) => player.id === item.carrierId)
       : undefined;
 
-    if (item.carried) {
+    if (item.carried && (!carrier || carrier.dead)) {
+      // The carrier is dead or gone: the item drops where they fell
+      // instead of riding the corpse forever (which also locked it
+      // against pickup). Same transition as an explicit drop, then the
+      // floor settle below takes it from there.
+      const goneId = item.carrierId;
+      item.carried = false;
+      item.carrierId = null;
+      this.sprintTimer = 0;
+      this.sprintWarned = false;
+      this.falling = true;
+      this.fallHeight = DROP_FALL;
+      this.fallVelocity = 0;
+      ctx.emit({
+        kind: 'objectiveDrop',
+        pos: { ...item.pos },
+        id: item.id,
+        data: { itemKind: item.kind, playerId: goneId },
+      });
+    } else if (item.carried) {
+      // The urn is fragile in the carrier's hands: sustained sprinting
+      // rattles it (warning at half the limit), then shatters it. The
+      // timer is consecutive - any non-sprint frame resets it, so brief
+      // bursts are safe. The bone has no such pressure.
+      if (item.kind === 'urn' && carrier?.sprint) {
+        this.sprintTimer += dt;
+        if (this.sprintTimer >= URN_SPRINT_WARN_SECONDS && !this.sprintWarned) {
+          this.sprintWarned = true;
+          ctx.emit({
+            kind: 'objectiveWarn',
+            pos: { ...item.pos },
+            id: item.id,
+            data: { kind: 'urn', sprintFor: this.sprintTimer },
+          });
+        }
+        if (this.sprintTimer > URN_SPRINT_SHATTER_SECONDS) {
+          this.sprintTimer = 0;
+          this.sprintWarned = false;
+          this.destroyItem(item, ctx);
+          return;
+        }
+      } else {
+        this.sprintTimer = 0;
+        this.sprintWarned = false;
+      }
       if (carrier) {
         // The item rides in front of the carrier, at chest height.
         const forwardX = -Math.sin(carrier.yaw);
@@ -243,15 +361,20 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
 
     this.carrierPos = null;
 
-    // The ghost breaks the bone and the urn while they lie on the floor. The
-    // relic is the hard objective: it cannot be destroyed.
-    if (item.kind !== 'relic' && ctx.ghostNear(item.pos)) {
+    // The ghost breaks the bone and the urn while they lie on the floor.
+    if (DESTROYABLE_KINDS.includes(item.kind) && ctx.ghostNear(item.pos)) {
       this.destroyItem(item, ctx);
       return;
     }
 
-    // Settle onto the floor after a drop.
-    const floorY = this.floorFor(item.pos.x, item.pos.z, item.pos.y);
+    // Settle onto the floor after a drop. The reference is the surface the
+    // item already rests on, not its own lifted height: feeding pos.y back
+    // lifts it by the clearance every frame when no room contains the point.
+    const floorY = this.floorFor(
+      item.pos.x,
+      item.pos.z,
+      item.pos.y - ITEM_FLOOR_CLEARANCE,
+    );
     if (this.falling) {
       this.fallVelocity += GRAVITY * dt;
       this.fallHeight += this.fallVelocity * dt;
@@ -270,6 +393,23 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     const item = this.current;
     if (!item || item.destroyed || item.carried) return false;
     if (distance2D(item.pos, pos) > PICKUP_RANGE) return false;
+    // The sealed relic: below the readings threshold the seal holds -
+    // refused, with an objectiveSealed event so the refusal is visible.
+    const required = objectiveRule(item.kind).requiresReadings ?? 0;
+    if (required > 0 && this.readings < required) {
+      this.pending.push({
+        kind: 'objectiveSealed',
+        pos: { ...item.pos },
+        id: item.id,
+        data: {
+          itemKind: item.kind,
+          playerId,
+          readings: this.readings,
+          required,
+        },
+      });
+      return false;
+    }
 
     item.carried = true;
     item.carrierId = playerId;
@@ -298,6 +438,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
 
     item.carried = false;
     item.carrierId = null;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     item.pos.x = x;
     item.pos.z = z;
     item.pos.y = floorY + ITEM_FLOOR_CLEARANCE;
@@ -311,6 +453,24 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       id: item.id,
       data: { itemKind: item.kind, playerId },
     });
+    return true;
+  }
+
+  restoreCarrier(playerId: PlayerId, pos: Vec3, kind?: ObjectiveKind): boolean {
+    const item = this.current;
+    if (!item || item.destroyed || item.carried) return false;
+    if (kind !== undefined && kind !== item.kind) return false;
+    item.carried = true;
+    item.carrierId = playerId;
+    item.pos.x = pos.x;
+    item.pos.y = pos.y;
+    item.pos.z = pos.z;
+    this.carrierPos = { x: pos.x, y: pos.y, z: pos.z };
+    this.falling = false;
+    this.fallHeight = 0;
+    this.fallVelocity = 0;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     return true;
   }
 
@@ -364,6 +524,12 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   }
 
   private floorFor(x: number, z: number, fallback: number): number {
-    return this.level ? floorHeightAt(this.level, x, z, fallback) : fallback;
+    if (!this.level) return fallback;
+    // NaN sentinel: floorHeightAt returns the fallback untouched when no
+    // room contains the point, which would leave an item dropped outside
+    // every room (porch, yard) hovering at chest height forever. Outside
+    // is the exterior ground: the level bounds' floor.
+    const found = floorHeightAt(this.level, x, z, Number.NaN);
+    return Number.isNaN(found) ? this.level.bounds.min.y : found;
   }
 }

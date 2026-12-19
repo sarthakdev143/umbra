@@ -569,6 +569,13 @@ async function buildOutputManifest(src, classes, outDir) {
         provider: entry.provider,
         license: entry.license,
         use: entry.use,
+        // Whether the game plays this recording.
+        //
+        // It does not: the engine asks the synthesis registry first and only
+        // looks for a file when there is no generator, and every sound the
+        // game asks for has one. The manifest says so, rather than leaving a
+        // reader to assume that a published recording is a heard one.
+        played: false,
       });
     }
   }
@@ -655,6 +662,13 @@ function buildCredits(src, manifest) {
   if (manifest.audio.length) {
     L.push('## Audio (real recorded sound effects)');
     L.push('');
+    if (manifest.playback) {
+      L.push(
+        'These are fetched and published, and the game does not play them: ' +
+          manifest.playback.why,
+      );
+      L.push('');
+    }
     L.push('| Asset | Category | Title | Source URL | Source page | Licence | Path |');
     L.push('| --- | --- | --- | --- | --- | --- | --- |');
     for (const m of manifest.audio) {
@@ -893,6 +907,8 @@ async function main() {
   if (classes.audio) manifest.audio = built.audio;
   manifest.generated = new Date().toISOString();
   if (src.missing) manifest.missing = src.missing;
+  // What the game plays, in the manifest the game reads.
+  if (src.playback) manifest.playback = src.playback;
 
   // Track download failures so tools/gen-textures.mjs can fill the gaps.
   const prevFailed = Array.isArray(manifest.failed) ? manifest.failed : [];

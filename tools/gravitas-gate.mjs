@@ -13,8 +13,15 @@
  * Usage: node tools/gravitas-gate.mjs <contract.json> [--repo <dir>]
  */
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -110,13 +117,45 @@ writeFileSync(
 
 const required = new Set(contract.required_validators ?? []);
 const declared = (contract.validators ?? []).filter((v) => required.has(v.id));
+// Cheap validators first so a trivial failure is found before the browser legs.
+declared.sort((a, b) => (a.timeout ?? 300) - (b.timeout ?? 300));
 if (declared.length === 0) {
   console.error('the contract declares no required validators');
   process.exit(2);
 }
 
+// Diagnostic checkpoint, refreshed after every validator: if the job is
+// killed at its wall-clock cap mid-run, the session artifact still says how
+// far the gate got. This is never read for the verdict — the proof and the
+// exit code below are the only pass signals — and the next run deletes the
+// session directory (above) before writing a fresh one.
+const checkpointPath = join(sessionDir, 'checkpoint.json');
+const completedIds = [];
+const failedIds = [];
+const writeCheckpoint = () => {
+  const tmpPath = checkpointPath + '.tmp';
+  writeFileSync(
+    tmpPath,
+    JSON.stringify(
+      {
+        task_id: contract.task_id,
+        phase: 'validators',
+        completed: [...completedIds],
+        failed: [...failedIds],
+        total: declared.length,
+        updated_at: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+  renameSync(tmpPath, checkpointPath);
+};
+writeCheckpoint();
+
 let failed = 0;
-for (const validator of declared) {
+
+const buildRun = (validator) => {
   const run = [
     validatorRunner,
     '--session-dir',
@@ -131,13 +170,189 @@ for (const validator of declared) {
   for (const criterion of validator.criterion_ids ?? [])
     run.push('--criterion-id', criterion);
   run.push('--', ...validator.command);
+  return run;
+};
 
-  console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
-  const result = spawnSync(python, run, { cwd: repo, stdio: 'inherit', shell: false });
-  if (result.status !== 0) {
+const recordResult = (validator, code, startedAt) => {
+  console.log(
+    '--- ' +
+      validator.id +
+      ' took ' +
+      Math.round((Date.now() - startedAt) / 1000) +
+      's',
+  );
+  if (code !== 0) {
     failed += 1;
-    console.log('--- ' + validator.id + ' FAILED (exit ' + result.status + ')');
+    failedIds.push(validator.id);
+    console.log('--- ' + validator.id + ' FAILED (exit ' + code + ')');
   }
+  completedIds.push(validator.id);
+  writeCheckpoint();
+};
+
+const runSerial = (validator) => {
+  const startedAt = Date.now();
+  const result = spawnSync(python, buildRun(validator), {
+    cwd: repo,
+    stdio: 'inherit',
+    shell: false,
+  });
+  recordResult(validator, result.status ?? 1, startedAt);
+};
+
+// Optional overlap (UMBRA_GATE_OVERLAP=1): VAL-005 and VAL-042 run at the
+// same time, each with its own preview/relay ports and artifacts root
+// (gravitas-e2e reads UMBRA_PREVIEW_PORT / UMBRA_RELAY_PORT /
+// UMBRA_ARTIFACTS). UMBRA_BASE/UMBRA_RELAY are set explicitly per leg, to
+// exactly the URLs gravitas-e2e derives from the ports (its PREVIEW/RELAY_WS
+// defaults), because a parent UMBRA_BASE/UMBRA_RELAY would otherwise leak
+// identically into both legs and defeat the port separation. Sharing one
+// session is safe: validator_runner appends
+// evidence through append_evidence under the session file lock, which
+// serializes chain-verify, write and anchor per append; checkpoints are
+// written from this single thread between awaits; and both legs write only
+// gitignored artifacts, so snapshot freshness is unaffected. Unset, the
+// loop below is the plain serial path, unchanged.
+const OVERLAP_ENV = {
+  'VAL-005': {
+    UMBRA_PREVIEW_PORT: '4173',
+    UMBRA_RELAY_PORT: '8787',
+    UMBRA_ARTIFACTS: 'e2e-artifacts',
+    UMBRA_BASE: 'http://127.0.0.1:4173',
+    UMBRA_RELAY: 'ws://127.0.0.1:8787/relay',
+  },
+  'VAL-042': {
+    UMBRA_PREVIEW_PORT: '4273',
+    UMBRA_RELAY_PORT: '9787',
+    UMBRA_ARTIFACTS: 'e2e-artifacts-042',
+    UMBRA_BASE: 'http://127.0.0.1:4273',
+    UMBRA_RELAY: 'ws://127.0.0.1:9787/relay',
+  },
+  'VAL-006': {
+    UMBRA_PREVIEW_PORT: '4373',
+    UMBRA_RELAY_PORT: '10887',
+    UMBRA_ARTIFACTS: 'e2e-artifacts-006',
+    UMBRA_BASE: 'http://127.0.0.1:4373',
+    UMBRA_RELAY: 'ws://127.0.0.1:10887/relay',
+  },
+  'VAL-044': {
+    UMBRA_PREVIEW_PORT: '4473',
+    UMBRA_RELAY_PORT: '11887',
+    UMBRA_ARTIFACTS: 'e2e-artifacts-044',
+    UMBRA_BASE: 'http://127.0.0.1:4473',
+    UMBRA_RELAY: 'ws://127.0.0.1:11887/relay',
+  },
+};
+const byId = new Map(declared.map((validator) => [validator.id, validator]));
+
+// Pairs syntax: UMBRA_GATE_OVERLAP_PAIRS="VAL-005+VAL-042;VAL-006+VAL-044"
+// (pairs separated by ';', the two members by '+'). Unset, the default is
+// the single VAL-005+VAL-042 pair. A validator may appear in at most one
+// pair, must exist in the contract and have an OVERLAP_ENV assignment;
+// anything else refuses loudly here rather than double-running a leg.
+const parseOverlapPairs = () => {
+  if (process.env.UMBRA_GATE_OVERLAP !== '1') return [];
+  const raw = process.env.UMBRA_GATE_OVERLAP_PAIRS;
+  const specs =
+    raw && raw.trim()
+      ? raw
+          .split(';')
+          .map((spec) => spec.trim())
+          .filter(Boolean)
+      : ['VAL-005+VAL-042'];
+  const pairs = [];
+  const claimed = new Map();
+  const refuse = (message) => {
+    console.error('UMBRA_GATE_OVERLAP_PAIRS: ' + message + '; refusing to overlap');
+    process.exit(2);
+  };
+  for (const spec of specs) {
+    const members = spec
+      .split('+')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (members.length !== 2 || members[0] === members[1]) {
+      refuse('pair "' + spec + '" must name exactly two distinct validators');
+    }
+    for (const id of members) {
+      if (!byId.has(id))
+        refuse('unknown validator "' + id + '" in pair "' + spec + '"');
+      if (!OVERLAP_ENV[id]) {
+        refuse('validator "' + id + '" has no OVERLAP_ENV port assignment');
+      }
+      if (claimed.has(id)) {
+        refuse(
+          'validator "' +
+            id +
+            '" appears in two pairs ("' +
+            claimed.get(id) +
+            '" and "' +
+            spec +
+            '")',
+        );
+      }
+      claimed.set(id, spec);
+    }
+    pairs.push(members);
+  }
+  return pairs;
+};
+const overlapPairs = parseOverlapPairs();
+const pairById = new Map();
+for (const pair of overlapPairs) {
+  for (const id of pair) pairById.set(id, pair);
+}
+const overlapDone = new Set();
+
+const runOverlapped = (validator) =>
+  new Promise((resolve) => {
+    const startedAt = Date.now();
+    let settled = false;
+    const finish = (code, launchFailed) => {
+      if (settled) return;
+      settled = true;
+      if (launchFailed) {
+        console.warn(
+          '--- ' +
+            validator.id +
+            ' failed to launch (' +
+            code +
+            '); running it serially',
+        );
+        runSerial(validator);
+      } else {
+        recordResult(validator, code, startedAt);
+      }
+      resolve();
+    };
+    console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
+    let child;
+    try {
+      child = spawn(python, buildRun(validator), {
+        cwd: repo,
+        stdio: 'inherit',
+        shell: false,
+        env: { ...process.env, ...OVERLAP_ENV[validator.id] },
+      });
+    } catch (error) {
+      finish(error.message, true);
+      return;
+    }
+    child.on('error', (error) => finish(error.message, true));
+    child.on('close', (code) => finish(code ?? 1, false));
+  });
+
+for (const validator of declared) {
+  if (overlapDone.has(validator.id)) continue;
+  const pair = pairById.get(validator.id);
+  if (pair) {
+    console.log('\n=== overlapping ' + pair.join(' + ') + ' (UMBRA_GATE_OVERLAP=1)');
+    for (const id of pair) overlapDone.add(id);
+    await Promise.all(pair.map((id) => runOverlapped(byId.get(id))));
+    continue;
+  }
+  console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
+  runSerial(validator);
 }
 
 console.log('\n=== gravitas verify');

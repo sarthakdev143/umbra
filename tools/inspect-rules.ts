@@ -8,7 +8,13 @@
  * Run it with: node tools/run-inspect.mjs tools/inspect-rules.ts
  */
 
-import { findPath, generateLevel } from '../src/game/level/index.js';
+import {
+  cellToWorld,
+  findPath,
+  generateLevel,
+  getFloorNavGrid,
+  isWalkable,
+} from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { getGhost } from '../src/game/data/ghosts.js';
 import { createGhostController } from '../src/game/ghosts/controller.js';
@@ -18,10 +24,12 @@ import {
   identifyGhost,
   identifyingEvidence,
   narrowGhosts,
+  reliableEvidence,
+  unreliableEvidence,
   usefulEvidence,
 } from '../src/game/deduction.js';
 import type { GhostContext } from '../src/game/ghosts/types.js';
-import type { PlayerState, WorldEvent } from '../src/core/types.js';
+import type { EvidenceId, PlayerState, WorldEvent } from '../src/core/types.js';
 
 const failures: string[] = [];
 
@@ -61,8 +69,13 @@ check(
 );
 check('the Wraith walks over salt', wraith.saltImmune === true);
 check(
-  'the Revenant changes speed as it closes in',
-  revenant.huntSpeed === 'split' && revenant.farSpeed === 1 && revenant.nearSpeed === 3,
+  // The real game swaps the pace on whether the ghost has found somebody,
+  // not on how far away it is: it is slow until it detects a player, and
+  // then it is the fastest thing in the building.
+  'the Revenant changes speed when it detects a player',
+  revenant.huntSpeed === 'target' &&
+    revenant.farSpeed === 1 &&
+    revenant.nearSpeed === 3,
 );
 check(
   'the Deogen slows right down on top of its victim',
@@ -168,7 +181,9 @@ function blindedFor(ghostId: string): number {
   const dt = 1 / 30;
   ghost.blind(player.pos, 6);
   let frozen = 0;
-  for (let i = 0; i < 60 * 30; i++) {
+  // The Spirit is held off for 180 seconds, so the loop has to be long
+  // enough to see that.
+  for (let i = 0; i < 200 * 30; i++) {
     ctx.time += dt;
     ghost.update(dt, ctx);
     if (ghost.state.mode !== 'frozen') break;
@@ -220,6 +235,194 @@ check(
   spiritBlind > demonBlind * 2,
   `${spiritBlind.toFixed(1)}s against ${demonBlind.toFixed(1)}s`,
 );
+check(
+  'the Spirit is held off by incense for 180 seconds',
+  Math.abs(spiritBlind - 180) < 1,
+  `${spiritBlind.toFixed(1)}s`,
+);
+
+/* --------------------------------------------- the promises the table holds */
+
+const aswang = GHOST_RULES.aswang ?? {};
+const banshee = GHOST_RULES.banshee ?? {};
+const dayan = GHOST_RULES.dayan ?? {};
+const deildegast = GHOST_RULES.deildegast ?? {};
+const demon = GHOST_RULES.demon ?? {};
+const gallu = GHOST_RULES.gallu ?? {};
+const goryo = GHOST_RULES.goryo ?? {};
+const hantu = GHOST_RULES.hantu ?? {};
+const jinn = GHOST_RULES.jinn ?? {};
+const kormos = GHOST_RULES.kormos ?? {};
+const mare = GHOST_RULES.mare ?? {};
+const moroi = GHOST_RULES.moroi ?? {};
+const myling = GHOST_RULES.myling ?? {};
+const obake = GHOST_RULES.obake ?? {};
+const obambo = GHOST_RULES.obambo ?? {};
+const oni = GHOST_RULES.oni ?? {};
+const onryo = GHOST_RULES.onryo ?? {};
+const phantom = GHOST_RULES.phantom ?? {};
+const raiju = GHOST_RULES.raiju ?? {};
+const shade = GHOST_RULES.shade ?? {};
+const mimic = GHOST_RULES.the_mimic ?? {};
+const yokai = GHOST_RULES.yokai ?? {};
+const yurei = GHOST_RULES.yurei ?? {};
+
+check(
+  'the Aswang tops out at 2.53 m/s after 8.7 seconds of being watched',
+  aswang.speedRamp?.topSpeed === 2.53 && aswang.speedRamp?.seconds === 8.7,
+);
+check('the Aswang hunts with no grace period', aswang.huntCooldownFactor === 0);
+check(
+  'the Dayan keeps 2.25 m/s and drops to 1.2 when its victim stands still',
+  dayan.huntSpeedValue === 2.25 &&
+    dayan.nearSpeed === 1.2 &&
+    dayan.closeRange === 10 &&
+    dayan.fixedSpeedCondition === 'targetStill',
+);
+check(
+  'the Deildegast slows by a tenth for every prop the team moves',
+  deildegast.slowsByPropsMoved === 0.1,
+);
+check(
+  'the Demon can rarely start a hunt at any sanity',
+  typeof demon.huntsAtAnySanityChance === 'number' &&
+    demon.huntsAtAnySanityChance > 0 &&
+    demon.huntsAtAnySanityChance < 0.5,
+);
+check(
+  'the Gallu rages with the tools and walks over salt while it does',
+  gallu.ragesWithTools?.saltImmune === true,
+);
+check(
+  'the Goryo is only seen through a camera, and only when its room is empty',
+  goryo.cameraOnly === true &&
+    goryo.dotsOnlyWhenRoomEmpty === true &&
+    goryo.staysNearFavouriteRoom === true,
+);
+check(
+  'the Hantu is slow in a warm room and quick below freezing',
+  hantu.speedByTemperature?.warmSpeed === 1.4 &&
+    hantu.speedByTemperature?.coldSpeed === 2.7,
+);
+check('the Hantu never lights a fire', hantu.neverTurnsLightsOn === true);
+check(
+  'the Jinn takes a quarter of a player nerve at a time',
+  jinn.drainsSanityHit === 25,
+);
+check(
+  'the Kormos hunts at 70 percent while somebody is sprinting',
+  kormos.huntThresholdWhileSprinting === 0.7,
+);
+check(
+  'the Mare never lights a light and works the lights more often',
+  mare.neverTurnsLightsOn === true && (mare.eventFrequencyFactor ?? 1) > 1,
+);
+check(
+  'the Moroi curses the investigator who asked it a question',
+  moroi.curseSeconds !== undefined && moroi.curseDrainFactor !== undefined,
+);
+check(
+  'the Myling is heard within twelve metres and makes its noises more often',
+  myling.voiceRange === 12 &&
+    myling.paranormalInterval?.min === 64 &&
+    myling.paranormalInterval?.max === 127,
+);
+check(
+  'the Obake wipes the prints and leaves a pattern of its own',
+  obake.fingerprints?.unique === true && obake.fingerprints?.eraseSeconds !== undefined,
+);
+check(
+  'the Obambo hunts shorter while it is aggressive',
+  obambo.huntLengthFactor !== undefined &&
+    obambo.huntLengthFactor.aggressive < obambo.huntLengthFactor.calm,
+);
+check(
+  'the Oni never performs the airball and is more active nearby',
+  (oni.neverEvents ?? []).indexOf('airball') >= 0 &&
+    oni.moreActiveNearPlayers === true &&
+    oni.sightDrainFactor === 2,
+);
+check('the Onryo never lights a fire', onryo.neverTurnsLightsOn === true);
+check(
+  'the Phantom vanishes when filmed and is hard to see in a hunt',
+  phantom.vanishesWhenFilmed !== undefined &&
+    phantom.visibleWhileHunting !== undefined &&
+    phantom.visibleWhileHunting < 1 &&
+    phantom.drainsOnSight !== undefined &&
+    phantom.walksToRandomPlayer === true,
+);
+check(
+  'the Raiju hunts at 65 percent with the gear out and never turns the power off',
+  raiju.huntThresholdWithEquipment === 0.65 && raiju.neverTurnsLightsOff === true,
+);
+check(
+  'the Revenant is slow until it finds somebody',
+  revenant.huntSpeed === 'target' &&
+    revenant.farSpeed === 1 &&
+    revenant.nearSpeed === 3,
+);
+check(
+  'the Shade will not hunt or work the world over with somebody in its room',
+  shade.cannotHuntSameRoom === true,
+);
+check(
+  'the Mimic copies other ghosts and shows ghost orbs that are not there',
+  mimic.copiesGhosts !== undefined && mimic.fakeGhostOrbs === true,
+);
+check(
+  'the Wraith is silent and steps over salt',
+  wraith.silentFootsteps === true && wraith.saltImmune === true,
+);
+check(
+  'the Yokai comes for a room that is being talked in',
+  yokai.huntThresholdWhileTalking === 0.8 && yokai.huntSenseRange !== undefined,
+);
+check('the Yurei slams the doors', yurei.slamsDoors === true);
+check(
+  'the Banshee sings more often than the rest',
+  banshee.singsOften === true && (banshee.eventFrequencyFactor ?? 1) > 1,
+);
+
+/**
+ * Where the investigator stands for the salt test.
+ *
+ * The front room is the ground-floor room nearest the door, and the point is
+ * the walkable cell of it closest to the van, so the salt laid at the van
+ * reaches the investigator and the ghost has a route to them. The building is
+ * generated, so both are read from the level rather than written down.
+ */
+function frontRoomStand(): { x: number; z: number } {
+  let entrance: (typeof level.rooms)[number] | null = null;
+  for (const room of level.rooms) {
+    if (room.floor !== 0) continue;
+    if (!entrance || room.pos.z < entrance.pos.z) entrance = room;
+  }
+  if (!entrance) throw new Error('the building has no ground floor');
+  const nav = getFloorNavGrid(level.nav, entrance.floor);
+  let best: { x: number; z: number } | null = null;
+  let bestDistance = Infinity;
+  for (let cz = 0; cz < nav.depth; cz++) {
+    for (let cx = 0; cx < nav.width; cx++) {
+      if (!isWalkable(nav, cx, cz)) continue;
+      const at = cellToWorld(nav, cx, cz);
+      if (
+        at.x < entrance.rect.minX ||
+        at.x > entrance.rect.maxX ||
+        at.z < entrance.rect.minZ ||
+        at.z > entrance.rect.maxZ
+      ) {
+        continue;
+      }
+      const away = Math.hypot(at.x - level.vanSpawn.x, at.z - level.vanSpawn.z);
+      if (away < bestDistance) {
+        bestDistance = away;
+        best = { x: at.x, z: at.z };
+      }
+    }
+  }
+  if (!best) throw new Error('the front room has no floor to stand on');
+  return best;
+}
 
 /**
  * How far a ghost walks in twelve seconds.
@@ -231,9 +434,10 @@ function distanceWalked(ghostId: string, withSalt: boolean): number {
   const def = getGhost(ghostId);
   if (!def) throw new Error('no such ghost: ' + ghostId);
   const player = makePlayer();
-  // The investigator stands by the truck, so the ghost has a short walk and
-  // the salt pile is under its feet.
-  player.pos = { x: level.vanSpawn.x + 2, y: 0, z: level.vanSpawn.z + 2 };
+  // The investigator stands just inside the front room by the truck, where
+  // the ghost can actually reach them, and the salt pile reaches into the room.
+  const stand = frontRoomStand();
+  player.pos = { x: stand.x, y: 0, z: stand.z };
   const ctx: GhostContext = {
     players: [player],
     level,
@@ -343,6 +547,32 @@ check(
   'the board can say what to look for next',
   hints.length > 0,
   hints.slice(0, 3).join(', '),
+);
+
+// The board and the ruling have to agree about what is unreliable. The card is
+// greyed out when every reading for it is unreliable, and the ruling leaves
+// exactly those readings out, so a reading taken twice - once lying, once
+// true - is counted and is not greyed out.
+const mixedReadings = [
+  { evidence: 'uv' as EvidenceId, unreliable: true },
+  { evidence: 'uv' as EvidenceId, unreliable: false },
+];
+const mixedReliable = reliableEvidence(mixedReadings);
+const mixedUnreliable = unreliableEvidence(mixedReadings);
+check(
+  'a reading taken twice is counted and is not greyed out',
+  mixedReliable.includes('uv') && !mixedUnreliable.includes('uv'),
+  'reliable: [' +
+    mixedReliable.join(', ') +
+    '] unreliable: [' +
+    mixedUnreliable.join(', ') +
+    ']',
+);
+const onlyLies = [{ evidence: 'uv' as EvidenceId, unreliable: true }];
+check(
+  'a reading that only ever lied is left out of the ruling',
+  !reliableEvidence(onlyLies).includes('uv') &&
+    unreliableEvidence(onlyLies).includes('uv'),
 );
 
 if (failures.length) {

@@ -54,7 +54,6 @@ export const CONFIG = {
     baseSpeed: 1.35,
     huntSpeed: 3.15,
     baseAggression: 0.45,
-    sanityDrainPerSec: 0.8,
     killRange: 1.15,
     throwCooldownSec: 22,
     flickerCooldownSec: 30,
@@ -67,7 +66,7 @@ export const CONFIG = {
      * the number would suggest. It has to be bright enough to read a room several
      * metres away without turning a wall at arm's length into a white disc.
      */
-    intensity: 10,
+    intensity: 16,
     /**
      * The spill around the investigator, so the near field is never pitch black.
      * Short range and quick falloff: it reads as the torch in their hand.
@@ -80,8 +79,8 @@ export const CONFIG = {
      * harder to read, so it is wide enough to light a doorway and the wall
      * around it.
      */
-    angleDeg: 44,
-    penumbra: 0.55,
+    angleDeg: 34,
+    penumbra: 0.9,
     /**
      * Light falloff.
      *
@@ -90,11 +89,15 @@ export const CONFIG = {
      * Between 1 and 2 the beam still reaches across a room but the near wall
      * keeps its texture, which is what makes the torch read as a torch.
      */
-    decay: 1.5,
+    decay: 2.0,
   },
   economy: {
-    baseReward: 120,
-    difficultyMultiplier: { easy: 0.7, medium: 1, insane: 1.6, challenge: 2.1 },
+    // The base award lives in BASE_REWARD (src/game/rules/reward.ts), the
+    // sole source. It used to be mirrored here with no reader; check-data
+    // pins the absence of a second copy.
+    // The reward multipliers live in the tier table now
+    // (src/game/rules/difficulty.ts). One table owns the tiers: a second copy
+    // of the numbers is a second thing to forget to change.
     fullLoadoutCost: 350,
   },
 } as const;

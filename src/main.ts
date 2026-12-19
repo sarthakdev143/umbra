@@ -1,39 +1,68 @@
 import { RenderSystem, detectQuality } from './render/renderer';
+import {
+  AdaptiveQuality,
+  FRAME_BUDGET,
+  FrameMeter,
+  QUALITY_ORDER,
+  applyAction,
+  collectLevelLights,
+  cullLevelLights,
+  formatPerf,
+  ruleFor,
+} from './render/perf/index';
+import type { LevelLight, QualityAction } from './render/perf/index';
 import { CONFIG } from './core/config';
-import { PhysicsWorld } from './physics/world';
+import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
-import { FloorPlanMap, floorName, type MapMarker, type PlanLevel } from './ui/map';
+import {
+  FloorPlanMap,
+  floorName,
+  ghostSightingMarker,
+  type GhostSighting,
+  type MapMarker,
+  type PlanLevel,
+} from './ui/map';
 import { ThrownProps } from './game/props/thrown';
-import { TrysteroTransport } from './net/trystero-transport';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
-import { PlayerController, PLAYER_FOOT_OFFSET } from './game/player/controller';
+import type { PlayerController } from './game/player/controller';
 import { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
 import {
   deductionProgress,
   identifyGhost,
   narrowGhosts,
+  reliableEvidence,
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
+import { t } from './game/text';
+import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
-import { OBJECTIVE_LABELS, objectivePool, type ObjectiveKind } from './game/match';
+import type { MaterialLibrary } from './game/level/materials';
+import {
+  OBJECTIVE_LABELS,
+  objectivePool,
+  type ObjectiveKind,
+  type PublishedContract,
+} from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
-import { applyUpgrades } from './game/equipment/index.js';
+import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
+import { swingDoor } from './game/level/doors.js';
 import type {
   GhostMode,
+  GhostSnapshot,
   JournalEntry,
   Phase,
   PlayerState,
   Vec3,
   WorldEvent,
-  QualityLevel,
+  Difficulty,
 } from './core/types';
 
 /* The sub-systems below are produced by parallel build agents. They are loaded at
@@ -50,12 +79,25 @@ interface NavLike {
   walkable: Uint8Array;
 }
 interface LevelLike {
+  /** The seed the night was built from, when it was built from one. */
+  seed?: number;
+  /** The map the building was made from, when it was made from one. */
+  mapId?: string;
   group: Group;
+  /** The materials the group was built from; disposed with the building. */
+  materials?: MaterialLibrary;
   bounds: { min: Vec3; max: Vec3 };
   colliders: { pos: Vec3; half: Vec3; rotY: number }[];
   nav: NavLike;
   /** The walkable navigation grid of every floor, ground floor first. */
   navFloors?: NavLike[];
+  /** Stair flights joining the floors, for the floor plan. */
+  stairs?: {
+    fromFloor: number;
+    toFloor: number;
+    bottom: { x: number; z: number };
+    top: { x: number; z: number };
+  }[];
   spawnPoints: Vec3[];
   props: unknown[];
   lights: { pos: Vec3; color: number; intensity: number; distance: number }[];
@@ -81,7 +123,15 @@ interface LevelLike {
     /** The height of the room's floor, for the floor plan. */
     baseY?: number;
   }[];
-  doors: { pos: Vec3; rotY: number; width: number; open: boolean }[];
+  doors: {
+    id: string;
+    pos: Vec3;
+    rotY: number;
+    width: number;
+    height: number;
+    open: boolean;
+    theta?: number;
+  }[];
   /** Where the truck is parked. */
   vanSpawn?: Vec3;
 }
@@ -90,6 +140,7 @@ interface LevelApi {
   findPath(nav: unknown, from: Vec3, to: Vec3): Vec3[] | null;
   /** Apply the level's own fog and background to the scene. */
   applyLevelAtmosphere?: (scene: unknown, level: never) => void;
+  MENU_LEVEL_SEED: number;
 }
 interface AudioApi {
   init(): Promise<void>;
@@ -129,6 +180,13 @@ interface EquipmentLike {
   protectedAt?: (pos: Vec3) => boolean;
   /** The reach of the raised crucifix, in metres. */
   readonly protectionRadius?: number;
+  /**
+   * Where the crucifix was raised.
+   *
+   * The protection is measured from here, so every ghost measures the reach
+   * of a raised crucifix from the same place.
+   */
+  readonly holderPosition?: Vec3 | null;
   /** The ghost walked over a pile: the salt is gone. */
   scatterSaltAt?: (pos: Vec3) => void;
   /** Salt piles currently on the floor. */
@@ -165,13 +223,37 @@ interface EquipmentLike {
   readonly inventory: string[];
   readout(): { label: string; value: string; level?: number } | null;
 }
-interface EquipmentApi {
-  createEquipmentSystem(): EquipmentLike;
+/**
+ * A ghost as the roster writes it.
+ *
+ * The board needs the name and the evidence; the simulation needs the speed,
+ * the aggression and the threshold. The contract's ghost is rebuilt from this
+ * when a room changes hands, so the whole description has to be here.
+ */
+interface GhostDefLike {
+  id: string;
+  name: string;
+  evidence: string[];
+  /** Roaming speed in m/s. */
+  speed: number;
+  /** 0..1, how eagerly the ghost hunts. */
+  aggression: number;
+  /** The team sanity at or below which it hunts. */
+  huntSanityThreshold: number;
+  /** 1..5, the ghost's own difficulty rating. */
+  difficulty: number;
+  /** How often it comes on its own, 0..1. */
+  huntFrequency?: number;
+  /** The tier the contract is played on. */
+  tier?: TierProfileLike;
 }
+
 interface GhostLike {
   update(dt: number, ctx: unknown): void;
   /** Live evidence signal strengths from the ghost, e.g. { emf5: 0.8 }. */
   readonly evidenceSignals: ReadonlyMap<string, number>;
+  /** Evidence signals measured from one investigator: what their tools read. */
+  evidenceSignalsFor?: (playerId: string) => ReadonlyMap<string, number>;
   /**
    * Notes that the ghost was photographed or filmed.
    *
@@ -195,6 +277,8 @@ interface GhostLike {
   setTarget(id: string | null): void;
   forceHunt(): void;
   onPlayerDeath(id: string): void;
+  /** Where the ghost is standing right now. */
+  position: Vec3;
 }
 interface GhostApi {
   createGhostController(def: unknown, ctx: unknown): GhostLike;
@@ -243,10 +327,16 @@ interface ObjectiveItemLike {
   destroyed: boolean;
 }
 interface ObjectiveSystemLike {
-  spawn(kind: string, level: unknown, seed: number): ObjectiveItemLike | null;
+  spawn(
+    kind: string,
+    level: unknown,
+    seed: number,
+    place?: Vec3,
+  ): ObjectiveItemLike | null;
   update(dt: number, ctx: unknown): void;
   tryPickup(playerId: string, pos: Vec3): boolean;
   drop(playerId: string, pos: Vec3): boolean;
+  restoreCarrier(playerId: string, pos: Vec3, kind?: string): boolean;
   isDelivered(pos: Vec3, radius?: number): boolean;
   destroyed(): boolean;
   readonly item: ObjectiveItemLike | null;
@@ -264,8 +354,12 @@ interface DifficultyProfileLike {
   reward: number;
   permadeath: boolean;
   fullLoadout: boolean;
+  /** True when the medicine restores nothing on this tier. */
+  noMedication: boolean;
   /** The kit a challenge contract hands out. */
   startLoadout?: string[];
+  /** What this tier changes, in the lobby's own words. */
+  description?: string;
 }
 /**
  * The tier numbers the ghost and the equipment share.
@@ -287,6 +381,49 @@ interface TierProfileLike {
   /** True when medicine cannot restore the nerve. */
   noMedication: boolean;
 }
+/**
+ * A contract, as the generator builds it.
+ *
+ * The host does not read the whole promise: it reads the ghost, the award
+ * and the place the objective item goes, and it refuses the contracts the
+ * generator cannot prove.
+ */
+interface ContractLike {
+  id: string;
+  mapId: string;
+  difficulty: string;
+  objective: string;
+  ghostId: string;
+  ghostName: string;
+  /** What the night pays. */
+  award: { total: number };
+  /** The object in the world, when the contract has one. */
+  item: { kind: string; room: string; pos: Vec3; reachable: boolean } | null;
+  /** The four proofs, in the order they were checked. */
+  proofs: { id: string; ok: boolean; detail: string }[];
+}
+
+/** A contract, or the reason there is not one. */
+interface ContractResultLike {
+  ok: boolean;
+  contract?: ContractLike;
+  refusal?: { code: string; reason: string };
+}
+
+interface ContractModuleApi {
+  generateContract(
+    request: {
+      seed: number;
+      difficulty: string;
+      mapId?: string;
+      ghostId?: string;
+      objective?: string;
+      survivors?: number;
+    },
+    options?: { maxAttempts?: number },
+  ): ContractResultLike;
+}
+
 interface RulesModuleApi {
   getDifficultyProfile(d: string): DifficultyProfileLike;
   /**
@@ -296,6 +433,17 @@ interface RulesModuleApi {
    * it plays by the base rules rather than crashing.
    */
   tierFor?(d: string): TierProfileLike;
+  /**
+   * Every tier the lobby offers, with the name the table gives it.
+   *
+   * Optional for the same reason as tierFor: a build without the rules
+   * module has no tier table to read the names out of.
+   */
+  tierOptions?(): readonly {
+    value: string;
+    label: string;
+    description: string;
+  }[];
   contractReward(
     difficulty: string,
     objective: string,
@@ -309,6 +457,32 @@ interface RulesModuleApi {
     ghost: number;
     survival: number;
     total: number;
+  };
+  /**
+   * What a night was worth, decided by the way the night ended.
+   *
+   * The host builds its payout from this, so the report, the wallet and the
+   * rules layer all read one model of the money.
+   */
+  contractOutcomeReward(
+    outcome: 'win' | 'loss' | 'abort',
+    difficulty: string,
+    objective: string,
+    ghostDifficulty: number,
+    playersAlive: number,
+  ): {
+    outcome: 'win' | 'loss' | 'abort';
+    breakdown: {
+      base: number;
+      difficulty: number;
+      objective: number;
+      ghost: number;
+      survival: number;
+      total: number;
+    };
+    total: number;
+    paid: boolean;
+    statement: string;
   };
 }
 interface EconomyLike {
@@ -337,33 +511,122 @@ interface EconomyLike {
     playerId: string,
   ): number;
   /**
+   * The contracts this wallet has already been paid for.
+   *
+   * The list is what the wallet stores between visits, so a reload cannot pay
+   * the same night a second time.
+   */
+  paidContractList(): readonly string[];
+  /**
    * Grant a set of tools without payment.
    *
    * The challenge tier hands the team the whole kit at the start of the
    * contract, so the tools have to be in the wallet as well as in the hand.
+   * The ids the grant refused are returned: a kit that is quietly missing
+   * from the wallet is a kit the shop and the loadout disagree about.
    */
-  grantKit?: (ids: readonly string[]) => void;
+  grantKit(ids: readonly string[]): readonly string[];
+  /**
+   * How many uses of a consumable the player has left.
+   *
+   * The wallet owns the consumables, so this is the counter the investigator
+   * throws from: what the player has is what they can throw.
+   */
+  usesLeft(toolId: string): number;
+  /** Spend one use of a consumable. False when there is none left. */
+  spend(toolId: string): boolean;
+  /** Tool id -> how many uses of that consumable are left. */
+  readonly uses: Record<string, number>;
   snapshot(): {
     money: number;
     owned: Record<string, number>;
+    uses: Record<string, number>;
     upgrades: Record<string, number>;
+    paidContracts: readonly string[];
+    granted?: readonly string[];
   };
 }
 /** The plain-JSON state of a player's economy, as it is stored between visits. */
 interface EconomySnapshot {
   money: number;
   owned: Record<string, number>;
+  /**
+   * The uses of the consumables the player has left.
+   *
+   * The wallet owns the consumables, so the uses come back with the rest of
+   * the wallet: a reload cannot take the salt away.
+   */
+  uses?: Record<string, number>;
   upgrades: Record<string, number>;
+  /**
+   * The contracts this wallet has already been paid for.
+   *
+   * Without them, a reload in the middle of a night pays the same night
+   * again.
+   */
+  paidContracts?: string[];
+  /**
+   * The tool ids a kit grant has already handed this wallet, ever.
+   *
+   * Grant-once-ever: without them, a reload after selling a granted tool
+   * would let the next grant hand it straight back for free.
+   */
+  granted?: string[];
+}
+
+/** One night, as it goes on the career record. */
+interface CareerEntryLike {
+  contractId: string;
+  ghostId: string;
+  ghostName: string;
+  difficulty: Difficulty;
+  objective: string;
+  outcome: 'win' | 'loss' | 'abort';
+  paid: number;
+  seconds: number;
+  identified: boolean;
+  teamSize: number;
+  survivors: number;
+  place?: string;
+}
+
+/** The career record, as the game layer uses it. */
+interface CareerLike {
+  record(entry: CareerEntryLike): boolean;
+}
+
+/** The storage the career record is kept in; localStorage has this shape. */
+interface CareerStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
 }
 
 interface EconomyModuleApi {
   createEconomy(initial?: number | EconomySnapshot): EconomyLike;
+  /** The kit the truck hands out at the start of a contract. */
+  TRUCK_KIT: readonly string[];
   /** Split a payout between the investigators and publish it. */
   publishPayout(
     total: number,
     players: { id: string; alive: boolean }[],
-  ): { total: number; shares: Record<string, number> };
+    contractId: string,
+    survivalComponent?: number,
+  ): { total: number; shares: Record<string, number>; contractId: string };
   UPGRADE_CATALOGUE: readonly { tool: string; level: number }[];
+  /** The nights the player has played, read back from storage. */
+  loadCareer(storage: CareerStorageLike): CareerLike;
+  /** Write the career record down. */
+  saveCareer(career: CareerLike, storage: CareerStorageLike): void;
+  /**
+   * The career record in the game's own voice.
+   *
+   * The sentences live in the text layer; these four put the numbers into
+   * them so the screen never counts a night or formats money itself.
+   */
+  careerHeadline(career: CareerLike): string;
+  careerJournal(career: CareerLike): string[];
+  careerGhostsHtml(career: CareerLike): string;
+  careerTotal(career: CareerLike): number;
 }
 interface BotController {
   readonly id: string;
@@ -377,15 +640,11 @@ interface BotController {
     dead: boolean;
   };
   update(dt: number, ctx: unknown): void;
+  /** Give the investigator back some nerve, as a pill does. */
+  restoreSanity(amount: number): boolean;
 }
 interface DataApi {
-  GHOST_ROSTER: {
-    id: string;
-    name: string;
-    evidence: string[];
-    /** 1..5, the ghost's own difficulty rating. It pays the contract. */
-    difficulty: number;
-  }[];
+  GHOST_ROSTER: GhostDefLike[];
   TOOL_DEFS: {
     id: string;
     name: string;
@@ -405,6 +664,14 @@ const POSE_KEY = 'pose';
 const OBJECTIVE_GRACE_SECONDS = 25;
 
 /**
+ * How far the ghost is heard, in metres.
+ *
+ * The bots do not track the ghost, they hear it, and its voice carries twelve
+ * metres — the same range the presence mix and the rules table give it.
+ */
+const GHOST_EARSHOT = 12;
+
+/**
  * The ghost's tells are things the player witnesses rather than reads off a tool.
  * Seeing one of them is the evidence.
  */
@@ -413,6 +680,23 @@ const TELL_EVIDENCE: Record<string, string> = {
   ghostCandle: 'candle',
   ghostDoll: 'doll',
   lightFlicker: 'light',
+};
+
+/**
+ * The tool that could have made each tell.
+ *
+ * A tell is something the investigator witnessed rather than a reading off an
+ * instrument, so it belongs to the tool that would have shown it: the camera
+ * for the ghost orb and the doll, the candle for the flame the ghost put
+ * out, the torch for the light that flickered. Crediting every one of them to
+ * the D.O.T.S. projector put four different ghosts on the board under a tool
+ * that never saw them.
+ */
+const TELL_TOOL: Record<string, 'camera' | 'candle' | 'flashlight' | 'dots'> = {
+  ghostBall: 'camera',
+  ghostCandle: 'candle',
+  ghostDoll: 'camera',
+  lightFlicker: 'flashlight',
 };
 
 interface Pose {
@@ -471,7 +755,6 @@ const G = {
   ghostFactory: null as GhostApi | null,
   ghostAvatar: null as GhostAvatar | null,
   equipment: null as EquipmentLike | null,
-  equipmentFactory: null as EquipmentApi | null,
   botFactory: null as {
     createBot(o: unknown): BotController;
     botName(i: number): string;
@@ -486,23 +769,42 @@ const G = {
     createObjectiveSystem(): ObjectiveSystemLike;
   } | null,
   rulesModule: null as RulesModuleApi | null,
+  /** The data namespace as loaded at boot, so later readers need not import it again. */
+  dataModule: null as DataApi | null,
+  /** The contract generator, loaded at runtime like the other sub-systems. */
+  contractFactory: null as ContractModuleApi | null,
+  /** The contract of the night being played, if it was proved. */
+  contract: null as ContractLike | null,
   profile: null as DifficultyProfileLike | null,
   economyModule: null as EconomyModuleApi | null,
   economy: null as EconomyLike | null,
+  /** The career record: every night the player has played. */
+  career: null as CareerLike | null,
   voice: null as VoiceControllerLike | null,
   director: null as DirectorLike | null,
   objectives: null as ObjectiveSystemLike | null,
   objectiveKind: 'identify' as ObjectiveKind,
   bots: [] as BotController[],
+  /**
+   * Each bot's own equipment system, keyed by bot id. Sharing the host
+   * player's instance let one investigator's tick overwrite another's
+   * crucifix anchor and held tool (holderPos follows whoever ticks).
+   */
+  botEquipment: new Map<
+    string,
+    ReturnType<typeof createEquipmentSystem> & {
+      readonly saltPileStates: readonly {
+        pos: Vec3;
+        radius: number;
+        broken: boolean;
+      }[];
+      readonly smudgeStates: readonly { pos: Vec3; radius: number; t: number }[];
+    }
+  >(),
   avatars: new Map<string, RemoteAvatar>(),
-  ghostState: null as {
-    id: string;
-    pos: Vec3;
-    mode: string;
-    visible: boolean;
-    /** True when a camera can see the ghost right now. */
-    cameraVisible?: boolean;
-  } | null,
+  ghostState: null as GhostSnapshot | null,
+  /** Last ghost frame held when a takeover could not rebuild the ghost. */
+  frozenGhostFrame: null as GhostSnapshot | null,
   lastGhostPos: null as Vec3 | null,
   phase: 'lobby' as Phase,
   last: performance.now(),
@@ -511,10 +813,9 @@ const G = {
   color: '#ffb454',
   mapId: 'mansion',
   difficulty: 'medium' as 'easy' | 'medium' | 'insane' | 'challenge',
-  objective: 'Investigate the building',
+  objective: t('hud.objective.default'),
   journalEntries: [] as JournalEntry[],
   ambienceLayers: ['amb_wind'] as string[],
-  saltLeft: 3,
   contractComplete: false,
   /**
    * The investigators the host has seen die.
@@ -531,15 +832,19 @@ const G = {
   objectiveReported: null as 'done' | 'lost' | null,
   objectivePhotographed: false,
   objectiveSmudged: false,
+  /** Actors corroborated for the photo objective (derived in handleWorldEvents). */
+  photographedBy: new Set<string>(),
+  /** Actors corroborated for the smudge objective (derived in handleWorldEvents). */
+  smudgedBy: new Set<string>(),
   menuLevel: null as LevelLike | null,
   /** The floor plan, drawn from the level's own rooms. */
   map: null as FloorPlanMap | null,
   /** The objects the ghost throws. */
   thrown: null as ThrownProps | null,
   menuMapId: '',
-  menuCam: { x: 0, y: 1.7, z: 0 },
+  menuCam: { x: 0, y: 1.7, z: 0, yaw: 0, pitch: 0 },
   menuTime: 0,
-  levelLights: [] as { light: { visible: boolean }; pos: Vec3 }[],
+  levelLights: [] as LevelLight[],
   propFactories: null as Record<string, () => SpawnableProp> | null,
   liveProps: [] as {
     prop: SpawnableProp;
@@ -557,11 +862,24 @@ const G = {
   pendingEvents: [] as WorldEvent[],
   /** The sound the investigator made for themselves, heard on the next frame. */
   localSound: undefined as { kind: string } | undefined,
-  smudgeLeft: 2,
+  /**
+   * The moments that bracket a contract, waiting to be heard.
+   *
+   * The van door, the radio in the truck, the school bell over Brownstone
+   * High School: they are the sounds the night is framed by, and nothing
+   * raised them, so the director had six sounds nobody ever heard.
+   */
+  localSounds: [] as { kind: string }[],
   /** Salt piles other investigators have poured out, for the ghost to walk over. */
   remoteSalt: [] as { pos: Vec3; radius: number }[],
-  /** Crucifixes other investigators have raised, and where they stand. */
-  remoteCrucifix: [] as { pos: Vec3; radius: number }[],
+  /**
+   * Crucifixes other investigators have raised, and where they stand.
+   *
+   * The list holds what the investigators are holding right now: a crucifix
+   * that burned down near the ghost is taken off it, so the ghost is not held
+   * off by a tool nobody is holding any more.
+   */
+  remoteCrucifix: [] as { pos: Vec3; radius: number; by: string }[],
   evidenceDefs: [] as { id: string; name: string }[],
   ghostRoster: [] as {
     id: string;
@@ -570,6 +888,8 @@ const G = {
     /** 1..5, the ghost's own difficulty rating. It pays the contract. */
     difficulty: number;
   }[],
+  /** The whole roster, the way the simulation needs it. */
+  ghostDefs: [] as GhostDefLike[],
   maps: [] as { id: string; name: string; subtitle: string }[],
   toolCatalogue: [] as {
     id: string;
@@ -589,13 +909,15 @@ async function boot(): Promise<void> {
   const ui = new UIController({
     onCreateRoom: () => void createRoom(false),
     onSolo: () => void createRoom(true),
+    onOpenCareer: () => openCareer(),
     onJoinRoom: (code) => void joinRoom(code),
     onStart: () => void startMatch(),
     onLeave: () => leaveRoom(),
+    onReturnToTruck: () => returnToTruck(),
     onOpenShop: () => openShop(),
     onLeaveContract: () => {
       leaveRoom({ keepResults: true });
-      void finishMatch('abort', 'You left the contract');
+      void finishMatch('abort', t('results.reason.abandoned'));
     },
     onCloseJournal: () => {
       if (G.phase === 'in_game') G.input.requestLock();
@@ -646,13 +968,13 @@ async function boot(): Promise<void> {
         hints,
         deductionProgress(roster, found),
       );
-      if (solved) G.ui?.toast('You have identified the ghost: ' + solved.name);
+      if (solved) G.ui?.toast(t('toast.identifiedGhost', { name: solved.name }));
     },
     onSettings: (s: Settings) => applySettings(s),
     onCopyCode: () => {
       const code = G.transport?.roomId ?? '';
       void navigator.clipboard?.writeText(code);
-      G.ui?.toast('Invite code copied');
+      G.ui?.toast(t('toast.inviteCodeCopied'));
     },
     onCopyLink: () => {
       const link =
@@ -661,7 +983,7 @@ async function boot(): Promise<void> {
         '?room=' +
         encodeURIComponent(G.transport?.roomId ?? '');
       void navigator.clipboard?.writeText(link);
-      G.ui?.toast('Invite link copied');
+      G.ui?.toast(t('toast.inviteLinkCopied'));
     },
     onClickWorld: () => {
       // Browsers only allow audio to start from a user gesture.
@@ -679,7 +1001,7 @@ async function boot(): Promise<void> {
   if (mapCanvas) G.map = new FloorPlanMap(mapCanvas as HTMLCanvasElement);
   G.thrown = new ThrownProps();
 
-  ui.setLoading(6, 'Starting renderer');
+  ui.setLoading(6, t('loading.renderer'));
   const render = new RenderSystem();
   const override = new URLSearchParams(location.search).get('quality');
   const quality =
@@ -691,12 +1013,14 @@ async function boot(): Promise<void> {
       : detectQuality();
   await render.init(canvas, quality);
   G.render = render;
+  // The governor drives the renderer: it is the one thing that knows what the
+  // frame costs and what the renderer may be asked to give up.
+  governor = new AdaptiveQuality(render);
 
-  ui.setLoading(20, 'Building physics');
-  const physics = await PhysicsWorld.create();
-  G.physics = physics;
+  // Physics (Rapier) loads at the first match start, not at boot: the menu
+  // never steps it. See ensurePhysics() at the enterMatch funnel.
 
-  ui.setLoading(34, 'Loading audio');
+  ui.setLoading(34, t('loading.audio'));
   try {
     const audioMod = await import('./audio/index.js');
     const engine = audioMod.createAudioEngine();
@@ -710,16 +1034,16 @@ async function boot(): Promise<void> {
     console.warn('[main] audio unavailable', err);
   }
 
-  ui.setLoading(52, 'Loading environment');
+  ui.setLoading(52, t('loading.environment'));
   await render.applyEnv('assets/hdri/moonless_golf_1k.hdr');
 
-  ui.setLoading(70, 'Preparing subsystems');
+  ui.setLoading(70, t('loading.subsystems'));
   await loadOptionalModules();
 
-  ui.setLoading(88, 'Preparing the location');
+  ui.setLoading(88, t('loading.location'));
   await buildMenuScene();
 
-  ui.setLoading(96, 'Ready');
+  ui.setLoading(96, t('loading.ready'));
   G.input.attach(canvas);
   G.input.onLockChange = (locked) => {
     if (G.phase === 'in_game') G.ui?.setLockHint(!locked);
@@ -737,14 +1061,14 @@ async function boot(): Promise<void> {
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
 
-  ui.setLoading(100, 'Ready');
+  ui.setLoading(100, t('loading.ready'));
   await sleep(320);
   ui.showMenu();
 
   const params = new URLSearchParams(location.search);
   const room = params.get('room');
   if (room) {
-    ui.toast('Joining room…');
+    ui.toast(t('toast.joiningRoom'));
     await joinRoom(room);
   }
 
@@ -778,7 +1102,7 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
           resolve();
         } else if (s.state === 'failed') {
           off();
-          reject(new Error(s.detail ?? 'the relay is unreachable'));
+          reject(new Error(s.detail ?? t('menu.join.error.relayUnreachable')));
         }
       });
       // A runner with a full load on it can take a while to answer, and so
@@ -787,7 +1111,7 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
       // fail one that had already worked on a loaded machine.
       setTimeout(() => {
         off();
-        reject(new Error('the relay did not answer in time'));
+        reject(new Error(t('menu.join.error.relayTimeout')));
       }, 60000);
     }).catch((err: unknown) => {
       // A join that failed left its socket open, so the relay held a
@@ -797,7 +1121,14 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
     });
     return ws;
   }
-  return TrysteroTransport.create({
+  // Trystero is loaded on first use, not at boot: it is a few hundred kB
+  // of WebRTC plumbing the menu never needs. A chunk that fails to load
+  // rejects exactly like an unreachable transport, into the same join
+  // error the relay path produces — never a boot failure.
+  const trystero = await import('./net/trystero-transport').catch(() => {
+    throw new Error(t('menu.join.error.unreachable'));
+  });
+  return trystero.TrysteroTransport.create({
     baseRoomId: code.split('~')[0],
     joinRoomId: code,
     host,
@@ -812,17 +1143,17 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no level module', e);
   }
   try {
-    G.equipmentFactory =
-      (await import('./game/equipment/index.js')) as unknown as EquipmentApi;
-  } catch (e: unknown) {
-    console.warn('[main] no equipment module', e);
-  }
-  try {
     G.economyModule =
       (await import('./game/economy/index.js')) as unknown as EconomyModuleApi;
     G.economy = G.economyModule.createEconomy(loadWallet());
   } catch (e: unknown) {
     console.warn('[main] no economy module', e);
+  }
+  try {
+    if (!G.economyModule) throw new Error('the economy module is unavailable');
+    G.career = G.economyModule.loadCareer(localStorage);
+  } catch (e: unknown) {
+    console.warn('[main] no career record', e);
   }
   try {
     const botMod = (await import('./bot/index.js')) as unknown as {
@@ -870,16 +1201,24 @@ async function loadOptionalModules(): Promise<void> {
     console.warn('[main] no rules module', e);
   }
   try {
+    G.contractFactory =
+      (await import('./game/contracts/index.js')) as unknown as ContractModuleApi;
+  } catch (e: unknown) {
+    console.warn('[main] no contract generator', e);
+  }
+  try {
     G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
   } catch (e: unknown) {
     console.warn('[main] no ghost module', e);
   }
   try {
     const data = (await import('./game/data/index.js')) as unknown as DataApi;
+    G.dataModule = data;
     G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({
       id: e.id,
       name: e.name,
     }));
+    G.ghostDefs = data.GHOST_ROSTER.map((g) => ({ ...g }));
     G.ghostRoster = data.GHOST_ROSTER.map(
       (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
         id: g.id,
@@ -940,10 +1279,19 @@ function loadWallet(): EconomySnapshot {
     return {
       money: typeof parsed?.money === 'number' ? parsed.money : 250,
       owned: record(parsed?.owned),
+      uses: record(parsed?.uses),
       upgrades: record(parsed?.upgrades),
+      paidContracts: Array.isArray(parsed?.paidContracts)
+        ? parsed.paidContracts.filter((id): id is string => typeof id === 'string')
+        : [],
+      // Absent in wallets stored before grant-once existed: left undefined
+      // so the wallet's restore applies its owned->granted default.
+      granted: Array.isArray(parsed?.granted)
+        ? parsed.granted.filter((id): id is string => typeof id === 'string')
+        : undefined,
     };
   } catch {
-    return { money: 250, owned: {}, upgrades: {} };
+    return { money: 250, owned: {}, uses: {}, upgrades: {}, paidContracts: [] };
   }
 }
 
@@ -954,7 +1302,17 @@ function saveWallet(): void {
       JSON.stringify({
         money: G.economy?.money ?? 0,
         owned: G.economy?.owned ?? {},
+        // The uses of the consumables are part of the wallet: a bag of salt
+        // that was paid for is still a bag of salt after the reload.
+        uses: G.economy?.uses ?? {},
         upgrades: G.economy?.upgrades ?? {},
+        // The nights already paid for come back with the rest of the wallet,
+        // so a reload in the middle of a night cannot pay it twice. The
+        // wallet is the one that knows which nights it has paid for.
+        paidContracts: G.economy?.paidContractList() ?? [],
+        // The grant-once set comes back with the rest of the wallet, so a
+        // reload cannot resurrect a granted tool that was sold.
+        granted: G.economy?.snapshot().granted ?? [],
       }),
     );
   } catch {
@@ -963,24 +1321,52 @@ function saveWallet(): void {
 }
 
 /**
- * The ambience layers named in the map table are descriptive; these are the recorded
- * tracks the asset pipeline actually publishes, so the two are mapped here in one place.
+ * Write the career record down, the way the wallet is written.
+ *
+ * A record that cannot be written is still the one in memory: the player
+ * keeps their night rather than losing it to a full or blocked store.
  */
-const AMBIENCE_TRACKS: Record<string, string> = {
-  amb_wind: 'wind_ambience',
-  amb_house_settle: 'floorboard_creak_haunted',
-  amb_crickets: 'horror_ambience',
-  amb_distant_dog: 'horror_ambience',
-  amb_corridor_echo: 'terror_night',
-  amb_chain_rattle: 'horror_ambience',
-  amb_animals: 'scary_woods_night',
-  amb_forest: 'scary_woods_night',
-  amb_campfire: 'horror_ambience',
-  amb_rain: 'rain_ambience',
-  amb_hospital_wheel: 'clock_tick',
-  amb_sea: 'rain_heavy',
-  amb_gull: 'horror_ambience',
-};
+function saveCareerRecord(): void {
+  if (!G.career || !G.economyModule?.saveCareer) return;
+  try {
+    G.economyModule.saveCareer(G.career, localStorage);
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+/**
+ * The career record screen: every night on the record, as the economy
+ * module's voice layer writes it.
+ *
+ * The record is the module's and the screen only lays it out, so main asks
+ * the module for the sentences and hands the model over. Without a record
+ * there is nothing to show, and the click is a no-op.
+ */
+function openCareer(): void {
+  const career = G.career;
+  const mod = G.economyModule;
+  if (!career || !mod) return;
+  G.ui?.showCareer({
+    title: t('career.title'),
+    eyebrow: t('career.eyebrow'),
+    headline: mod.careerHeadline(career),
+    journal: mod.careerJournal(career),
+    ghostsHtml: mod.careerGhostsHtml(career),
+    total: mod.careerTotal(career),
+  });
+}
+
+/**
+ * Queue a sound the investigator hears where they are standing.
+ *
+ * The sounds of a night are not all made by the player: the van door, the
+ * radio in the truck and the bell over the school are things that happen to
+ * them. The director plays one queued moment per frame.
+ */
+function cueSound(kind: string): void {
+  G.localSounds.push({ kind });
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -997,11 +1383,11 @@ async function createRoom(solo: boolean): Promise<void> {
     G.selfId = transport.selfId;
     startSession(transport);
     G.ui?.setBusy(false);
-    G.ui?.toast(solo ? 'Solo session started' : 'Room created — share the invite code');
+    G.ui?.toast(solo ? t('toast.soloStarted') : t('toast.roomCreated'));
   } catch (err) {
     console.error('[main] create room failed', err);
     G.ui?.setBusy(false);
-    G.ui?.toast('Could not create the room');
+    G.ui?.toast(t('toast.couldNotCreateRoom'));
   }
 }
 
@@ -1017,10 +1403,10 @@ async function joinRoom(code: string): Promise<void> {
     const message =
       err instanceof Error && err.message
         ? err.message
-        : 'Could not reach that room. Check the code.';
+        : t('menu.join.error.unreachable');
     G.ui?.setJoinError(message);
     G.ui?.setBusy(false);
-    G.ui?.toast('Could not join that room');
+    G.ui?.toast(t('toast.couldNotJoinRoom'));
   }
 }
 
@@ -1034,30 +1420,49 @@ function startSession(transport: Transport): void {
     // A contract that is still running is worth a warning. Leaving a
     // contract on purpose is not a disconnection.
     if (G.phase !== 'in_game' && G.phase !== 'lobby') return;
-    G.ui?.setLobbyError('The connection to the room was lost.');
-    G.ui?.toast('The connection to the room was lost');
+    // The room can be had again. The machine comes back under the same
+    // player id and the room tells it where the contract is, so a dropped
+    // connection does not end the night. The warning is for the case where
+    // the room cannot be had again.
+    void G.session?.reconnect().catch((err: unknown) => {
+      console.warn('[main] could not rejoin the room', err);
+      G.ui?.setLobbyError(t('lobby.error.connectionLost'));
+      G.ui?.toast(t('toast.connectionLost'));
+    });
   });
   // The voice channel follows the room, so joining the room joins the channel.
   G.voice = G.voiceFactory ? G.voiceFactory.createVoiceController(transport) : null;
   if (G.voice) {
     G.voice.onStatus((state) => {
-      if (state === 'live') G.ui?.toast('Microphone live — hold V to talk');
-      else if (state === 'denied') G.ui?.toast('Microphone blocked');
+      if (state === 'live') G.ui?.toast(t('toast.microphoneLive'));
+      else if (state === 'denied') G.ui?.toast(t('toast.microphoneBlocked'));
     });
     void G.voice.enable().catch(() => undefined);
   }
   G.session = new GameSession(transport, {
+    // The room says what the network is doing when it changes, so a night
+    // played over a struggling connection says so rather than pretending.
+    onNet: (status) => {
+      if (status.stale) G.ui?.toast(t('toast.connectionStruggling'));
+      else if (status.congested) G.ui?.toast(t('toast.connectionBackedUp'));
+    },
     onState: (state) => {
-      G.objective = state.objective?.label ?? 'Investigate the building';
+      G.objective = state.objective?.label ?? t('hud.objective.default');
       // The host chose the objective, so every client must use the same one.
       if (state.objective?.kind) {
         G.objectiveKind = state.objective.kind as ObjectiveKind;
       }
-      // The host chose the tier, so every client must play by the same one:
-      // the ghost runs on the host's tier, and a client on another tier would
-      // burn its consumables at a different rate and read the rules by
-      // different numbers.
+      // The tier the room is playing by.
+      //
+      // The host chose it, so the host keeps it: its own state comes back to
+      // it, and the tier in that state is the one it chose - but a state that
+      // named another tier would be the room handing it one it never agreed
+      // to. A client takes the tier the room is playing by, because the ghost
+      // runs on the host's tier and a client on another tier would burn its
+      // consumables at a different rate and read the rules by different
+      // numbers.
       if (
+        !G.transport?.isHost &&
         state.difficulty &&
         state.difficulty !== G.difficulty &&
         (state.difficulty === 'easy' ||
@@ -1067,6 +1472,16 @@ function startSession(transport: Transport): void {
       ) {
         G.difficulty = state.difficulty;
         applyDifficultyProfile();
+      }
+      // The building the night is played in, told by the same state that tells
+      // the client the night has started: a client that kept its own choice
+      // would rebuild a different building from the host's seed.
+      if (
+        !G.transport?.isHost &&
+        state.mapId &&
+        G.maps.some((m) => m.id === state.mapId)
+      ) {
+        G.mapId = state.mapId;
       }
       G.journalEntries = state.journal ?? [];
       refreshLobby();
@@ -1080,10 +1495,13 @@ function startSession(transport: Transport): void {
       if (state.phase === 'post_game' && G.phase !== 'post_game') {
         // The payout travels with the state as well as in its own message,
         // so a machine that hears one and not the other is still paid once.
-        if (state.payout) applyPayout(state.payout);
+        if (state.payout) {
+          G.payout = state.payout;
+          applyPayout(state.payout);
+        }
         void finishMatch(
           state.outcome ?? 'loss',
-          state.resultReason ?? 'The contract is over',
+          state.resultReason ?? t('results.reason.over'),
         );
       }
     },
@@ -1092,7 +1510,9 @@ function startSession(transport: Transport): void {
     },
     onPayout: (payout) => {
       // The host published the split; this machine takes the share that
-      // belongs to it and nobody else's.
+      // belongs to it and nobody else's. A payout left over from an earlier
+      // contract is not this night's, so it is not kept as this night's.
+      if (payout.contractId === contractIdOf()) G.payout = payout;
       applyPayout(payout);
     },
     onEvent: (event) => {
@@ -1116,12 +1536,61 @@ function startSession(transport: Transport): void {
           return;
         }
         const bot = G.bots.find((b) => b.id === who);
-        if (bot) bot.state.dead = true;
+        if (bot) {
+          bot.state.dead = true;
+          // Permadeath: a bot has no sender path to tell the host - it is
+          // host-side already - so the host ends a Challenge night here,
+          // through the same finishMatch loss the human permadeath act
+          // takes. finishMatch dedupes on phase. On every other tier the
+          // bot simply stays dead and the night continues, as before.
+          if (G.transport?.isHost && G.profile?.permadeath && G.phase === 'in_game') {
+            void finishMatch('loss', t('results.reason.caughtLast'));
+          }
+        }
         return;
       }
       // Some objectives are completed by an act rather than by evidence.
+      // Producers stamp the actor on the event (WorldEvent.id: equipment
+      // ctx playerId for photograph, the recorded lighter for smudge
+      // expiry, the validated sender for a remote smudge act). A stamped
+      // id that names a known player corroborates THAT actor directly;
+      // the nearest-player derivation below remains only for unstamped
+      // legacy emits. The booleans stay for this machine's own
+      // objectiveComplete; the sets are what the host trusts from another
+      // machine in onAct.
+      const stampedActor = (): string | null => {
+        const id =
+          typeof event.id === 'string' && event.id.length > 0 ? event.id : null;
+        if (!id) return null;
+        if (id === G.selfId || G.bots.some((b) => b.id === id)) return id;
+        return G.session?.remotePoses()[id] ? id : null;
+      };
+      const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
+        let best: string | null = null;
+        let bestDist = maxDist;
+        const consider = (id: string, pos: Vec3 | undefined): void => {
+          if (!pos) return;
+          const d = Math.hypot(pos.x - target.x, pos.z - target.z);
+          if (d <= bestDist) {
+            best = id;
+            bestDist = d;
+          }
+        };
+        consider(G.selfId, G.player?.position);
+        for (const bot of G.bots) consider(bot.id, bot.state.pos);
+        for (const [id, pose] of Object.entries(G.session?.remotePoses() ?? {})) {
+          consider(id, pose);
+        }
+        return best;
+      };
       if (event.kind === 'photograph') {
         G.objectivePhotographed = true;
+        // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
+        // the range the camera fired within (equipment/system.ts:746).
+        if (event.pos) {
+          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 11);
+          if (actor) G.photographedBy.add(actor);
+        }
         // The ghost was in front of the camera. A ghost that vanishes when
         // it is filmed does so here, on the machine that runs the ghost.
         G.ghost?.noteFilmed?.();
@@ -1133,6 +1602,8 @@ function startSession(transport: Transport): void {
           Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
         ) {
           G.objectiveSmudged = true;
+          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 6);
+          if (actor) G.smudgedBy.add(actor);
         }
       }
 
@@ -1156,7 +1627,7 @@ function startSession(transport: Transport): void {
           event.pos.x - G.player.position.x,
           event.pos.z - G.player.position.z,
         );
-        if (near < 8) G.ui?.toast('Something is close');
+        if (near < 8) G.ui?.toast(t('toast.somethingClose'));
       }
 
       // A tell the player actually witnessed is evidence.
@@ -1167,8 +1638,12 @@ function startSession(transport: Transport): void {
       const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
       const canLeave =
         !witnessed ||
-        !tellGhost ||
-        G.ghostRoster.some((g) => g.id === tellGhost && g.evidence.includes(witnessed));
+        (G.ghostState?.evidence
+          ? G.ghostState.evidence.includes(witnessed)
+          : !tellGhost ||
+            G.ghostRoster.some(
+              (g) => g.id === tellGhost && g.evidence.includes(witnessed),
+            ));
       if (witnessed && canLeave) {
         spawnWitnessProp(event.kind, event.pos);
         const pos = event.pos ?? G.ghostState?.pos;
@@ -1177,8 +1652,23 @@ function startSession(transport: Transport): void {
           !G.player ||
           Math.hypot(pos.x - G.player.position.x, pos.z - G.player.position.z) < 7;
         if (near) {
-          G.session?.recordEvidence(witnessed, 'dots', 1, G.selfId);
-          G.ui?.toast('You saw it: ' + witnessed);
+          // The reading has to reach the host, which owns the journal: a
+          // broadcast never echoes back to its sender, so the witness records
+          // it here as well. Without the broadcast a reading a client
+          // witnessed never reached the board and the next state wiped it.
+          G.transport?.send('all', {
+            t: 'evidence',
+            id: witnessed,
+            tool: TELL_TOOL[event.kind] ?? 'dots',
+            value: 1,
+          });
+          G.session?.recordEvidence(
+            witnessed,
+            TELL_TOOL[event.kind] ?? 'dots',
+            1,
+            G.selfId,
+          );
+          G.ui?.toast(t('toast.sawIt', { what: witnessed }));
         }
       }
       // A death is applied where the event arrives, not here: the host never
@@ -1194,10 +1684,44 @@ function startSession(transport: Transport): void {
       if (G.objectiveKind !== 'identify') return;
       const solved = identifyGhost(G.ghostRoster, G.journalEntries);
       if (solved) {
-        G.ui?.toast('The board names ' + solved.name + '. Open it to submit.');
+        G.ui?.toast(t('toast.boardNames', { name: solved.name }));
       }
     },
     onAct: (from, kind, payload) => {
+      // Host-side validation for network acts: numbers must be finite, and a
+      // position must be where the host already believes the sender stands
+      // (their published pose), within what they could have moved since.
+      const finiteVec = (p: unknown): p is Vec3 => {
+        if (!p || typeof p !== 'object') return false;
+        const v = p as Vec3;
+        return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+      };
+      const senderPose = (id: string): { pos: Vec3; slack: number } | null => {
+        if (id === G.selfId) {
+          const here = G.player?.position;
+          return here ? { pos: here, slack: 0 } : null;
+        }
+        const pose = G.session?.remotePoses()[id];
+        if (!pose) return null;
+        // Slack, sourced: top speed is the sprint speed 4.6 m/s
+        // (CONFIG.player.sprintSpeed, src/core/config.ts:19) times the pose
+        // age plus one second of transit, plus a 2 m placement margin
+        // (tools are used at the sender feet; poses sample at 30 Hz).
+        return { pos: pose, slack: 4.6 * (pose.age / 1000 + 1) + 2 };
+      };
+      const nearSender = (id: string, pos: Vec3): boolean => {
+        const known = senderPose(id);
+        if (!known) return false;
+        return (
+          Math.hypot(pos.x - known.pos.x, pos.y - known.pos.y, pos.z - known.pos.z) <=
+          known.slack
+        );
+      };
+      const reject = (what: string): void => {
+        console.warn('[host] rejected ' + what + ' act from ' + from);
+      };
+      const clampNum = (v: number, max: number): number =>
+        Math.min(Math.max(v, 0), max);
       if (kind === 'objective') {
         // The investigator who carried the bone out of the building knows the
         // objective is done, but the host owns the outcome and the money, so
@@ -1208,10 +1732,67 @@ function startSession(transport: Transport): void {
         // The identify has its own act: it is won by naming the ghost, and
         // it must not be won by a machine that says so.
         if (G.objectiveKind === 'identify') return;
+        if (act?.state === 'done' || act?.state === 'lost') {
+          // Only the carrier may end the night this way. The host objectives
+          // system only ever records this machine as carrier (pickup is
+          // self-only at the KeyE handler, and no objectivePickup event is
+          // consumed here), so a remote carrier is corroborated physically:
+          // host-known pose at the delivery point for the carry kinds, or
+          // the host-observed completion facts for photo/smudge.
+          let corroborated =
+            from === G.selfId || from === (G.objectives?.carrierId ?? null);
+          if (!corroborated && act.state === 'done') {
+            const pose = senderPose(from);
+            const van = G.level?.spawnPoints[0];
+            const ghostPos = G.ghostState?.pos;
+            if (
+              pose &&
+              van &&
+              (G.objectiveKind === 'bone' ||
+                G.objectiveKind === 'urn' ||
+                G.objectiveKind === 'relic' ||
+                G.objectiveKind === 'escape')
+            ) {
+              // 2.5 m is VAN_RADIUS (src/game/objectives/system.ts:147), the
+              // same delivery radius objectiveComplete uses.
+              corroborated =
+                Math.hypot(pose.pos.x - van.x, pose.pos.z - van.z) <= 2.5 + pose.slack;
+            } else if (pose && ghostPos && G.objectiveKind === 'photo') {
+              // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154).
+              // Set membership is actor-scoped (nearest player to the ghost
+              // at the shutter moment, derived in handleWorldEvents); the
+              // boolean alone would let anyone claim after any photograph.
+              corroborated =
+                G.photographedBy.has(from) ||
+                Math.hypot(pose.pos.x - ghostPos.x, pose.pos.z - ghostPos.z) <=
+                  11 + pose.slack;
+            } else if (pose && ghostPos && G.objectiveKind === 'smudge') {
+              // 6 m is the distance the smudge completion flag already uses
+              // in handleWorldEvents above.
+              corroborated =
+                G.smudgedBy.has(from) ||
+                Math.hypot(
+                  pose.pos.x - ghostPos.x,
+                  pose.pos.y - ghostPos.y,
+                  pose.pos.z - ghostPos.z,
+                ) <=
+                  6 + pose.slack;
+            }
+          }
+          if (!corroborated && act.state === 'lost') {
+            corroborated = G.objectives?.destroyed() === true;
+          }
+          if (!corroborated) {
+            reject('objective ' + act.state);
+            return;
+          }
+        } else {
+          return;
+        }
         if (act?.state === 'done') {
           void finishMatch('win', objectiveWonText());
         } else if (act?.state === 'lost') {
-          void finishMatch('loss', 'The ghost destroyed the objective');
+          void finishMatch('loss', t('results.reason.objectiveLost'));
         }
         return;
       }
@@ -1221,7 +1802,18 @@ function startSession(transport: Transport): void {
         // rather than one machine declaring the night over on its own.
         if (!G.transport?.isHost) return;
         if (G.phase !== 'in_game') return;
-        void finishMatch('loss', 'The ghost caught the last investigator');
+        // Only a sender the host already believes dead may end the night:
+        // a playerDeath the host ghost raised (deadPlayers, onEvent), the
+        // published dead pose, or this machine dead.
+        const believedDead =
+          G.deadPlayers.has(from) ||
+          G.session?.remotePoses()[from]?.dead === true ||
+          (from === G.selfId && G.player?.dead === true);
+        if (!believedDead) {
+          reject('permadeath');
+          return;
+        }
+        void finishMatch('loss', t('results.reason.caughtLast'));
         return;
       }
       if (kind === 'identify') {
@@ -1234,14 +1826,7 @@ function startSession(transport: Transport): void {
         // whole award. The host decides, and everybody reads the outcome off
         // the state it publishes.
         const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
-        console.info(
-          '[umbra] identify act',
-          ghostId,
-          'phase',
-          G.phase,
-          'in the house',
-          G.session?.match.ghostId,
-        );
+        console.info('[umbra] identify act', ghostId, 'phase', G.phase);
         if (!G.transport?.isHost) return;
         if (typeof ghostId !== 'string') return;
         if (G.phase !== 'in_game') return;
@@ -1250,17 +1835,28 @@ function startSession(transport: Transport): void {
         // not say so.
         const real = G.session?.match.ghostId;
         if (real && real !== ghostId) {
-          G.ui?.toast('That is not the ghost in this building.');
+          G.ui?.toast(t('toast.notTheGhost'));
           return;
         }
-        const name = G.ghostRoster.find((g) => g.id === ghostId)?.name ?? 'the ghost';
-        void finishMatch('win', 'You identified ' + name);
+        const name = G.ghostRoster.find((g) => g.id === ghostId)?.name;
+        void finishMatch(
+          'win',
+          name
+            ? t('results.reason.identified', { name })
+            : t('results.reason.identifiedUnknown'),
+        );
         return;
       }
       if (kind === 'saltScatter') {
         // The host says the ghost walked over this pile.
         const act = payload as { pos?: Vec3 } | undefined;
-        if (!act?.pos) return;
+        // Finite only, no pose check: the sender here is the host ghost
+        // context reporting a pile it scattered, so the pile position is
+        // legitimately far from any player pose.
+        if (!finiteVec(act?.pos)) {
+          reject('saltScatter');
+          return;
+        }
         G.equipment?.scatterSaltAt?.(act.pos);
         G.session?.emit({ kind: 'saltBreak', pos: act.pos });
         return;
@@ -1271,21 +1867,89 @@ function startSession(transport: Transport): void {
       if (from === G.selfId) return;
 
       if (kind === 'crucifix') {
-        const act = payload as { pos?: Vec3; radius?: number } | undefined;
-        if (!act?.pos) return;
-        G.remoteCrucifix.push({ pos: act.pos, radius: act.radius ?? 4 });
+        const act = payload as
+          { pos?: Vec3; radius?: number; down?: boolean } | undefined;
+        // The investigator's crucifix burned down near the ghost: the spot it
+        // held is not held any more, and a host that goes on protecting it
+        // holds the ghost off with a tool that was put away minutes ago.
+        if (act?.down) {
+          dropRemoteCrucifix(from);
+          return;
+        }
+        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+          reject('crucifix');
+          return;
+        }
+        if (act.radius !== undefined && !Number.isFinite(act.radius)) {
+          reject('crucifix');
+          return;
+        }
+        // A fresh raise is a fresh crucifix: the old one is gone.
+        dropRemoteCrucifix(from);
+        // Radius ceiling, sourced: base 4 m (CRUCIFIX_BASE_RADIUS,
+        // equipment/upgrades.ts:180) plus the full track at level 5:
+        // per-level 0.5 m x 4 plus (0.5 + 0.5 finale merged) = 3 m
+        // (TRACK_LENGTH 5, economy/upgrades.ts:116; track :191-192;
+        // mergeEffects sums same-kind deltas, :245-259). Total 7 m.
+        G.remoteCrucifix.push({
+          pos: act.pos,
+          radius: act.radius === undefined ? 4 : clampNum(act.radius, 7),
+          by: from,
+        });
         return;
       }
       if (kind === 'smudge') {
         const act = payload as { pos?: Vec3; seconds?: number } | undefined;
-        if (!act?.pos) return;
-        G.ghostFactory?.applySmudge?.(G.ghost as never, act.pos, act.seconds ?? 6);
+        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+          reject('smudge');
+          return;
+        }
+        if (act.seconds !== undefined && !Number.isFinite(act.seconds)) {
+          reject('smudge');
+          return;
+        }
+        // Seconds ceiling, sourced: base 60 s (SMUDGE_BASE_BURN,
+        // equipment/upgrades.ts:182) plus the full track at level 5:
+        // 12 s x 4 plus (12 + 12 finale merged) = 72 s, i.e. a 132 s stat
+        // maximum (economy/upgrades.ts:196-197; mergeEffects sums, :245-259).
+        // The wire value is consumableLifetime(stat) = stat / itemDecay
+        // (src/game/rules/difficulty.ts:460-461), so the ceiling is
+        // tier-aware: 132 / max(0.05, decay) at the host difficulty
+        // (G.difficulty via currentTier()). Easy guests (decay 0.75,
+        // difficulty.ts:139) legitimately send up to 176 s; with no tier
+        // loaded, 176 (132 / 0.75) is the hard ceiling.
+        const smudgeMaxSeconds = ((): number => {
+          const decay = currentTier()?.itemDecay;
+          return decay !== undefined && Number.isFinite(decay) && decay > 0
+            ? 132 / Math.max(0.05, decay)
+            : 176;
+        })();
+        G.ghostFactory?.applySmudge?.(
+          G.ghost as never,
+          act.pos,
+          act.seconds === undefined ? 6 : clampNum(act.seconds, smudgeMaxSeconds),
+        );
         // Everyone should see the smoke, not only the investigator who lit it.
-        G.session?.emit({ kind: 'smudge', pos: act.pos });
+        G.session?.emit({ kind: 'smudge', pos: act.pos, id: from });
       } else if (kind === 'salt') {
         const act = payload as { pos?: Vec3; radius?: number } | undefined;
-        if (!act?.pos) return;
-        G.remoteSalt.push({ pos: act.pos, radius: act.radius ?? 1.2 });
+        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+          reject('salt');
+          return;
+        }
+        if (act.radius !== undefined && !Number.isFinite(act.radius)) {
+          reject('salt');
+          return;
+        }
+        // Radius ceiling, sourced: 1.2 m base coverage + 0.8 m/kg
+        // (equipment/system.ts:152-155) at the maximum salt amount:
+        // 0.5 kg base (equipment/upgrades.ts:174) + 0.15 x 4 + (0.15 +
+        // 0.25 finale merged) = 1.5 kg (economy/upgrades.ts:166-167;
+        // mergeEffects sums, :245-259), i.e. 1.2 + 1.0 x 0.8 = 2 m.
+        G.remoteSalt.push({
+          pos: act.pos,
+          radius: act.radius === undefined ? 1.2 : clampNum(act.radius, 2),
+        });
       }
     },
     onChat: (id, text) => G.ui?.chat(id, text),
@@ -1296,7 +1960,9 @@ function startSession(transport: Transport): void {
       refreshLobby();
     },
     onSnapshot: (players, ghost, events) => {
-      if (ghost) G.ghostState = ghost;
+      // The frame the host publishes with no ghost in it still clears the one
+      // a client was drawing, so the next beat does not leave it standing.
+      G.ghostState = ghost;
       // The host raised these events itself and has already handled them through
       // onEvent, so replaying them here would play every sound twice.
       if (events && !G.transport?.isHost) {
@@ -1319,12 +1985,18 @@ function startSession(transport: Transport): void {
     },
   });
 
+  // The tier is the room's: the owner picks it in the lobby and every machine
+  // plays by it, so the state the room publishes has to name it. The owner
+  // names it before anybody reads the state, or a client reads the default
+  // and plays the wrong rules.
+  G.session?.setDifficulty(G.difficulty);
+
   transport.on('peer-join', ({ id }) => {
     transport.send(id, { t: 'hello', name: G.name, color: G.color });
     if (G.session && transport.isHost) {
       G.session.match.players[id] = {
         id,
-        name: 'Investigator',
+        name: t('common.player.defaultName'),
         color: '#8fa3b8',
         isHost: false,
         isBot: false,
@@ -1333,15 +2005,27 @@ function startSession(transport: Transport): void {
       G.session.publishState();
     }
   });
+  transport.on('self-change', ({ id }) => {
+    // The relay can count this machine as gone and give it a new id. The
+    // wallet, the journal and the split are all keyed by that id, so the
+    // game has to know the new one.
+    G.selfId = id;
+  });
   transport.on('peer-leave', ({ id }) => {
     G.avatars.get(id)?.dispose();
     G.avatars.delete(id);
+    // The investigator is gone, and so is the crucifix they were holding.
+    dropRemoteCrucifix(id);
 
-    // The host owns the simulation. If the host leaves, the contract cannot continue.
+    // The host owns the simulation. When the host leaves, the room's next
+    // peer takes the room over and the contract carries on: the ghost, the
+    // journal and the objective all move to the new host. The contract used
+    // to end there, which is a fine thing for a game and a poor thing for a
+    // night four people were in the middle of.
     const wasHost = G.session?.match.players[id]?.isHost;
     if (wasHost && G.phase === 'in_game') {
-      G.ui?.toast('The host left — the contract is over');
-      void finishMatch('loss', 'The host left the building');
+      if (G.transport?.isHost) takeOverContract(id);
+      else G.ui?.toast(t('toast.hostLeft'));
     }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {
@@ -1359,7 +2043,7 @@ function startSession(transport: Transport): void {
   if (transport.isHost && G.session) {
     G.session.match.players[G.selfId] = {
       id: G.selfId,
-      name: G.name || 'Investigator',
+      name: G.name || t('common.player.defaultName'),
       color: G.color,
       isHost: true,
       isBot: false,
@@ -1375,7 +2059,7 @@ function startSession(transport: Transport): void {
 function ensureAvatar(id: string): RemoteAvatar {
   let a = G.avatars.get(id);
   if (!a) {
-    a = new RemoteAvatar(0x8fa3b8, 'Investigator');
+    a = new RemoteAvatar(0x8fa3b8, t('common.player.defaultName'));
     a.group.visible = false;
     G.render?.scene.add(a.group);
     G.avatars.set(id, a);
@@ -1397,6 +2081,9 @@ function refreshLobby(): void {
     G.transport.isHost,
     maps,
     speaking,
+    // The tier says what the night is: the lobby shows the rule the
+    // investigators are playing by, not just its name.
+    G.profile?.description,
   );
   const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
   if (mapSel) {
@@ -1414,10 +2101,16 @@ function refreshLobby(): void {
   }
   const diffSel = document.getElementById('lobby-diff') as HTMLSelectElement | null;
   if (diffSel) {
+    refreshTierOptions(diffSel);
     diffSel.value = G.difficulty;
+    // The owner picks the tier. The other machines are told which tier it is,
+    // so the pick is the owner's and nobody else's.
+    diffSel.disabled = !G.transport.isHost;
     diffSel.onchange = () => {
       G.difficulty = diffSel.value as typeof G.difficulty;
       applyDifficultyProfile();
+      // The room is told, so every machine plays by the tier the owner chose.
+      G.session?.setDifficulty(G.difficulty);
       // A harder tier changes which contracts are on offer.
       refreshObjectiveOptions();
     };
@@ -1460,6 +2153,30 @@ function refreshObjectiveOptions(): void {
 }
 
 /**
+ * The tiers on offer.
+ *
+ * The rules table owns the tier names, so the lobby is rebuilt from it rather
+ * than reading a list the page kept, which could say another thing.
+ */
+let tierOptionsSignature = '';
+function refreshTierOptions(sel: HTMLSelectElement): void {
+  const options = G.rulesModule?.tierOptions?.() ?? [];
+  // Without the rules module there is no table to read the tiers out of.
+  if (options.length === 0) return;
+  const signature = options.map((o) => o.value + ':' + o.label).join('|');
+  if (signature !== tierOptionsSignature) {
+    tierOptionsSignature = signature;
+    sel.innerHTML = '';
+    for (const option of options) {
+      const o = document.createElement('option');
+      o.value = option.value;
+      o.textContent = option.label;
+      sel.appendChild(o);
+    }
+  }
+}
+
+/**
  * The locations on offer. Read from the authored map table when the data module is
  * available, with a small fallback so the lobby is never empty.
  */
@@ -1484,13 +2201,21 @@ function applyDifficultyProfile(): void {
 async function buildMenuScene(): Promise<void> {
   if (!G.levelGen || !G.render) return;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       MAP_SPECS: { id: string; name: string; subtitle: string; spec?: unknown }[];
     };
     const first = data.MAP_SPECS[0];
     if (!first) return;
     const spec = first.spec ?? first;
-    const level = G.levelGen.generateLevel(spec, 20251214);
+    // The menu's building is a preview of a place, not the night. It is
+    // built from the seed the level layer names, so the menu and the
+    // contract cannot call the same seed by different names.
+    const level = G.levelGen.generateLevel(spec, G.levelGen.MENU_LEVEL_SEED);
+    if (G.menuLevel) {
+      G.render.scene.remove(G.menuLevel.group);
+      G.menuLevel.materials?.dispose();
+    }
     G.menuLevel = level;
     G.menuMapId = first.id;
     G.render.scene.add(level.group);
@@ -1498,13 +2223,98 @@ async function buildMenuScene(): Promise<void> {
       const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
       if (mesh.isMesh) mesh.castShadow = false;
     });
-    const room = level.rooms[0];
-    if (room) G.menuCam = { x: room.pos.x, y: 1.72, z: room.pos.z };
+    // Frame the menu shot from the level itself: the largest ground-floor
+    // room that has a practical, from the corner farthest from its doors,
+    // aimed across the room at its centre. The old placement sat the
+    // camera at the room centre, directly under its pendant, so the lamp
+    // filled the top of the frame cropped and the room sat in void.
+    const lit = level.rooms.filter((r) => {
+      const rect = r.rect;
+      if (!rect || r.floor !== 0) return false;
+      return (level.practicals ?? []).some(
+        (p) =>
+          p.pos.x >= rect.minX - 0.3 &&
+          p.pos.x <= rect.maxX + 0.3 &&
+          p.pos.z >= rect.minZ - 0.3 &&
+          p.pos.z <= rect.maxZ + 0.3,
+      );
+    });
+    const pool = lit.length > 0 ? lit : level.rooms;
+    const room = pool.reduce<(typeof pool)[number] | undefined>((best, r) => {
+      if (!best) return r;
+      const area = (x: (typeof pool)[number]) =>
+        ((x.rect?.maxX ?? 0) - (x.rect?.minX ?? 0)) *
+        ((x.rect?.maxZ ?? 0) - (x.rect?.minZ ?? 0));
+      return area(r) > area(best) ? r : best;
+    }, undefined);
+    if (room?.rect) {
+      const baseY = room.baseY ?? 0;
+      const corners = [
+        { x: room.rect.minX + 0.7, z: room.rect.minZ + 0.7 },
+        { x: room.rect.minX + 0.7, z: room.rect.maxZ - 0.7 },
+        { x: room.rect.maxX - 0.7, z: room.rect.minZ + 0.7 },
+        { x: room.rect.maxX - 0.7, z: room.rect.maxZ - 0.7 },
+      ];
+      const doorClear = (c: { x: number; z: number }): number =>
+        level.doors.reduce(
+          (m, d) => Math.min(m, Math.hypot(d.pos.x - c.x, d.pos.z - c.z)),
+          Infinity,
+        );
+      const corner = corners.reduce((best, c) =>
+        doorClear(c) > doorClear(best) ? c : best,
+      );
+      const eyeY = baseY + 1.62;
+      const targetY = baseY + 1.55;
+      const dx = room.pos.x - corner.x;
+      const dz = room.pos.z - corner.z;
+      G.menuCam = {
+        x: corner.x,
+        y: eyeY,
+        z: corner.z,
+        yaw: Math.atan2(-dx, -dz),
+        pitch: Math.atan2(targetY - eyeY, Math.hypot(dx, dz)),
+      };
+    }
     // The menu is darker and colder than a contract.
-    G.render.setFog(0x05070c, 0.075);
+    G.render.setFog(0x05070c, 0.04);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
+}
+
+/**
+ * Puts the menu's building back behind the menu.
+ *
+ * The building leaves the scene when the night starts, because the night's
+ * own building stands in the same place and two buildings inside each other
+ * is neither of them. When the night ends the truck is the menu again, and
+ * the menu has a building behind it, so it goes back where it was.
+ */
+function restoreMenuScene(): void {
+  const render = G.render;
+  if (!render) return;
+  // The night's building goes first: it stands where the menu's building
+  // stands.
+  if (G.level?.group) {
+    render.scene.remove(G.level.group);
+  }
+  G.level?.materials?.dispose();
+  G.level = null;
+  G.levelLights = [];
+  // The ground belongs to the night's building.
+  const ground = render.scene.getObjectByName('exterior:ground') as
+    THREE.Mesh | undefined;
+  if (ground) {
+    render.scene.remove(ground);
+    ground.geometry.dispose();
+    (ground.material as THREE.Material).dispose();
+  }
+  const menu = G.menuLevel;
+  if (menu?.group && !menu.group.parent) {
+    render.scene.add(menu.group);
+  }
+  // The menu is darker and colder than a contract.
+  render.setFog(0x05070c, 0.04);
 }
 
 function listMaps(): { id: string; name: string }[] {
@@ -1517,17 +2327,123 @@ function listMaps(): { id: string; name: string }[] {
 
 /* ----------------------------------------------------------- match start */
 
+/**
+ * The contract of the night being played.
+ *
+ * It is built from the seed, the map, the tier, the objective and the ghost,
+ * and every one of those is known to the whole room, so the host and every
+ * client build the same contract and put the objective item in the same
+ * place. The generator refuses a contract it cannot prove, and a refused
+ * contract is not played.
+ */
+function contractOf(mapId: string, seed: number): ContractLike | null {
+  if (!G.contractFactory) return null;
+  const result = G.contractFactory.generateContract({
+    seed,
+    difficulty: G.difficulty,
+    mapId,
+    ghostId: G.session?.match.ghostId ?? undefined,
+    objective: G.objectiveKind,
+    survivors: Math.max(1, survivorsCount()),
+  });
+  if (!result.ok) return null;
+  return result.contract ?? null;
+}
+
+/**
+ * Publish the contract of the night.
+ *
+ * The host is the machine that proved the contract, so the host is the one
+ * that says where the objective item goes. The clients are told before the
+ * night starts, so the bone stands in the same place on every machine.
+ *
+ * @param seed the seed the night was built from
+ * @param mapId the building the night is played in
+ */
+function publishContract(seed: number, mapId: string): void {
+  const item = G.contract?.item ?? null;
+  const published: PublishedContract = {
+    seed,
+    mapId,
+    objective: G.objectiveKind,
+    item: item ? { kind: item.kind as ObjectiveKind, pos: { ...item.pos } } : null,
+  };
+  // The placement travels inside the state, so the same publication that
+  // tells a machine the night also tells it where the objective item goes.
+  if (G.session) {
+    G.session.match.contract = published;
+    G.session.publishState();
+  }
+}
+
+/**
+ * Keep the published placement honest about the item's live state.
+ *
+ * The published contract is a copy made at publish time (its item pos was
+ * copied out of the proof contract), so refreshing its carrierId/pos here
+ * cannot disturb the proof or any machine that already spawned its item
+ * from it. The host calls this when the item changes hands or is lost;
+ * the next state publication — this helper's caller publishes right
+ * after — carries it to the room, and a takeover adopts from it.
+ */
+function syncContractItem(): void {
+  const published = G.session?.match.contract;
+  const live = G.objectives?.item;
+  if (!published?.item || !live) return;
+  published.item.carrierId = G.objectives?.carrierId ?? null;
+  published.item.pos = { ...live.pos };
+}
+
+/**
+ * The contract for the night being played, when the room told us one.
+ *
+ * The host publishes the contract before the night begins, so the placement
+ * is here by the time the state says the match has started. A contract for
+ * another night is no contract for this one.
+ *
+ * @param mapId the building this night is played in
+ * @param seed the seed this night was built from
+ * @returns the published contract, or null when the room has not said
+ */
+function placementFor(mapId: string, seed: number): PublishedContract | null {
+  // The state is the room's word and it arrives off the wire, so the placement
+  // is read the way the state is read: the shape this machine can stand an item
+  // in, or nothing. There is no other place the placement lives.
+  const published = G.session?.match.contract;
+  if (!published) return null;
+  if (published.seed !== seed || published.mapId !== mapId) return null;
+  if (!OBJECTIVE_LABELS[published.objective]) return null;
+  const item = published.item;
+  if (item) {
+    if (!OBJECTIVE_LABELS[item.kind]) return null;
+    const p = item.pos;
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
+      return null;
+    }
+  }
+  return published;
+}
+
 async function startMatch(): Promise<void> {
   if (!G.transport?.isHost || !G.session) return;
-  G.ui?.toast('Preparing the location…');
+  G.ui?.toast(t('toast.preparingLocation'));
 
   const seed = G.session.match.seed || Date.now();
   G.session.match.mapId = G.mapId;
-  await enterMatch(G.mapId, seed);
+  // A new night is a new placement: the last one is not this night's, and the
+  // contract is published again below.
+  G.session.match.contract = null;
+  // The contract is built on the tier the room plays by, and the room is
+  // told which tier that is before the night begins.
+  G.session.setDifficulty(G.difficulty);
 
-  // Host creates the ghost.
+  // The roster, and the ghost this night is about, are settled before the
+  // building is made: the contract names the ghost, and a contract has to be
+  // proved before the night starts.
+  let def: ReturnType<typeof ghostDef> | null = null;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       GHOST_ROSTER: {
         id: string;
         name: string;
@@ -1562,29 +2478,50 @@ async function startMatch(): Promise<void> {
     }
     const base = roster[Math.floor(Math.random() * roster.length)];
     // The difficulty profile scales how the ghost behaves.
-    const profile = G.profile;
-    const def = {
-      ...base,
-      speed: base.speed * (profile?.ghostSpeed ?? 1),
-      aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
-      huntSanityThreshold: Math.min(
-        1,
-        Math.max(0, base.huntSanityThreshold + (profile?.huntThresholdBonus ?? 0)),
-      ),
-      // How often the ghost is allowed to come for somebody on its own, when
-      // the team has not yet broken.
-      huntFrequency: profile?.huntFrequency ?? 0.6,
-      // The tier the contract is played on, so the ghost plays by it: how
-      // often it works the world over, how fast it bleeds the nerve, and
-      // whether it ever stops hunting.
-      tier: currentTier(),
-    };
-    if (G.ghostFactory) {
-      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
-      G.session.match.ghostId = def.id;
-    }
+    def = ghostDef(base);
+    G.session.match.ghostId = def.id;
   } catch (err) {
     console.warn('[main] ghost unavailable', err);
+  }
+
+  // The contract is one thing: the building, the ghost, the tier, the
+  // objective and the money, with four proofs that it can be finished, that
+  // it can be solved, that the ghost has a home there and that it is paid
+  // right. A contract that cannot be proved is not offered.
+  const contract = G.contractFactory
+    ? G.contractFactory.generateContract({
+        seed,
+        difficulty: G.difficulty,
+        mapId: G.mapId,
+        ghostId: def?.id ?? undefined,
+        objective: G.objectiveKind,
+        survivors: Math.max(1, survivorsCount()),
+      })
+    : null;
+  if (contract && !contract.ok) {
+    // The night is not played, and the player is told why in the lobby
+    // rather than being dropped into a contract that cannot be kept.
+    const refused = contract.refusal?.reason ?? t('lobby.error.contractRefused');
+    G.ui?.setLobbyError(refused);
+    G.ui?.toast(refused);
+    return;
+  }
+  G.contract = contract?.contract ?? null;
+  // The contract travels to the clients before the night begins: the objective
+  // item has to stand in the same place on every machine, and the place is
+  // the one the contract names.
+  publishContract(seed, G.mapId);
+
+  if (!(await enterMatch(G.mapId, seed))) return;
+
+  // The ghost is made once the building is there: it needs the level to
+  // walk in.
+  if (def && G.ghostFactory) {
+    try {
+      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
+    } catch (err) {
+      console.warn('[main] ghost unavailable', err);
+    }
   }
 
   G.session.match.phase = 'in_game';
@@ -1608,32 +2545,92 @@ async function startMatch(): Promise<void> {
   G.session.publishState();
 }
 
+/** PlayerController class once its chunk has loaded; null until the first match. */
+let PlayerControllerClass: typeof PlayerController | null = null;
+/** PLAYER_FOOT_OFFSET from the lazily loaded controller module; read only in_game. */
+let playerFootOffset = 0;
+
+/**
+ * Loads Rapier (via the physics world and the player controller) on first use.
+ * Both host and client funnels pass through enterMatch, so this runs once;
+ * later matches reuse G.physics and the cached class. A failed load latches
+ * nothing: G.physics/class stay null and the next start attempt retries.
+ *
+ * @returns true when physics and the controller class are ready
+ */
+async function ensurePhysics(): Promise<boolean> {
+  if (G.physics && PlayerControllerClass) return true;
+  try {
+    if (!G.physics) {
+      const { PhysicsWorld } = await import('./physics/world');
+      G.physics = await PhysicsWorld.create();
+    }
+    if (!PlayerControllerClass) {
+      const mod = await import('./game/player/controller');
+      PlayerControllerClass = mod.PlayerController;
+      playerFootOffset = mod.PLAYER_FOOT_OFFSET;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[main] physics unavailable, match not started', err);
+    return false;
+  }
+}
+
 /**
  * Enter the running match: build the level, spawn the player, and switch the HUD on.
  * The host calls this directly; clients call it when the shared state says the match
  * has started, which rebuilds the identical level from the shared seed.
+ *
+ * @returns true when the match was entered (or is being entered by another call)
  */
-async function enterMatch(mapId: string, seed: number): Promise<void> {
-  if (G.phase === 'in_game' || G.entering) return;
+async function enterMatch(mapId: string, seed: number): Promise<boolean> {
+  if (G.phase === 'in_game' || G.entering) return true;
   G.entering = true;
+  if (!(await ensurePhysics()) || PlayerControllerClass === null) {
+    G.entering = false;
+    G.ui?.toast(t('toast.levelGeneratorUnavailable'));
+    return false;
+  }
+  const PlayerCtor = PlayerControllerClass;
   await buildLevel(mapId, seed);
   if (!G.level) {
-    G.ui?.toast('Level generator unavailable');
-    return;
+    G.entering = false;
+    G.ui?.toast(t('toast.levelGeneratorUnavailable'));
+    return false;
   }
 
   // Place the objective item, if this contract needs one.
+  //
+  // The placement is the host's: the contract the host proved says where the
+  // item goes, and the room was told, so the bone stands in the same place on
+  // every machine. In multiplayer (a session exists) a missing placement is
+  // never regenerated locally: local inputs can diverge from the host's,
+  // so warn loudly and skip the item this pass - an absent item beats a
+  // wrong-place item. Regenerating via contractOf is solo-only (no session).
+  const published = placementFor(mapId, seed);
+  const kind = (published?.objective ?? G.objectiveKind) as ObjectiveKind;
   G.objectives = G.objectiveFactory ? G.objectiveFactory.createObjectiveSystem() : null;
   if (
     G.objectives &&
-    (G.objectiveKind === 'bone' ||
-      G.objectiveKind === 'urn' ||
-      G.objectiveKind === 'relic' ||
-      G.objectiveKind === 'escape')
+    (kind === 'bone' || kind === 'urn' || kind === 'relic' || kind === 'escape')
   ) {
-    const item = G.objectives.spawn(G.objectiveKind, G.level, seed);
-    const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
-    if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
+    // The contract says where the item goes: the generator put it in a room
+    // the investigators can walk to, so the objective can be finished.
+    const publishedPos = published?.item?.pos;
+    const place =
+      publishedPos ?? (!G.session ? contractOf(mapId, seed)?.item?.pos : undefined);
+    if (!place && G.session) {
+      console.warn(
+        '[main] host contract carried no objective-item placement for ' +
+          kind +
+          '; skipping item spawn rather than regenerating locally and diverging from the host',
+      );
+    } else {
+      const item = G.objectives.spawn(kind, G.level, seed, place);
+      const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
+      if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
+    }
   }
 
   // The plan follows the level: the same rooms the generator placed.
@@ -1641,10 +2638,10 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
 
   const spawn = insideSpawn();
   G.spawnPoint = spawn;
-  G.player = new PlayerController(G.physics!, G.render!, G.input, spawn);
+  G.player = new PlayerCtor(G.physics!, G.render!, G.input, spawn);
   G.player.placeAt({
     x: spawn.x,
-    y: spawn.y + PLAYER_FOOT_OFFSET,
+    y: spawn.y + playerFootOffset,
     z: spawn.z,
   });
   faceIntoTheBuilding(spawn);
@@ -1652,7 +2649,31 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   applyDifficultyProfile();
 
   // Equipment loadout.
-  G.equipment = G.equipmentFactory ? G.equipmentFactory.createEquipmentSystem() : null;
+  G.equipment = createEquipmentSystem();
+  // A new contract is a new investigator: no crucifix is raised yet.
+  crucifixUp = false;
+  // The truck hands out the kit: the nine tools the investigator starts
+  // with, and the crucifix that holds a hunting ghost off. The tool that
+  // holds a hunting ghost off belongs to every investigator, because the
+  // ghost is simulated on the host and an investigator who cannot raise one
+  // cannot help the team hold it off.
+  //
+  // The kit goes into the wallet as well as into the hand, so the shop, the
+  // wallet and the loadout agree about what the player owns. That matters
+  // most for the consumables: the salt in the kit comes with the uses the
+  // shop's own copy promises, and the counter the investigator throws from
+  // is the wallet's, so buying salt raises the salt they have.
+  const starterKit = G.economyModule?.TRUCK_KIT ?? [...DEFAULT_LOADOUT, 'crucifix'];
+  const starterRefused = G.economy?.grantKit(starterKit) ?? [];
+  if (starterRefused.length > 0) {
+    // The loadout below is built from the kit lists whether the wallet
+    // granted them or not, so a silent refusal is inventory/wallet
+    // divergence. Named in the console and shown to the player as a
+    // count - the ids themselves are wallet-internal.
+    console.warn('[main] truck kit refused by the wallet:', starterRefused.join(', '));
+    G.ui?.toast(t('toast.kitRefused', { count: starterRefused.length }));
+  }
+  saveWallet();
   // The loadout is what the player owns, not a fixed list.
   // The loadout is the standard kit PLUS whatever the player bought, so buying a
   // tool adds to the loadout instead of replacing it.
@@ -1664,10 +2685,24 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   // sanity run even if it wanted to.
   const tierKit = G.profile?.startLoadout ?? [];
   // The kit goes into the wallet as well as into the hand, so the shop and
-  // the loadout agree about what the team has.
-  if (tierKit.length) G.economy?.grantKit?.(tierKit);
+  // the loadout agree about what the team has. The wallet takes it from the
+  // tier table itself, so the wallet and the tier cannot be told different
+  // kits.
+  if (tierKit.length) {
+    // grantKit is the single grant path (there is no tier wrapper to
+    // swallow its refusal list): tierKit is the profile's own list, off
+    // the tier table, so wallet and tier cannot be told different kits.
+    const tierRefused = G.economy?.grantKit(tierKit) ?? [];
+    if (tierRefused.length > 0) {
+      console.warn('[main] tier kit refused by the wallet:', tierRefused.join(', '));
+      G.ui?.toast(t('toast.kitRefused', { count: tierRefused.length }));
+    }
+    // The kit is in the wallet now, so the wallet is written down now: a
+    // reload before the shop is visited must not take the kit away again.
+    saveWallet();
+  }
   const kit = Array.from(
-    new Set([...DEFAULT_LOADOUT, ...(owned as string[]), ...tierKit]),
+    new Set([...DEFAULT_LOADOUT, ...starterKit, ...(owned as string[]), ...tierKit]),
   );
   G.equipment?.setLoadout(kit);
   G.equipment?.equip('flashlight');
@@ -1705,17 +2740,77 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   G.phase = 'in_game';
   G.contractElapsed = 0;
   G.ghostLinger = 0;
+  // A new building: nobody has heard anything in it yet.
+  G.lastGhostPos = null;
+  G.frozenGhostFrame = null;
   G.objectivePhotographed = false;
   G.objectiveSmudged = false;
+  G.photographedBy.clear();
+  G.smudgedBy.clear();
   G.ui?.hide('lobby');
+  // The shop is in the truck, and the night is not: it closes with the
+  // lobby it stands in front of.
+  G.ui?.hide('shop');
   G.ui?.showHud(true);
   G.ui?.setLockHint(true);
   G.input.requestLock();
 
   // Ambience bed for this location.
+  //
+  // The bed is the map's own layer, not a recorded track chosen for it: the
+  // engine has a bed of its own for every layer the eight maps name, and
+  // rewriting the layers onto shared tracks made five of them the same
+  // sound, so two buildings sounded alike.
   for (const layer of G.ambienceLayers) {
-    G.audio?.setAmbience(AMBIENCE_TRACKS[layer] ?? layer, true);
+    G.audio?.setAmbience(layer, true);
   }
+
+  // The night is framed by sounds: the van the investigators arrive in, the
+  // radio in the truck, and the bell over Brownstone High School. The bell is
+  // the school's own, so it belongs to the school and to nowhere else.
+  cueSound('van');
+  cueSound('truck');
+  // The bell is rung in the school tower, and it is heard from there: it is a
+  // world event with a position, not a cue in the player's head. The host
+  // rings it, so it is rung once, and everybody hears it where it was rung.
+  if (G.mapId === 'brownstone' && G.transport?.isHost) {
+    const bell = bellPosition();
+    // The bell is a world event with a position, and the director's table is
+    // what says what a kind sounds like.
+    if (bell) G.session?.emit({ kind: 'bell', pos: bell });
+  }
+  cueSound('contractStart');
+  return true;
+}
+
+/**
+ * Where the school bell is.
+ *
+ * The bell hangs over the school's door, at the top of the tower, and it is
+ * rung from there: a player at the other end of the building hears it
+ * faintly and a player in another building hears nothing at all.
+ *
+ * The room nearest the truck is the entrance hall - the investigators start
+ * in it - and the top of the building is the tower.
+ *
+ * @returns where the bell is, or null when the building has no room for it
+ */
+function bellPosition(): Vec3 | null {
+  const level = G.level;
+  if (!level) return null;
+  const van = level.vanSpawn ?? level.spawnPoints[0];
+  if (!van) return null;
+  let hall: { pos: Vec3 } | null = null;
+  let nearest = Infinity;
+  for (const room of level.rooms) {
+    const distance = Math.hypot(room.pos.x - van.x, room.pos.z - van.z);
+    if (distance < nearest) {
+      nearest = distance;
+      hall = room;
+    }
+  }
+  if (!hall) return null;
+  return { x: hall.pos.x, y: level.bounds.max.y, z: hall.pos.z };
 }
 
 async function buildLevel(mapId: string, seed: number): Promise<void> {
@@ -1731,6 +2826,13 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
   if (G.level?.group) {
     G.render?.scene.remove(G.level.group);
   }
+  G.level?.materials?.dispose();
+  // The menu's building is a preview of a place, not the night: it has to
+  // leave the scene as well, or it stands in the same coordinates as the
+  // building the night is played in.
+  if (G.menuLevel?.group) {
+    G.render?.scene.remove(G.menuLevel.group);
+  }
   const spec = {
     id: mapId,
     name: mapId,
@@ -1745,14 +2847,15 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
       flickerRate: 0.3,
     },
     propDensity: 0.8,
-    ambience: ['wind'],
+    ambience: ['amb_wind'],
     palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
     activityRooms: [],
   };
   // Prefer the authored map recipe when the data module provides one.
   let resolved: unknown = spec;
   try {
-    const data = (await import('./game/data/index.js')) as unknown as {
+    const data = (G.dataModule ??
+      (await import('./game/data/index.js'))) as unknown as {
       MAP_SPECS: { id: string; spec?: unknown; recipe?: unknown }[];
     };
     const match = data.MAP_SPECS.find((m) => m.id === mapId);
@@ -1767,31 +2870,18 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
     console.warn('[main] using fallback map spec', e);
   }
 
-  let level: LevelLike;
-  if (G.menuLevel && G.menuMapId === mapId) {
-    // The menu already built this location: reuse it instead of paying for it twice.
-    level = G.menuLevel as unknown as LevelLike;
-    G.render?.scene.add(level.group);
-  } else {
-    level = G.levelGen.generateLevel(resolved, seed);
-    G.render?.scene.add(level.group);
-  }
+  // The night is played in the building the contract's seed names. The
+  // menu's building is a preview of a place, not the night, so it is never
+  // the building the investigators walk into.
+  const level: LevelLike = G.levelGen.generateLevel(resolved, seed);
+  G.render?.scene.add(level.group);
   G.level = level;
+  // The building says which night it was, and it has to be this one.
+  if (level.seed !== undefined && level.seed !== seed) {
+    console.warn('[main] the building is not the night', level.seed, seed);
+  }
   // Collect the room lights so distant ones can be culled.
-  G.levelLights = [];
-  level.group.traverse((obj) => {
-    const light = obj as unknown as {
-      isPointLight?: boolean;
-      visible: boolean;
-      position: { x: number; y: number; z: number };
-    };
-    if (light.isPointLight) {
-      G.levelLights.push({
-        light,
-        pos: { x: light.position.x, y: light.position.y, z: light.position.z },
-      });
-    }
-  });
+  G.levelLights = collectLevelLights(level.group);
   // Only the torch casts shadows. Furniture casting them doubles the shadow cost
   // for no visible gain.
   level.group.traverse((obj) => {
@@ -1811,6 +2901,12 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
 
   // The ground the house stands on, so the world does not end at a black void.
   addExteriorGround();
+
+  // Behind the loading screen, before the match is revealed: compile the
+  // building's shader programs now so the first revealed frames do not
+  // hitch on them. Bounded and failure-proof inside preloadScene — a slow
+  // or failed precompile never blocks the load.
+  await G.render?.preloadScene();
 }
 
 /**
@@ -1844,6 +2940,7 @@ function planLevel(level: LevelLike): PlanLevel {
       open: d.open,
     })),
     vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
+    stairs: level.stairs,
     navs: (level.navFloors ?? (level.nav ? [level.nav] : [])).map((nav) => ({
       cell: nav.cell,
       origin: nav.origin,
@@ -2012,9 +3109,12 @@ function faceIntoTheBuilding(spawn: Vec3): void {
     }
     // Depth first, then the pull towards the middle of the building, so two
     // directions with the same view are settled by the one that looks into
-    // the house rather than out of a window.
+    // the house rather than out of a window. A direction that leaves the
+    // building without hitting anything (through glass, say) loses to any
+    // direction that lands inside it, however long the view out would be.
     const align = (fx * toCentreX + fz * toCentreZ) / toCentreLen;
-    const score = reach + align * 2;
+    const inside = physics && Number.isFinite(reach) && reach < REACH ? 1000 : 0;
+    const score = inside + reach + align * 2;
     if (score > bestScore) {
       bestScore = score;
       bestYaw = yaw;
@@ -2045,14 +3145,22 @@ function spawnWitnessProp(kind: string, pos?: Vec3): void {
   if (!make) return;
   const prop = make();
   prop.setPosition(pos);
-  prop.setPresence(id === 'candle' ? 1 : 0);
+  // A candle has a body that stays when its flame goes out, so it is lit
+  // through its own setLit(): the wax, dish and wick are there from the
+  // start, and the flame catches over the fade-in.
+  const candle = prop as SpawnableProp & { setLit?: (v: number) => void };
+  if (typeof candle.setLit === 'function') {
+    candle.setLit(0);
+  } else {
+    prop.setPresence(0);
+  }
   G.render?.scene.add(prop.group);
   G.liveProps.push({
     prop,
     life: 0,
     hold: id === 'doll' ? 25 : id === 'candle' ? 12 : 20,
-    fadeIn: id === 'candle' ? 0 : 0.8,
-    target: id === 'candle' ? 0 : 1,
+    fadeIn: 0.8,
+    target: 1,
   });
 }
 
@@ -2070,7 +3178,15 @@ function updateWitnessProps(dt: number): void {
       const out = (entry.life - entry.fadeIn - entry.hold) / 1.5;
       presence = Math.max(0, entry.target * (1 - out));
     }
-    entry.prop.setPresence(presence);
+    // A candle's body is not what goes out: only its flame and the light it
+    // casts gutter away, so a snuffed candle stays in the room as dark wax
+    // and wick rather than vanishing with its glow.
+    const candle = entry.prop as SpawnableProp & { setLit?: (v: number) => void };
+    if (typeof candle.setLit === 'function') {
+      candle.setLit(presence);
+    } else {
+      entry.prop.setPresence(presence);
+    }
     if (entry.life > entry.fadeIn + entry.hold + 1.5) {
       G.render?.scene.remove(entry.prop.group);
       entry.prop.dispose();
@@ -2088,7 +3204,11 @@ function addExteriorGround(): void {
   if (previous) {
     scene.remove(previous);
     previous.geometry.dispose();
-    (previous.material as THREE.Material).dispose();
+    const prevMat = previous.material as THREE.MeshStandardMaterial;
+    prevMat.map?.dispose();
+    prevMat.normalMap?.dispose();
+    prevMat.roughnessMap?.dispose();
+    prevMat.dispose();
   }
   const w = 160;
   const cx = (bounds.min.x + bounds.max.x) / 2;
@@ -2105,6 +3225,57 @@ function addExteriorGround(): void {
   ground.receiveShadow = true;
   ground.name = 'exterior:ground';
   scene.add(ground);
+  // The gravel set at the exterior slot's 8 m tile, loaded the same way
+  // the material library loads its maps. The library material itself
+  // cannot serve here (it expects vertex colours this plane has not got),
+  // so the maps go on this plain material directly; any failure leaves
+  // the plain ground exactly as it was.
+  const gravelLoader = new THREE.TextureLoader();
+  const loadGravel = (name: string, srgb: boolean) =>
+    new Promise<THREE.Texture | null>((resolve) => {
+      gravelLoader.load(
+        'assets/textures/gravel/' + name,
+        (t) => {
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
+          t.anisotropy = 8;
+          t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          t.repeat.set(w / 8, w / 8);
+          t.needsUpdate = true;
+          resolve(t);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+  void Promise.all([
+    loadGravel('Color.png', true),
+    loadGravel('NormalGL.png', false),
+    loadGravel('Roughness.png', false),
+  ]).then(([color, normal, roughness]) => {
+    if (!ground.parent) {
+      color?.dispose();
+      normal?.dispose();
+      roughness?.dispose();
+      return;
+    }
+    if (!color) {
+      normal?.dispose();
+      roughness?.dispose();
+      return;
+    }
+    mat.map = color;
+    mat.color.setHex(0x80857e);
+    if (normal) {
+      mat.normalMap = normal;
+      mat.normalScale = new THREE.Vector2(0.15, 0.15);
+    }
+    if (roughness) {
+      mat.roughnessMap = roughness;
+      mat.roughness = 1;
+    }
+    mat.needsUpdate = true;
+  });
   // Without a collider the player walks off the edge of the world.
   G.physics?.addStaticBox(
     { x: cx, y: bounds.min.y - 0.2, z: cz },
@@ -2117,12 +3288,34 @@ function addExteriorGround(): void {
  * the snapshot exactly like human players, so every client renders them the same way.
  */
 /**
+ * What the shop says about a tool on the tier the player is on.
+ *
+ * The copy has to be true for the tier in front of the player: the medicine
+ * does nothing on the tier that forbids it, and a row that sells a pill
+ * without saying so is the shop lying to the player. The pill still costs
+ * what it costs - the wallet is the player's, and the medicine is worth
+ * something on any other tier - but the row says what it does tonight.
+ */
+function shopCopy(toolId: string, description: string): string {
+  if (toolId === 'pills' && G.profile?.noMedication) {
+    return t('shop.copy.noMedication', { description });
+  }
+  return description;
+}
+
+/**
  * The truck shop. Prices and carry limits come from the authored equipment table and
  * the upgrade tracks from the economy module.
  */
 function openShop(): void {
   const eco = G.economy;
-  if (!eco) return;
+  if (!eco) {
+    // The shop without a wallet. The player is told, instead of clicking a
+    // button that does nothing at all.
+    console.warn('[main] no economy, so the truck shop cannot be opened');
+    G.ui?.setLobbyError(t('shop.error.noWallet'));
+    return;
+  }
   const catalogue = G.toolCatalogue;
   const maxLevels = new Map<string, number>();
   for (const u of G.economyModule?.UPGRADE_CATALOGUE ?? []) {
@@ -2135,7 +3328,7 @@ function openShop(): void {
     return {
       id: tool.id,
       name: tool.name,
-      description: tool.description,
+      description: shopCopy(tool.id, tool.description),
       price: tool.price,
       owned: eco.owned[tool.id] ?? 0,
       maxCarry: tool.maxCarry,
@@ -2153,12 +3346,35 @@ function openShop(): void {
       if (G.economy?.buy(id)) {
         saveWallet();
         openShop();
+        return;
+      }
+      // A refused buy is named, not swallowed: the buttons are normally
+      // disabled into these states, so a refusal reaching here is a state
+      // that moved under the click - say which wall it hit.
+      const eco = G.economy;
+      const tool = catalogue.find((entry) => entry.id === id);
+      if (tool && (eco?.owned[id] ?? 0) >= tool.maxCarry) {
+        G.ui?.toast(t('shop.refused.maxed'));
+      } else if (eco && !eco.canAfford(id)) {
+        G.ui?.toast(t('shop.refused.cash'));
+      } else {
+        G.ui?.toast(t('shop.refused.generic'));
       }
     },
     (id) => {
       if (G.economy?.upgrade(id)) {
         saveWallet();
         openShop();
+        return;
+      }
+      const eco = G.economy;
+      const maxLevel = maxLevels.get(id) ?? 0;
+      if (maxLevel > 0 && eco && eco.levelOf(id) >= maxLevel) {
+        G.ui?.toast(t('shop.refused.maxRank'));
+      } else if (eco && eco.money < eco.upgradeCost(id)) {
+        G.ui?.toast(t('shop.refused.cash'));
+      } else {
+        G.ui?.toast(t('shop.refused.generic'));
       }
     },
   );
@@ -2194,11 +3410,16 @@ function walkableSpots(count: number): Vec3[] {
 
 function spawnBots(): void {
   G.bots = [];
+  G.botEquipment.clear();
   if (!G.botFactory || !G.level) return;
   const humans = G.transport?.peers.size ?? 0;
   const wanted = Math.max(0, 3 - humans);
   // The bots must start on walkable ground inside the building, or they
   // cannot path anywhere and stand still for the whole contract.
+  // The same upgrade ranks the host applies to its own kit at loadout:
+  // purchases happen truck-side before the contract, so the ranks at
+  // spawn are the ranks for the whole night.
+  const botLevels = G.economy?.upgrades ?? {};
   const spots = walkableSpots(wanted + 1);
   for (let i = 0; i < wanted; i++) {
     const at = spots[i] ?? { x: 0, y: 1, z: 0 };
@@ -2209,6 +3430,25 @@ function spawnBots(): void {
       spawn: { x: at.x, y: at.y + 0.4, z: at.z },
     });
     G.bots.push(bot);
+    // The bot carries its own kit: same loadout as the host player, its
+    // own instance, so its tools never rewrite the player's state.
+    const botEquipment = createEquipmentSystem();
+    botEquipment.setLoadout(G.equipment?.inventory ?? []);
+    if (Object.keys(botLevels).length) {
+      botEquipment.setUpgrades(botLevels as Record<string, number>);
+    }
+    // The factory is typed by the narrow interface; the ghost context
+    // also reads the pile registry off the same instance.
+    G.botEquipment.set(
+      bot.id,
+      botEquipment as ReturnType<typeof createEquipmentSystem> & {
+        readonly saltPileStates: readonly {
+          pos: Vec3;
+          radius: number;
+          broken: boolean;
+        }[];
+      },
+    );
     if (G.session) {
       G.session.match.players[bot.id] = {
         id: bot.id,
@@ -2220,6 +3460,49 @@ function spawnBots(): void {
       };
       G.session.publishState();
     }
+  }
+}
+
+/**
+ * True while this machine's crucifix is raised.
+ *
+ * The local crucifix burns down on its own clock, near the ghost, and the
+ * host is where the ghost lives: the host's list of raised crucifixes is
+ * what holds the ghost off, so the host has to be told when one of them is
+ * spent.
+ */
+let crucifixUp = false;
+
+/**
+ * Tell the host when this machine's crucifix is spent.
+ *
+ * The local crucifix burns down when the ghost comes within reach of it, and
+ * the holder is left with nothing. The host holds the raised crucifixes of
+ * the whole team, so the host has to hear about it: otherwise it goes on
+ * protecting a spot nobody is holding, and the ghost is held off by a tool
+ * that was put away minutes ago.
+ */
+function reportCrucifixSpent(): void {
+  const up = G.equipment?.holderPosition != null;
+  if (up === crucifixUp) return;
+  crucifixUp = up;
+  if (up) return;
+  if (G.transport?.isHost) return;
+  G.transport?.send('all', { t: 'act', kind: 'crucifix', payload: { down: true } });
+}
+
+/**
+ * Take an investigator's raised crucifix off the host's list.
+ *
+ * The list holds what the investigators are holding right now. A crucifix
+ * that was put away, or that burned down near the ghost, is not on it any
+ * more, and the ghost must not be held off by it.
+ *
+ * @param playerId the investigator whose crucifix is no longer raised
+ */
+function dropRemoteCrucifix(playerId: string): void {
+  for (let i = G.remoteCrucifix.length - 1; i >= 0; i--) {
+    if (G.remoteCrucifix[i].by === playerId) G.remoteCrucifix.splice(i, 1);
   }
 }
 
@@ -2253,6 +3536,7 @@ function ghostContext() {
     random: () => G.session?.rng.next() ?? Math.random(),
     protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
     protectedRadius: G.equipment?.protectionRadius ?? 0,
+    protectedHolder: G.equipment?.holderPosition ?? null,
     playerPos: G.player?.position,
     playerFlashlightOn: G.player?.flashlightOn ?? false,
     torchOnGhost: torchOnGhost(),
@@ -2261,9 +3545,25 @@ function ghostContext() {
       ...(G.equipment?.saltPileStates ?? [])
         .filter((pile) => !pile.broken)
         .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
+      // Bots pour on the host too: their piles slow and scatter under the
+      // ghost exactly like the host player's do.
+      ...[...G.botEquipment.values()].flatMap((eq) =>
+        eq.saltPileStates
+          .filter((pile) => !pile.broken)
+          .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
+      ),
       ...G.remoteSalt.map((pile) => ({ ...pile, remote: true })),
     ],
-    protectedSpots: G.remoteCrucifix,
+    protectedSpots: [
+      ...G.remoteCrucifix,
+      // A bot's raised crucifix holds the ghost off where the bot stands.
+      ...[...G.botEquipment.entries()].flatMap(([id, eq]) => {
+        const holder = eq.holderPosition;
+        return holder && eq.protectedAt(holder)
+          ? [{ pos: holder, radius: eq.protectionRadius, by: id }]
+          : [];
+      }),
+    ],
     // Who is talking right now. The ghost cannot hear who is speaking on its
     // own, and the Yokai comes for a room that is being talked in.
     speaking: speakingIds(),
@@ -2273,18 +3573,36 @@ function ghostContext() {
       const index = G.remoteSalt.findIndex(
         (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
       );
-      if (index >= 0) G.remoteSalt.splice(index, 1);
+      if (index >= 0) {
+        G.remoteSalt.splice(index, 1);
+        // The pile is scattered on the host's say-so, so the host also
+        // records the disturbed-salt reading; nobody else can.
+        G.equipment?.noteSaltDisturbed?.({
+          signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+        });
+      }
       G.transport?.send('all', {
         t: 'act',
         kind: 'saltScatter',
         payload: { pos },
       });
     },
-    smudgePiles: (G.equipment?.smudgeStates ?? []).map((s) => ({
-      pos: s.pos,
-      radius: s.radius,
-      secondsLeft: s.t,
-    })),
+    smudgePiles: [
+      ...(G.equipment?.smudgeStates ?? []).map((s) => ({
+        pos: s.pos,
+        radius: s.radius,
+        secondsLeft: s.t,
+      })),
+      // Bots burn on the host too: their smoke keeps driving the ghost
+      // out long after the initial blindness, like the player's does.
+      ...[...G.botEquipment.values()].flatMap((eq) =>
+        eq.smudgeStates.map((s) => ({
+          pos: s.pos,
+          radius: s.radius,
+          secondsLeft: s.t,
+        })),
+      ),
+    ],
   };
 }
 
@@ -2357,7 +3675,7 @@ function collectPlayerStates(): PlayerState[] {
     });
   }
 
-  const poses = G.transport?.getUserValues(POSE_KEY) ?? {};
+  const poses = G.session?.remotePoses() ?? {};
   for (const [id, raw] of Object.entries(poses)) {
     if (id === G.selfId) continue;
     const p = raw as Pose;
@@ -2382,78 +3700,19 @@ function collectPlayerStates(): PlayerState[] {
 
 let poseAccum = 0;
 
-// --- adaptive quality -------------------------------------------------------
-// If the machine cannot hold a playable frame rate, step the renderer down
-// rather than letting the game turn into a slideshow.
-const fpsWindow: number[] = [];
-let fpsWindowStart = performance.now();
-let fpsCheckAt = 0;
-const QUALITY_ORDER: QualityLevel[] = ['low', 'medium', 'high'];
-
 /**
  * Keep only the nearest room lights switched on.
  *
  * The count of visible lights is held constant so three.js never has to recompile
- * the shaders while the player walks around.
+ * the shaders while the player walks around. Swapping which lights are visible is
+ * safe: WebGLPrograms keys the program on the light counts, not on the lights.
  */
-const MAX_LIGHTS: Record<QualityLevel, number> = {
-  low: 3,
-  medium: 6,
-  high: 10,
-  ultra: 16,
-};
-
 function cullLights(): void {
   const lights = G.levelLights;
   if (!lights.length) return;
   const cam = G.render?.camera.position;
   if (!cam) return;
-  const max = MAX_LIGHTS[G.render?.getQuality() ?? 'medium'];
-  if (lights.length <= max) {
-    for (const l of lights) l.light.visible = true;
-    return;
-  }
-  const order = lights
-    .map((l, i) => ({
-      i,
-      d: (l.pos.x - cam.x) ** 2 + (l.pos.y - cam.y) ** 2 + (l.pos.z - cam.z) ** 2,
-    }))
-    .sort((a, b) => a.d - b.d);
-  const keep = new Set(order.slice(0, max).map((o) => o.i));
-  for (let i = 0; i < lights.length; i++) {
-    lights[i].light.visible = keep.has(i);
-  }
-}
-
-function governFrameRate(dt: number): void {
-  if (dt <= 0) return;
-  const now = performance.now();
-  if (now < fpsCheckAt) return;
-  // Sample over a slice of TIME, not a number of frames, so a machine running at
-  // one frame per second is rescued in a second rather than in two minutes.
-  const elapsed = (now - fpsWindowStart) / 1000;
-  const frames = fpsWindow.length;
-  // Only reset once a sample is actually taken, otherwise the window never
-  // accumulates more than one frame on a slow machine.
-  if (frames < 2 || elapsed < 0.3) return;
-  fpsWindow.length = 0;
-  fpsWindowStart = now;
-  fpsCheckAt = now + 1500;
-  const avg = frames / elapsed;
-  if (avg >= 24) return;
-  // Step DOWN one level from whatever is running now — never up.
-  const current = G.render?.getQuality() ?? 'medium';
-  const idx = QUALITY_ORDER.indexOf(current);
-  if (idx > 0) {
-    G.render?.setQuality(QUALITY_ORDER[idx - 1]);
-    G.ui?.toast('Graphics lowered to keep the game smooth');
-    return;
-  }
-  const scale = G.render?.getRenderScale() ?? 1;
-  if (scale > 0.5) {
-    G.render?.setRenderScale(scale - 0.15);
-    G.ui?.toast('Resolution lowered to keep the game smooth');
-  }
+  cullLevelLights(lights, cam, ruleFor(G.render?.getQuality() ?? 'medium'));
 }
 
 /**
@@ -2466,8 +3725,78 @@ function governFrameRate(dt: number): void {
  * frame rate at all.
  */
 let perfOn = false;
-const perfFrames: number[] = [];
 let perfAt = 0;
+
+/**
+ * The frame meter: what one frame of this machine actually cost.
+ *
+ * The meter is told when a frame begins and when it ends. The frame time
+ * comes from the browser's own frame timestamps, the JavaScript time from the
+ * clock around the frame's work, and the draw calls, the triangles and the
+ * lights from the renderer that drew the frame. The overlay prints that
+ * reading and the budget it was measured against, so the numbers a player
+ * reads are the numbers the game took.
+ */
+const perfMeter = new FrameMeter({
+  frameReport: () => G.render?.frameReport() ?? null,
+  getQuality: () => G.render?.getQuality() ?? 'medium',
+  getRenderScale: () => G.render?.getRenderScale() ?? 1,
+});
+
+/**
+ * The governor: the renderer follows the frame.
+ *
+ * It is given the renderer and the reading the meter took, and it says what
+ * should change. The resolution goes first, because it is the cheapest thing
+ * to lose and the one that costs the most to keep; the quality level goes
+ * next, because it takes the post-processing chain and the shadow map with
+ * it. Both are given back when the frame is under the budget again, and
+ * neither is ever taken past the quality the player asked for.
+ *
+ * The reading it reads is the one the overlay prints. There is one
+ * measurement in the game, and the governor and the player read the same one.
+ */
+let governor: AdaptiveQuality | null = null;
+
+/**
+ * Applies what the governor asks for.
+ *
+ * @param action what the governor wants changed
+ */
+function applyQualityAction(action: QualityAction): void {
+  const render = G.render;
+  if (!render) return;
+  const scaleBefore = render.getRenderScale();
+  const qualityBefore = render.getQuality();
+  applyAction(render, action);
+  const scaleAfter = render.getRenderScale();
+  const qualityAfter = render.getQuality();
+  // Something was given up, so the player is told: the picture is softer now
+  // and they should know why. Nothing is said when it is given back.
+  if (scaleAfter < scaleBefore) {
+    G.ui?.toast(t('toast.resolutionLowered'));
+    return;
+  }
+  if (QUALITY_ORDER.indexOf(qualityAfter) < QUALITY_ORDER.indexOf(qualityBefore)) {
+    G.ui?.toast(t('toast.graphicsLowered'));
+  }
+}
+
+/**
+ * Lets the governor look at the frame.
+ *
+ * @returns what the governor wants changed, if anything
+ */
+function governQuality(): QualityAction | null {
+  const gov = governor;
+  if (!gov) return null;
+  /** The same reading the overlay prints: one measurement, not two. */
+  const reading = perfMeter.latestReading();
+  const action = gov.update(reading, reading?.jsMs);
+  if (!action) return null;
+  applyQualityAction(action);
+  return action;
+}
 
 /**
  * What the picture does when the investigator's fear changes.
@@ -2499,22 +3828,12 @@ function updateThePicture(): void {
   fearState.dead = dead;
 }
 
-function updatePerf(raw: number, now: number): void {
-  perfFrames.push(raw);
-  if (perfFrames.length > 90) perfFrames.shift();
+function updatePerf(now: number): void {
   if (now - perfAt < 250) return;
   perfAt = now;
-  const total = perfFrames.reduce((a, b) => a + b, 0);
-  const avg = total / Math.max(perfFrames.length, 1);
-  const fps = avg > 0 ? 1 / avg : 0;
-  const stats = G.render?.stats();
-  G.ui?.setPerf(
-    [
-      `${fps.toFixed(0)} fps  ${(avg * 1000).toFixed(1)} ms`,
-      `${stats?.calls ?? 0} draw calls  ${((stats?.triangles ?? 0) / 1000).toFixed(1)}k tris`,
-      `quality ${G.render?.getQuality() ?? '-'}  scale ${(G.render?.getRenderScale() ?? 1).toFixed(2)}`,
-    ].join('\n'),
-  );
+  // The overlay prints the measurement the game took, with its units and the
+  // budget every number was measured against.
+  G.ui?.setPerf(formatPerf(perfMeter.latestReading(), FRAME_BUDGET));
 }
 
 /**
@@ -2525,6 +3844,9 @@ function updatePerf(raw: number, now: number): void {
  * on, the truck, the rest of the team, the ghost while it can be seen and
  * the objective that has been placed in the building.
  */
+/** Where this investigator last saw the ghost, and when. */
+let ghostSighting: GhostSighting | null = null;
+
 function updateFloorPlan(): void {
   const map = G.map;
   if (!map) return;
@@ -2536,8 +3858,16 @@ function updateFloorPlan(): void {
       if (open) G.input.releaseLock();
       else G.input.requestLock();
     } else {
-      G.ui?.toast('The plan opens during a contract');
+      G.ui?.toast(t('toast.planDuringContract'));
     }
+  }
+  // Remember sightings even while the plan is shut: the mark is where
+  // this investigator last saw the ghost, not where the host can see it.
+  const seenGhost = G.ghostState;
+  if (seenGhost?.visible) {
+    ghostSighting = { pos: { ...seenGhost.pos }, at: performance.now() };
+  } else if (!seenGhost) {
+    ghostSighting = null;
   }
   if (!G.ui?.isMapOpen()) return;
 
@@ -2551,11 +3881,12 @@ function updateFloorPlan(): void {
     if (state.id === G.selfId) continue;
     markers.push({ kind: 'ally', pos: state.pos });
   }
-  // The ghost, but only while the investigator can see it.
-  const ghost = G.ghostState;
-  if (ghost && ghost.visible) {
-    markers.push({ kind: 'ghost', pos: ghost.pos });
-  }
+  // The ghost, where this investigator last saw it. The snapshot's
+  // visibility is computed against the host's own view, so the live
+  // position would hand every client the host's sightings; the frozen
+  // last-seen mark (and its recency window) is this client's knowledge.
+  const ghostMarker = ghostSightingMarker(ghostSighting, performance.now());
+  if (ghostMarker) markers.push(ghostMarker);
   // The truck.
   const van = G.level?.vanSpawn;
   if (van) markers.push({ kind: 'van', pos: van });
@@ -2571,31 +3902,36 @@ function updateFloorPlan(): void {
 
   const label = document.getElementById('map-summary');
   if (label) {
+    const rooms = G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0;
+    const floorLabel = floorName(floor);
     label.textContent =
-      floorName(floor) +
-      ' \u2014 ' +
-      (G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0) +
-      ' rooms';
+      rooms === 1
+        ? t('map.summary.rooms.one', { floor: floorLabel })
+        : t('map.summary.rooms', { floor: floorLabel, rooms });
   }
 }
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  // The meter is told when the frame begins: the frame time is the time
+  // between the browser's own frames, not the game's clamped clock.
+  perfMeter.beginFrame(now);
   // The raw frame time, before it is clamped for the simulation, is what the
   // overlay reports.
   const raw = (now - G.last) / 1000;
   const dt = Math.min(0.05, raw);
   G.last = now;
-  fpsWindow.push(dt);
-  governFrameRate(dt);
   G.menuTime += dt;
 
   // F3 shows what a frame actually costs on this machine.
   if (G.input.consumePress('F3')) {
     perfOn = !perfOn;
-    perfFrames.length = 0;
     G.ui?.setPerf(perfOn ? 'measuring' : null);
   }
-  if (perfOn) updatePerf(raw, now);
+  if (perfOn) updatePerf(now);
+  // The session keeps the room's clock: it republishes the contract on a
+  // timer and interpolates the investigators between the frames the wire
+  // delivers, so the ghost moves smoothly instead of jumping.
+  G.session?.advance(dt);
   updateThePicture();
   updateFloorPlan();
   G.thrown?.update(dt);
@@ -2627,17 +3963,18 @@ function frame(now: number): void {
   cullLights();
   updateWitnessProps(dt);
 
-  // The menu shows the building itself: a dark corridor the camera drifts down.
+  // The menu shows the building itself: the framed room, drifting a
+  // little around the corner it was framed from.
   if (G.phase === 'lobby' && G.menuLevel && G.render) {
     const cam = G.render.camera;
     cam.position.set(
-      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 1.6,
-      1.72,
-      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 1.6,
+      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 0.45,
+      G.menuCam.y,
+      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 0.45,
     );
     cam.rotation.set(0, 0, 0);
-    cam.rotateY(Math.sin(G.menuTime * 0.07) * 0.55);
-    cam.rotateX(-0.04);
+    cam.rotateY(G.menuCam.yaw + Math.sin(G.menuTime * 0.07) * 0.16);
+    cam.rotateX(G.menuCam.pitch + Math.sin(G.menuTime * 0.05) * 0.02);
   }
 
   if (G.phase === 'in_game' && !G.ui?.isPaused()) {
@@ -2659,10 +3996,15 @@ function frame(now: number): void {
     updateAudio(dt);
     handleActions(dt);
 
-    // Publish our own pose so other peers can render this avatar.
+    // Publish our own pose so other peers can render this avatar, at the
+    // configured input rate (CONFIG.net.inputHz): accumulator-gated so
+    // high-refresh clients do not churn the relay several-fold, with
+    // the remainder carried so cadence holds at any frame rate. One
+    // publish per frame maximum, so a stalled frame cannot burst.
     poseAccum += dt;
-    if (poseAccum >= 1 / 20 && G.player) {
-      poseAccum = 0;
+    const poseStep = 1 / CONFIG.net.inputHz;
+    if (poseAccum >= poseStep && G.player) {
+      poseAccum -= poseStep;
       const f = G.player.frame();
       G.transport?.setUserValue(POSE_KEY, {
         x: f.pos.x,
@@ -2678,22 +4020,46 @@ function frame(now: number): void {
       } satisfies Pose);
     }
 
-    // Host simulates the ghost and publishes the frame.
-    if (G.transport?.isHost && G.ghost) {
-      const ctx = ghostContext();
-      ctx.dt = dt;
-      ctx.players = collectPlayerStates();
-      G.ghost.update(dt, ctx);
-      // The host never receives its own snapshot, so it must read the ghost's state
-      // directly. Without this the host cannot see its own ghost, photograph it, or
-      // play its sounds in the right place.
-      G.ghostState = G.ghost.state;
+    // Host simulates the ghost and publishes the frame. A host without a
+    // ghost still publishes, with no ghost in the frame, so the others keep
+    // receiving the players and the events instead of freezing.
+    if (G.transport?.isHost) {
+      const players = collectPlayerStates();
+      if (G.ghost) {
+        const ctx = ghostContext();
+        ctx.dt = dt;
+        ctx.players = players;
+        G.ghost.update(dt, ctx);
+        // The host never receives its own snapshot, so it must read the ghost's state
+        // directly. Without this the host cannot see its own ghost, photograph it, or
+        // play its sounds in the right place.
+        G.ghostState = G.ghost.state;
+        // The bots hear the ghost rather than track it: its voice carries twelve
+        // metres, so the team only learns where it was while somebody alive is
+        // that close, and the last place they heard it is where they look.
+        const ghostAt = G.ghostState.pos;
+        for (const state of ctx.players) {
+          if (state.dead) continue;
+          if (
+            Math.hypot(state.pos.x - ghostAt.x, state.pos.z - ghostAt.z) <=
+            GHOST_EARSHOT
+          ) {
+            G.lastGhostPos = { x: ghostAt.x, y: ghostAt.y, z: ghostAt.z };
+            break;
+          }
+        }
+      }
       // The host is the only machine that knows whether a camera can see
       // the ghost, so the answer travels with the snapshot.
-      G.session?.publishSnapshot(ctx.players, {
-        ...G.ghost.state,
-        cameraVisible: cameraCanSeeGhost(),
-      });
+      const ghost = G.ghost;
+      G.session?.publishSnapshot(
+        players,
+        ghost
+          ? { ...ghost.state, cameraVisible: cameraCanSeeGhost() }
+          : G.frozenGhostFrame
+            ? { ...G.frozenGhostFrame, cameraVisible: false }
+            : null,
+      );
     }
 
     // Equipment keeps running so the EMF needle and the thermometer stay live.
@@ -2702,6 +4068,11 @@ function frame(now: number): void {
     if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
 
     G.equipment?.tick(dt, equipmentContext());
+
+    // The crucifix burns down near the ghost, and the host holds the raised
+    // crucifixes of the whole team: the host has to be told when this one is
+    // spent.
+    reportCrucifixSpent();
 
     // A tell the ghost left itself: the salt it scattered, the flame it put
     // out. The host is the only machine that simulates the ghost, so it is
@@ -2738,6 +4109,7 @@ function frame(now: number): void {
             // ghost's own voice carries. The Myling is only heard within
             // twelve metres.
             id: G.ghostState.id,
+            audio: G.ghostState.audio,
             pos: G.ghostState.pos,
             mode: G.ghostState.mode,
             distance: p
@@ -2750,7 +4122,12 @@ function frame(now: number): void {
           }
         : null,
       active: true,
-      events: { events: G.pendingEvents.splice(0), local: G.localSound },
+      events: {
+        events: G.pendingEvents.splice(0),
+        // One moment at a time: the tool in the hand first, then the moments
+        // that bracket the contract, one per frame.
+        local: G.localSound ?? G.localSounds.shift(),
+      },
       dt,
     });
     // The sound of a tool is heard once, on the frame it was used.
@@ -2759,6 +4136,8 @@ function frame(now: number): void {
     // The objective item: carried out of the building, or lost to the ghost.
     if (G.objectives && p) {
       G.objectives.update(dt, {
+        // Sealed-relic gate supply: distinct reliable readings on the board.
+        readingsCount: reliableEvidence(G.journalEntries).length,
         level: G.level,
         players: collectPlayerStates(),
         dt,
@@ -2780,8 +4159,29 @@ function frame(now: number): void {
           return G.ghostLinger > 1.5;
         },
         random: () => G.session?.rng.next() ?? Math.random(),
-        emit: (event: { kind: string; pos?: Vec3 }) => {
-          G.session?.emit({ kind: event.kind as never, pos: event.pos });
+        emit: (event: {
+          kind: string;
+          pos?: Vec3;
+          id?: string;
+          data?: Record<string, unknown>;
+        }) => {
+          G.session?.emit({
+            kind: event.kind as never,
+            pos: event.pos,
+            id: event.id,
+            data: event.data,
+          });
+          // The item changed hands (or was lost): refresh the published
+          // placement and republish, so a host takeover adopts the
+          // carrier instead of stranding the item at its spawn point.
+          if (
+            event.kind === 'objectivePickup' ||
+            event.kind === 'objectiveDrop' ||
+            event.kind === 'objectiveDestroyed'
+          ) {
+            syncContractItem();
+            G.session?.publishState();
+          }
         },
       });
 
@@ -2805,7 +4205,7 @@ function frame(now: number): void {
       if (p.y < floor - 1.2 || p.y < G.spawnPoint.y - 3) {
         G.player.placeAt({
           x: G.spawnPoint.x,
-          y: G.spawnPoint.y + PLAYER_FOOT_OFFSET,
+          y: G.spawnPoint.y + playerFootOffset,
           z: G.spawnPoint.z,
         });
         // Rescue the player quietly; the toast would fire on every step of a gap.
@@ -2816,6 +4216,9 @@ function frame(now: number): void {
     // AI investigators.
     if (G.transport?.isHost) {
       for (const bot of G.bots) {
+        const botEquipment = G.botEquipment.get(bot.id) ?? G.equipment;
+        const restore = (amount: number) => bot.restoreSanity(amount);
+        botEquipment?.tick(dt, equipmentContextAt(bot.state.pos, restore, bot.id));
         const botCtx = {
           level: G.level,
           dt,
@@ -2826,19 +4229,28 @@ function frame(now: number): void {
           findPath: (nav: unknown, from: Vec3, to: Vec3) =>
             G.levelGen?.findPath(nav as never, from, to) ?? null,
           random: () => G.session?.rng.next() ?? Math.random(),
-          // What the bot is holding, and what it has to hand.
-          carrying: G.equipment?.carrying ?? 'flashlight',
-          tools: G.equipment?.inventory ?? [],
-          // Where the rest of the team is, so the bots can group up.
+          // What the bot is holding, and what it has to hand — from its
+          // own kit, not the host player's.
+          carrying: botEquipment?.carrying ?? 'flashlight',
+          tools: botEquipment?.inventory ?? [],
+          // Where the rest of the team is, so the bots can group up. The list
+          // comes from every investigator in the room, this bot included, so
+          // it is filtered: a bot that finds itself as its nearest teammate
+          // never regroups and pulls the whole team to its own room.
           teammatePositions: collectPlayerStates()
-            .filter((s) => !s.dead)
+            .filter((s) => !s.dead && s.id !== bot.id)
             .map((s) => s.pos),
 
           // A bot uses a tool where it stands and records what it learns.
           useTool: (toolId: string) => {
-            const eq = G.equipment;
+            const eq = botEquipment;
             if (!eq) return false;
-            const reading = eq.use(toolId, equipmentContextAt(bot.state.pos));
+            // A pill puts the investigator who took it back on their feet. The
+            // team shares its kit, but not its nerves.
+            const reading = eq.use(
+              toolId,
+              equipmentContextAt(bot.state.pos, restore, bot.id),
+            );
             if (!reading || reading.negative) return false;
             // Only a reading the journal knows about is evidence.
             if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
@@ -2875,16 +4287,26 @@ function frame(now: number): void {
         G.player?.position,
       );
     }
-
-    updateHud();
   }
 
+  // The HUD is a readout of the game, not part of it, so it is written while
+  // the game is paused too: the pause screen names the belt from the same
+  // model, and a menu that opens before the first frame of the contract had
+  // nothing on it until the player resumed.
+  if (G.phase === 'in_game') updateHud();
+
   G.render?.render();
+  // The frame is over: the meter reads the renderer, which has just counted
+  // the calls and the triangles this frame submitted.
+  perfMeter.endFrame();
+  // The frame is measured, so the governor can look at the same reading the
+  // overlay prints and decide what the next frame should cost.
+  governQuality();
   G.input.endFrame();
 }
 
 function updateRemoteAvatars(dt: number): void {
-  const poses = G.transport?.getUserValues(POSE_KEY) ?? {};
+  const poses = G.session?.remotePoses() ?? {};
   for (const [id, raw] of Object.entries(poses)) {
     if (id === G.selfId) continue;
     const a = ensureAvatar(id);
@@ -2979,7 +4401,7 @@ function objectiveComplete(): boolean {
       G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
     );
   }
-  if (kind === 'photo' || kind === 'hunt') {
+  if (kind === 'photo') {
     return G.objectivePhotographed;
   }
   if (kind === 'smudge') {
@@ -3002,17 +4424,15 @@ function objectiveWonText(): string {
     case 'bone':
     case 'urn':
     case 'relic':
-      return 'You got the objective out of the building';
+      return t('results.reason.carried');
     case 'photo':
-      return 'You photographed the ghost';
-    case 'hunt':
-      return 'You captured the ghost';
+      return t('results.reason.photographed');
     case 'smudge':
-      return 'You drove the ghost out with a smudge';
+      return t('results.reason.smudged');
     case 'escape':
-      return 'You got out of the building';
+      return t('results.reason.escaped');
     default:
-      return 'You identified the ghost';
+      return t('results.reason.identifiedUnknown');
   }
 }
 
@@ -3025,6 +4445,7 @@ function objectiveWonText(): string {
  * that reaches further than the published field needs to know.
  */
 function currentGhostEvidence(): readonly string[] | undefined {
+  if (G.ghostState?.evidence) return G.ghostState.evidence;
   const id = G.session?.match.ghostId;
   if (!id) return undefined;
   return G.ghostRoster.find((g) => g.id === id)?.evidence;
@@ -3041,6 +4462,137 @@ function cameraCanSeeGhost(): boolean {
     return G.ghostFactory?.isVisibleToCamera?.(G.ghost) ?? true;
   }
   return G.ghostState?.cameraVisible ?? true;
+}
+
+/**
+ * The ghost's definition for this contract: the roster entry with the tier
+ * applied to it.
+ *
+ * The difficulty profile scales how the ghost behaves - how fast it roams, how
+ * eagerly it hunts, the sanity it hunts at, how often it comes on its own and
+ * the tier it plays by - and the same definition is built again when a room
+ * changes hands, so the ghost that takes over is the ghost that was there.
+ */
+function ghostDef(base: GhostDefLike): GhostDefLike {
+  const profile = G.profile;
+  return {
+    ...base,
+    speed: base.speed * (profile?.ghostSpeed ?? 1),
+    aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
+    // The roster threshold passes through untouched: the ghost brain adds
+    // the tier bonus itself, on every threshold path, so conditional
+    // ghosts cannot silently ignore the tier.
+    huntSanityThreshold: base.huntSanityThreshold,
+    // How often the ghost is allowed to come for somebody on its own, when
+    // the team has not yet broken.
+    huntFrequency: profile?.huntFrequency ?? 0.6,
+    // The tier the contract is played on, so the ghost plays by it: how
+    // often it works the world over, how fast it bleeds the nerve, and
+    // whether it ever stops hunting.
+    tier: currentTier(),
+  };
+}
+
+/**
+ * Take the contract over from a host that has left.
+ *
+ * The room's next peer owns the room now, and the contract goes with it: the
+ * same ghost, the same tier, the same journal and the same objective, and the
+ * ghost carries on from where it was standing.
+ */
+function takeOverContract(whoLeft: string): void {
+  const session = G.session;
+  if (!session) return;
+  const me = session.match.players[G.selfId];
+  if (me) me.isHost = true;
+  delete session.match.players[whoLeft];
+  // The tier goes with the room: the new owner plays the tier the night was
+  // started on, whatever its own lobby said. The tier is in the state the
+  // room published, so the new owner reads it off there.
+  const tier = session.match.difficulty;
+  if (
+    (tier === 'easy' ||
+      tier === 'medium' ||
+      tier === 'insane' ||
+      tier === 'challenge') &&
+    tier !== G.difficulty
+  ) {
+    G.difficulty = tier;
+    applyDifficultyProfile();
+  }
+  takeOverGhost();
+  // The objective item carries on too: adopt the carrier the room's last
+  // publication recorded, so this machine does not strand the item at its
+  // spawn point while another investigator still carries it (and cannot
+  // pick up a second copy of it here).
+  const adoptedItem = session.match.contract?.item;
+  if (adoptedItem?.carrierId && G.objectives) {
+    G.objectives.restoreCarrier(
+      adoptedItem.carrierId,
+      adoptedItem.pos,
+      adoptedItem.kind,
+    );
+  }
+  // The contract carries on with the room: the new owner republishes the state
+  // it holds, so a machine that joins later is told where the objective item
+  // goes.
+  session.publishState();
+  G.ui?.toast(t('toast.hostLeftYouHaveContract'));
+}
+
+/**
+ * Put the ghost in this machine's hands.
+ *
+ * The ghost is the one part of a contract that is a simulation rather than a
+ * value, so it cannot simply be written down. The new host rebuilds it from
+ * the contract's own record - the ghost the contract drew and the tier it is
+ * played on - and it starts again where it was standing.
+ */
+/** The roster entry for the ghost in the last frame, or undefined if none is certain. */
+function resolveGhostBase(
+  snapshot: Pick<GhostSnapshot, 'id' | 'evidence'> | null | undefined,
+): GhostDefLike | undefined {
+  const ghostId = G.session?.match.ghostId;
+  const byMatch = ghostId ? G.ghostDefs.find((g) => g.id === ghostId) : undefined;
+  if (byMatch) return byMatch;
+  const byId = snapshot?.id ? G.ghostDefs.find((g) => g.id === snapshot.id) : undefined;
+  if (byId) return byId;
+  const evidence = snapshot?.evidence;
+  if (evidence && evidence.length > 0) {
+    const key = (list: readonly string[]): string => [...list].sort().join('|');
+    const full = G.ghostDefs.filter((g) => key(g.evidence) === key(evidence));
+    if (full.length === 1) return full[0];
+    const first3 = [...evidence].sort().slice(0, 3).join('|');
+    const hits = G.ghostDefs.filter(
+      (g) => [...g.evidence].sort().slice(0, 3).join('|') === first3,
+    );
+    if (hits.length === 1) return hits[0];
+  }
+  return undefined;
+}
+
+function takeOverGhost(): void {
+  if (!G.ghostFactory) return;
+  const snapshot = G.ghostState;
+  const base = resolveGhostBase(snapshot);
+  if (!base) {
+    // Nothing certain to rebuild from: hold the last frame instead of
+    // letting the ghost vanish from the new owner's world.
+    if (snapshot) G.frozenGhostFrame = snapshot;
+    return;
+  }
+  if (G.session && G.session.match.ghostId !== base.id) {
+    G.session.match.ghostId = base.id;
+  }
+  G.ghost = G.ghostFactory.createGhostController(ghostDef(base), ghostContext());
+  G.frozenGhostFrame = null;
+  // It carries on from where it was standing.
+  const pos = snapshot?.pos;
+  if (pos) {
+    G.ghost.position.x = pos.x;
+    G.ghost.position.y = pos.y;
+    G.ghost.position.z = pos.z;
+  }
 }
 
 /**
@@ -3108,43 +4660,49 @@ function survivorsCount(): number {
 }
 
 /**
- * The award for a contract that was won, split between the investigators.
+ * The award for a contract that was won, paid per investigator: every
+ * living player receives the whole breakdown, and a dead player receives
+ * it without the survival component. Party size changes neither amount.
  *
- * The numbers are real: the ghost's own difficulty rating and the number of
- * investigators still standing. The results screen used to pay a rating of
- * three and four survivors whatever happened, so a hard ghost paid the same
- * as a shy one and a dead team was paid as if it were whole.
+ * The numbers are real: the ghost's own difficulty rating. The results
+ * screen used to pay a rating of three whatever happened, so a hard ghost
+ * paid the same as a shy one.
  */
 function buildPayout(
   outcome: 'win' | 'loss' | 'abort',
   contractId: string,
 ): PayoutPayload | null {
-  if (outcome !== 'win') return null;
   const ghostDef = G.ghostRoster.find((g) => g.id === G.session?.match.ghostId);
   const players = investigators();
   const playersAlive = survivorsCount();
-  const breakdown = G.rulesModule
-    ? G.rulesModule.contractReward(
-        G.difficulty,
-        G.objectiveKind,
-        ghostDef?.difficulty ?? 2,
-        true,
-        playersAlive,
-      )
-    : {
-        base: 120,
-        difficulty: 0,
-        objective: 0,
-        ghost: 0,
-        survival: 0,
-        total: 120,
-      };
-  const split = G.economyModule?.publishPayout
-    ? G.economyModule.publishPayout(
-        breakdown.total,
-        players.map((p) => ({ id: p.id, alive: p.alive })),
-      )
-    : { total: breakdown.total, shares: {} };
+  // The rules layer owns the money. It decides what the night was worth from
+  // the way the night ended, so the host, the report and the wallet all read
+  // one model and cannot disagree about it. A night that was not won is paid
+  // nothing at all.
+  const reward = G.rulesModule?.contractOutcomeReward(
+    outcome,
+    G.difficulty,
+    G.objectiveKind,
+    ghostDef?.difficulty ?? 2,
+    playersAlive,
+  );
+  if (reward && !reward.paid) return null;
+  // No award, no payout: a build missing the rules layer or the economy has
+  // no honest number to pay, and a made-up one is worse than none.
+  const economy = G.economyModule;
+  if (!reward || !economy?.publishPayout) {
+    console.error('[main] no payout: rules or economy unavailable', outcome);
+    return null;
+  }
+  const breakdown = reward.breakdown;
+  // Per investigator, not a pot: every living player takes the whole
+  // breakdown; a dead player loses only the survival component.
+  const split = economy.publishPayout(
+    breakdown.total,
+    players.map((p) => ({ id: p.id, alive: p.alive })),
+    contractId,
+    breakdown.survival,
+  );
   return {
     total: split.total,
     shares: split.shares,
@@ -3173,7 +4731,7 @@ function applyPayout(payout: PayoutPayload): void {
   const share = G.economy.applyPayout(payout, G.selfId);
   if (share <= 0) return;
   saveWallet();
-  G.ui?.toast('The contract paid $' + share);
+  G.ui?.toast(t('toast.contractPaid', { amount: share }));
 }
 
 /**
@@ -3192,7 +4750,7 @@ function reportObjective(state: 'done' | 'lost'): void {
   if (G.transport?.isHost) {
     void finishMatch(
       state === 'done' ? 'win' : 'loss',
-      state === 'done' ? objectiveWonText() : 'The ghost destroyed the objective',
+      state === 'done' ? objectiveWonText() : t('results.reason.objectiveLost'),
     );
     return;
   }
@@ -3205,6 +4763,8 @@ async function finishMatch(
 ): Promise<void> {
   if (G.phase === 'post_game') return;
   G.phase = 'post_game';
+  // The night is over, and it says so.
+  cueSound('contractEnd');
   G.contractComplete = outcome === 'win';
   G.ui?.showHud(false);
   G.ui?.setLockHint(false);
@@ -3233,24 +4793,31 @@ async function finishMatch(
     G.session.match.endedAt = Date.now();
     G.session.publishState();
   }
+  // The night is over, so its placement is over with it: the next contract
+  // publishes its own, and nothing stands an item where the last one stood.
+  if (G.session) G.session.match.contract = null;
   if (G.payout) applyPayout(G.payout);
   const money = G.economy?.money ?? 0;
   const title =
     outcome === 'win'
-      ? 'Contract complete'
+      ? t('results.title.win')
       : outcome === 'abort'
-        ? 'Contract abandoned'
-        : 'Contract failed';
+        ? t('results.title.abort')
+        : t('results.title.loss');
   // The report the player reads after the night: what the ghost was, what
   // the team found, what it cost, and how long it took. It used to print the
   // ghost's id in lower case and nothing else.
   const ghostName =
-    G.ghostRoster.find((g) => g.id === G.session?.match.ghostId)?.name ?? 'Unknown';
+    G.ghostRoster.find((g) => g.id === G.session?.match.ghostId)?.name ??
+    t('results.fact.unknownGhost');
+  // The lore behind the ghost of this night, if the roster has one.
+  const ghostLore = loreFor(G.session?.match.ghostId ?? '');
   const readings = G.journalEntries.map((entry) => {
     const name =
       G.evidenceDefs.find((e) => e.id === entry.evidence)?.name ?? entry.evidence;
-    const who = G.session?.match.players[entry.playerId]?.name ?? 'the team';
-    return '<li>' + name + '<span class="who"> &mdash; ' + who + '</span></li>';
+    const who =
+      G.session?.match.players[entry.playerId]?.name ?? t('results.fact.team');
+    return { name, who, unreliable: entry.unreliable === true };
   });
   // The host knows who survived; a machine that only sees the room around
   // it counts what it can see. The count is the whole team, the AI
@@ -3261,6 +4828,31 @@ async function finishMatch(
   const seconds = Math.floor(G.contractElapsed % 60);
   const tier = G.difficulty.charAt(0).toUpperCase() + G.difficulty.slice(1);
 
+  // The night goes on the career record, whatever its ending: a lost night
+  // is still a night played, and the record dedupes on the contract id, so
+  // a finishMatch that runs twice (or a payout that arrives twice) cannot
+  // write the same night twice.
+  if (G.career) {
+    G.career.record({
+      contractId,
+      ghostId: G.session?.match.ghostId ?? '',
+      ghostName,
+      difficulty: G.difficulty,
+      objective: G.objectiveKind,
+      outcome,
+      paid: G.payout?.shares[G.selfId] ?? 0,
+      seconds: G.contractElapsed,
+      // An identify contract is won only by naming the ghost, so the night a
+      // machine was in says whether it was named without reading the sentence
+      // the report happens to lead with.
+      identified: outcome === 'win' && G.objectiveKind === 'identify',
+      teamSize,
+      survivors,
+      place: G.maps?.find((m) => m.id === G.mapId)?.name ?? G.mapId,
+    });
+    saveCareerRecord();
+  }
+
   // Where the money came from. The report used to show a wallet total and
   // nothing else, so the player had no idea what the night was worth or
   // which part of it they earned.
@@ -3268,76 +4860,105 @@ async function finishMatch(
   const ghostRating = G.ghostRoster.find(
     (g) => g.id === G.session?.match.ghostId,
   )?.difficulty;
-  const payoutHtml = payout
-    ? '<div class="result-payout"><span class="title">What the contract paid</span>' +
-      '<ul>' +
-      '<li>Base award<span>$' +
-      (payout.breakdown?.base ?? payout.total) +
-      '</span></li>' +
-      '<li>Tier<span>$' +
-      (payout.breakdown?.difficulty ?? 0) +
-      '</span></li>' +
-      '<li>Objective<span>$' +
-      (payout.breakdown?.objective ?? 0) +
-      '</span></li>' +
-      '<li>Ghost rating' +
-      (ghostRating ? ' (' + ghostRating + '/5)' : '') +
-      '<span>$' +
-      (payout.breakdown?.ghost ?? 0) +
-      '</span></li>' +
-      '<li>Survivors<span>$' +
-      (payout.breakdown?.survival ?? 0) +
-      '</span></li>' +
-      '<li class="total">Total<span>$' +
-      payout.total +
-      '</span></li>' +
-      '</ul>' +
-      '<div class="share">Your share<b>$' +
-      (payout.shares[G.selfId] ?? 0) +
-      '</b></div>' +
-      '</div>'
-    : '';
-  G.ui?.showResults(
+  const parts = payout?.breakdown;
+  G.ui?.showReport({
     title,
-    '<div>' +
-      reason +
-      '</div>' +
-      '<div class="result-grid">' +
-      '<div><span>Ghost</span><b>' +
-      ghostName +
-      '</b></div>' +
-      '<div><span>Objective</span><b>' +
-      (OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective) +
-      '</b></div>' +
-      '<div><span>Difficulty</span><b>' +
-      tier +
-      '</b></div>' +
-      '<div><span>Time</span><b>' +
-      minutes +
-      'm ' +
-      seconds +
-      's</b></div>' +
-      '<div><span>Survivors</span><b>' +
-      survivors +
-      ' of ' +
-      teamSize +
-      '</b></div>' +
-      '<div><span>Wallet</span><b>$' +
-      money +
-      '</b></div>' +
-      '</div>' +
-      payoutHtml +
-      '<div class="result-readings"><span class="title">Evidence</span>' +
-      (readings.length
-        ? '<ul>' + readings.join('') + '</ul>'
-        : '<p>Nothing was recorded.</p>') +
-      '</div>' +
-      '<div class="' +
-      (outcome === 'win' ? 'win' : 'lose') +
-      '">' +
-      (outcome === 'win' ? 'You got out alive.' : 'The team did not make it out.') +
-      '</div>',
-  );
+    eyebrow: outcome === 'win' ? t('results.eyebrow.win') : t('results.eyebrow.loss'),
+    lead: reason,
+    outcome,
+    verdict:
+      outcome === 'win'
+        ? t('results.verdict.win')
+        : outcome === 'abort'
+          ? t('results.verdict.abort')
+          : t('results.verdict.loss'),
+    facts: [
+      { label: t('results.fact.ghost'), value: ghostName },
+      {
+        label: t('results.fact.objective'),
+        value: OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective,
+      },
+      { label: t('results.fact.difficulty'), value: tier },
+      {
+        label: t('results.fact.time'),
+        value: t('results.fact.timeValue', { minutes, seconds }),
+      },
+      {
+        label: t('results.fact.survivors'),
+        value: t('results.fact.survivorsValue', { survivors, team: teamSize }),
+      },
+      {
+        label: t('results.fact.wallet'),
+        value: t('results.fact.moneyValue', { amount: money }),
+      },
+      // A night that paid nothing says so, rather than leaving the player to
+      // wonder whether the contract was worth anything.
+      ...(payout
+        ? []
+        : [{ label: t('results.fact.payout'), value: t('results.payout.nothing') }]),
+    ],
+    payout: parts
+      ? [
+          {
+            label: t('results.payout.baseAward'),
+            value: t('results.fact.moneyValue', { amount: parts.base }),
+          },
+          {
+            label: t('results.payout.difficultyAward'),
+            // A difficulty the night makes harder can owe money back.
+            value:
+              parts.difficulty < 0
+                ? t('results.fact.moneyNegative', { amount: -parts.difficulty })
+                : t('results.fact.moneyValue', { amount: parts.difficulty }),
+          },
+          {
+            label: t('results.payout.objectiveAward'),
+            value: t('results.fact.moneyValue', { amount: parts.objective }),
+          },
+          {
+            label:
+              t('results.payout.ghostRating') +
+              (ghostRating ? ' (' + ghostRating + '/5)' : ''),
+            value: t('results.fact.moneyValue', { amount: parts.ghost }),
+          },
+          {
+            label: t('results.payout.survivorAward'),
+            value: t('results.fact.moneyValue', { amount: parts.survival }),
+          },
+        ]
+      : undefined,
+    // What the ghost was, in a line the player reads at the end of the
+    // night. The lore is shown only now: before the contract is over it
+    // would tell the team which ghost is in the building.
+    note: ghostLore || undefined,
+    // The breakdown rows above are one living investigator's award, so
+    // Total is their sum; Your share below is what this player actually
+    // took (a dead player took it without the survival component).
+    total: payout
+      ? {
+          label: t('results.payout.total'),
+          value: t('results.fact.moneyValue', {
+            amount: parts
+              ? parts.base +
+                parts.difficulty +
+                parts.objective +
+                parts.ghost +
+                parts.survival
+              : payout.total,
+          }),
+        }
+      : undefined,
+    share: payout
+      ? {
+          label: t('results.payout.yourShare'),
+          value: t('results.fact.moneyValue', {
+            amount: payout.shares[G.selfId] ?? 0,
+          }),
+        }
+      : null,
+    evidence: readings,
+    evidenceEmpty: t('results.evidence.empty'),
+  });
 }
 
 /**
@@ -3373,12 +4994,12 @@ function killLocalPlayer(): void {
     G.difficulty === 'challenge' || G.profile?.permadeath
       ? 0
       : performance.now() + RESPAWN_MS;
-  G.ui?.toast('The ghost took you');
+  G.ui?.toast(t('toast.ghostTookYou'));
   if (G.profile?.permadeath) {
     // Permadeath: one death ends the contract. The host owns the outcome,
     // so a machine that was caught tells the host and waits for the result.
     if (G.transport?.isHost) {
-      void finishMatch('loss', 'The ghost caught the last investigator');
+      void finishMatch('loss', t('results.reason.caughtLast'));
     } else {
       G.transport?.send('all', { t: 'act', kind: 'permadeath', payload: {} });
     }
@@ -3394,10 +5015,10 @@ function respawnPlayer(): void {
   G.player.stamina = 100;
   G.player.placeAt({
     x: spawn.x,
-    y: spawn.y + PLAYER_FOOT_OFFSET,
+    y: spawn.y + playerFootOffset,
     z: spawn.z,
   });
-  G.ui?.toast('You wake up at the truck');
+  G.ui?.toast(t('toast.wakeAtTruck'));
 }
 
 /**
@@ -3426,14 +5047,39 @@ function throwProp(ev: WorldEvent): void {
 /**
  * Play the sounds carried by world events and keep the ambience bed in sync.
  */
+/** Last sealed-relic toast, ms; KeyE mashing must not spam the refusal. */
+let sealedToastAt = 0;
+
 function handleWorldEvents(events: WorldEvent[]): void {
   // The audio director owns the sounds: it maps every world event to a sound
   // and plays it where it happened. This path used to play them as well, so
   // every door and every heartbeat was heard twice, and the two copies were
   // not even the same sound. What is left here is the part that is not a
-  // sound: the prop that leaves the room.
+  // sound: the prop that leaves the room and the door the ghost moved.
   for (const ev of events) {
     if (ev.kind === 'objectThrow') throwProp(ev);
+    else if (
+      ev.kind === 'door' &&
+      typeof ev.id === 'string' &&
+      typeof ev.data?.open === 'boolean'
+    ) {
+      const door = G.level?.doors.find((d) => d.id === ev.id);
+      if (door) swingDoor(door, ev.data.open);
+    } else if (ev.kind === 'objectiveSealed') {
+      // The relic refused a pickup: tell the player who tried, and only
+      // them. The event carries its attempter; one relayed or unstamped
+      // is treated as local (the objective system always stamps playerId,
+      // so unstamped means raised here). Bots never attempt pickups, so
+      // no bot refusal can toast on the host screen. Throttled to 4 s:
+      // ui.toast replaces its own text and resets its 2.4 s timer, so
+      // mashing KeyE would otherwise keep the refusal up forever.
+      const who = ev.data?.playerId;
+      const now = performance.now();
+      if ((who === undefined || who === G.selfId) && now - sealedToastAt > 4000) {
+        sealedToastAt = now;
+        G.ui?.toast(t('objective.relic.sealed'));
+      }
+    }
   }
 }
 
@@ -3472,7 +5118,7 @@ function handleActions(dt: number): void {
     // The objective item takes priority over the held tool.
     if (G.objectives && G.objectives.carrierId === null) {
       if (G.objectives.tryPickup(G.selfId, G.player.position)) {
-        G.ui?.toast('Picked up the objective');
+        G.ui?.toast(t('toast.pickedUpObjective'));
         G.carrying.set(G.selfId, 'objective');
       }
     }
@@ -3519,7 +5165,11 @@ function handleActions(dt: number): void {
 }
 
 /** The equipment context for a position other than the player's own. */
-function equipmentContextAt(pos: Vec3) {
+function equipmentContextAt(
+  pos: Vec3,
+  restoreSanity?: (amount: number) => boolean,
+  playerId?: string,
+) {
   const cam = G.render?.camera;
   const fwd = cam
     ? {
@@ -3533,7 +5183,7 @@ function equipmentContextAt(pos: Vec3) {
     ? Math.hypot(ghostPos.x - pos.x, ghostPos.z - pos.z)
     : Infinity;
   return {
-    playerId: G.selfId,
+    playerId: playerId ?? G.selfId,
     position: pos,
     forward: fwd,
     dt: 1 / 60,
@@ -3548,7 +5198,12 @@ function equipmentContextAt(pos: Vec3) {
     // such evidence".
     ghostEvidence: currentGhostEvidence(),
     flashlightOn: G.player?.flashlightOn ?? false,
-    signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+    // Measured from this investigator, not from whoever stands nearest
+    // the ghost: a bot's tools read the bot's own map.
+    signals:
+      G.ghost?.evidenceSignalsFor?.(playerId ?? G.selfId) ??
+      G.ghost?.evidenceSignals ??
+      new Map<string, number>(),
     sanity: G.player?.sanity ?? 100,
     // The tier the contract is played on.
     tier: currentTier(),
@@ -3556,10 +5211,42 @@ function equipmentContextAt(pos: Vec3) {
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
-    emit: () => {},
-    deploySalt: () => false,
-    burnSmudge: () => false,
-    extinguishCandle: () => {},
+    // Whoever is holding the tool gets their own nerve back: the pills are
+    // sold in the truck shop, so they have to do something.
+    restoreSanity,
+    // The shared wallet owns the consumables, whoever spends them.
+    spend: (id: string) => G.economy?.spend(id) ?? false,
+    // Bots only ever run on the host, so the human paths apply directly:
+    // session emits reach the ghost here, and no act has to travel.
+    emit: (event: {
+      kind: string;
+      pos?: Vec3;
+      id?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      G.session?.emit({
+        kind: event.kind as never,
+        pos: event.pos,
+        id: event.id,
+        data: event.data,
+      });
+    },
+    deploySalt: (pos: Vec3) => {
+      // The team shares one wallet: a bot's pour spends from it like any
+      // investigator's, and the pile lands in the bot's own registry.
+      if (!G.economy?.spend('salt')) return false;
+      G.session?.emit({ kind: 'saltBreak', pos });
+      return true;
+    },
+    burnSmudge: (pos: Vec3, seconds: number) => {
+      if (!G.economy?.spend('smudge')) return false;
+      G.session?.emit({ kind: 'smudge', pos, id: playerId ?? G.selfId });
+      G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
+      return true;
+    },
+    extinguishCandle: (pos: Vec3) => {
+      G.session?.emit({ kind: 'lightFlicker', pos });
+    },
   };
 }
 
@@ -3572,7 +5259,11 @@ function equipmentContext() {
     z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
   };
   const ghostPos = G.ghostState ? G.ghostState.pos : null;
-  const signals = G.ghost?.evidenceSignals ?? new Map<string, number>();
+  // Measured from the player holding the tool, not from the nearest one.
+  const signals =
+    G.ghost?.evidenceSignalsFor?.(G.selfId) ??
+    G.ghost?.evidenceSignals ??
+    new Map<string, number>();
   const gdist = ghostPos
     ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
     : Infinity;
@@ -3598,12 +5289,37 @@ function equipmentContext() {
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
-    emit: (event: { kind: string; pos?: Vec3 }) => {
-      G.session?.emit({ kind: event.kind as never, pos: event.pos });
+    // The pills put the investigator's nerve back. They were sold in the shop
+    // and they did nothing at all: the equipment asked the context to restore
+    // the sanity and the context had no way to answer.
+    restoreSanity: (amount: number) => {
+      if (!G.player) return false;
+      if (G.player.sanity >= CONFIG.sanity.max) return false;
+      // The pill is a consumable the wallet owns, so taking one spends it.
+      if (!G.economy?.spend('pills')) return false;
+      G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
+      return true;
+    },
+    // The wallet owns the consumables, so the tool that is raised or lit asks
+    // it first: a use the wallet cannot pay for is refused rather than given.
+    spend: (id: string) => G.economy?.spend(id) ?? false,
+    emit: (event: {
+      kind: string;
+      pos?: Vec3;
+      id?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      G.session?.emit({
+        kind: event.kind as never,
+        pos: event.pos,
+        id: event.id,
+        data: event.data,
+      });
     },
     deploySalt: (pos: Vec3, radius: number) => {
-      if (G.saltLeft <= 0) return false;
-      G.saltLeft--;
+      // The wallet owns the consumables: what the player has is what they
+      // can throw, and a pour takes one use of the salt.
+      if (!G.economy?.spend('salt')) return false;
       G.session?.emit({ kind: 'saltBreak', pos });
       // The ghost lives on the host, so the pile has to travel there.
       if (!G.transport?.isHost) {
@@ -3616,9 +5332,9 @@ function equipmentContext() {
       return true;
     },
     burnSmudge: (pos: Vec3, seconds: number) => {
-      if (G.smudgeLeft <= 0) return false;
-      G.smudgeLeft--;
-      G.session?.emit({ kind: 'smudge', pos });
+      // The stick is a consumable the wallet owns, so burning one spends it.
+      if (!G.economy?.spend('smudge')) return false;
+      G.session?.emit({ kind: 'smudge', pos, id: G.selfId });
       // A burning smudge drives the ghost out of the room.
       G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
       // The ghost lives on the host, so the act has to travel there.
@@ -3649,10 +5365,10 @@ function usePrompt(): string | null {
   if (!carrying) return null;
   if (carrying === 'flashlight') {
     const on = G.player?.flashlightOn ?? false;
-    return on ? '<kbd>F</kbd> put the torch away' : '<kbd>F</kbd> turn on the torch';
+    return '<kbd>F</kbd> ' + t(on ? 'hud.prompt.torchAway' : 'hud.prompt.torchOn');
   }
   const name = G.toolCatalogue?.find((t) => t.id === carrying)?.name ?? carrying;
-  return '<kbd>E</kbd> use ' + name.toLowerCase();
+  return '<kbd>E</kbd> ' + t('hud.prompt.use', { name: name.toLowerCase() });
 }
 
 /**
@@ -3665,8 +5381,9 @@ function usePrompt(): string | null {
 function flashlightReadout(): { label: string; value: string } | null {
   const readout = G.equipment?.readout() ?? null;
   if (!readout || G.equipment?.carrying !== 'flashlight') return readout;
-  const left = Math.max(0, Math.round(G.player?.battery ?? 0));
-  return { label: readout.label, value: 'In hand · ' + left + ' s left' };
+  // The seconds the torch has left are the read-out's own sub line: the HUD
+  // counts them down from batterySeconds, so the value says what is in hand.
+  return { label: readout.label, value: t('hud.readout.inHand') };
 }
 
 function updateHud(): void {
@@ -3674,16 +5391,21 @@ function updateHud(): void {
   if (!p) return;
   const readout = flashlightReadout();
   const found = new Set(G.journalEntries.map((e) => e.evidence));
+  // What to look for next: the readings that would rule the most ghosts out.
+  // The board works it out, and the panel in the corner says the same thing.
+  const next = usefulEvidence(G.ghostRoster, G.journalEntries)
+    .slice(0, 3)
+    .map((id) => G.evidenceDefs.find((e) => e.id === id)?.name ?? id);
   G.ui?.updateHud({
     sanity: p.sanity,
     stamina: p.stamina,
     battery: p.batteryPercent,
     objective: G.objective,
     objectiveSub: G.objectives?.carrierId
-      ? 'Carrying the objective — get it to the van'
+      ? t('hud.objective.carrying')
       : G.objectives?.item
-        ? 'Something is hidden in this building'
-        : 'Gather evidence to identify the ghost',
+        ? t('hud.objective.hidden')
+        : t('hud.objective.identify'),
     readout: readout ? { label: readout.label, value: readout.value } : null,
     prompt: usePrompt(),
     hotbar: (G.equipment?.inventory ?? []).map((id: string) => {
@@ -3704,6 +5426,9 @@ function updateHud(): void {
       found: found.has(e.id),
     })),
     damage: p.sanity < 25 ? (25 - p.sanity) / 25 : 0,
+    // How long the torch has left, and what to go looking for.
+    batterySeconds: G.player?.battery ?? 0,
+    evidenceNext: next,
   });
 }
 
@@ -3717,6 +5442,43 @@ function applySettings(s: Settings): void {
   (G.audio as { setMasterVolume?: (v: number) => void } | null)?.setMasterVolume?.(
     s.volume,
   );
+}
+
+/**
+ * Back to the truck, with the room still open.
+ *
+ * The truck is where the shop is and where the next contract is set up, so
+ * a team that has finished a night should not have to join the room again.
+ * The contract's world goes; the room stays.
+ */
+function returnToTruck(): void {
+  if (G.phase !== 'post_game') return;
+  // The contract's world goes away: the investigator, the ghost and the
+  // objective it was carrying.
+  G.player?.dispose();
+  G.player = null;
+  G.ghost = null;
+  G.objectives = null;
+  G.pendingEvents.length = 0;
+  G.remoteSalt.length = 0;
+  G.remoteCrucifix.length = 0;
+  for (const entry of G.liveProps) {
+    G.render?.scene.remove(entry.prop.group);
+    entry.prop.dispose();
+  }
+  G.liveProps.length = 0;
+  // The truck is the menu again, so the menu's building goes back behind it.
+  restoreMenuScene();
+  // The room stays: the investigators are still in it and the shop is one
+  // click away.
+  G.phase = 'lobby';
+  G.ui?.showHud(false);
+  G.ui?.hide('results');
+  if (G.session) {
+    G.session.match.phase = 'lobby';
+    G.session.publishState();
+  }
+  refreshLobby();
 }
 
 function leaveRoom(opts?: { keepResults?: boolean }): void {
@@ -3744,6 +5506,8 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
     entry.prop.dispose();
   }
   G.liveProps.length = 0;
+  // The menu is back, so the menu's building goes back with it.
+  restoreMenuScene();
   G.phase = 'lobby';
   G.ui?.showHud(false);
   if (opts?.keepResults) {
@@ -3758,26 +5522,44 @@ function leaveRoom(opts?: { keepResults?: boolean }): void {
 /**
  * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
  * console open) can inspect the live session.
+ *
+ * It is published when the game is UP, not when the module loads. The
+ * sub-systems are loaded at runtime, so a handle that appeared early would let
+ * a tool (or a test) drive a game whose wallet, tier table and level generator
+ * have not arrived yet: the shop would open onto nothing, the challenge kit
+ * would never be handed out and the tier the contract is played on would be
+ * the default one.
  */
-(window as unknown as { __umbra: unknown }).__umbra = {
-  get transport() {
-    return G.transport;
-  },
-  get session() {
-    return G.session;
-  },
-  get phase() {
-    return G.phase;
-  },
-  get player() {
-    return G.player;
-  },
-  get ready() {
-    return ready;
-  },
-  G,
-};
+function publishDebugHandle(): void {
+  (window as unknown as { __umbra: unknown }).__umbra = {
+    get transport() {
+      return G.transport;
+    },
+    get session() {
+      return G.session;
+    },
+    get phase() {
+      return G.phase;
+    },
+    get player() {
+      return G.player;
+    },
+    get ready() {
+      return ready;
+    },
+    G,
+  };
+}
 
-void boot().then(() => {
-  ready = true;
-});
+void boot().then(
+  () => {
+    ready = true;
+    publishDebugHandle();
+  },
+  (err: unknown) => {
+    // The game could not start. The handle is published anyway, so the
+    // failure is visible instead of a silent hang.
+    console.error('[main] the game could not start', err);
+    publishDebugHandle();
+  },
+);

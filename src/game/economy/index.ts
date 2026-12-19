@@ -2,8 +2,37 @@
  * Public economy API. This is the only entry point the rest of the game may import.
  */
 
-export { createEconomy, publishPayout, payoutShare, sharePayout } from './economy.js';
+export {
+  createEconomy,
+  publishPayout,
+  payoutShare,
+  sharePayout,
+  TRUCK_KIT,
+  USES_PER_CONTAINER,
+  usesPerContainer,
+} from './economy.js';
 export { UPGRADE_CATALOGUE } from './upgrades.js';
+export {
+  CAREER_STORAGE_KEY,
+  CAREER_VERSION,
+  careerGhostsHtml,
+  careerHeadline,
+  careerJournal,
+  careerJournalHtml,
+  careerTotal,
+  createCareer,
+  loadCareer,
+  saveCareer,
+} from './career.js';
+
+export type {
+  Career,
+  CareerEntry,
+  CareerOutcome,
+  CareerSnapshot,
+  CareerStorage,
+  CareerSummary,
+} from './career.js';
 export type {
   Economy,
   EconomySnapshot,

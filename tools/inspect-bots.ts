@@ -1,0 +1,465 @@
+/**
+ * The investigators the game plays for you, and the medicine in their pocket.
+ *
+ * Two things were broken and neither of them showed on the screen.
+ *
+ * The sanity pills are sold in the truck shop, and the equipment asked the
+ * context to put the investigator's nerve back - and the context had no way
+ * to answer, so a pill did nothing at all.
+ *
+ * The investigators read with whatever the player happened to be holding. The
+ * player is usually holding the torch, and a torch is no reading at all, so
+ * the team that was supposed to be gathering evidence was standing around
+ * with its lamps on.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-bots.ts
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { applyUpgrades, createEquipmentSystem } from '../src/game/equipment/index.ts';
+import { createBotBehaviour } from '../src/bot/behaviour.ts';
+import type { BotContext } from '../src/bot/behaviour.ts';
+import { createBot } from '../src/bot/index.ts';
+import type { EquipmentContext } from '../src/game/equipment/types.ts';
+import type { LevelData } from '../src/game/level/types.ts';
+import type { ToolId } from '../src/core/types.ts';
+
+let failures = 0;
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' — ' + detail : ''));
+  if (!ok) failures++;
+}
+
+function section(title: string): void {
+  console.log('\n' + title);
+}
+
+/** One room, one floor, and a grid the path finder never has to use. */
+function makeLevel(): LevelData {
+  const nav = {
+    origin: { x: -8, y: 0, z: -8 },
+    cell: 0.4,
+    width: 40,
+    depth: 40,
+    walkable: new Uint8Array(40 * 40).fill(1),
+  };
+  return {
+    rooms: [
+      {
+        id: 'hall',
+        type: 'hallway',
+        pos: { x: 0, y: 0, z: 0 },
+        baseY: 0,
+        size: { x: 8, z: 8 },
+        doors: [],
+      },
+    ],
+    props: [],
+    doors: [],
+    lights: [],
+    practicals: [],
+    nav,
+    bounds: { min: { x: -8, y: 0, z: -8 }, max: { x: 8, y: 3, z: 8 } },
+    spawnPoints: [{ x: 0, y: 0, z: 0 }],
+    atmosphere: {},
+  } as unknown as LevelData;
+}
+
+/** The equipment's context, with a player whose nerve can be measured. */
+function makeEquipmentContext(over: Partial<EquipmentContext> = {}): EquipmentContext {
+  return {
+    playerId: 'p1',
+    position: { x: 0, y: 0, z: 0 },
+    forward: { x: 0, y: 0, z: -1 },
+    dt: 1 / 30,
+    time: 0,
+    ghostPos: null,
+    ghostDistance: Infinity,
+    ghostVisible: false,
+    flashlightOn: false,
+    signals: new Map<string, number>(),
+    sanity: 40,
+    lineOfSight: () => true,
+    distanceToProp: () => Infinity,
+    nearestProp: () => null,
+    random: () => 0.5,
+    emit: () => {},
+    deploySalt: () => true,
+    burnSmudge: () => true,
+    extinguishCandle: () => {},
+    ...over,
+  } as EquipmentContext;
+}
+
+/** The bot's world, with the tools it used recorded. */
+interface Rig {
+  ctx: BotContext;
+  used: ToolId[];
+  said: string[];
+}
+
+function makeRig(
+  ghostPos: { x: number; y: number; z: number } | null,
+  tools: ToolId[],
+): Rig {
+  const used: ToolId[] = [];
+  const said: string[] = [];
+  const ctx: BotContext = {
+    level: makeLevel(),
+    dt: 1 / 30,
+    ghostPos,
+    lastGhostPos: ghostPos,
+    contractComplete: false,
+    vanPos: { x: 0, y: 0, z: 0 },
+    findPath: () => null,
+    random: () => 0.5,
+    carrying: null,
+    tools,
+    teammatePositions: [],
+    useTool: (tool) => {
+      used.push(tool);
+      return true;
+    },
+    say: (text) => {
+      said.push(text);
+    },
+  };
+  return { ctx, used, said };
+}
+
+/* ------------------------------------------------------------------- the pills */
+
+section('The medicine.');
+
+{
+  const equipment = createEquipmentSystem();
+  let nerve = 40;
+  const reading = equipment.use(
+    'pills',
+    makeEquipmentContext({
+      restoreSanity: (amount) => {
+        nerve = Math.min(100, nerve + amount);
+        return true;
+      },
+    }),
+  );
+  check('a pill puts the nerve back', nerve > 40, nerve + ' after the pill');
+  check(
+    'the pill says what it did',
+    !!reading && /stead|sanit|nerve/i.test(reading.label),
+    reading?.label ?? 'no reading',
+  );
+}
+
+{
+  // A full investigator does not waste a pill.
+  const equipment = createEquipmentSystem();
+  let nerve = 100;
+  const reading = equipment.use(
+    'pills',
+    makeEquipmentContext({
+      restoreSanity: (amount) => {
+        nerve = Math.min(100, nerve + amount);
+        return true;
+      },
+    }),
+  );
+  check('a pill at full nerve does nothing', nerve === 100, nerve + ' nerve');
+  check(
+    'and it says so',
+    !!reading && reading.negative === true,
+    reading?.label ?? 'no reading',
+  );
+}
+
+/* ------------------------------------------------------------ the investigators */
+
+section('The investigators.');
+
+{
+  // A ghost this close is met with the smoke.
+  const rig = makeRig({ x: 2, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  for (let i = 0; i < 120; i++) bot.update(1 / 30, rig.ctx);
+  check(
+    'an investigator burns the smoke when the ghost is close',
+    rig.used.includes('smudge'),
+    rig.used.join(', ') || 'nothing used',
+  );
+  check(
+    'and tells the team',
+    rig.said.length > 0,
+    rig.said.join(' | ') || 'nothing said',
+  );
+}
+
+{
+  // A ghost far away is read, not smoked.
+  const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  for (let i = 0; i < 120; i++) bot.update(1 / 30, rig.ctx);
+  check(
+    'an investigator does not waste the smoke on a ghost that is far away',
+    !rig.used.includes('smudge'),
+    rig.used.join(', ') || 'nothing used',
+  );
+}
+
+{
+  // The team reads with the tools that read, not with whatever is in hand.
+  const rig = makeRig({ x: 40, y: 0, z: 0 }, ['flashlight', 'emf', 'spiritbox']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  for (let i = 0; i < 240; i++) bot.update(1 / 30, rig.ctx);
+  check(
+    'an investigator reads with a tool that reads',
+    rig.used.length > 0 && rig.used.every((t) => t !== 'flashlight'),
+    rig.used.join(', ') || 'nothing used',
+  );
+  check(
+    'and cycles through the kit so the team gathers different evidence',
+    new Set(rig.used).size > 1,
+    [...new Set(rig.used)].join(', ') || 'nothing used',
+  );
+}
+
+{
+  // Nerve first: an investigator who is losing it takes a pill.
+  const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'pills']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  for (let i = 0; i < 600; i++) {
+    // The investigator is losing their nerve in the dark.
+    (bot as unknown as { sanity: number }).sanity = 20;
+    bot.update(1 / 30, rig.ctx);
+  }
+  check(
+    'an investigator with no nerve left takes a pill',
+    rig.used.includes('pills'),
+    rig.used.join(', ') || 'nothing used',
+  );
+}
+
+{
+  // A ghost noise heard in the room pulls the investigator to investigate it.
+  const rig = makeRig(null, []);
+  rig.ctx.lastGhostPos = { x: 2, y: 0, z: 0 };
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a ghost event sends the investigator to investigate',
+    bot.mode === 'investigate',
+    bot.mode,
+  );
+}
+
+{
+  // A teammate further than GROUP_RADIUS pulls the bot back to the team.
+  const rig = makeRig(null, []);
+  rig.ctx.teammatePositions = [{ x: 10, y: 0, z: 0 }];
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a teammate beyond the group radius makes the bot regroup',
+    bot.mode === 'regroup',
+    bot.mode,
+  );
+}
+
+{
+  // The host's list includes the bot itself, so its own position is the
+  // nearest "teammate" and the distant teammate never triggers a regroup.
+  const rig = makeRig(null, []);
+  rig.ctx.teammatePositions = [
+    { x: 0, y: 0, z: 0 },
+    { x: 10, y: 0, z: 0 },
+  ];
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a teammate list that includes the bot itself does not regroup',
+    bot.mode !== 'regroup',
+    bot.mode,
+  );
+}
+
+{
+  // A pill restores the behaviour's sanity and the next tick publishes it.
+  const rig = makeRig(null, []);
+  const bot = createBot({
+    id: 'b1',
+    name: 'Riley',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+  });
+  (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  const restored = bot.restoreSanity(30);
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a pill restores the controller sanity on the next tick',
+    restored && bot.state.sanity > 20,
+    bot.state.sanity + ' after the pill',
+  );
+}
+
+section("The bot kit, wired like a player's.");
+
+{
+  // A bot's poured salt lands in its own pile registry at the spot it
+  // poured from — the callbacks the host bot context now wires through
+  // (spend + session emit) returning true is what lets the pile exist.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['salt']);
+  const pouredAt: unknown[] = [];
+  equipment.use(
+    'salt',
+    makeEquipmentContext({
+      position: { x: 2, y: 0, z: 2 },
+      deploySalt: (pos: unknown) => {
+        pouredAt.push(pos);
+        return true;
+      },
+    }),
+  );
+  check(
+    'a bot salt pour creates a pile where the bot stands',
+    equipment.saltPileStates.length === 1 &&
+      equipment.saltPileStates[0]?.pos.x === 2 &&
+      equipment.saltPileStates[0]?.pos.z === 2,
+    `${equipment.saltPileStates.length} pile(s) after the pour`,
+  );
+}
+
+{
+  // A bot's smudge actually burns: the callback receives the position and
+  // a blindness duration (the values the host passes to applySmudge), and
+  // the burning stick is registered where the bot lit it.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['smudge']);
+  const burns: { pos: unknown; seconds: number }[] = [];
+  equipment.use(
+    'smudge',
+    makeEquipmentContext({
+      position: { x: 1, y: 0, z: 1 },
+      burnSmudge: (pos: unknown, seconds: number) => {
+        burns.push({ pos, seconds });
+        return true;
+      },
+    }),
+  );
+  check(
+    'a bot smudge burns and registers where the bot lit it',
+    burns.length === 1 &&
+      burns[0]?.seconds > 0 &&
+      equipment.smudgeStates.length === 1 &&
+      equipment.smudgeStates[0]?.pos.x === 1,
+    `${burns.length} burn(s), ${equipment.smudgeStates.length} burning`,
+  );
+}
+
+{
+  // A pill restores exactly its amount, once: the published sanity jumps
+  // by the restore amount immediately and the next tick does not clobber
+  // it back down or add it again.
+  const rig = makeRig(null, []);
+  const bot = createBot({
+    id: 'b2',
+    name: 'Morgan',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+  });
+  (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  bot.restoreSanity(30);
+  const afterPill = bot.state.sanity;
+  bot.restoreSanity(30);
+  const afterSecond = bot.state.sanity;
+  bot.update(1 / 30, rig.ctx);
+  check(
+    'a pill restores exactly its amount, once per pill',
+    afterPill === 50 && afterSecond === 80,
+    `${afterPill} after one pill, ${afterSecond} after a second`,
+  );
+}
+
+{
+  // Upgrades reach a bot's kit exactly as they reach the host player's:
+  // the same ranks through the same setUpgrades call move the same stat
+  // by the same amount the upgrade table promises.
+  const equipment = createEquipmentSystem();
+  equipment.setLoadout(['crucifix']);
+  const baseRadius = equipment.protectionRadius;
+  const levels = { crucifix: 2 };
+  equipment.setUpgrades(levels);
+  const expected = applyUpgrades(levels)['crucifix.protectionRadius'];
+  check(
+    'upgrades reach a bot kit exactly as they reach the player kit',
+    expected !== undefined &&
+      expected > baseRadius &&
+      equipment.protectionRadius === expected,
+    `crucifix radius ${baseRadius} -> ${equipment.protectionRadius} at rank 2`,
+  );
+}
+
+{
+  // The host wiring itself: each bot ticks and uses tools through its own
+  // equipment instance, and the bot context's callbacks reach the shared
+  // host paths (wallet spend, session emit, ghost applySmudge) instead of
+  // no-ops. main.ts is the app entry and cannot be imported here, so this
+  // pins the wiring by source proximity, like inspect-equipment does.
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const loopAt = mainSource.indexOf('G.botEquipment.get(bot.id)');
+  const loopRegion = loopAt >= 0 ? mainSource.slice(loopAt, loopAt + 2500) : '';
+  const ctxAt = mainSource.indexOf('function equipmentContextAt(');
+  const ctxRegion = ctxAt >= 0 ? mainSource.slice(ctxAt, ctxAt + 3000) : '';
+  check(
+    'bots tick and use tools through their own equipment instance',
+    loopRegion.includes('botEquipment?.tick') &&
+      loopRegion.includes('const eq = botEquipment'),
+    'bot loop in main.ts',
+  );
+  check(
+    'the bot equipment context reaches the wallet, the session and the ghost',
+    ctxRegion.includes("spend('salt')") &&
+      ctxRegion.includes("spend('smudge')") &&
+      ctxRegion.includes('applySmudge'),
+    'equipmentContextAt callbacks in main.ts',
+  );
+  const spawnAt = mainSource.indexOf('function spawnBots(');
+  const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 1600) : '';
+  check(
+    'spawnBots applies the wallet upgrade ranks to each bot kit',
+    spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
+    'spawnBots in main.ts',
+  );
+  // Permadeath bot death: a bot has no sender path to the host, so the
+  // host must end a Challenge night itself when its own ghost kills a bot -
+  // gated on the permadeath tier, through the same finishMatch loss the
+  // human permadeath act takes. Source-proximity pin (main cannot import).
+  const deathAt = mainSource.indexOf('const bot = G.bots.find((b) => b.id === who)');
+  const deathRegion = deathAt >= 0 ? mainSource.slice(deathAt, deathAt + 700) : '';
+  check(
+    'a bot death on a permadeath tier ends the contract through finishMatch',
+    deathRegion.includes('bot.state.dead = true') &&
+      deathRegion.includes('G.profile?.permadeath') &&
+      deathRegion.includes("finishMatch('loss'") &&
+      deathRegion.includes('caughtLast'),
+    'playerDeath bot branch in main.ts',
+  );
+  const smudgeAt = mainSource.indexOf('smudgePiles:');
+  const smudgeRegion = smudgeAt >= 0 ? mainSource.slice(smudgeAt, smudgeAt + 1200) : '';
+  check(
+    'the ghost context smudge piles include every bot kit',
+    smudgeRegion.includes('G.botEquipment.values()') &&
+      smudgeRegion.includes('smudgeStates'),
+    'ghostContext smudgePiles in main.ts',
+  );
+}
+
+console.log('');
+if (failures > 0) {
+  console.error(failures + ' bot check(s) failed.');
+  process.exit(1);
+}
+console.log('Every bot check passed.');

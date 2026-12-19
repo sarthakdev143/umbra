@@ -1,0 +1,22 @@
+# The repository stores LF and the working tree reads LF.
+#
+# Without this, a machine with core.autocrlf=true checks the files out as
+# CRLF while the formatter's rule (endOfLine: lf) and the runner both expect
+# LF, so `prettier --check .` fails locally on files nobody touched, and the
+# only way to tell a real formatting problem from a line ending is to know
+# which one you are looking at.
+* text=auto eol=lf
+
+# Pictures, audio and archives are binary: they are never translated.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.mp3 binary
+*.ogg binary
+*.wav binary
+*.zip binary
+*.gz binary
+*.woff2 binary

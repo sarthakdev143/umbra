@@ -1,7 +1,7 @@
 {
   "task_id": "umbra-core-systems",
   "mode": "implement",
-  "objective": "Make the investigator's core systems work together: the host must see its own authoritative state on the relay transport, every tool in the loadout must be reachable, and equipment bought in the truck shop must survive a page reload.",
+  "objective": "Make the investigator's core systems work together: the host must see its own authoritative state on the relay transport, every tool in the loadout must be reachable, and equipment bought in the truck shop must survive a page reload - and the room, the tier, the roster, the money, the sound and the building must all hold together behind them.",
   "acceptance_criteria": [
     {
       "id": "AC-001",
@@ -77,7 +77,7 @@
     },
     {
       "id": "AC-019",
-      "statement": "The colour grade answers the investigator’s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
+      "statement": "The colour grade answers the investigator\u00e2\u20ac\u2122s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
     },
     {
       "id": "AC-020",
@@ -93,7 +93,7 @@
     },
     {
       "id": "AC-023",
-      "statement": "The investigator's own tools make a sound, and the ghost's signature tells — the ball, the candle, the doll and the crucifix — are heard."
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells \u00e2\u20ac\u201d the ball, the candle, the doll and the crucifix \u00e2\u20ac\u201d are heard."
     },
     {
       "id": "AC-024",
@@ -110,9 +110,104 @@
     {
       "id": "AC-027",
       "statement": "Every ghost plays by its own description: no ability belongs to no ghost, the Onryo hunts at any sanity after the third flame, the Yokai is roused by talk, and Thaye ages."
+    },
+    {
+      "id": "AC-028",
+      "statement": "The room changes hands: when the machine that owns the room leaves, another investigator takes over and the contract carries on, with the ghost, the journal and the objective intact."
+    },
+    {
+      "id": "AC-029",
+      "statement": "The medicine bought in the truck shop does something: taking a pill restores the investigator's nerve."
+    },
+    {
+      "id": "AC-030",
+      "statement": "The AI investigators read the room: they work the reading tools, they burn the smudge when the ghost is close, and they take a pill when their nerve is low."
+    },
+    {
+      "id": "AC-031",
+      "statement": "Every ghost in the roster is playable: each promise its own description makes is implemented, including the Onryo counting the flames it blows out, the Yokai hunting a room that is being talked in, the Thaye ageing, the Goryo being camera-only while it walks, and the Phantom being filmable."
+    },
+    {
+      "id": "AC-032",
+      "statement": "The tier is one table: the lobby, the ghost and the equipment all read the same tier profile, so they cannot drift apart."
+    },
+    {
+      "id": "AC-033",
+      "statement": "The Challenge tier is real: the medicine does nothing on it and the investigators who die stay dead."
+    },
+    {
+      "id": "AC-034",
+      "statement": "The career record: the wallet remembers the nights, how many were survived and what they paid, and it survives a reload."
+    },
+    {
+      "id": "AC-035",
+      "statement": "Every contract offered is finishable: the objectives on offer are the ones the game can actually complete, and the objective table cannot lie about it."
+    },
+    {
+      "id": "AC-036",
+      "statement": "The money is one model: the host publishes the split, every machine takes only its own share, the same night is never paid twice, and a night that was lost pays nothing at all."
+    },
+    {
+      "id": "AC-037",
+      "statement": "The crucifix burns down near the ghost, as its own description promises, and every ghost measures the reach of a raised crucifix from the place where it was raised."
+    },
+    {
+      "id": "AC-038",
+      "statement": "A tell the investigator witnessed is credited to the tool that could have shown it, not to the D.O.T.S. projector."
+    },
+    {
+      "id": "AC-039",
+      "statement": "The kit the Challenge tier hands out survives a reload."
+    },
+    {
+      "id": "AC-040",
+      "statement": "The board and the ruling agree: a reading is shown as unreliable only when every reading for that evidence is unreliable."
+    },
+    {
+      "id": "AC-041",
+      "statement": "The room, the wire and the lag are real: one owner at a time, a late joiner told the contract, a duplicated message paid once, a dropped connection rejoined, and a full pipe dropping the world stream rather than queueing it."
+    },
+    {
+      "id": "AC-042",
+      "statement": "The sound follows the game: every sound is matched to the thing that caused it, and the audio director keeps the continuous layers in step with the world."
+    },
+    {
+      "id": "AC-043",
+      "statement": "The building holds what the game needs: every map has the small objects the ghosts throw, and every room the investigators walk into has a light and something to throw."
+    },
+    {
+      "id": "AC-044",
+      "statement": "The words come from one place: every string the interface shows comes from the text layer, and the lore behind each ghost is true to what that ghost's code does."
+    },
+    {
+      "id": "AC-045",
+      "statement": "Every system the host loads at runtime is really there: the modules export what the host calls, and the host calls only what the systems have."
+    },
+    {
+      "id": "AC-046",
+      "statement": "The interface and the page are one conversation: every element the interface reads is in the page, and every button in the page is bound to something."
+    },
+    {
+      "id": "AC-047",
+      "statement": "Every contract the game offers is proved before it is played: the building, the ghost, the tier, the objective and the money, with proofs that it can be finished, that it can be solved, that the ghost has a home there and that it is paid right."
+    },
+    {
+      "id": "AC-048",
+      "statement": "The frame budget is real: the draw calls, the triangles and the lights the game draws are inside it, and the game adapts when they are not."
+    },
+    {
+      "id": "AC-049",
+      "statement": "The relay signs the places it hands out: a place in the room arrives with the relay's own token, a machine that comes back with its token keeps its place and the order it held, a forged token or another room's token earns no place, the socket it replaced is closed, and a socket that never joined holds no place."
+    },
+    {
+      "id": "AC-050",
+      "statement": "Push-to-talk voice returns a cancelled microphone and stops re-offering: disabling while the microphone prompt is open stops the late track without installing or publishing it, concurrent enable() calls coalesce to one microphone request, the relay mesh stops re-offering after ten retries, and a departing peer clears its talking state and is announced before its entry is removed."
     }
   ],
-  "non_goals": ["No new ghost types.", "No change to the map generator."],
+  "non_goals": [
+    "No new ghost types.",
+    "No change to the shape of the buildings: the generator only adds the props a contract needs, which is the ghost's ball in every building."
+  ],
   "risk_level": "medium",
   "policy": {
     "action_risk": "scoped-write",
@@ -155,7 +250,24 @@
         "AC-024",
         "AC-025",
         "AC-026",
-        "AC-027"
+        "AC-027",
+        "AC-028",
+        "AC-029",
+        "AC-030",
+        "AC-031",
+        "AC-032",
+        "AC-033",
+        "AC-034",
+        "AC-035",
+        "AC-036",
+        "AC-037",
+        "AC-038",
+        "AC-039",
+        "AC-040",
+        "AC-041",
+        "AC-042",
+        "AC-043",
+        "AC-044"
       ],
       "timeout": 300
     },
@@ -189,7 +301,24 @@
         "AC-024",
         "AC-025",
         "AC-026",
-        "AC-027"
+        "AC-027",
+        "AC-028",
+        "AC-029",
+        "AC-030",
+        "AC-031",
+        "AC-032",
+        "AC-033",
+        "AC-034",
+        "AC-035",
+        "AC-036",
+        "AC-037",
+        "AC-038",
+        "AC-039",
+        "AC-040",
+        "AC-041",
+        "AC-042",
+        "AC-043",
+        "AC-044"
       ],
       "timeout": 300
     },
@@ -223,7 +352,24 @@
         "AC-024",
         "AC-025",
         "AC-026",
-        "AC-027"
+        "AC-027",
+        "AC-028",
+        "AC-029",
+        "AC-030",
+        "AC-031",
+        "AC-032",
+        "AC-033",
+        "AC-034",
+        "AC-035",
+        "AC-036",
+        "AC-037",
+        "AC-038",
+        "AC-039",
+        "AC-040",
+        "AC-041",
+        "AC-042",
+        "AC-043",
+        "AC-044"
       ],
       "timeout": 300
     },
@@ -257,7 +403,24 @@
         "AC-024",
         "AC-025",
         "AC-026",
-        "AC-027"
+        "AC-027",
+        "AC-028",
+        "AC-029",
+        "AC-030",
+        "AC-031",
+        "AC-032",
+        "AC-033",
+        "AC-034",
+        "AC-035",
+        "AC-036",
+        "AC-037",
+        "AC-038",
+        "AC-039",
+        "AC-040",
+        "AC-041",
+        "AC-042",
+        "AC-043",
+        "AC-044"
       ],
       "timeout": 600
     },
@@ -268,48 +431,30 @@
         "tools/gravitas-e2e.mjs",
         "e2e/contract.spec.ts",
         "e2e/features.spec.ts",
-        "e2e/multiplayer.spec.ts"
+        "e2e/coop-menu.spec.ts"
       ],
       "criterion_ids": [
-        "AC-001",
         "AC-002",
         "AC-003",
         "AC-005",
         "AC-022",
         "AC-023",
         "AC-024",
-        "AC-025"
+        "AC-033"
       ],
-      "timeout": 1500
+      "timeout": 18000
     },
     {
       "id": "VAL-006",
-      "command": [
-        "node",
-        "tools/gravitas-e2e.mjs",
-        "e2e/core-systems.spec.ts",
-        "e2e/ghost-rules.spec.ts",
-        "e2e/deep.spec.ts"
-      ],
-      "criterion_ids": [
-        "AC-001",
-        "AC-002",
-        "AC-003",
-        "AC-004",
-        "AC-006",
-        "AC-007",
-        "AC-008",
-        "AC-013",
-        "AC-017",
-        "AC-027"
-      ],
-      "timeout": 4200
+      "command": ["node", "tools/gravitas-e2e.mjs", "e2e/core-systems.spec.ts"],
+      "criterion_ids": ["AC-001", "AC-002", "AC-003", "AC-039"],
+      "timeout": 6000
     },
     {
       "id": "VAL-007",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/opening.spec.ts"],
       "criterion_ids": ["AC-009", "AC-010", "AC-011", "AC-012", "AC-015", "AC-016"],
-      "timeout": 2400
+      "timeout": 5400
     },
     {
       "id": "VAL-008",
@@ -326,38 +471,236 @@
     {
       "id": "VAL-010",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-rules.ts"],
-      "criterion_ids": ["AC-007", "AC-017", "AC-021"],
+      "criterion_ids": ["AC-007", "AC-017", "AC-021", "AC-031"],
       "timeout": 600
     },
     {
       "id": "VAL-011",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/map.spec.ts"],
       "criterion_ids": ["AC-018"],
-      "timeout": 1800
+      "timeout": 2100
     },
     {
       "id": "VAL-012",
       "command": ["node", "tools/gravitas-e2e.mjs", "e2e/look.spec.ts"],
       "criterion_ids": ["AC-019", "AC-020"],
-      "timeout": 1800
+      "timeout": 2100
     },
     {
       "id": "VAL-013",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-payout.ts"],
-      "criterion_ids": ["AC-025"],
+      "criterion_ids": ["AC-025", "AC-036"],
       "timeout": 600
     },
     {
       "id": "VAL-014",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-tier.ts"],
-      "criterion_ids": ["AC-026"],
+      "criterion_ids": [
+        "AC-026",
+        "AC-029",
+        "AC-032",
+        "AC-033",
+        "AC-037",
+        "AC-038",
+        "AC-040"
+      ],
       "timeout": 600
     },
     {
       "id": "VAL-015",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghosts.ts"],
-      "criterion_ids": ["AC-027"],
+      "criterion_ids": ["AC-027", "AC-031", "AC-037", "AC-044"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-016",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-net.ts"],
+      "criterion_ids": ["AC-028", "AC-036", "AC-041"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-017",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-bots.ts"],
+      "criterion_ids": ["AC-029", "AC-030"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-018",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-career.ts"],
+      "criterion_ids": ["AC-034", "AC-036"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-019",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-objectives.ts"],
+      "criterion_ids": ["AC-035"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-020",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-audio-director.ts"],
+      "criterion_ids": ["AC-042"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-021",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-lights.ts"],
+      "criterion_ids": ["AC-043"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-022",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-sounds.ts"],
+      "criterion_ids": ["AC-042"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-023",
+      "command": ["node", "tools/check-data.mjs"],
+      "criterion_ids": ["AC-031", "AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-024",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-identify.ts"],
+      "criterion_ids": ["AC-031"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-025",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-levels.ts"],
+      "criterion_ids": ["AC-043"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-026",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-boot.ts"],
+      "criterion_ids": ["AC-045"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-027",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ui.ts"],
+      "criterion_ids": ["AC-046"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-028",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-contracts.ts"],
+      "criterion_ids": ["AC-047"],
+      "timeout": 900
+    },
+    {
+      "id": "VAL-029",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-perf.ts"],
+      "criterion_ids": ["AC-048"],
+      "timeout": 900
+    },
+    {
+      "id": "VAL-030",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-governor.ts"],
+      "criterion_ids": ["AC-048"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-031",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-lore.ts"],
+      "criterion_ids": ["AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-032",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-text.ts"],
+      "criterion_ids": ["AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-033",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-equipment.ts"],
+      "criterion_ids": ["AC-026", "AC-029", "AC-033", "AC-037"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-034",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-beds.ts"],
+      "criterion_ids": ["AC-042"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-035",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-relay.ts"],
+      "criterion_ids": ["AC-049"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-036",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-placement.ts"],
+      "criterion_ids": ["AC-047"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-037",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-hunt.ts"],
+      "criterion_ids": ["AC-007"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-038",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-sanity.ts"],
+      "criterion_ids": ["AC-019"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-039",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-level.ts"],
+      "criterion_ids": ["AC-009", "AC-010", "AC-043"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-040",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghost-los.ts"],
+      "criterion_ids": ["AC-012"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-041",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-voice.ts"],
+      "criterion_ids": ["AC-050"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-042",
+      "command": ["node", "tools/gravitas-e2e.mjs", "e2e/multiplayer.spec.ts"],
+      "criterion_ids": ["AC-001", "AC-025", "AC-028", "AC-036"],
+      "timeout": 6000
+    },
+    {
+      "id": "VAL-043",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-player.ts"],
+      "criterion_ids": ["AC-009", "AC-010", "AC-011", "AC-012", "AC-015", "AC-016"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-044",
+      "command": [
+        "node",
+        "tools/gravitas-e2e.mjs",
+        "e2e/ghost-rules.spec.ts",
+        "e2e/deep.spec.ts"
+      ],
+      "criterion_ids": [
+        "AC-004",
+        "AC-006",
+        "AC-007",
+        "AC-008",
+        "AC-013",
+        "AC-017",
+        "AC-027",
+        "AC-038",
+        "AC-040",
+        "AC-043"
+      ],
+      "timeout": 12000
     }
   ],
   "required_validators": [
@@ -375,7 +718,36 @@
     "VAL-012",
     "VAL-013",
     "VAL-014",
-    "VAL-015"
+    "VAL-015",
+    "VAL-016",
+    "VAL-017",
+    "VAL-018",
+    "VAL-019",
+    "VAL-020",
+    "VAL-021",
+    "VAL-022",
+    "VAL-023",
+    "VAL-024",
+    "VAL-025",
+    "VAL-026",
+    "VAL-027",
+    "VAL-028",
+    "VAL-029",
+    "VAL-030",
+    "VAL-031",
+    "VAL-032",
+    "VAL-033",
+    "VAL-034",
+    "VAL-035",
+    "VAL-036",
+    "VAL-037",
+    "VAL-038",
+    "VAL-039",
+    "VAL-040",
+    "VAL-041",
+    "VAL-042",
+    "VAL-043",
+    "VAL-044"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

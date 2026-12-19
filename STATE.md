@@ -1,0 +1,427 @@
+# UMBRA — STATE (takeover recon, 2026-12-18)
+
+Maintained by the coordinator from this takeover session. Claims below are only
+what was observed in this session (Gravitas rule); unobserved items say so.
+
+## What the game is
+
+Browser co-op Phasmophobia-clone: Three.js render, Rapier physics, Trystero
+(WebRTC/Nostr) + dependency-free WS relay fallback, host-authoritative ghost.
+Spec: `docs/superpowers/specs/2026-12-14-phasmophobia-web-clone-design.md`.
+Authoritative acceptance contract: `.gravitas/contracts/core-systems.json`
+(50 ACs, 41 validators, all required). Live: https://sarthakdev143.github.io/umbra/
+Handbook: `docs/HANDOFF.md`. Working agreement: `AGENTS.md`.
+
+Core loop (Phasmophobia bar): menu → create/join room (≤4) → lobby picks
+location (8) / objective (7 kinds) / difficulty tier → truck shop loadout →
+enter procedural building → investigate (13 tools, 14 evidence types,
+30 ghosts, unique evidence signatures) → deduction board → name/vote →
+host-published payout split → results → truck/debrief. Career record,
+Challenge tier (permadeath, no medicine), AI investigators, PTT voice.
+
+## Where we actually are
+
+- Branch `feat/studio-round`, HEAD `3829ed6`, PR #28 open against `main`.
+  Remote exists (`github.com/sarthakdev143/umbra`). 35 commits ahead of main.
+- **Working tree is dirty**: 73 modified files (+5265/−924) + 9 untracked
+  (new inspectors `inspect-beds/governor/lore/placement/relay`,
+  `src/game/ghosts/building.ts`, `tools/{prove-inspect-isolation,repo-root,ts-import-hook}`).
+  This uncommitted round is the previous worker's fix attempt for the HEAD
+  CI failures below. It has **not** been committed, pushed, or browser-verified.
+- No `STATE.md`/`CONTRACT.md` existed before this file (spec + Gravitas
+  contract serve as CONTRACT). No TODO/FIXME/not-implemented strings in `src/`.
+
+## Evidence — HEAD `3829ed6` (what shipped to CI)
+
+CI run `49894438081` (PR trigger, 2026-12-16): lint ✓, assets ✓, build ✓.
+Historical: shots ✓, **verify ✗ (59m57s)**. Gravitas gate: 26/29 validators PASS;
+VAL-005, VAL-006, VAL-008 FAIL. Per-test failures are NOT in the gate log
+(gate prints only verdict JSON) — recovered from the `e2e-artifacts` artifact:
+
+| Validator | Failing test                                       | Observed failure                                                                     |
+| --------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| VAL-005   | `e2e/contract.spec.ts:433` Challenge medicine      | sanity +30.0 on pill, expected ≤1 (AC-033)                                           |
+| VAL-005   | `e2e/features.spec.ts:38` objective item placement | two clients disagree (y 1.21 vs 1.09; retry x 18 vs 20)                              |
+| VAL-005   | `e2e/contract.spec.ts:725` pause menu              | `.panel-foot` intercepts `#btn-leave-contract` clicks (flaky pass on retry₁ at HEAD) |
+| VAL-006   | `e2e/core-systems.spec.ts:205` Challenge kit       | inventory has flashlight, wallet `owned=0`                                           |
+| VAL-006   | `e2e/deep.spec.ts:187` witnessed tell              | Historical: never reaches journal (300s timeout)                                     |
+| VAL-006   | `e2e/ghost-rules.spec.ts:446` remote crucifix      | host never registers it (0 after 90s)                                                |
+| VAL-008   | `e2e/perf.spec.ts:31` perf overlay                 | text `3 fps 295.8 ms` lacks `/frame` and `JS x ms` fields                            |
+
+Screenshots (CI `shots` job, software rendering — not real-hardware truth):
+menu/lobby/results screens read clean; in-world HUD shot is flat (bare beige
+rooms, single plant prop, muddy ceiling) — well below the Phasmophobia
+atmosphere bar. Lobby objective `<select>` truncates its label. Adaptive
+resolution toast appears over the menu.
+
+## Evidence — dirty tree (this session, local node-only, no browser)
+
+- `tsc --noEmit` → exit 0
+- `eslint .` → exit 0 (15 warnings, 0 errors; unused vars in level/tools)
+- `prettier --check .` → **exit 0, repo-wide**
+- Historical: `node tools/run-all-inspect.mjs` → **28/28 inspectors pass, exit 0**
+  (globbed set incl. new beds/governor/lore/placement/relay inspectors)
+
+Not yet verified for the dirty tree: production build on CI, any browser
+flow (VAL-005/006/007/008/011/012), screenshot quality after the round,
+two-client co-op flows.
+
+Current gate shape (re-read from tree, 2026-12-18): 30 inspectors on disk
+(`tools/inspect-*.ts`), 30/30 pass exit 0 (verifier sweep 12:24); contract has
+50 ACs / 41 validators, 0 unbound; `tools/gravitas-e2e.mjs` harness cap 7 h
+(`UMBRA_E2E_TIMEOUT_MS` default `7 * 60 * 60 * 1000`), detached spawn, SIGTERM
+flush of the failure list + process-tree kill landed; contract e2e timeouts
+VAL-005 24000 s, VAL-006 18000 s, VAL-007 5400 s, VAL-011 2100 s, VAL-012
+2100 s; witnessed-tell test timeout 2100 s (`e2e/deep.spec.ts:220`); text
+layer 456 keys in 17 modules.
+
+## Works / broken / missing / fake (recon inventory)
+
+| Loop stage                                    | State                                                                                                     |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Boot/menu                                     | works (CI shots)                                                                                          |
+| Lobby create/join (relay)                     | works at HEAD per inspect-net/e2e smoke; label truncation cosmetic                                        |
+| Contract selection (map/tier/objective)       | works; proof-gated by contract generator (AC-047)                                                         |
+| Loadout/shop persistence                      | ⚠ broken at HEAD for Challenge kit wallet (VAL-006); fix claimed in dirty tree, unproven                  |
+| Enter site / spawn sightline                  | works (VAL-007/009/010 green at HEAD)                                                                     |
+| Evidence loop (13 tools, 14 evidence)         | mostly works; witnessed-tell journal path broken at HEAD (VAL-006)                                        |
+| Ghost identity (30 ghosts, unique signatures) | works per inspect-ghosts/identify                                                                         |
+| Hunt / sanity / crucifix-defense              | ⚠ solo crucifix works; **remote (other player's) crucifix broken at HEAD** (VAL-006)                      |
+| Challenge medicine rule                       | ⚠ broken at HEAD: pill still restores +30 (VAL-005)                                                       |
+| Objective item placement                      | ⚠ broken at HEAD: per-client nondeterminism (VAL-005)                                                     |
+| Pause menu leave                              | ⚠ click intercepted (VAL-005, flaky)                                                                      |
+| Perf overlay                                  | ⚠ text format mismatch (VAL-008)                                                                          |
+| Payout split / career                         | works (inspect-payout/career, e2e contract payouts)                                                       |
+| Voice chat, bots, floor plan, audio director  | node-inspector green; browser proof partial                                                               |
+| Atmosphere (lighting/fog/props/textures)      | below bar visually; repo ships only plank+puddle textures, rest synthesized fallback (HANDOFF known-gaps) |
+
+## Safety rails
+
+Present: git branch discipline (never commit to main), `.gitignore`
+(data/secrets, `/reference/` anchored in dirty tree), CI workflow
+(push/PR to main: assets→lint→build→verify(gate)→shots→deploy),
+Gravitas contract gate in CI, dev-server convention = CI-only browser.
+Absent until now: this STATE.md. Compute policy: NO local browser ever;
+local = tsc/eslint/prettier/one inspector at a time or the node inspector
+set; everything browser/full-suite happens on GitHub Actions.
+
+## Prioritised goal checklist (next slices)
+
+1. **Land the dirty round honestly**: format `inspect-beds.ts`, coordinator
+   diff review per subsystem, commit in logical slices on `feat/studio-round`,
+   push → CI must re-prove VAL-005/006/008 (now `retries: 0` — flakes are red).
+2. **Fix residuals** the CI re-run exposes (tests-first, mutation-check key lines).
+3. **Bind new inspectors into the contract** — done: 30 inspectors on disk,
+   41 validators covering 50 ACs, 0 unbound criteria.
+4. **Atmosphere pass**: judged from fresh CI shots only — room dressing,
+   texture fallbacks, fog/flashlight falloff.
+5. **Two-client co-op playtests** via CI legs: lobby/ready/join, crucifix
+   relay, placement determinism, payout split, host handover.
+
+## Biggest risks
+
+- Dirty 73-file round is one unreviewed lump; a blind commit would repeat
+  the previous worker's failure mode. Slice + CI-prove each part.
+- `retries: 0` (dirty) removes the flake absorber; pause-menu intercept and
+  witnessed-tell paths must be genuinely fixed or CI stays red.
+- CI verify job takes ~60 min; iterate via the failing validator legs, not
+  full re-runs, where the harness allows.
+- Real-GPU frame rate measured once, on an older build (40fps low preset);
+  software-render numbers are not player truth.
+
+## R2/R3 lane synthesis (2026-12-18, 25-lane audits; DeepSeek→Qwen fallback after free-quota death)
+
+Confirmed root causes for HEAD CI failures + new defects found:
+
+**VAL-005/006/008 root causes**
+
+- Challenge pill +30 (VAL-005): equipment layer NOW gates (`system.ts:794`
+  `ctx.tier.noMedication` early-return value 0; `tierFor` does carry it —
+  `tier.ts:60-68`). Fixed in dirty tree at equipment layer; main.ts
+  `restoreSanity` itself has no tier guard (defence-in-depth gap).
+- Challenge kit wallet `owned=0` (VAL-006): inventory ≠ wallet (loadout is
+  `DEFAULT ∪ starter ∪ owned ∪ tierKit`, wallet only filled by contract-start
+  `grantKit` whose refusals are discarded at both call sites).
+  `G.profile`/`G.difficulty` agree in normal path via one table; silent-empty
+  only if rules import failed. `restore()` runs at boot before grants ✓.
+- Remote crucifix never on host (VAL-006): **two stacked causes** —
+  (a) `TrysteroTransport.action('umbra:msg')` never subscribes onMessage
+  (`trystero-transport.ts:245-253,397-402`) → P2P `message` NEVER emitted →
+  act/hello/input/chat/evidence all dead on default transport (relay works,
+  inspectors only exercised relay/fake-hub value channels); (b) burn-down
+  `down` detection via `holderPosition==null` unverified (Q1 lane checking).
+- Bone placement differs (VAL-005): publish/consume race in main.ts —
+  silent local-regen fallback `:2075`, CONTRACT_KEY can land before listener
+  `:1599` with no re-request, Trystero per-key channels can reorder vs STATE,
+  `placementFor` validates seed+map only, `ghostId` never reaches clients
+  (`session.ts` onPublishedState copies no seed/mapId/ghostId/difficulty).
+- Pause `.panel-foot` intercept (VAL-005): HEAD squeeze-spill; dirty CSS
+  (panel overflow+flex:none) plausibly fixes but creates double-scroll
+  (panel + panel-scroll); spec probe is one-shot unpolled geometry (Q-design
+  for single-scroll + poll ready).
+- Perf overlay (VAL-008): FIXED in dirty render (`overlay.ts:48-50` emits
+  `ms/frame` + `JS x ms`).
+- Witnessed tell (VAL-006): producer/consumer contract agrees; holes are
+  test-side (16ms sampling on 1fps runner, late wrapper install, silent
+  placeAt fail) + unverified canPerform tick path (Q1 checking).
+
+**New defects (not in HEAD CI list)**
+
+- `loops.ts:116-121` normalizeToolId regex `/[s_-]+/` strips letter s →
+  spiritbox/dots loops DEAD in shipped build.
+- Ghost `hasLineOfSight` (ghosts/util.ts XZ-only, slabs not occludes:false)
+  suspect always-false indoors → ghost never sees players (Q1 verifying).
+- Yurei spiritbox signal leak at ghosts/evidence.ts:182 (masked by tool
+  layer only when ghostId known — clients take fallback → leak live on
+  clients; board would rule Yurei out).
+- Contracts: `hauntable` proof hardcoded true, `paid` proof tautological
+  (same call twice) — "four proofs" overstates (Q1 designing real proofs).
+- Economy: grantKit refill `left=per` not `count*per` + free nightly refill;
+  id-less payout unguarded; career record possibly unwired in main.
+- Bots: `G.lastGhostPos` never assigned (investigate mode dead), pill
+  restore overwritten (bots eat pills pointlessly), bot equipment ctx stubs
+  (emit/deploySalt/burnSmudge no-op) → bot crucifix never reaches host.
+- Relay server: msg.id trusted verbatim (owner spoof in relay mode), same-id
+  rejoin ghosts ≤110s, pre-join sockets never reaped, no send backpressure.
+- ws-transport: comments lie ("pose never dropped" — it is dropped when
+  congested; safer choice, wrong docs); trystrero identity 'local' tab collision.
+- Physics: vertical motion bypasses collision sweep; dead body sinks →
+  fall-rescue teleport; crouch capsule not resized; no physics inspector.
+- Level: doors decorative (state≠mesh), doorKeepClear ignores floor,
+  mid-stair re-path null, no light culling (20-40 live point lights).
+- Core: events.ts 100% dead; audio/rng duplicates core rng byte-identical;
+  ToolId/GhostId are bare string; baseReward dead config vs reward.ts 240.
+- Historical: Text: 317 keys not 313; ~30 hardcoded strings in main.ts bypass layer;
+  howto torch/dark sentence contradicts code (torch drains MORE).
+- Historical: Validators/timeouts: VAL-005 2100s < declared per-test allowances
+  (multiplayer 960s×5); harness cap == VAL-006 7200 race; SIGTERM loses
+  failure list; 10 inspectors unbound to contract (beds/governor/lore/
+  placement/relay/hunt/equipment/sanity/text/level).
+- Historical: Docs drift: 28 inspectors not 27 (AGENTS/HANDOFF stale), 84 sounds not 83.
+
+**Adversarial slice plan (commit order, main.ts all in slice 5)** 0. Fix-first (no commit): prettier inspect-beds.ts; AGENTS inspector count.
+
+1. build(tools): repo-root/ts-import-hook/run-inspect/run-all-inspect/prove-isolation/.gitignore/ci.yml/AGENTS + inspector path touchups.
+2. feat(economy)+rules+data/equipment+check-data+inspect-tier/contracts+mechanics.md.
+3. fix(contract/placement/level/maps)+inspect-placement/beds.
+4. fix(ghosts)+ghost-avatar+data ghosts/lore+inspect-ghosts/lore.
+5. feat(game): main.ts ALL + render/perf+renderer+ui+index.html+howto+inspect-perf/governor/boot.
+6. feat(audio): src/audio+audio-director+manifests+fetch-assets+capture-shots+assets.md.
+7. test(e2e): specs+playwright.config+gravitas-e2e+contract.json (digest last)+HANDOFF.
+
+## E-round synthesis (2026-12-18, 10-lane DeepSeek audits + coordinator verification)
+
+- **CORRECTION:** placement lane claimed clients never receive ghostId.
+  Coordinator grep + 2 lanes confirm `session.ts:395`
+  `Object.assign(this.match, published)` DOES copy seed/mapId/ghostId/
+  difficulty to clients. Real remaining gap: `G.mapId` in main.ts never set
+  from room state (only boot default + lobby select). Placement fallback
+  race itself stands (miss-window/reorder/silent regen).
+- **Trystero P2P messages dead** (exact patch designed): `msgWire()` mirror
+  of requestWire + bindRoom eager open + `identity` option (default 'local';
+  'none' per-tab). inspect-net assertions designed (fail today).
+- **Ghost LOS always false** on generated levels (XZ-only vs floor slabs):
+  fix = thread Y through util.ts helpers (reject occludes:false shortcut —
+  would see through storeys). New `inspect-ghost-los` designed (7 asserts).
+  Gameplay-feel change: ghosts start seeing players — CI Playwright judges.
+- **Ghost engine defects:** Revenant far-speed unreachable (targetId always
+  set), Goryo freeze-on-observed invented rule contradicts its description,
+  Yokai hunt self-aborts when target >8m, salt evidence constant, evidence
+  measured from nearest player not tool holder, Gallu dual rage mechanisms.
+- Historical: **Timeout budgets:** VAL-005 needs 21000s (declared 2100), VAL-006 18000
+  (7200), VAL-007 5400 (2400); harness spawn needs detached:true, SIGTERM
+  must flush in-memory log + stop playwright tree; formula documented.
+- **Economy:** grantKit refill `per`→`count*per` (destroys paid uses today);
+  candle+crucifix never spend (add spend hook + crucifix container);
+  `use()` ownership check missing; loadout union ignores grant refusals.
+- **Controller:** vertical unswept (desired.y=0) + dead-body sink loop
+  teleporting corpses (~4×/8s, forever on permadeath); crouch eye-pop;
+  setTorchBattery refill latent. Fixes designed; new inspect-player proposed.
+- **Crucifix spent path OK** (burn-down nulls holderPos same tick, host
+  drop idempotent) BUT remote spot frozen at raise pos while local follows
+  player — host ghost can kill a "protected" walker. Docs claim opposite.
+- **Contracts proofs:** hauntable/paid/board/camera/smudge designs ready
+  (use controller predicates, sum-invariant, reachFailure, shared stun fn).
+- **Bots:** lastGhostPos never assigned; pill restore clobbered by bot.ts:87
+  - free pills; shared equipment contaminates holderPos (latent); fix =
+    isolated bot equipment system + restoreSanity on BotController.
+- **Text:** full key-assignment table ready; howto+pause torch sentence
+  false in 3 places (torch drains MORE than dark); shop/contract wording.
+- **Docs counts:** 30 inspectors, 456 keys, 81 sounds (was 28 / 317 / 84 in the docs).
+- **Match pool:** works; duplicated OBJECTIVE_ORDER drift risk only.
+- **Floor plan:** works; markers not floor-filtered, no stairs drawn,
+  ghost marker is host-global-truth not per-client seen.
+- **Capture-shots:** shots 06/09-12 evaluate-staged; 48.7s blind sleeps;
+  unguarded evaluates reject whole run on page death; ghost pin leaks.
+- **Schema guards:** import data ToolId union (not core string) in
+  TOOL_STATS satisfies + TrackSpec.tool — zero-error today, closes drift.
+- **Relay:** identity spoof (msg.id trusted) design queued.
+- **Scratch:** `tools/_scratch-lie/` = abandoned src copy, gitignored,
+  zero consumers → DELETE (local only, not in repo).
+- **Helpers:** pinGhost constant-value + silent-empty-roster risks;
+  watchReadings logs bot readings (readings[0] fragility) → playerId field.
+
+## Writer-wave status (2026-12-18)
+
+Landed + coordinator-verified (re-run myself: tsc 0, focused inspector 0):
+trystero msgWire, session trust/handover, ghost LOS + inspect-ghost-los,
+navgrid snap + stair guard, timeout budgets/harness, tell-relay send,
+auth-cache invalidation, input Esc/wheel, one-line bundle (loops regex,
+grantKit count*per, spiritbox gate, item y-creep), equipment spend hooks,
+bot restoreSanity, core/events deletion (staged), MatchState.contract,
+main adoption (placement/G.mapId/bot/spend — prior writer had landed all),
+payout fallback removal, relay identity tokens + parser hardening,
+career record (coordinator solo: record() in finishMatch, all outcomes),
+candle setLit/presence (common+candle+spawn — prior writer landed most),
+door honesty, howto factual fixes, real hauntable/paid proofs, inspect-net
+trust asserts, relay-auth real-server section in inspect-relay (10/10;
+root-caused FakeSocket global-shadow bug).
+Known accepted risks: client career `paid` may record 0 if payout message
+lands after finishMatch (dedupe prevents correction); inspect-tier gear()
+helpers bypass ownership guard (guard scoped to wallet-present contexts).
+
+## Army status
+
+Coordinator-only at recon start (counted: 0 active lanes). Historical:
+owner directive 2026-12-18 set 25 active lanes as the then-baseline (superseded by E1 below). **25/25 DB-verified active**
+2026-12-18 (`session_v2`: children of `ses_d7a8edcfaffeST1xufhB6hNwB2` with
+`time_busy` set, no `idle_outcome`, all updated <3 min): 3 broad lanes
+(e2e/CI failures, `src/**`, `tools/**`) + 22 subsystem lanes (core, ghost
+roster, equipment/maps, economy, ghost engine, level, contracts/objectives,
+rules, audio, player/physics, session/net, render, ui/index, text, bots/voice,
+relay server, main.ts, 3 deep e2e-spec lanes, docs-truth, 1 adversarial
+diff reviewer). All DeepSeek `opencode/deepseek-v4.1-flash-free`, ALL
+read-only this round (shared dirty tree cannot take 25 writers; writer
+lanes with disjoint files + one-writer-per-area replace audit lanes as
+slices are defined, same-turn replacement on completion).
+Ghost sweep (same DB query, global): 0 stale busy sessions (>60 min
+untouched). One other parent (`ses_d93badb16ffebuxJbHPhB0LSvV`) has 2 busy
+children updated <1 min ago — a live session, not a ghost; do not interrupt.
+
+**Historical — R2 relaunch (owner-caught stall, superseded by E1 below):** the first 25 lanes froze with
+`time_updated` 26–29 min stale (busy flag set, no outcome, no progress —
+consistent with the DeepSeek free-tier usage limit hit at launch; "usage
+is back" arrived mid-flight). All 25 were interrupted via
+`session.interrupt` and replaced same-turn with 25 fresh R2 lanes
+(tighter prompts: first tool call immediately, ~12–15 tool-call budget).
+Verified fresh: 25 children updated 0–20 s before the check. Note:
+Historical (R2 check): interrupted rows keep `idle_outcome = NULL` in `session_v2`, so the raw
+busy-flag count read 50 at the R2 check — **freshness (`time_updated` < 5 min) is the
+real liveness discriminator**; check it every turn and interrupt+replace
+any lane frozen >5 min.
+
+**E1 (owner directive): baseline is now 10 active lanes, 0 live ghosts.**
+DeepSeek free quota died twice (all D2 lanes errored) and Qwen/nvidia 429s;
+owner ruled: DeepSeek only, retry when replenished, cap 10. Verified
+2026-12-18: exactly 10 active (busy + no outcome + updated <5s), all
+DeepSeek priority lanes (trystero-fix design, session-state design,
+placement design, ghost engine, fake proofs, controller vertical, ghost
+LOS, timeout budgets, equipment consumption, crucifix spent). The 25
+original R1 DB rows still read `idle_outcome=NULL` despite two interrupt
+passes (harness does not stamp already-idle rows) — inert corpses, not
+running sessions; liveness is judged by freshness, never by row count.
+
+## Resume session (2026-12-18 ~16:05 IST, main session lagged)
+
+Previous session lagged ~14:30 with a 49-file dirty round uncommitted.
+Recovered from this file + git + CI artifacts; verified the dirty tree
+before touching it: tsc 0, eslint 0 errors, prettier clean, check-data
+PASSED, 30/30 inspectors, vite build ✓. No local browser (policy).
+
+HEAD `111d2f3` CI run `50207788314`: only VAL-005 + VAL-006 FAIL.
+Per-test (e2e-artifacts): contract:314 photo contract, contract:587
+payout, multiplayer:221 payout — all "#hud never active after Start";
+contract:770 pause readings empty; deep:606 salt upgrade radius null;
+deep:952 camera negative=false. VAL-008 PASS at HEAD.
+
+Dirty round landed in 8 slices on `feat/studio-round`, pushed
+(`ls-remote` = `77b6cbf`): f482d75 text, f2cb98d audio cues/snapshot,
+da36000 doors, f729ede game/HUD-paused, 34e00da economy statement,
+eb47dc8 contracts proofs (photo proof asks the camera, ball proof asks
+the room — `dayan` photo contracts were unprovable, Start refused),
+03d8e7b e2e pin-after-lobby, 77b6cbf tools/docs. CI run `50278336228`
+in flight at push time; VAL-005/006 verdict pending — do not claim green
+until it concludes. Adversarial reviewer subagent audit of the same diff
+was still running at push; fix forward any blockers it raises after CI.
+
+## Org round (2026-12-18 evening, owner directive: AAA needs a team)
+
+Hierarchy in `ORG.md`: director + 8 lanes (reviewer, gameplay, tools/CI,
+QA, art, design/economy, perf, net). Baseline 7 active, same-turn
+replacement, one writer per area, director sole committer/pusher. Note:
+investigator/test-adversary provisioned sessions are READ-ONLY (no
+edit/shell) — they deliver apply-ready patches; writer lanes must be
+`general`/`explore` types, which do hold edit tools.
+
+CI `50278336228` on `77b6cbf`: FAIL in 5m20s — verify died at
+`prove-inspect-isolation` BEFORE the gate (per-run bundle dir lives
+110–150 ms since `publicDir:false`; 100 ms poll missed it), shots failed
+only shot 07 (stricter sightline search, first room only). Both tool-side,
+both fixed (`38d001a`: fs.watch observation + all-room-pairs search).
+VAL-005/006 were never judged on that round.
+
+Landed since `77b6cbf`, pushed in `5eb07a2` (CI `50287288483` in flight):
+35d0329 gate order+guard, e3df82a perf yaw sweep, 011c222 Revenant,
+fe18dff pointer-lock shots, 544dcc0 economy grant-once/contractId,
+7f19586 coop-menu spec (+3c3c535 hidden-button fix — reviewer HIGH),
+3950c63 net placement/congestion, eada3f5 dead cue deletion, af4560e
+Yokai, 4a0b3c7 candle pool, d3158a2 e2e ports, 855514b lazy cull,
+d3d86c3 candle budgeting, 091b9be proofs S7/S8, ddb068c Goryo, 71ea306
+host validation, 5eb07a2 Gallu. Local commits ahead of that push:
+7bb1256 CI guard identity. In flight at write time: art textures+light
+rebalance, per-player payout S4 (+pin updates in contracts/tier),
+salt evidence model, session evidence/pose bounds, playwright outputDir
+env. Reviewer wave-2/3 PASS; open fix-forwards: smudge clamp tier-blind
+(176 honest vs 132 clamp), manifests missing[]/bedNote rot (fix in
+tools/asset-manifest.json after art regeneration lands), Goryo dead
+schema key, candle overlay budget display.
+
+## Wave results (2026-12-18 evening)
+
+CI `50287288483` on `5eb07a2`: shots ✓ PASS. Verify: **all inspectors +
+VAL-005 (25/25 incl. new coop-menu) PASS; only VAL-006 FAIL** — 15/17,
+both crucifix margins: solo hold missed by 0.014 m (test margin widened
+to a derived 0.35 m, `5746854`) and remote crucifix never reaches host
+(AC-008, longstanding; net lane root-causing with CI artifacts). Gate
+wall ~28 min (cheap-first ordering works). Pushed `75df8ee` — CI
+`50353154407` first exercise of VAL-042 split, VAL-043 inspect-player
+binding, bundle gzip gate, per-validator timing logs.
+
+Landed since `5eb07a2`: 5746854 margin, 03193c9 bundle hardening,
+efdbf8d multi-seed perf, a926980 D3 box winding (proof: ±X second tris
+inverted, 253+253 wall tris → 0), 0bc380b origin stamping, 4267a00
+S14+S9a photo proof (real controller), 453f30b VAL-042/043 contract
+(43 validators, 31 inspectors bound), cd8d291 crouch capsule (3 of 4
+physics claims already sound), a3c9f44 Banshee, e53c041 sticky flags,
+03e0902 six texture sets shipped (gitignore negations), 822cd00 gate
+checkpoint, c880d8b playback restore, fe47d01 bundle gate, 78fb211 net
+asserts, 5cf28c8 S5(b) wording, 75df8ee lazy Trystero (−61 kB index
+gzip) + adapter id/data forwarding + gate timing logs. Reviewer waves
+2–4 PASS (wave-5 in flight). In flight: S10/S12 tier+gap, S11 patience
+words, D6 practicals + D8 clutter, AC-008 root cause, M3 gate overlap
+(env-gated), lazy postfx.
+
+## CI 50353154407 triage + wave 15/16 (2026-12-18 night)
+
+CI on `75df8ee` (40m53s): shots ✓. Verify FAIL — VAL-014 (inspect-tier
+hop stale; fixed forward by `6fbfe0a`, already landed ahead), VAL-005
+FAILED (1136s; passed 25/25 on previous run — regression suspects in
+75df8ee: lazy Trystero import, adapter id/data forwarding; net lane
+investigating with CI artifacts), VAL-006 FAILED (603s, AC-008 class
+still open). VAL-042 PASS 323s, VAL-043 PASS, bundle gate exercised.
+Timings: VAL-042 323s ∥ VAL-005 1136s — M3 overlap would save ~5m of
+~41m verify but is HELD (ci.yml env hunk uncommitted) until VAL-005 is
+green again; foreseeable contention on a failing leg muddies diagnosis.
+
+Landed since `75df8ee` (pushed in `1ac4151`, CI `50362461971` running):
+47124de lore pin, 9970a13 D5 ghost fresnel/hem, 9fe5b89 sealed relic
+(2 reliable readings, 1.45x, proof drives seal), 85370e5 ceramic_tile +
+plaster_accent sets (9 textured slots), 60d0457 brownstone tris
+294k→230k (bevelSegments 2→1, wavyPanel rows 4→2), 90be2af preloadScene
+(2s cap, pre-reveal), 1ac4151 bots own equipment on host paths + preload
+call + readingsCount supply. Reviewer waves 5–7 PASS (6fbfe0a was red
+between commits — schema deletion landed before behaviours branch
+deletion rode in 4918fed; never pushed red). Open: VAL-005 regression
+root cause (net), AC-008 guest wallet/act trace (net), HUD sealed
+prompt (economy), bot upgrades (gameplay), practicals cull guarantee
+(art), Rapier lazy seam (perf), VAL-006 split (tools).

@@ -8,7 +8,7 @@
  *   id              real map                        real size     floors
  *   tanglewood      6 Tanglewood Drive (Bramblewood) small         2 (1F + basement)
  *   grafton         Grafton Farmhouse               small         3
- *   brownstone      Brownstone High School          large         2
+ *   brownstone      Brownstone High School          large        2
  *   prison          Prison                          medium        2
  *   bleasdale       Bleasdale Farmhouse             medium        3
  *   maple_lodge     Maple Lodge Campsite            medium        3
@@ -18,6 +18,23 @@
  * ROOM TYPES is the controlled vocabulary of room archetypes. The level
  * generator must implement exactly these ids; every archetype used by a map
  * is listed here and every archetype here is used by at least one map.
+ *
+ * The eight places are eight buildings. Each map draws its rooms from its
+ * own part of the vocabulary and gives the rest of the vocabulary to the
+ * other maps, so no two places are the same building with a different name:
+ *
+ *   tanglewood    the house       garage, hobby room, laundry
+ *   grafton       the mansion     work room, attic, utility room
+ *   bleasdale     the farm        barn, stable, hayloft, greenhouse, chicken coop
+ *   brownstone    the school      classroom, science lab, gym, cafeteria, lockers
+ *   prison        the prison      cell block, cells, yard, guard's office
+ *   maple_lodge   the camp        tents, campfire, cabin, path, reception
+ *   sunny_meadows the institution ward, day room, dormitory, morgue, courtyard
+ *   point_hope    the lighthouse  study, dining room, master bedroom, attic
+ *
+ * The rooms of a map are listed in storey order: the ground floor first, the
+ * rooms above it next, and the roof or cellar last. The generator reads the
+ * order, so a house has its hall downstairs and its bedrooms upstairs.
  *
  * RoomRecipe.connects lists archetype ids a room should adjoin. The
  * generator must still guarantee a single connected graph in which every
@@ -92,73 +109,42 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'house',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.15,
+      ambientIntensity: 0.09,
       ambientColor: 0x8899bb,
       moonIntensity: 0.46,
       flickerRate: 0.08,
     },
     propDensity: 0.62,
     ambience: ['amb_wind', 'amb_house_settle', 'amb_crickets'],
-    palette: { wall: 0xb9b2a4, floor: 0x8a6f52, ceiling: 0xd8d4cc, trim: 0x6f6a60 },
+    palette: { wall: 0xe8dcc8, floor: 0xb08a5e, ceiling: 0xf2ece0, trim: 0x6f6a60 },
     activityRooms: ['bedroom', 'hobby_room', 'foyer'],
     rooms: [
       {
         type: 'foyer',
         size: [6, 5],
         count: 1,
-        connects: ['hallway', 'living_room', 'dining_room'],
+        connects: ['hallway', 'living_room', 'kitchen'],
       },
       {
         type: 'hallway',
-        size: [10, 3],
+        size: [12, 3],
         count: 1,
-        connects: ['foyer', 'hobby_room', 'bathroom', 'bedroom'],
+        connects: [
+          'foyer',
+          'living_room',
+          'kitchen',
+          'hobby_room',
+          'bedroom',
+          'bathroom',
+        ],
       },
-      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'kitchen'] },
-      {
-        type: 'kitchen',
-        size: [7, 6],
-        count: 1,
-        connects: ['living_room', 'dining_room', 'basement'],
-      },
-      {
-        type: 'dining_room',
-        size: [7, 6],
-        count: 1,
-        connects: ['kitchen', 'basement', 'utility_room'],
-      },
-      {
-        type: 'utility_room',
-        size: [5, 4],
-        count: 1,
-        connects: ['dining_room', 'garage'],
-      },
-      { type: 'hobby_room', size: [5, 5], count: 1, connects: ['hallway', 'bedroom'] },
-      {
-        type: 'bathroom',
-        size: [4, 3],
-        count: 3,
-        connects: ['hallway', 'bedroom', 'master_bedroom'],
-      },
-      {
-        type: 'bedroom',
-        size: [6, 5],
-        count: 1,
-        connects: ['hallway', 'hobby_room', 'bathroom'],
-      },
-      {
-        type: 'master_bedroom',
-        size: [7, 6],
-        count: 1,
-        connects: ['hallway', 'bathroom', 'bathroom'],
-      },
-      { type: 'garage', size: [7, 6], count: 1, connects: ['utility_room'] },
-      {
-        type: 'basement',
-        size: [8, 7],
-        count: 1,
-        connects: ['dining_room', 'utility_room'],
-      },
+      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'hallway'] },
+      { type: 'kitchen', size: [7, 6], count: 1, connects: ['foyer', 'hallway'] },
+      { type: 'basement', size: [8, 7], count: 1, connects: ['kitchen', 'hobby_room'] },
+      { type: 'garage', size: [7, 6], count: 1, connects: ['kitchen', 'hobby_room'] },
+      { type: 'bedroom', size: [6, 5], count: 2, connects: ['hallway', 'bathroom'] },
+      { type: 'bathroom', size: [5, 4], count: 1, connects: ['hallway', 'bedroom'] },
+      { type: 'hobby_room', size: [6, 5], count: 1, connects: ['hallway', 'basement'] },
     ],
   },
   {
@@ -169,14 +155,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'mansion',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.12,
+      ambientIntensity: 0.07,
       ambientColor: 0x7a86a8,
       moonIntensity: 0.38,
       flickerRate: 0.1,
     },
     propDensity: 0.72,
     ambience: ['amb_wind', 'amb_house_settle', 'amb_distant_dog'],
-    palette: { wall: 0x9c8f78, floor: 0x7a5c3e, ceiling: 0xcfc6b4, trim: 0x5d5344 },
+    palette: { wall: 0xe4d3ae, floor: 0xa87a4e, ceiling: 0xf4ead6, trim: 0x5d5344 },
     activityRooms: ['work_room', 'library', 'attic'],
     rooms: [
       {
@@ -189,49 +175,44 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [12, 3],
         count: 1,
-        connects: ['foyer', 'bathroom', 'bedroom', 'master_bedroom'],
+        connects: [
+          'foyer',
+          'utility_room',
+          'work_room',
+          'bedroom',
+          'bathroom',
+          'library',
+        ],
       },
-      {
-        type: 'stairwell',
-        size: [5, 5],
-        count: 1,
-        connects: ['foyer', 'attic', 'hallway'],
-      },
-      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'kitchen'] },
+      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'hallway'] },
       {
         type: 'kitchen',
         size: [7, 6],
         count: 1,
-        connects: ['living_room', 'dining_room', 'utility_room'],
-      },
-      { type: 'dining_room', size: [7, 6], count: 1, connects: ['kitchen', 'library'] },
-      { type: 'library', size: [7, 6], count: 1, connects: ['dining_room', 'hallway'] },
-      {
-        type: 'work_room',
-        size: [8, 7],
-        count: 1,
-        connects: ['utility_room', 'attic'],
+        connects: ['utility_room', 'hallway'],
       },
       {
         type: 'utility_room',
         size: [5, 4],
         count: 1,
-        connects: ['kitchen', 'work_room'],
+        connects: ['kitchen', 'hallway'],
       },
       {
-        type: 'bathroom',
-        size: [4, 3],
+        type: 'stairwell',
+        size: [5, 5],
         count: 1,
-        connects: ['hallway', 'master_bedroom'],
-      },
-      {
-        type: 'master_bedroom',
-        size: [7, 6],
-        count: 1,
-        connects: ['hallway', 'bathroom'],
+        connects: ['foyer', 'hallway', 'attic'],
       },
       { type: 'bedroom', size: [6, 5], count: 2, connects: ['hallway', 'bathroom'] },
-      { type: 'attic', size: [8, 6], count: 1, connects: ['stairwell', 'work_room'] },
+      { type: 'bathroom', size: [4, 3], count: 1, connects: ['hallway', 'bedroom'] },
+      { type: 'work_room', size: [8, 7], count: 1, connects: ['hallway', 'attic'] },
+      { type: 'library', size: [7, 6], count: 1, connects: ['hallway', 'attic'] },
+      {
+        type: 'attic',
+        size: [9, 7],
+        count: 1,
+        connects: ['stairwell', 'work_room', 'library'],
+      },
     ],
   },
   {
@@ -242,14 +223,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'school',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.14,
+      ambientIntensity: 0.08,
       ambientColor: 0x8b93a6,
       moonIntensity: 0.52,
       flickerRate: 0.12,
     },
     propDensity: 0.68,
     ambience: ['amb_wind', 'amb_corridor_echo', 'amb_house_settle'],
-    palette: { wall: 0x8f8b7d, floor: 0x6d6553, ceiling: 0xded9cd, trim: 0x4f5f63 },
+    palette: { wall: 0xd6e0d2, floor: 0x9a9484, ceiling: 0xe8ece4, trim: 0x4f5f63 },
     activityRooms: ['classroom', 'gym', 'principal_office'],
     rooms: [
       {
@@ -262,13 +243,23 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [16, 3],
         count: 3,
-        connects: ['foyer', 'classroom', 'cafeteria', 'bathroom'],
+        connects: [
+          'hallway',
+          'classroom',
+          'cafeteria',
+          'bathroom',
+          'locker_room',
+          'science_lab',
+          'gym',
+          'library',
+          'stairwell',
+        ],
       },
       {
         type: 'classroom',
         size: [9, 7],
         count: 8,
-        connects: ['hallway', 'locker_room', 'bathroom'],
+        connects: ['hallway', 'locker_room'],
       },
       {
         type: 'science_lab',
@@ -281,22 +272,21 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'principal_office',
         size: [7, 6],
         count: 1,
-        connects: ['foyer', 'study'],
+        connects: ['foyer', 'library'],
       },
       { type: 'cafeteria', size: [14, 11], count: 1, connects: ['hallway', 'kitchen'] },
       {
         type: 'locker_room',
         size: [8, 6],
         count: 1,
-        connects: ['classroom', 'gym', 'bathroom'],
+        connects: ['classroom', 'gym', 'hallway'],
       },
       { type: 'bathroom', size: [5, 4], count: 2, connects: ['hallway', 'classroom'] },
-      { type: 'library', size: [10, 8], count: 1, connects: ['hallway', 'study'] },
       {
-        type: 'study',
-        size: [7, 6],
+        type: 'library',
+        size: [10, 8],
         count: 1,
-        connects: ['library', 'principal_office'],
+        connects: ['hallway', 'principal_office'],
       },
       { type: 'stairwell', size: [5, 5], count: 1, connects: ['foyer', 'hallway'] },
       { type: 'kitchen', size: [7, 6], count: 1, connects: ['cafeteria'] },
@@ -310,14 +300,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'prison',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.1,
+      ambientIntensity: 0.06,
       ambientColor: 0x6e7a86,
       moonIntensity: 0.38,
       flickerRate: 0.16,
     },
     propDensity: 0.55,
     ambience: ['amb_wind', 'amb_corridor_echo', 'amb_chain_rattle'],
-    palette: { wall: 0x767b7c, floor: 0x54585a, ceiling: 0x9ea3a3, trim: 0x3c4245 },
+    palette: { wall: 0x9fb6cc, floor: 0x7d858a, ceiling: 0xc0c8cc, trim: 0x3c4245 },
     activityRooms: ['cell_block', 'cell', 'yard'],
     rooms: [
       {
@@ -330,7 +320,15 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [14, 3],
         count: 2,
-        connects: ['foyer', 'cell_block', 'cafeteria', 'bathroom'],
+        connects: [
+          'hallway',
+          'cell_block',
+          'cafeteria',
+          'bathroom',
+          'visitation_room',
+          'infirmary',
+          'stairwell',
+        ],
       },
       { type: 'cell_block', size: [16, 10], count: 2, connects: ['cell', 'hallway'] },
       { type: 'cell', size: [3, 4], count: 8, connects: ['cell_block'] },
@@ -378,14 +376,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'farm',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.13,
+      ambientIntensity: 0.08,
       ambientColor: 0x8496a8,
       moonIntensity: 0.46,
       flickerRate: 0.09,
     },
     propDensity: 0.66,
     ambience: ['amb_wind', 'amb_animals', 'amb_house_settle'],
-    palette: { wall: 0xa89b86, floor: 0x6f5a41, ceiling: 0xd4cec0, trim: 0x584d3d },
+    palette: { wall: 0xefd9b4, floor: 0xa87d55, ceiling: 0xf6ecd8, trim: 0x584d3d },
     activityRooms: ['barn', 'attic', 'bedroom'],
     rooms: [
       {
@@ -398,73 +396,57 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [12, 3],
         count: 2,
-        connects: ['foyer', 'bathroom', 'bedroom', 'master_bedroom'],
+        connects: [
+          'hallway',
+          'living_room',
+          'kitchen',
+          'pantry',
+          'laundry_room',
+          'bathroom',
+          'bedroom',
+          'attic',
+        ],
       },
-      {
-        type: 'living_room',
-        size: [8, 7],
-        count: 1,
-        connects: ['foyer', 'dining_room'],
-      },
+      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'hallway'] },
       {
         type: 'kitchen',
         size: [7, 6],
         count: 1,
-        connects: ['foyer', 'dining_room', 'pantry'],
+        connects: ['foyer', 'hallway', 'pantry'],
       },
-      {
-        type: 'dining_room',
-        size: [7, 6],
-        count: 1,
-        connects: ['kitchen', 'living_room'],
-      },
-      {
-        type: 'utility_room',
-        size: [6, 5],
-        count: 1,
-        connects: ['laundry_room', 'barn'],
-      },
+      { type: 'pantry', size: [4, 3], count: 1, connects: ['kitchen', 'hallway'] },
       {
         type: 'laundry_room',
         size: [5, 4],
         count: 1,
-        connects: ['utility_room', 'bathroom'],
+        connects: ['kitchen', 'bathroom'],
       },
-      { type: 'pantry', size: [4, 3], count: 1, connects: ['kitchen'] },
       {
         type: 'bathroom',
         size: [4, 3],
-        count: 3,
-        connects: ['hallway', 'bedroom', 'laundry_room'],
+        count: 2,
+        connects: ['hallway', 'laundry_room'],
       },
       { type: 'bedroom', size: [6, 5], count: 2, connects: ['hallway', 'bathroom'] },
-      {
-        type: 'master_bedroom',
-        size: [7, 6],
-        count: 1,
-        connects: ['hallway', 'bathroom'],
-      },
-      { type: 'study', size: [6, 5], count: 1, connects: ['hallway', 'library'] },
-      { type: 'library', size: [7, 6], count: 1, connects: ['study'] },
-      { type: 'attic', size: [9, 7], count: 1, connects: ['hallway', 'hayloft'] },
       {
         type: 'basement',
         size: [9, 7],
         count: 1,
-        connects: ['utility_room', 'stable'],
+        connects: ['stable', 'laundry_room'],
       },
       {
         type: 'barn',
         size: [14, 12],
         count: 1,
-        connects: ['stable', 'hayloft', 'utility_room'],
+        connects: ['stable', 'hayloft', 'chicken_coop'],
       },
       { type: 'stable', size: [12, 9], count: 1, connects: ['barn', 'basement'] },
+      { type: 'hayloft', size: [10, 7], count: 1, connects: ['barn', 'attic'] },
       {
         type: 'greenhouse',
         size: [10, 8],
         count: 1,
-        connects: ['chicken_coop', 'utility_room'],
+        connects: ['chicken_coop', 'laundry_room'],
       },
       {
         type: 'chicken_coop',
@@ -472,7 +454,7 @@ export const MAP_SPECS: MapSpec[] = [
         count: 1,
         connects: ['greenhouse', 'barn'],
       },
-      { type: 'hayloft', size: [10, 7], count: 1, connects: ['barn', 'attic'] },
+      { type: 'attic', size: [9, 7], count: 1, connects: ['hallway', 'hayloft'] },
     ],
   },
   {
@@ -482,14 +464,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'camp',
     floors: 3,
     lighting: {
-      ambientIntensity: 0.11,
+      ambientIntensity: 0.07,
       ambientColor: 0x6f86a8,
       moonIntensity: 0.62,
       flickerRate: 0.07,
     },
     propDensity: 0.5,
     ambience: ['amb_wind', 'amb_forest', 'amb_campfire', 'amb_rain'],
-    palette: { wall: 0x8f7a5e, floor: 0x6b5b45, ceiling: 0xc4b79f, trim: 0x4c4234 },
+    palette: { wall: 0xf0c98e, floor: 0x8a7050, ceiling: 0xf2dfb8, trim: 0x53442f },
     activityRooms: ['campsite', 'campfire', 'cabin'],
     rooms: [
       {
@@ -518,17 +500,10 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'reception',
         size: [8, 7],
         count: 1,
-        connects: ['foyer', 'hallway', 'study'],
+        connects: ['foyer', 'hallway', 'bathroom'],
       },
-      { type: 'utility_room', size: [5, 4], count: 1, connects: ['reception'] },
-      { type: 'bathroom', size: [4, 3], count: 1, connects: ['hallway'] },
-      { type: 'study', size: [6, 5], count: 1, connects: ['reception', 'path'] },
-      {
-        type: 'path',
-        size: [12, 4],
-        count: 3,
-        connects: ['foyer', 'campsite', 'study'],
-      },
+      { type: 'bathroom', size: [4, 3], count: 1, connects: ['reception', 'hallway'] },
+      { type: 'path', size: [12, 4], count: 3, connects: ['foyer', 'campsite'] },
     ],
   },
   {
@@ -539,14 +514,14 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'hospital',
     floors: 2,
     lighting: {
-      ambientIntensity: 0.11,
+      ambientIntensity: 0.07,
       ambientColor: 0x76828f,
       moonIntensity: 0.42,
       flickerRate: 0.14,
     },
     propDensity: 0.7,
     ambience: ['amb_wind', 'amb_corridor_echo', 'amb_hospital_wheel'],
-    palette: { wall: 0xc3c8c2, floor: 0x8e948c, ceiling: 0xe2e6e1, trim: 0x6f7a72 },
+    palette: { wall: 0xd2e2ea, floor: 0x9aa8a6, ceiling: 0xf0f4f5, trim: 0x6f7a72 },
     activityRooms: ['ward', 'cell_block', 'courtyard'],
     rooms: [
       {
@@ -559,7 +534,7 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [16, 3],
         count: 5,
-        connects: ['foyer', 'ward', 'dormitory', 'day_room'],
+        connects: ['hallway', 'ward', 'dormitory', 'day_room', 'bathroom', 'stairwell'],
       },
       { type: 'ward', size: [9, 7], count: 6, connects: ['hallway', 'bathroom'] },
       { type: 'dormitory', size: [12, 9], count: 2, connects: ['hallway', 'day_room'] },
@@ -602,15 +577,15 @@ export const MAP_SPECS: MapSpec[] = [
     buildingStyle: 'asylum',
     floors: 10,
     lighting: {
-      ambientIntensity: 0.09,
+      ambientIntensity: 0.05,
       ambientColor: 0x5f7392,
       moonIntensity: 0.68,
       flickerRate: 0.11,
     },
     propDensity: 0.45,
     ambience: ['amb_wind', 'amb_sea', 'amb_gull', 'amb_house_settle'],
-    palette: { wall: 0x9aa3ac, floor: 0x5b6068, ceiling: 0xc9cfd4, trim: 0x434a52 },
-    activityRooms: ['attic', 'bedroom', 'library'],
+    palette: { wall: 0x9aa8b8, floor: 0x6e737a, ceiling: 0xd6dce2, trim: 0x434a52 },
+    activityRooms: ['attic', 'master_bedroom', 'study'],
     rooms: [
       {
         type: 'foyer',
@@ -622,7 +597,7 @@ export const MAP_SPECS: MapSpec[] = [
         type: 'hallway',
         size: [10, 3],
         count: 1,
-        connects: ['foyer', 'living_room', 'bathroom', 'bedroom'],
+        connects: ['foyer', 'living_room', 'kitchen', 'dining_room', 'study', 'attic'],
       },
       {
         type: 'stairwell',
@@ -630,18 +605,13 @@ export const MAP_SPECS: MapSpec[] = [
         count: 1,
         connects: ['foyer', 'attic', 'basement'],
       },
-      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'kitchen'] },
-      {
-        type: 'kitchen',
-        size: [6, 5],
-        count: 1,
-        connects: ['living_room', 'dining_room'],
-      },
+      { type: 'living_room', size: [8, 7], count: 1, connects: ['foyer', 'hallway'] },
+      { type: 'kitchen', size: [6, 5], count: 1, connects: ['hallway', 'dining_room'] },
       { type: 'dining_room', size: [6, 5], count: 1, connects: ['kitchen', 'study'] },
       {
         type: 'bathroom',
         size: [5, 4],
-        count: 2,
+        count: 1,
         connects: ['hallway', 'master_bedroom'],
       },
       {
@@ -650,17 +620,19 @@ export const MAP_SPECS: MapSpec[] = [
         count: 1,
         connects: ['hallway', 'bathroom'],
       },
-      { type: 'bedroom', size: [6, 5], count: 1, connects: ['hallway', 'bathroom'] },
-      { type: 'library', size: [7, 6], count: 1, connects: ['study', 'attic'] },
-      { type: 'study', size: [6, 5], count: 1, connects: ['dining_room', 'library'] },
-      { type: 'attic', size: [8, 7], count: 1, connects: ['stairwell', 'library'] },
       {
-        type: 'basement',
-        size: [10, 8],
+        type: 'study',
+        size: [6, 5],
         count: 1,
-        connects: ['stairwell', 'utility_room'],
+        connects: ['hallway', 'dining_room', 'attic'],
       },
-      { type: 'utility_room', size: [5, 4], count: 1, connects: ['basement'] },
+      {
+        type: 'attic',
+        size: [8, 7],
+        count: 1,
+        connects: ['stairwell', 'hallway', 'study'],
+      },
+      { type: 'basement', size: [10, 8], count: 1, connects: ['stairwell', 'attic'] },
     ],
   },
 ];

@@ -11,7 +11,7 @@ import type { Vec3 } from '../../core/types';
 import type { Rng } from '../../core/rng';
 import type { DoorDef } from '../data/schema';
 import type { OpeningSpec, StairPlan } from './types';
-import { GeoBuilder, boxGeometry } from './props';
+import { GeoBuilder, boxGeometry, mergeWorldGeometries } from './props';
 import { CELL, FLOOR_HEIGHT, STAIR_STEPS, WALL_THICKNESS } from './rooms';
 
 export interface OpeningPlacement {
@@ -54,25 +54,91 @@ function localBox(
   return geo;
 }
 
+/** Width of a door jamb; the hinge sits just inside the left one. */
+const JAMB = 0.085;
+
+/**
+ * Hinge-local leaf geometries, one per leaf size.
+ *
+ * The leaf, its panels and its handle are one mesh built out from the hinge,
+ * so turning the hinge swings the whole door as one piece. The handle is
+ * painted with the leaf rather than carrying the metal material: a second
+ * material would be a second draw call on every door in the building.
+ */
+const leafShapes = new Map<string, THREE.BufferGeometry>();
+
+function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
+  const key = `${leafW.toFixed(3)}:${leafH.toFixed(3)}`;
+  const cached = leafShapes.get(key);
+  if (cached) return cached;
+
+  const slab = boxGeometry(leafW, leafH, 0.045);
+  slab.translate(leafW / 2, leafH / 2, 0);
+  const parts: { geo: THREE.BufferGeometry; color?: THREE.Color }[] = [{ geo: slab }];
+  const panelW = leafW - 0.16;
+  const panelH = leafH * 0.36;
+  for (const py of [leafH * 0.3, leafH * 0.68]) {
+    const panel = boxGeometry(panelW, panelH, 0.012);
+    panel.translate(leafW / 2, py, 0);
+    // The panels are a shade darker than the leaf, or the door reads as a
+    // flat slab of paint with no joinery on it.
+    parts.push({ geo: panel, color: new THREE.Color(0x8a8a8a) });
+  }
+  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
+  handle.rotateX(Math.PI / 2);
+  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
+  parts.push({ geo: handle });
+
+  const merged = mergeWorldGeometries(parts);
+  leafShapes.set(key, merged);
+  return merged;
+}
+
+/** A door's hinge transform in world space, at the door's open or closed angle. */
+function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
+  const hinge = -door.width / 2 + JAMB;
+  const cos = Math.cos(door.rotY);
+  const sin = Math.sin(door.rotY);
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(
+      door.pos.x + hinge * cos,
+      door.pos.y + 0.01,
+      door.pos.z - hinge * sin,
+    ),
+    new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, door.rotY + (open ? (door.theta ?? 0) : 0), 0),
+    ),
+    new THREE.Vector3(1, 1, 1),
+  );
+}
+
+/** One doorway as built: its data, its leaf shape and the leaf's start transform. */
+export interface BuiltDoor {
+  door: DoorDef;
+  /** Hinge-local leaf geometry, shared by every door of the same size. */
+  leaf: THREE.BufferGeometry;
+  /** World matrix of the leaf at its starting angle. */
+  leafMatrix: THREE.Matrix4;
+}
+
 /** Builds the door frame, the leaf and the DoorDef for one doorway. */
 export function buildDoor(
   geo: GeoBuilder,
   placement: OpeningPlacement,
   rng: Rng,
-): DoorDef {
+): BuiltDoor {
   const { centre, rotY, width, height, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.05;
-  const jamb = 0.085;
 
   // Frame.
   geo.add(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      -width / 2 + jamb / 2,
+      -width / 2 + JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -84,10 +150,10 @@ export function buildDoor(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      width / 2 - jamb / 2,
+      width / 2 - JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -97,59 +163,238 @@ export function buildDoor(
   );
   geo.add(
     'trim',
-    localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY),
+    localBox('trim', width, JAMB, frameT, 0, height - JAMB / 2, 0, rotY, centre, baseY),
   );
 
-  // Leaf, hinged on the left jamb and standing slightly open.
-  const leafW = width - jamb * 2 - 0.01;
-  const leafH = height - jamb - 0.02;
+  // Leaf, hinged on the left jamb: an open door stands ajar, a closed one sits
+  // in its frame.
+  const leafW = width - JAMB * 2 - 0.01;
+  const leafH = height - JAMB - 0.02;
+  const open = rng.bool(0.55);
+  // The angle the leaf swings through when it is opened. Every door carries
+  // one, open or not, or a door the ghost opens would have nowhere to go.
   const theta = rng.float(0.22, 1.15);
-  const hinge = -width / 2 + jamb;
-  const leaf = boxGeometry(leafW, leafH, 0.045);
-  leaf.translate(leafW / 2, leafH / 2, 0);
-  leaf.rotateY(theta);
-  leaf.rotateY(rotY);
-  const cos = Math.cos(rotY);
-  const sin = Math.sin(rotY);
-  leaf.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('door', leaf);
 
-  // Panelled detail so the leaf does not read as a slab.
-  const panelW = leafW - 0.16;
-  const panelH = leafH * 0.36;
-  for (const py of [leafH * 0.3, leafH * 0.68]) {
-    const panel = boxGeometry(panelW, panelH, 0.012);
-    panel.translate(leafW / 2, py, 0);
-    panel.rotateY(theta);
-    panel.rotateY(rotY);
-    panel.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-    // The panels are a shade darker than the leaf, or the door reads as a
-    // flat slab of paint with no joinery on it.
-    geo.add('door', panel, new THREE.Color(0x8a8a8a));
-  }
-
-  // Handle.
-  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
-  handle.rotateX(Math.PI / 2);
-  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
-  handle.rotateY(theta);
-  handle.rotateY(rotY);
-  handle.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('metal', handle);
-
-  return {
+  const state = { open };
+  const door: DoorDef = {
     id: placement.id,
     pos: { x: centre.x, y: baseY, z: centre.z },
     rotY,
     width,
     height,
-    open: rng.bool(0.55),
-    locked: false,
+    theta,
+    get open(): boolean {
+      return state.open;
+    },
+    // Anything that opens a door - the ghost, a net event - writes door.open,
+    // so the write turns the leaf instead of a separate call having to be
+    // remembered at every site.
+    set open(value: boolean) {
+      swingDoor(door, value);
+    },
   };
+  states.set(door, state);
+  return { door, leaf: leafShape(leafW, leafH), leafMatrix: leafMatrix(door, open) };
+}
+
+/** Where a door's leaf sits in the building's instanced leaf mesh. */
+interface LeafSeat {
+  mesh: THREE.InstancedMesh;
+  index: number;
+}
+
+const seats = new WeakMap<DoorDef, LeafSeat>();
+
+/** The open flag of every door the generator built, behind its `open` accessor. */
+const states = new WeakMap<DoorDef, { open: boolean }>();
+
+/**
+ * Doors mid-write in swingDoor(), so a door with no state does not re-enter
+ * itself forever through its own `open` setter.
+ */
+const swinging = new WeakSet<DoorDef>();
+
+/** Puts a door in the instanced leaf mesh so swingDoor() can turn it. */
+export function attachDoorLeaf(
+  door: DoorDef,
+  mesh: THREE.InstancedMesh,
+  index: number,
+): void {
+  seats.set(door, { mesh, index });
+}
+
+/**
+ * Opens or closes a door and turns its leaf to match.
+ *
+ * Every leaf is one instance of the same mesh, so the whole building's doors
+ * cost one draw call; swinging one rewrites only its own instance matrix.
+ */
+export function swingDoor(door: DoorDef, open: boolean): void {
+  const state = states.get(door);
+  if (state) {
+    if (state.open === open) return;
+    state.open = open;
+  } else if (!swinging.has(door)) {
+    // A door built elsewhere has no state, so the write re-enters this function.
+    swinging.add(door);
+    door.open = open;
+    swinging.delete(door);
+  }
+  const seat = seats.get(door);
+  if (!seat) return;
+  seat.mesh.setMatrixAt(seat.index, leafMatrix(door, open));
+  seat.mesh.instanceMatrix.needsUpdate = true;
+  // The mesh culls as one bounding sphere, so it has to cover where the leaf is now.
+  seat.mesh.computeBoundingSphere();
+}
+
+/**
+ * What is out of the window.
+ *
+ * A window is a hole in a wall with nothing behind it, and a hole with
+ * nothing behind it reads as a black rectangle. The view is the cheapest
+ * thing that says where the building is: a forest for a camp, a yard for a
+ * prison, the sea for the lighthouse.
+ */
+export type ViewStyle = 'forest' | 'field' | 'yard' | 'sea' | 'garden';
+
+/** The colours of the world beyond a window, per view. */
+const VIEW_COLOURS: Record<ViewStyle, { sky: number; ground: number; far: number }> = {
+  forest: { sky: 0x111a26, ground: 0x121d0e, far: 0x1b2e1c },
+  field: { sky: 0x141c28, ground: 0x1a1c12, far: 0x232a1a },
+  yard: { sky: 0x10161f, ground: 0x1b1f22, far: 0x2b3138 },
+  sea: { sky: 0x0d1420, ground: 0x0a141c, far: 0x16263a },
+  garden: { sky: 0x131a26, ground: 0x171a12, far: 0x1f2a1c },
+};
+
+/**
+ * A card with a vertical gradient, for what is out of the window.
+ *
+ * The colours are in the vertices, so the sky is at the top of the card and
+ * the ground at the bottom of it, and the card is the same wherever it is
+ * put.
+ */
+function viewCard(
+  width: number,
+  height: number,
+  top: number,
+  bottom: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height);
+  const positions = geo.getAttribute('position');
+  const colours = new Float32Array(positions.count * 3);
+  const sky = new THREE.Color(top);
+  const ground = new THREE.Color(bottom);
+  for (let i = 0; i < positions.count; i++) {
+    const t = (positions.getY(i) + height / 2) / height;
+    const colour = ground.clone().lerp(sky, t);
+    colours[i * 3] = colour.r;
+    colours[i * 3 + 1] = colour.g;
+    colours[i * 3 + 2] = colour.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+  return geo;
+}
+
+/**
+ * The world beyond a window: a card of sky and ground, and the shape that
+ * says where it is — trees, a fence, a line of sea.
+ */
+function buildView(
+  geo: GeoBuilder,
+  placement: OpeningPlacement,
+  outward: { x: number; z: number },
+  view: ViewStyle,
+): void {
+  const colours = VIEW_COLOURS[view];
+  const rotY = Math.atan2(outward.x, outward.z) + Math.PI;
+  const away = 1.9;
+
+  // The card: the sky above, the ground below, and it faces the window.
+  // Two halves so the ground can take the gravel map through the exterior
+  // slot while the sky stays a clean vertex-colour gradient through the
+  // sky slot. The split is at the card's mid-height and colour-continuous:
+  // each half carries its share of the same linear gradient.
+  const mid = new THREE.Color(colours.ground).lerp(new THREE.Color(colours.sky), 0.5);
+  const skyCard = viewCard(5.2, 1.7, colours.sky, mid.getHex());
+  skyCard.translate(0, 0.85, 0);
+  skyCard.rotateY(rotY);
+  skyCard.translate(
+    placement.centre.x + outward.x * away,
+    placement.baseY + placement.sill + placement.height / 2,
+    placement.centre.z + outward.z * away,
+  );
+  geo.add('sky', skyCard);
+  const groundCard = viewCard(5.2, 1.7, mid.getHex(), colours.ground);
+  groundCard.translate(0, -0.85, 0);
+  groundCard.rotateY(rotY);
+  groundCard.translate(
+    placement.centre.x + outward.x * away,
+    placement.baseY + placement.sill + placement.height / 2,
+    placement.centre.z + outward.z * away,
+  );
+  geo.add('exterior', groundCard);
+
+  // The shape that says where it is.
+  const near = 1.25;
+  const at = (dx: number, dz: number): { x: number; z: number } => ({
+    x:
+      placement.centre.x +
+      outward.x * near +
+      (outward.z !== 0 ? dx : 0) +
+      (outward.x !== 0 ? dz : 0),
+    z:
+      placement.centre.z +
+      outward.z * near +
+      (outward.x !== 0 ? dx : 0) +
+      (outward.z !== 0 ? dz : 0),
+  });
+
+  if (view === 'forest' || view === 'garden') {
+    const trees = view === 'forest' ? 4 : 2;
+    for (let i = 0; i < trees; i++) {
+      const spot = at((i - (trees - 1) / 2) * 1.5, 0);
+      const height = 2.4 + (i % 2) * 0.8;
+      const cone = new THREE.ConeGeometry(0.85, height, 7);
+      cone.rotateY(rotY);
+      cone.translate(
+        spot.x,
+        placement.baseY + placement.sill + height / 2 - 0.6,
+        spot.z,
+      );
+      geo.add('leaf', cone);
+    }
+  } else if (view === 'yard' || view === 'field') {
+    // A fence: posts and a rail.
+    for (let i = -2; i <= 2; i++) {
+      const spot = at(i * 1.3, 0);
+      const post = boxGeometry(0.09, 2.2, 0.09);
+      post.rotateY(rotY);
+      post.translate(spot.x, placement.baseY + placement.sill + 0.6, spot.z);
+      geo.add('metalDark', post);
+    }
+    const rail = boxGeometry(4.2, 0.07, 0.07);
+    rail.rotateY(rotY);
+    const middle = at(0, 0);
+    rail.translate(middle.x, placement.baseY + placement.sill + 1.1, middle.z);
+    geo.add('metalDark', rail);
+  } else if (view === 'sea') {
+    // The horizon: a line of water under the sky.
+    const line = boxGeometry(5.0, 0.05, 0.05);
+    line.rotateY(rotY);
+    const middle = at(0, 0);
+    line.translate(middle.x, placement.baseY + placement.sill + 0.25, middle.z);
+    geo.add('metalDark', line);
+  }
 }
 
 /** Builds a window frame, glass and sill. The glass gets a collider. */
-export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void {
+export function buildWindow(
+  geo: GeoBuilder,
+  placement: OpeningPlacement,
+  view: ViewStyle = 'garden',
+  outward: { x: number; z: number } = { x: 0, z: 1 },
+): void {
   const { centre, rotY, width, height, sill, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.06;
   const bar = 0.055;
@@ -240,6 +485,9 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
     'trim',
     localBox('trim', width + 0.12, 0.05, 0.2, 0, sill - 0.025, 0, rotY, centre, baseY),
   );
+
+  // The world beyond the window.
+  buildView(geo, placement, outward, view);
 
   // The glass stops the player walking through the opening.
   geo.addCollider({

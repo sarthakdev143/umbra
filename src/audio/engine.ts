@@ -20,8 +20,8 @@
  * Depends on nothing outside src/audio and the shared Vec3 type.
  */
 
-import type { Vec3 } from '../core/types';
-import type { AudioBus, AudioEngine, AudioHandle } from './index';
+import type { GhostAudioCue, Vec3 } from '../core/types';
+import type { AudioBus, AudioEngine, AudioHandle, AudioSubBus } from './index';
 import { AmbienceMix } from './ambience';
 import { FootstepMachine, parseFootstepSurface } from './footsteps';
 import { getGenerator, type ProceduralVoice } from './synthesis';
@@ -248,7 +248,17 @@ export class AudioEngineImpl implements AudioEngine {
     volume.gain.value = 1;
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -18;
+    // The compressor is the safety net at the end of the chain: it catches
+    // what the layers stack up to and keeps the output inside the headroom.
+    //
+    // Its threshold has to sit above the level the room itself plays at, or
+    // it stops being a safety net and becomes a second volume control on the
+    // beds: the room would be squeezed all night, and the eight locations
+    // would not keep the relative loudness their beds were written at. The
+    // loudest room measured - the campsite, whose rain sits under four beds
+    // - plays at -13 dBFS on its own, so the threshold is set at -6 dB: above
+    // the room, and low enough to catch a hunt cry over the rain.
+    compressor.threshold.value = -6;
     compressor.knee.value = 12;
     compressor.ratio.value = 4;
     compressor.attack.value = 0.004;
@@ -264,10 +274,14 @@ export class AudioEngineImpl implements AudioEngine {
 
     for (const name of SUB_BUSES) {
       const gain = ctx.createGain();
-      gain.gain.value = 1;
+      // A bus level asked for before the graph existed is kept: the mix
+      // sets the room's level when the director is made, and the director
+      // can be made before the engine has been started.
+      const base = this.busBase.get(name) ?? 1;
+      gain.gain.value = base;
       gain.connect(master);
       this.busNodes.set(name, gain);
-      this.busBase.set(name, 1);
+      this.busBase.set(name, base);
     }
   }
 
@@ -359,11 +373,11 @@ export class AudioEngineImpl implements AudioEngine {
   /* ------------------------------------------------------------- playback */
 
   playOneShot(
-    id: string,
-    opts: { gain?: number; rate?: number; detune?: number } = {},
+    id: string | GhostAudioCue,
+    opts: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus } = {},
   ): void {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus) return;
 
     const voice = this.buildProcedural(id, opts.rate ?? 1);
@@ -383,6 +397,8 @@ export class AudioEngineImpl implements AudioEngine {
     }
 
     // Sampled fallback — silent no-op when the file is missing.
+    // A cue is always synthesised, so there is nothing to look up for it.
+    if (typeof id !== 'string') return;
     void this.loadSample(id).then((buffer) => {
       if (!buffer) return;
       const live = this.ctx;
@@ -407,17 +423,18 @@ export class AudioEngineImpl implements AudioEngine {
   }
 
   playSpatial(
-    id: string,
+    id: string | GhostAudioCue,
     pos: Vec3,
     opts: {
       gain?: number;
       rate?: number;
       loop?: boolean;
       maxDistance?: number;
+      bus?: AudioSubBus;
     } = {},
   ): AudioHandle {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus || !this.pool) return DEAD_HANDLE;
 
     const reach = opts.maxDistance ?? 0;
@@ -444,7 +461,7 @@ export class AudioEngineImpl implements AudioEngine {
     if (voice) {
       voice.output.connect(gain);
       entry.voice = voice;
-    } else {
+    } else if (typeof id === 'string') {
       void this.loadSample(id).then((buffer) => {
         if (!buffer || entry.stopped) return;
         const live = this.ctx;
@@ -549,13 +566,17 @@ export class AudioEngineImpl implements AudioEngine {
     }, 130);
   }
 
-  /** Build a procedural voice for an id, or null when it has to be sampled. */
-  private buildProcedural(id: string, rate: number): ProceduralVoice | null {
+  /** Build a procedural voice for an id or a cue, or null when it has to be sampled. */
+  private buildProcedural(
+    id: string | GhostAudioCue,
+    rate: number,
+  ): ProceduralVoice | null {
     const ctx = this.ctx;
     if (!ctx) return null;
 
     const generator = getGenerator(id);
     if (generator) return generator.create(ctx, { rate });
+    if (typeof id !== 'string') return null;
 
     const footstep = parseFootstepSurface(id);
     if (footstep) {

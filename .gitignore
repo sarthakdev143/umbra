@@ -6,8 +6,30 @@ scratch-*.mjs
 src/**/*.js
 tools/_scratch*
 tools/scratch-*
-public/assets/textures
-public/assets/hdri
+public/assets/textures/*
+!public/assets/textures/plaster_wall/
+!public/assets/textures/ceiling_plaster/
+!public/assets/textures/concrete/
+!public/assets/textures/carpet/
+!public/assets/textures/brick/
+!public/assets/textures/wood_wall_panel/
+!public/assets/textures/ceramic_tile/
+!public/assets/textures/plaster_accent/
+!public/assets/textures/gravel/
+!public/assets/textures/fabric/
+!public/assets/textures/metal/
+!public/assets/textures/metal_dark/
+!public/assets/textures/wood_trim/
+!public/assets/textures/paper/
+!public/assets/textures/cardboard/
+!public/assets/textures/leather/
+!public/assets/textures/plastic/
+!public/assets/textures/generic/
+!public/assets/textures/water_puddle/
+!public/assets/textures/leaf/
+!public/assets/textures/glass/
+public/assets/hdri/*
+!public/assets/hdri/moonless_golf_1k.hdr
 public/assets/audio
 public/assets/models
 e2e-artifacts
@@ -25,7 +47,10 @@ public/assets/.tmp/
 # The Gravitas runtime: a study checkout of the upstream reliability harness.
 # It is a nested Git repository, which breaks the contract gate's worktree
 # snapshot, so it never enters the tree.
-reference/
+# Anchored to the root: an unanchored "reference/" also matched docs/reference/,
+# which hid the mechanics reference from prettier and would have hidden any
+# new file under it from the repository.
+/reference/
 
 # Gravitas session state and completion receipts are per-run artefacts.
 .gravitas/sessions/

@@ -5,9 +5,11 @@
  *   - TrysteroTransport : direct WebRTC (Nostr signalling), zero servers.
  *   - WsTransport       : relay through server/index.mjs for restricted networks.
  *
- * Authority model: the HOST peer owns the simulation. In a Trystero room the host's
- * writes are signed by the 'roles' plugin (fail-closed: only verified admins may write
- * shared state), so a late joiner can trust the host even if it never met it.
+ * Authority model: the OWNER peer owns the simulation. Both transports decide who owns
+ * the room the same way - the first peer of the room's join order, worked out from the
+ * same events on every machine (see RoomLedger) - and both refuse a write that did not
+ * come from that owner. A late joiner can trust the room's owner even if it never met
+ * it, and when the owner leaves the room's next peer takes the contract over with it.
  */
 
 import type {
@@ -45,6 +47,35 @@ export type ActKind =
   | 'identify'
   | 'light';
 
+/**
+ * What the wire carries, and what each thing costs.
+ *
+ * The pipe is shared: chat, voice signalling, evidence and the world all
+ * travel down it. The traffic is therefore sorted by what a late or lost
+ * message costs:
+ *
+ *   - The world state, at 15 Hz (CONFIG.net.snapshotHz). One snapshot carries
+ *     every player, the ghost and the events of the frame: roughly 0.4 kB for
+ *     four investigators, so about 6 kB/s per peer. It is the only traffic
+ *     that may be dropped - the next frame says everything the last one said
+ *     - so a backlogged pipe loses frames and keeps the rest.
+ *   - The match state, when it changes and at least twice a second. It is the
+ *     whole contract in one value: the players, the journal, the objective,
+ *     the ghost, the phase and the payout, so a machine that joins late gets
+ *     the room whole in a single message. Roughly 1 kB, twice a second.
+ *   - A player's own position, at 30 Hz (CONFIG.net.inputHz), in the peer's
+ *     own signed slot: about 90 bytes, so roughly 2.7 kB/s per peer. On the
+ *     relay transport a position queued behind a backed-up pipe is dropped
+ *     rather than delivered stale (see setUserValue in ws-transport.ts); the
+ *     next one carries the truth. On the P2P transport it is never dropped
+ *     (congested() always returns false there).
+ *   - The acts, the evidence and the chat: small, rare and never dropped.
+ *     An evidence reading that arrives twice is recorded once; a chat line
+ *     that arrives late is still a chat line.
+ *   - The heartbeat: nothing goes out on its own. The owner republishes the
+ *     match state on a timer, and that publication is the heartbeat: it says
+ *     the owner is alive and it carries the contract with it.
+ */
 export type NetMessage =
   | { t: 'hello'; name: string; color: string }
   | {
@@ -62,17 +93,15 @@ export type NetMessage =
       ghost: GhostSnapshot | null;
       events: WorldEvent[];
     }
-  | {
-      t: 'input';
-      seq: number;
-      mx: number;
-      mz: number;
-      yaw: number;
-      pitch: number;
-      sprint: boolean;
-      crouch: boolean;
-    }
-  | { t: 'act'; kind: ActKind; payload?: unknown }
+  /**
+   * A player action.
+   *
+   * The id is the guard against a message that arrives twice: the same act
+   * sent again - a retransmission, a relay that repeated it - is the same act
+   * and must not be applied a second time. An act without an id cannot be
+   * guarded and is applied every time it arrives.
+   */
+  | { t: 'act'; kind: ActKind; payload?: unknown; id?: string }
   | {
       t: 'evidence';
       id: EvidenceId;
@@ -156,6 +185,15 @@ export interface TransportEventMap {
   'peer-leave': { id: string };
   message: { from: string; msg: NetMessage };
   'host-change': { id: string };
+  /**
+   * This machine's own identity in the room changed.
+   *
+   * A machine that comes back may find that the room has already counted it
+   * as gone - the relay dropped a stale connection with the same id - and has
+   * to take a new one. The game has to hear about it: the old id is no longer
+   * this machine's.
+   */
+  'self-change': { id: string };
   voice: { id: string; stream: MediaStream };
   'voice-signal': { id: string; signal: VoiceSignal };
   status: { state: 'connecting' | 'connected' | 'failed' | 'closed'; detail?: string };
@@ -167,6 +205,14 @@ export interface Transport {
   readonly kind: 'p2p' | 'relay';
   readonly selfId: string;
   readonly isHost: boolean;
+  /**
+   * The peer that owns the room.
+   *
+   * The owner is the first peer of the room's join order, which every machine
+   * works out the same way (see RoomLedger). It is null when the room is
+   * empty, and it is the one thing a machine may not decide for itself.
+   */
+  readonly ownerId: string | null;
   /** Full room identifier. For Trystero this is 'base~hostUserId'. */
   readonly roomId: string;
   readonly peers: ReadonlyMap<string, PeerInfo>;
@@ -174,8 +220,15 @@ export interface Transport {
   send(target: string | 'all', msg: NetMessage): void;
   /** Host-only: publish authoritative state. Non-host calls are ignored. */
   setAuthoritative(key: string, value: unknown): void;
-  /** Subscribe to an authoritative state key. */
-  onAuthoritative(key: string, cb: (value: unknown) => void): () => void;
+  /**
+   * Subscribe to an authoritative state key.
+   *
+   * The second argument is the peer that wrote the value, when the transport
+   * knows it. The session refuses a value that did not come from the room's
+   * owner, so a peer that answers a peer's write cannot take the contract
+   * away from the host.
+   */
+  onAuthoritative(key: string, cb: (value: unknown, from?: string) => void): () => void;
   /** Write to this peer's own signed slot (e.g. its own position). */
   setUserValue(key: string, value: unknown): void;
   /** Subscribe to every peer's value for a user key. */
@@ -188,6 +241,24 @@ export interface Transport {
   ): () => void;
   /** Ask the host to re-send all authoritative state (used after a late join). */
   requestAuthoritative(): void;
+  /**
+   * Come back into the room after the connection dropped.
+   *
+   * The player keeps their identity: the room's order, the roster and the
+   * payout split are all keyed by the peer's id, so a machine that lost the
+   * connection and comes back is the same investigator it was. The room
+   * answers the rejoin with the whole contract, so the player sees where the
+   * night is rather than an empty lobby.
+   */
+  reconnect(): Promise<void>;
+  /**
+   * True when the pipe is backed up.
+   *
+   * The snapshot stream is the only traffic that may be dropped - the next
+   * frame carries everything the last one did - so a backlogged pipe loses
+   * frames rather than chat, evidence or voice.
+   */
+  congested?(): boolean;
   close(): void;
 
   /* --- Voice (all optional: a transport without them simply cannot carry voice) --- */

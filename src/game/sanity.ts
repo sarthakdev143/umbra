@@ -25,6 +25,14 @@
  *
  * So the torch is worth its price, the dark is worse, and a pool of lamplight
  * is the only place the night gives anything back.
+ *
+ * WHERE THE TIER FITS
+ * This is the investigator's own rule, and it is the same on every tier: the
+ * dark and the torch cost the same everywhere. The tier's drain rate belongs
+ * to the ghost, and it is applied where the ghost bleeds the team
+ * (src/game/ghosts/behaviours.ts). Keeping the two apart is what stops the
+ * tier's number from being counted twice, which would make a harder night
+ * twice as hard as it says it is.
  */
 
 import { CONFIG } from '../core/config';
@@ -53,6 +61,30 @@ export interface LightSource {
  * 2.6, so standing under one is a little under two thirds of a full room.
  */
 const LIGHT_REFERENCE = 3;
+
+/**
+ * The ONE ghost-proximity drain rate, in sanity points per second at
+ * point-blank range before any falloff, tier or ghost-specific factor.
+ *
+ * Two writers used to carry two constants for this one concept
+ * (CONFIG.ghost.sanityDrainPerSec 0.8 on the ghost side,
+ * CONFIG.sanity.decayNearGhost 1.4 on the bot side, plus a dead
+ * applyGhostPressure on the player controller with no callers). There is
+ * now one rate, sourced here from decayNearGhost:
+ *
+ *  - the ghost-side drain (ghosts/behaviours.ts drainSanity) multiplies it
+ *    by the tier's sanityDrain and the ghost's own draining factor;
+ *  - the bot tick (bot/behaviour.ts) uses it untiered, as it always has -
+ *    BotContext carries no tier, and bot sanity behaviour is preserved;
+ *  - human players have NO proximity writer of their own: their persistent
+ *    sanity is the ambient rule above, published to the host, whose ghost
+ *    reads it for targeting. The ghost-side drain runs on the host's
+ *    per-tick player copies and persists nowhere (see drainSanity).
+ *
+ * CONFIG.ghost.sanityDrainPerSec is now unread; it stays in config only
+ * because config.ts is outside this slice's edit scope.
+ */
+export const GHOST_PROXIMITY_DRAIN_PER_SEC: number = CONFIG.sanity.decayNearGhost;
 
 /** The rate sanity moves, in points per second. */
 export function sanityRatePerSecond(inputs: SanityInputs): number {

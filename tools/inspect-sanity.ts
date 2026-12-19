@@ -10,8 +10,11 @@
  * Run: node tools/run-inspect.mjs tools/inspect-sanity.ts
  */
 
+import { readFileSync } from 'node:fs';
 import { CONFIG } from '../src/core/config';
-import { DIFFICULTY_PROFILES } from '../src/game/rules/difficulty.js';
+import { DIFFICULTY_PROFILES, tierFor } from '../src/game/rules/difficulty.js';
+import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
+import { drainSanity } from '../src/game/ghosts/behaviours.js';
 import { lightLevelAt, sanityRatePerSecond } from '../src/game/sanity.js';
 
 function row(label: string, value: string): void {
@@ -126,3 +129,96 @@ if (!holds) {
   );
   process.exitCode = 1;
 }
+
+/* ------------------------------------------- one drain, one constant --- */
+
+// The trace (S13): persistent sanity has exactly one writer per
+// investigator - the ambient light/torch rule for humans (each client for
+// itself, published in the pose the host's ghost reads) and the bot's own
+// tick for bots. The host ghost's drainSanity runs on per-tick copies
+// (main collectPlayerStates) and persists nowhere; it exists for same-tick
+// targeting pressure and its sanityDrain events. So there must be ONE
+// proximity rate constant, sourced in sanity.ts and used by both the
+// ghost-side drain and the bot tick, and no second writer hiding in the
+// player controller (applyGhostPressure had zero callers).
+console.log('\nONE DRAIN, ONE CONSTANT');
+const spirit = GHOST_ROSTER.find((g) => g.id === 'spirit')!;
+const victim = {
+  id: 'victim' as never,
+  pos: { x: 0, y: 0, z: 0 },
+  yaw: 0,
+  pitch: 0,
+  crouch: false,
+  sprint: false,
+  sanity: 100,
+  stamina: 100,
+  flashlightOn: true,
+  dead: false,
+  carrying: null,
+};
+const insaneTier = tierFor('insane');
+drainSanity(
+  { ...spirit, tier: insaneTier },
+  { players: [victim] } as never,
+  1,
+  { x: 0, y: 0, z: 0 },
+  new Map(),
+);
+const drained = 100 - victim.sanity;
+const expectedDrain = CONFIG.sanity.decayNearGhost * insaneTier.sanityDrain;
+console.log(
+  '  ghost-side drain at point blank, insane tier: ' +
+    drained.toFixed(2) +
+    '/s (one constant x tier ' +
+    insaneTier.sanityDrain +
+    ' = ' +
+    expectedDrain.toFixed(2) +
+    '/s expected)',
+);
+if (Math.abs(drained - expectedDrain) > 1e-9) {
+  console.error(
+    'FAIL: ghost-side drain is ' +
+      drained.toFixed(2) +
+      '/s, the single constant x tier says ' +
+      expectedDrain.toFixed(2) +
+      '/s',
+  );
+  process.exitCode = 1;
+}
+
+const sourceViolations: string[] = [];
+const sourceHas = (file: string, needle: string): boolean =>
+  readFileSync(file, 'utf8').includes(needle);
+if (sourceHas('src/game/player/controller.ts', 'decayNearGhost')) {
+  sourceViolations.push('player/controller.ts still writes decayNearGhost');
+}
+if (sourceHas('src/game/player/controller.ts', 'applyGhostPressure')) {
+  sourceViolations.push('player/controller.ts still has applyGhostPressure');
+}
+if (!sourceHas('src/game/ghosts/behaviours.ts', 'GHOST_PROXIMITY_DRAIN_PER_SEC')) {
+  sourceViolations.push('ghosts/behaviours.ts does not use the shared constant');
+}
+if (sourceHas('src/game/ghosts/behaviours.ts', 'sanityDrainPerSec')) {
+  sourceViolations.push(
+    'ghosts/behaviours.ts still reads CONFIG.ghost.sanityDrainPerSec',
+  );
+}
+if (!sourceHas('src/bot/behaviour.ts', 'GHOST_PROXIMITY_DRAIN_PER_SEC')) {
+  sourceViolations.push('bot/behaviour.ts does not use the shared constant');
+}
+if (sourceHas('src/bot/behaviour.ts', 'CONFIG.sanity.decayNearGhost')) {
+  sourceViolations.push(
+    'bot/behaviour.ts still reads CONFIG.sanity.decayNearGhost directly',
+  );
+}
+console.log(
+  '  single-writer source scan: ' +
+    (sourceViolations.length ? sourceViolations.join('; ') : 'clean'),
+);
+if (sourceViolations.length > 0) {
+  console.error(
+    'FAIL: second sanity writer or second constant: ' + sourceViolations.join('; '),
+  );
+  process.exitCode = 1;
+}
+console.log('');

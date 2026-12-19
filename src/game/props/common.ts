@@ -20,7 +20,8 @@
  *
  *   PRESENCE IS 0..1. It drives the emissive term of every material and the
  *   intensity of every light the prop owns, so a candle can be snuffed over
- *   half a second instead of snapping off.
+ *   half a second instead of snapping off. A prop whose body has to survive
+ *   going dark fades only its flame, with setLit(), and never leaves the room.
  */
 
 import * as THREE from 'three';
@@ -30,6 +31,8 @@ interface FadedMaterial {
   material: THREE.MeshStandardMaterial;
   emissive: THREE.Color;
   intensity: number;
+  /** A flame-like material: setLit() drives it while the body stays put. */
+  lit: boolean;
 }
 
 /** A light whose intensity follows the prop's presence. */
@@ -41,10 +44,11 @@ interface FadedLight {
 /**
  * Drives how alive a prop is.
  *
- * At presence 1 the prop is fully lit and glowing. At presence 0 the flame is
- * out, the glow is gone and the prop is hidden. Everything in between is a
- * smooth fade, because a candle that dies in one frame looks like a toggle
- * and not like a snuffed wick.
+ * set() is the whole prop: at presence 1 it is fully lit and glowing, at
+ * presence 0 the glow is gone and the prop is hidden, and everything in
+ * between is a smooth fade, because a prop that dies in one frame looks like a
+ * toggle. setLit() is only the burning part, for a prop that has to stay
+ * visible when it goes dark: the flame dies, the wax and the wick do not.
  */
 export class Presence {
   private readonly group: THREE.Group;
@@ -56,12 +60,16 @@ export class Presence {
     this.group = group;
   }
 
-  /** Registers a material whose emissive term follows the presence. */
-  trackMaterial(material: THREE.MeshStandardMaterial): void {
+  /**
+   * Registers a material whose emissive term follows the presence. Pass `lit`
+   * for a flame, which setLit() fades on its own.
+   */
+  trackMaterial(material: THREE.MeshStandardMaterial, lit = false): void {
     this.materials.push({
       material,
       emissive: material.emissive.clone(),
       intensity: material.emissiveIntensity,
+      lit,
     });
   }
 
@@ -88,18 +96,41 @@ export class Presence {
     }
     this.group.visible = v > 0;
   }
+
+  /**
+   * Fades only what burns: the materials registered as lit, and every tracked
+   * light. The body of the prop keeps its materials and stays in the scene, so
+   * a snuffed candle is still a candle — dark wax, dead wick — rather than a
+   * hole in the room.
+   */
+  setLit(value: number): void {
+    const v = Math.min(1, Math.max(0, value));
+    for (const m of this.materials) {
+      if (!m.lit) continue;
+      m.material.emissive.copy(m.emissive).multiplyScalar(v);
+      m.material.emissiveIntensity = m.intensity * v;
+    }
+    for (const l of this.lights) {
+      l.light.intensity = l.intensity * v;
+    }
+  }
 }
 
 /**
  * Registers every standard material in a tree with a presence controller, so a
- * prop only has to build its materials and forget about them.
+ * prop only has to build its materials and forget about them. `isLit` marks the
+ * flame materials, which setLit() fades on its own.
  */
-export function trackMaterials(presence: Presence, root: THREE.Object3D): void {
+export function trackMaterials(
+  presence: Presence,
+  root: THREE.Object3D,
+  isLit: (material: THREE.MeshStandardMaterial) => boolean = () => false,
+): void {
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const material = obj.material;
     if (material instanceof THREE.MeshStandardMaterial) {
-      presence.trackMaterial(material);
+      presence.trackMaterial(material, isLit(material));
     }
   });
 }
