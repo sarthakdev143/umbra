@@ -33,4 +33,13 @@ export const SHOP = {
     '{description} On this tier the medicine does nothing at all, so a pill bought here is a pill for another night.',
   /** The line the shop shows when the wallet cannot be opened. */
   'shop.error.noWallet': 'The wallet could not be opened. Reload the page.',
+
+  /** Why a purchase was refused: not enough money. */
+  'shop.refused.cash': 'Not enough money for that',
+  /** Why a purchase was refused: already carrying the most allowed. */
+  'shop.refused.maxed': 'You are already carrying the most you can',
+  /** Why an upgrade was refused: the track is already at its top level. */
+  'shop.refused.maxRank': 'That upgrade is already maxed',
+  /** Why a purchase was refused, for any reason not named above. */
+  'shop.refused.generic': 'That could not be done',
 } as const;

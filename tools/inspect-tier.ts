@@ -997,6 +997,54 @@ check(
   );
 }
 
+// Shop purchase refusals (wave 39): buy/upgrade return a bare boolean, so
+// the refusal CLASS is derived at the main callback site from wallet
+// state (maxed stock, insufficient cash, max rank) and toasted. The
+// classes themselves, behaviourally, on a real wallet:
+{
+  const broke = createEconomy(0);
+  const cashBefore = broke.money;
+  const buyBroke = broke.buy('salt');
+  const upBroke = broke.upgrade('salt');
+  check(
+    'buy and upgrade refuse on insufficient cash, wallet unchanged',
+    buyBroke === false && upBroke === false && broke.money === cashBefore,
+    'buy ' + buyBroke + ', upgrade ' + upBroke,
+  );
+
+  const maxed = createEconomy(1000);
+  while (maxed.buy('salt')) {
+    // fill to the carry limit
+  }
+  const buyMaxed = maxed.buy('salt');
+  check(
+    'buy refuses at the carry limit',
+    buyMaxed === false && maxed.owned['salt'] === 3,
+    'salt owned ' + maxed.owned['salt'],
+  );
+
+  const ranked = createEconomy(100000);
+  while (ranked.upgrade('salt')) {
+    // climb to max rank
+  }
+  check(
+    'upgrade refuses at max rank',
+    ranked.upgrade('salt') === false && ranked.upgradeCost('salt') === 0,
+    'salt rank ' + ranked.levelOf('salt'),
+  );
+
+  // Source proximity: the shop callbacks in main must surface a refusal
+  // with a shop.refused.* toast instead of the old silent else-missing.
+  const mainSource3 = readFileSync('src/main.ts', 'utf8');
+  const shopAt = mainSource3.indexOf('G.ui?.showShop(');
+  const shopRegion = shopAt >= 0 ? mainSource3.slice(shopAt, shopAt + 1600) : '';
+  check(
+    'shop callbacks toast the refusal reason on a failed buy/upgrade',
+    shopRegion.includes('shop.refused') && shopRegion.includes('toast('),
+    'showShop callbacks in main.ts',
+  );
+}
+
 /* -------------------------------------------------------------- the wallet */
 
 console.log('\nTHE WALLET');
