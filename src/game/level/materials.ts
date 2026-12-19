@@ -263,7 +263,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
    * so no texture ever muddies it.
    */
   exterior: {
-    match: [['sky'], ['backdrop'], ['exterior'], ['gravel']],
+    match: [['backdrop'], ['exterior'], ['gravel']],
     color: 0xffffff,
     roughness: 0.95,
     metalness: 0,
