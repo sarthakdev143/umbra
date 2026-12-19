@@ -823,10 +823,6 @@ export class GameSession {
         this.onAct(from, msg.kind, msg.payload);
         break;
       }
-      case 'input': {
-        this.onRemoteInput(from, msg);
-        break;
-      }
       default:
         break;
     }
@@ -840,24 +836,6 @@ export class GameSession {
       const old = this.seenActs.shift();
       if (old !== undefined) this.seenActIds.delete(old);
     }
-  }
-
-  /** Remote player input — stored for the next snapshot. */
-  remoteInputs = new Map<PlayerId, NetMessage & { t: 'input' }>();
-
-  private onRemoteInput(from: string, msg: NetMessage & { t: 'input' }): void {
-    // Stored for the next snapshot; keep only finite shapes so a forged
-    // input cannot poison later consumers with NaN or Infinity.
-    if (
-      !Number.isFinite(msg.mx) ||
-      !Number.isFinite(msg.mz) ||
-      !Number.isFinite(msg.yaw) ||
-      !Number.isFinite(msg.pitch) ||
-      !Number.isFinite(msg.seq)
-    ) {
-      return;
-    }
-    this.remoteInputs.set(from, msg);
   }
 
   /** Host: dispatch a player action. */

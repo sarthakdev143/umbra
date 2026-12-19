@@ -845,14 +845,32 @@ check(
   String(poseOf()?.dead),
 );
 
-// A non-finite input never reaches the stored inputs.
-const inputsBefore = ownerSession.remoteInputs.size;
-guest.send('all', { t: 'input', seq: 1, mx: Number.NaN, mz: 0, yaw: 0, pitch: 0 });
+// The input channel is deleted (wave 40): nothing sends it and nothing
+// read remoteInputs, so a stray input message is ignored wholesale:
+// no storage exists to poison, finite or not.
+guest.send('all', {
+  t: 'input',
+  seq: 1,
+  mx: 1,
+  mz: 0,
+  yaw: 0,
+  pitch: 0,
+  sprint: false,
+  crouch: false,
+} as never);
+guest.send('all', {
+  t: 'input',
+  seq: 2,
+  mx: Number.NaN,
+  mz: 0,
+  yaw: 0,
+  pitch: 0,
+} as never);
 await sleep(150);
 check(
-  'a non-finite input is dropped',
-  ownerSession.remoteInputs.size === inputsBefore,
-  ownerSession.remoteInputs.size + ' stored inputs',
+  'input messages are ignored (dead channel deleted, no storage)',
+  !('remoteInputs' in ownerSession),
+  'remoteInputs in ownerSession: ' + ('remoteInputs' in ownerSession),
 );
 // An act the investigator sent, twice.
 const act: NetMessage = {

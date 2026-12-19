@@ -93,16 +93,6 @@ export type NetMessage =
       ghost: GhostSnapshot | null;
       events: WorldEvent[];
     }
-  | {
-      t: 'input';
-      seq: number;
-      mx: number;
-      mz: number;
-      yaw: number;
-      pitch: number;
-      sprint: boolean;
-      crouch: boolean;
-    }
   /**
    * A player action.
    *
