@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:25:56.696Z",
+  "generated": "2026-12-19T06:29:01.489Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -350,13 +350,13 @@
         "displacement": "textures/metal/Displacement.png"
       },
       "mapSizes": {
-        "color": 138586,
+        "color": 210474,
         "normal": 135882,
         "roughness": 101277,
         "ao": 80969,
         "displacement": 159036
       },
-      "size": 615750,
+      "size": 687638,
       "source": "procedural://tools/gen-textures.mjs",
       "sourcePage": "docs/reference/assets.md",
       "sourceAssetId": null,
@@ -376,13 +376,13 @@
         "displacement": "textures/metal_dark/Displacement.png"
       },
       "mapSizes": {
-        "color": 92538,
+        "color": 240133,
         "normal": 158806,
         "roughness": 107232,
         "ao": 96348,
         "displacement": 167417
       },
-      "size": 622341,
+      "size": 769936,
       "source": "procedural://tools/gen-textures.mjs",
       "sourcePage": "docs/reference/assets.md",
       "sourceAssetId": null,
@@ -402,13 +402,13 @@
         "displacement": "textures/wood_trim/Displacement.png"
       },
       "mapSizes": {
-        "color": 117842,
+        "color": 245537,
         "normal": 230773,
         "roughness": 104613,
         "ao": 115097,
         "displacement": 193997
       },
-      "size": 762322,
+      "size": 890017,
       "source": "procedural://tools/gen-textures.mjs",
       "sourcePage": "docs/reference/assets.md",
       "sourceAssetId": null,

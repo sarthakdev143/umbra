@@ -31,7 +31,7 @@
  * The generator is deterministic: the same seed always produces the same bytes.
  */
 
-import { mkdir, writeFile, readFile, rename, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -237,8 +237,8 @@ const PROFILES = {
     stripes: { count: 4, depth: 0.38, sharp: 0.09 },
   },
   wood_trim: {
-    base: [107, 74, 49],
-    tint: [70, 48, 30],
+    base: [235, 232, 228],
+    tint: [154, 151, 140],
     roughness: [0.5, 0.72],
     octaves: 6,
     freq: 7,
@@ -248,8 +248,8 @@ const PROFILES = {
     stripes: { count: 6, depth: 0.3, sharp: 0.08 },
   },
   metal: {
-    base: [138, 142, 148],
-    tint: [96, 88, 76],
+    base: [255, 255, 255],
+    tint: [177, 158, 131],
     roughness: [0.35, 0.8],
     octaves: 6,
     freq: 5,
@@ -258,8 +258,8 @@ const PROFILES = {
     aoStrength: 0.5,
   },
   metal_dark: {
-    base: [64, 66, 72],
-    tint: [44, 40, 36],
+    base: [255, 255, 255],
+    tint: [175, 154, 128],
     roughness: [0.5, 0.9],
     octaves: 6,
     freq: 5,
@@ -927,10 +927,20 @@ async function mergeManifest(written, outDir) {
   // target is shared with concurrent asset work, and a direct in-place write
   // there is the one await in this tool that can block indefinitely on a
   // locked file (observed as a hang on exit with the CPU idle). The rename
-  // either lands atomically or fails fast and loud.
-  const tmpManifestPath = manifestPath + '.tmp';
-  await writeFile(tmpManifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  await rename(tmpManifestPath, manifestPath);
+  // either lands atomically or fails fast and loud. The temp name carries
+  // this process's pid because concurrent generator runs (multi-lane waves)
+  // would otherwise interleave on one shared `.tmp` name — one run renaming
+  // the other's half-written file — while pid-unique temps stay private
+  // until the atomic rename. A failed write or rename cleans its temp up
+  // best-effort and rethrows, so the run still exits nonzero and loud.
+  const tmpManifestPath = manifestPath + '.tmp-' + process.pid;
+  try {
+    await writeFile(tmpManifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    await rename(tmpManifestPath, manifestPath);
+  } catch (err) {
+    await rm(tmpManifestPath, { force: true }).catch(() => {});
+    throw err;
+  }
   console.log('[gen-textures] merged into ' + toPosix(manifestPath));
 }
 
