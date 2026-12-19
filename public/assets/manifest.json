@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:04:56.941Z",
+  "generated": "2026-12-19T06:10:30.800Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -414,6 +414,84 @@
       "sourceAssetId": null,
       "provider": "procedural",
       "title": "wood trim",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "paper",
+      "path": "textures/paper",
+      "maps": {
+        "color": "textures/paper/Color.png",
+        "normal": "textures/paper/NormalGL.png",
+        "roughness": "textures/paper/Roughness.png",
+        "ao": "textures/paper/AmbientOcclusion.png",
+        "displacement": "textures/paper/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 322150,
+        "normal": 184808,
+        "roughness": 115639,
+        "ao": 99617,
+        "displacement": 228641
+      },
+      "size": 950855,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "paper",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "cardboard",
+      "path": "textures/cardboard",
+      "maps": {
+        "color": "textures/cardboard/Color.png",
+        "normal": "textures/cardboard/NormalGL.png",
+        "roughness": "textures/cardboard/Roughness.png",
+        "ao": "textures/cardboard/AmbientOcclusion.png",
+        "displacement": "textures/cardboard/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 189131,
+        "normal": 215149,
+        "roughness": 80853,
+        "ao": 107637,
+        "displacement": 190552
+      },
+      "size": 783322,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "cardboard",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "leather",
+      "path": "textures/leather",
+      "maps": {
+        "color": "textures/leather/Color.png",
+        "normal": "textures/leather/NormalGL.png",
+        "roughness": "textures/leather/Roughness.png",
+        "ao": "textures/leather/AmbientOcclusion.png",
+        "displacement": "textures/leather/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 200784,
+        "normal": 543837,
+        "roughness": 133287,
+        "ao": 175355,
+        "displacement": 268623
+      },
+      "size": 1321886,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "leather",
       "license": "CC0 1.0 (generated in-repo)",
       "use": "Procedural fallback material"
     }
