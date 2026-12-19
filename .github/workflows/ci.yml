@@ -158,18 +158,12 @@ jobs:
         # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot
         # reach it and it is run here on its own.
         run: node tools/prove-inspect-isolation.mjs --rounds 1
-      # Overlap VAL-042 with VAL-005 on this one runner (distinct ports and
-      # artifacts roots per leg; ledger appends serialize on the session file
-      # lock). Per-validator timing logs (--- VAL-x took Ns) on run
-      # 50353154407 justify the pair: VAL-042 leg measured ~Xm overlapping
-      # VAL-005's ~Ym. Remove this env to return to the serial gate.
-      # The pair is named explicitly; extension candidates (VAL-005+VAL-044)
-      # wait on timing data from the --- VAL-x took Ns log lines. A malformed
-      # pairs value fails the gate at startup, loudly, by design.
+      # Overlap (VAL-042 with VAL-005, distinct ports/artifacts per leg) is
+      # DISABLED as of run 50451836586: VAL-042's harness exited 1 despite
+      # 5/5 tests passing and VAL-005 stretched 721s -> 1150s under overlap.
+      # Re-enable by restoring UMBRA_GATE_OVERLAP=1 (and optionally
+      # UMBRA_GATE_OVERLAP_PAIRS) once the harness exit isolation is fixed.
       - name: Run the task contract gate
-        env:
-          UMBRA_GATE_OVERLAP: '1'
-          UMBRA_GATE_OVERLAP_PAIRS: 'VAL-005+VAL-042'
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
         with:
