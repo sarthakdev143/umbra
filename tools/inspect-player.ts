@@ -248,6 +248,69 @@ console.log('\nThe low ceiling: standing up waits for headroom.');
   );
 }
 
+/* ------------------------------------------------------------ the teleport */
+
+console.log('\nThe teleport: placeAt must not carry velocity with it.');
+
+// A jump in flight carries upward velocity; placeAt to a ground spot
+// must drop it, or the sweep replays that velocity as a launch from the
+// destination. The same in reverse for a fall: no sink-through after.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  inputState.jump = false;
+  rig.drive(0.5);
+  inputState.jump = true;
+  rig.drive(DT);
+  inputState.jump = false;
+  rig.drive(0.15);
+  rig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  let maxY = -Infinity;
+  rig.drive(1.5, (p) => {
+    maxY = Math.max(maxY, p.position.y);
+  });
+  check(
+    'placeAt mid-jump does not launch from the destination',
+    maxY <= FOOT_REST + 0.05 && Math.abs(rig.player.position.y - FOOT_REST) < 0.06,
+    `rose to ${maxY.toFixed(3)} after teleport (rest ${FOOT_REST.toFixed(2)}), settled ${rig.player.position.y.toFixed(3)}`,
+  );
+
+  const fallRig = await makeRig(FOOT_REST + 6);
+  inputState.jump = false;
+  fallRig.drive(0.7);
+  fallRig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  let minY = Infinity;
+  fallRig.drive(1.5, (p) => {
+    minY = Math.min(minY, p.position.y);
+  });
+  check(
+    'placeAt mid-fall settles on the floor without sinking through',
+    minY >= FOOT_REST - 0.06 && Math.abs(fallRig.player.position.y - FOOT_REST) < 0.06,
+    `lowest ${minY.toFixed(3)}, settled ${fallRig.player.position.y.toFixed(3)} (rest ${FOOT_REST.toFixed(2)})`,
+  );
+}
+
+{
+  // A stand-up held by a low ceiling before the teleport must not stay
+  // held after it: headBlocked is recomputed from the probe every frame,
+  // so a clear destination stands up on its own.
+  const rig = await makeRig(FOOT_REST, 1.5);
+  inputState.crouch = true;
+  rig.drive(1);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  rig.player.placeAt({ x: 8, y: rig.player.position.y, z: 0 });
+  rig.drive(1.5);
+  check(
+    'placeAt clear of the obstruction releases a held stand-up',
+    Math.abs(heldHalf - 0.365) < 0.02 &&
+      Math.abs(capsuleHalfHeight(rig.player) - 0.69) < 0.02,
+    `held ${heldHalf.toFixed(3)} under the slab, ${capsuleHalfHeight(rig.player).toFixed(3)} after teleport`,
+  );
+  inputState.crouch = false;
+}
+
 console.log('');
 if (failures.length) {
   console.error(`${failures.length} check(s) failed:`);
