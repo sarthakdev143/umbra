@@ -811,6 +811,58 @@ allProblems.push(
   }),
 );
 
+allProblems.push(
+  ...check('landed props remember where they came to rest', () => {
+    const problems: string[] = [];
+    const scene = new THREE.Scene();
+    const prop = new THREE.Object3D();
+    prop.name = 'prop:ball';
+    prop.position.set(0, 0, 0);
+    scene.add(prop);
+    const thrown = new ThrownProps();
+
+    thrown.throwAt(scene, 'ball', { x: 10, y: 0, z: 0 });
+    thrown.update(2);
+    const landed = thrown.landedTransforms();
+    const entry = landed['ball'];
+    if (!entry) {
+      problems.push('no landed record after the flight landed');
+    } else if (Math.abs(entry.pos.x - 10) > 0.05) {
+      problems.push(`landed record at x=${entry.pos.x.toFixed(2)}, expected 10`);
+    }
+    // In the air again, the record is gone until it lands a second time.
+    thrown.throwAt(scene, 'ball', { x: -5, y: 0, z: 0 });
+    thrown.update(0.1);
+    if ('ball' in thrown.landedTransforms())
+      problems.push('landed record survived the re-throw');
+    thrown.update(2);
+    const relanded = thrown.landedTransforms()['ball'];
+    if (!relanded || Math.abs(relanded.pos.x + 5) > 0.05)
+      problems.push(
+        `second landing recorded at x=${relanded?.pos.x.toFixed(2) ?? 'none'}`,
+      );
+
+    // applyLanded puts a reset (spawn-pose) prop back where it landed,
+    // and reports honestly when the scene has no such object.
+    prop.position.set(0, 0, 0);
+    prop.rotation.set(0, 0, 0);
+    const applied = thrown.applyLanded(scene);
+    if (applied !== 1 || Math.abs(prop.position.x + 5) > 0.05)
+      problems.push(`applyLanded ${applied}, prop at x=${prop.position.x.toFixed(2)}`);
+    if (thrown.applyLanded(new THREE.Scene()) !== 0)
+      problems.push('applyLanded on an empty scene must apply nothing');
+    if (relanded && Math.abs(prop.rotation.x - relanded.rot.x) > 1e-9)
+      problems.push('rotation was not restored from the landed record');
+
+    // The getter is a copy: scribbling on it cannot move the record.
+    const copy = thrown.landedTransforms();
+    if (copy['ball']) copy['ball'].pos.x = 999;
+    if (thrown.landedTransforms()['ball']?.pos.x === 999)
+      problems.push('landedTransforms exposes the live record');
+    return problems;
+  }),
+);
+
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
   process.exitCode = 1;
