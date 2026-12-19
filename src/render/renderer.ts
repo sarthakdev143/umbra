@@ -7,15 +7,15 @@
  */
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-// SSAO, bloom and the HDRI loader are imported lazily, at first use: they
-// only run at the higher presets (or in applyEnv), and a machine that
-// detects to low should not parse them for nothing. The type-only imports
-// keep the field types below without the runtime cost.
+// The whole post-processing composer (base chain included) is imported
+// lazily at the first match load, and SSAO/bloom/HDRI at first use: the
+// menu renders direct and should not parse any of it. The type-only
+// imports keep the field types below without the runtime cost.
+import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import type { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import type { PostFxParams, QualityLevel } from '../core/types';
 import { CONFIG } from '../core/config';
@@ -74,6 +74,14 @@ const LIGHT_COUNT_CACHE_MS = 1000;
 
 /** Longest a level-load shader precompile may hold the loading screen. */
 const PRELOAD_COMPILE_BUDGET_MS = 2000;
+
+/**
+ * Longest the composer chunk import may hold a match load. Same-origin
+ * chunks land in milliseconds locally and on CI; 5s is generous for a slow
+ * remote connection while still bounding a hung fetch well clear of the
+ * loading screen becoming a hang.
+ */
+const COMPOSER_IMPORT_BUDGET_MS = 5000;
 
 /** Rapid governor flips coalesce into one quality-change preload after this quiet gap. */
 const QUALITY_PRELOAD_DEBOUNCE_MS = 150;
@@ -219,50 +227,6 @@ interface ShadowDraws {
   triangles: number;
 }
 
-/**
- * The render pass, with the scene's own cost counted.
- *
- * The post-processing chain draws the scene a second time for the ambient
- * occlusion and then draws its own full-screen quads, so the frame's total
- * is not the scene's cost. The budget is written against the scene, so the
- * count is taken where the scene is drawn and before anything else has been
- * submitted.
- *
- * The shadow maps are drawn inside this pass, and the renderer counts their
- * submissions in the same counter as the scene's own draws. The budget was
- * measured against the scene alone, so their share is taken back out here.
- */
-class CountingRenderPass extends RenderPass {
-  /** The draw calls the scene submitted, the shadow maps excluded. */
-  sceneCalls = 0;
-  /** The triangles the scene submitted, the shadow maps excluded. */
-  sceneTriangles = 0;
-  /** What the shadow maps took while this pass ran. */
-  private readonly shadows: ShadowDraws;
-
-  /**
-   * @param scene the scene the pass draws
-   * @param camera the camera it is drawn through
-   * @param shadows the shadow maps' share of the counters, filled as they run
-   */
-  constructor(scene: THREE.Scene, camera: THREE.Camera, shadows: ShadowDraws) {
-    super(scene, camera);
-    this.shadows = shadows;
-  }
-
-  override render(
-    renderer: THREE.WebGLRenderer,
-    writeBuffer: THREE.WebGLRenderTarget,
-    readBuffer: THREE.WebGLRenderTarget,
-    deltaTime: number,
-    maskActive: boolean,
-  ): void {
-    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-    this.sceneCalls = renderer.info.render.calls - this.shadows.calls;
-    this.sceneTriangles = renderer.info.render.triangles - this.shadows.triangles;
-  }
-}
-
 export class RenderSystem {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -285,8 +249,22 @@ export class RenderSystem {
   private optionalPassesFailed = false;
   /** Bumped by every buildComposer so a late chunk load rebuilds only the current chain. */
   private composerEpoch = 0;
+  /** Composer constructors once their chunk has loaded; see loadComposerModules. */
+  private composerModules: {
+    EffectComposer: typeof EffectComposer;
+    OutputPass: typeof OutputPass;
+    createCountingRenderPass: (
+      scene: THREE.Scene,
+      camera: THREE.Camera,
+      shadows: ShadowDraws,
+    ) => Pass & { sceneCalls: number; sceneTriangles: number };
+  } | null = null;
+  private composerPromise: Promise<boolean> | null = null;
+  private composerLoadFailed = false;
   /** Whether a precompile timeout or failure has already warned (it warns once). */
   private preloadWarned = false;
+  /** Whether a composer import timeout has already warned (it warns once). */
+  private composerImportWarned = false;
   /** Set by dispose(): a late quality-change preload must not act afterwards. */
   private disposed = false;
   /** Bumped per quality-change preload (and on dispose) to coalesce rapid flips. */
@@ -306,8 +284,11 @@ export class RenderSystem {
   private profile: QualityProfile = PROFILES.medium;
   /** The chain that was built, so the overlay can report what actually ran. */
   private builtChain: PassName[] = [];
-  /** The render pass, which is where the scene's own cost is counted. */
-  private scenePass: CountingRenderPass | null = null;
+  /**
+   * Where the scene's own cost is counted: the counting render pass once the
+   * composer exists, a plain counter filled by render() while it does not.
+   */
+  private scenePass: { sceneCalls: number; sceneTriangles: number } | null = null;
   /**
    * What the shadow maps took, in the renderer's own counters.
    *
@@ -505,14 +486,25 @@ export class RenderSystem {
     this.resize();
   }
 
-  private buildComposer(): void {
+  private buildComposer(kickLoad = false): void {
     const epoch = ++this.composerEpoch;
     this.composer?.dispose();
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(1);
+    this.composer = null;
+    this.gradePass = null;
     this.ssaoPass = null;
     this.bloomPass = null;
     this.builtChain = [];
+    // Until the composer chunk lands, render() draws direct and scenePass
+    // is a plain counter it fills itself; builtChain stays truthfully empty.
+    this.scenePass = { sceneCalls: 0, sceneTriangles: 0 };
+    const modules = this.composerModules;
+    if (modules === null) {
+      if (kickLoad) void this.loadComposerModules(epoch);
+      return;
+    }
+    const composer = new modules.EffectComposer(this.renderer);
+    this.composer = composer;
+    composer.setPixelRatio(1);
     const chain = passesFor(this.profile);
     const wantsSsao = chain.includes('ssao') && this.ssaoModule === null;
     const wantsBloom = chain.includes('bloom') && this.bloomModule === null;
@@ -524,13 +516,13 @@ export class RenderSystem {
     for (const pass of chain) {
       switch (pass) {
         case 'render': {
-          const renderPass = new CountingRenderPass(
+          const renderPass = modules.createCountingRenderPass(
             this.scene,
             this.camera,
             this.shadowDraws,
           );
           this.scenePass = renderPass;
-          this.composer.addPass(renderPass);
+          composer.addPass(renderPass);
           this.builtChain.push(pass);
           break;
         }
@@ -546,7 +538,7 @@ export class RenderSystem {
             ssao.minDistance = 0.002;
             ssao.maxDistance = 0.12;
             this.ssaoPass = ssao;
-            this.composer.addPass(ssao);
+            composer.addPass(ssao);
             this.builtChain.push(pass);
           }
           break;
@@ -560,7 +552,7 @@ export class RenderSystem {
               0.86,
             );
             this.bloomPass = bloom;
-            this.composer.addPass(bloom);
+            composer.addPass(bloom);
             this.builtChain.push(pass);
           }
           break;
@@ -569,12 +561,12 @@ export class RenderSystem {
           const grade = createGradePass();
           grade.material.uniforms.uResolution.value = [this.width, this.height];
           this.gradePass = grade;
-          this.composer.addPass(grade);
+          composer.addPass(grade);
           this.builtChain.push(pass);
           break;
         }
         case 'output': {
-          this.composer.addPass(new OutputPass());
+          composer.addPass(new modules.OutputPass());
           this.builtChain.push(pass);
           break;
         }
@@ -583,6 +575,88 @@ export class RenderSystem {
     if ((wantsSsao || wantsBloom) && !this.optionalPassesFailed) {
       this.loadOptionalPasses(epoch, wantsSsao, wantsBloom);
     }
+  }
+
+  /**
+   * Loads the base composer chunk (EffectComposer/RenderPass/OutputPass),
+   * then rebuilds the chain once it lands — unless a newer buildComposer
+   * superseded the caller (epoch check), in which case that build owns the
+   * rebuild. Until it lands the renderer draws direct, with no grade pass.
+   * A failed load latches (like the optional passes): direct rendering
+   * stays in place and the game remains playable without post-processing.
+   *
+   * @param epoch the buildComposer/preload epoch that asked for the load
+   * @returns true when the composer modules are ready to build with
+   */
+  private loadComposerModules(epoch: number): Promise<boolean> {
+    if (this.composerModules !== null) return Promise.resolve(true);
+    if (this.composerLoadFailed) return Promise.resolve(false);
+    if (this.composerPromise === null) {
+      this.composerPromise = (async (): Promise<boolean> => {
+        try {
+          const [effectComposer, renderPass, outputPass] = await Promise.all([
+            import('three/addons/postprocessing/EffectComposer.js'),
+            import('three/addons/postprocessing/RenderPass.js'),
+            import('three/addons/postprocessing/OutputPass.js'),
+          ]);
+          // The render pass with the scene's own cost counted: the chain
+          // draws the scene again for occlusion plus full-screen quads, so
+          // the frame total is not the scene cost the budget is written
+          // against; shadow-map submissions inside the pass are taken back
+          // out because the budget was measured against the scene alone.
+          class CountingRenderPass extends renderPass.RenderPass {
+            sceneCalls = 0;
+            sceneTriangles = 0;
+            private readonly shadows: ShadowDraws;
+
+            constructor(
+              scene: THREE.Scene,
+              camera: THREE.Camera,
+              shadows: ShadowDraws,
+            ) {
+              super(scene, camera);
+              this.shadows = shadows;
+            }
+
+            override render(
+              renderer: THREE.WebGLRenderer,
+              writeBuffer: THREE.WebGLRenderTarget,
+              readBuffer: THREE.WebGLRenderTarget,
+              deltaTime: number,
+              maskActive: boolean,
+            ): void {
+              super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+              this.sceneCalls = renderer.info.render.calls - this.shadows.calls;
+              this.sceneTriangles =
+                renderer.info.render.triangles - this.shadows.triangles;
+            }
+          }
+          this.composerModules = {
+            EffectComposer: effectComposer.EffectComposer,
+            OutputPass: outputPass.OutputPass,
+            createCountingRenderPass: (scene, camera, shadows) =>
+              new CountingRenderPass(scene, camera, shadows),
+          };
+          return true;
+        } catch (err) {
+          this.composerLoadFailed = true;
+          console.warn('[render] composer unavailable, rendering direct', err);
+          return false;
+        } finally {
+          this.composerPromise = null;
+        }
+      })();
+    }
+    void this.composerPromise.then(() => {
+      if (
+        !this.disposed &&
+        this.composerModules !== null &&
+        epoch === this.composerEpoch
+      ) {
+        this.buildComposer();
+      }
+    });
+    return this.composerPromise;
   }
 
   /**
@@ -657,6 +731,36 @@ export class RenderSystem {
     scene: THREE.Object3D = this.scene,
     camera: THREE.Camera = this.camera,
   ): Promise<void> {
+    if (!this.renderer || this.disposed) return;
+    // First match load: pull the composer chunk in now, behind the loading
+    // screen that awaits this preload, so the menu-to-match reveal does not
+    // pop from direct rendering to graded. A failed chunk resolves false
+    // inside loadComposerModules and direct rendering simply stays. The
+    // import is raced against its own budget: a hung fetch must not hold
+    // the loading screen (and therefore the match) hostage.
+    let importTimer: ReturnType<typeof setTimeout> | undefined;
+    const importOutcome = await Promise.race([
+      this.loadComposerModules(this.composerEpoch).then(() => 'loaded' as const),
+      new Promise<'timeout'>((resolve) => {
+        importTimer = setTimeout(() => resolve('timeout'), COMPOSER_IMPORT_BUDGET_MS);
+      }),
+    ]);
+    if (importTimer !== undefined) clearTimeout(importTimer);
+    if (importOutcome === 'timeout') {
+      // Discard the late completion: bumping the epoch voids the pending
+      // rebuild attached in loadComposerModules, so direct rendering
+      // persists until a legitimate rebuild (next quality change or match
+      // load) adopts the chunk if it ever arrives. Not latched as failed —
+      // a timeout is transient, unlike a rejected chunk — and attempts
+      // only ever happen at those legitimate moments, never in a storm.
+      this.composerEpoch += 1;
+      if (!this.disposed && !this.composerImportWarned) {
+        this.composerImportWarned = true;
+        console.warn(
+          '[render] composer import exceeded its budget; rendering direct until the next quality change or match load',
+        );
+      }
+    }
     if (!this.renderer || this.disposed) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -785,7 +889,7 @@ export class RenderSystem {
             null;
         }
       }
-      this.buildComposer();
+      this.buildComposer(true);
       this.resize();
       // A pass-chain or shadow change recompiles programs on the next frame;
       // warm them off the frame loop. Same-profile calls schedule nothing.
@@ -981,7 +1085,17 @@ export class RenderSystem {
     this.shadowDraws.triangles = 0;
     this.updateGrade();
     if (this.composer) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    else {
+      this.renderer.render(this.scene, this.camera);
+      // Direct mode counts the scene the same way the counting pass does,
+      // so frameReport() stays truthful before the composer chunk lands.
+      if (this.scenePass) {
+        this.scenePass.sceneCalls =
+          this.renderer.info.render.calls - this.shadowDraws.calls;
+        this.scenePass.sceneTriangles =
+          this.renderer.info.render.triangles - this.shadowDraws.triangles;
+      }
+    }
     this.hasRendered = true;
   }
 
