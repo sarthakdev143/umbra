@@ -276,18 +276,32 @@ console.log('\nThe teleport: placeAt must not carry velocity with it.');
     `rose to ${maxY.toFixed(3)} after teleport (rest ${FOOT_REST.toFixed(2)}), settled ${rig.player.position.y.toFixed(3)}`,
   );
 
+  // Mid-fall, teleported to a spot 2 m ABOVE the floor — not onto it,
+  // where the sweep's floor stop would absorb any carried velocity and
+  // hide a missing reset. With velocity zeroed, the first 0.1 s of fall
+  // is gravity only: sum(g*dt*k*dt for k=1..6) ≈ 0.057 m. Carried fall
+  // velocity (~-6.9 m/s after 0.7 s) would drop over 0.11 m in the very
+  // first frame alone, so the early drop discriminates the mechanism.
   const fallRig = await makeRig(FOOT_REST + 6);
   inputState.jump = false;
   fallRig.drive(0.7);
-  fallRig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  const dropStartY = FOOT_REST + 2;
+  fallRig.player.placeAt({ x: 5, y: dropStartY, z: 0 });
   let minY = Infinity;
+  let dropFrames = 0;
+  let dropBy01 = 0;
   fallRig.drive(1.5, (p) => {
+    dropFrames++;
     minY = Math.min(minY, p.position.y);
+    if (dropFrames === 6) dropBy01 = dropStartY - p.position.y;
   });
+  const gravityOnlyDrop = -CONFIG.world.gravity * DT * DT * (1 + 2 + 3 + 4 + 5 + 6);
   check(
-    'placeAt mid-fall settles on the floor without sinking through',
-    minY >= FOOT_REST - 0.06 && Math.abs(fallRig.player.position.y - FOOT_REST) < 0.06,
-    `lowest ${minY.toFixed(3)}, settled ${fallRig.player.position.y.toFixed(3)} (rest ${FOOT_REST.toFixed(2)})`,
+    'placeAt mid-fall restarts the fall from zero velocity',
+    dropBy01 <= gravityOnlyDrop + 0.03 &&
+      minY >= FOOT_REST - 0.06 &&
+      Math.abs(fallRig.player.position.y - FOOT_REST) < 0.06,
+    `dropped ${dropBy01.toFixed(3)}m in first 0.1s (gravity-only ${gravityOnlyDrop.toFixed(3)}), lowest ${minY.toFixed(3)}, settled ${fallRig.player.position.y.toFixed(3)} (rest ${FOOT_REST.toFixed(2)})`,
   );
 }
 
