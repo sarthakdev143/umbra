@@ -12,11 +12,12 @@
  * Usage: node tools/run-inspect.mjs tools/inspect-levels.ts
  */
 
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { generateLevel, findPath, getFloorNavGrid } from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
 import type { PlacedRoom } from '../src/game/level/index.js';
+import { ThrownProps } from '../src/game/props/thrown.js';
 import { buildProp, boxGeometry } from '../src/game/level/props.js';
 import { FLOOR_HEIGHT } from '../src/game/level/rooms.js';
 
@@ -777,6 +778,38 @@ for (const report of reports) {
   console.log('  ' + pad(report.spec.id, 16) + report.throwableKinds.join(', '));
 }
 console.log('');
+
+allProblems.push(
+  ...check('a re-thrown prop follows only its newest flight', () => {
+    const problems: string[] = [];
+    const scene = new THREE.Scene();
+    const prop = new THREE.Object3D();
+    prop.name = 'prop:ball';
+    prop.position.set(0, 0, 0);
+    scene.add(prop);
+    const thrown = new ThrownProps();
+    thrown.throwAt(scene, 'ball', { x: 10, y: 0, z: 0 });
+    thrown.update(0.2);
+    const midX = prop.position.x;
+    thrown.throwAt(scene, 'ball', { x: -10, y: 0, z: 0 });
+    if (thrown.inFlight !== 1)
+      problems.push(`expected one flight after re-throw, got ${thrown.inFlight}`);
+    thrown.update(0.1);
+    if (!(prop.position.x < midX))
+      problems.push(
+        `position follows the old flight: x=${prop.position.x.toFixed(2)} after re-throw from ${midX.toFixed(2)}`,
+      );
+    thrown.update(2);
+    if (thrown.inFlight !== 0)
+      problems.push(`flight never landed: ${thrown.inFlight} still active`);
+    if (Math.abs(prop.position.x + 10) > 0.05)
+      problems.push(`landed at x=${prop.position.x.toFixed(2)}, expected -10`);
+    // Re-throw of a landed prop is unchanged: it flies again from rest.
+    thrown.throwAt(scene, 'ball', { x: 0, y: 0, z: 0 });
+    if (thrown.inFlight !== 1) problems.push('landed prop did not take a fresh flight');
+    return problems;
+  }),
+);
 
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');

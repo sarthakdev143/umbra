@@ -48,6 +48,12 @@ export class ThrownProps {
   throwAt(scene: THREE.Object3D, id: string, to: Vec3): boolean {
     const object = scene.getObjectByName('prop:' + id);
     if (!object) return false;
+    // A re-throw replaces the flight already carrying this object: two
+    // flights writing one position would snap it back along the old arc
+    // when the older one lands.
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      if (this.flights[i]!.object === object) this.flights.splice(i, 1);
+    }
     const from = object.position.clone();
     const target = new THREE.Vector3(to.x, from.y, to.z);
     const distance = from.distanceTo(target);
