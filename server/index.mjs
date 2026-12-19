@@ -98,6 +98,9 @@ class Conn {
     this.awaitingSince = 0;
     /** True once the machine has been dropped from the room. */
     this.left = false;
+    /** Per-kind flood buckets for chat/evidence (wave 45). */
+    this.chatBucket = { tokens: 4, at: Date.now() };
+    this.evidenceBucket = { tokens: 8, at: Date.now() };
   }
 
   send(str) {
@@ -243,6 +246,17 @@ function onData(conn, chunk) {
   }
 }
 
+/** Token bucket: refill continuously, spend one per accepted message. */
+function rateOk(bucket, cap, refillPerSec) {
+  const nowMs = Date.now();
+  const elapsed = Math.max(0, (nowMs - bucket.at) / 1000);
+  bucket.tokens = Math.min(cap, bucket.tokens + elapsed * refillPerSec);
+  bucket.at = nowMs;
+  if (bucket.tokens < 1) return false;
+  bucket.tokens -= 1;
+  return true;
+}
+
 function handle(conn, msg) {
   if (msg.t === 'join') {
     join(conn, msg);
@@ -253,6 +267,22 @@ function handle(conn, msg) {
   if (msg.t === 'to') {
     const room = rooms.get(conn.roomId);
     if (!room) return;
+    // Flood bound at the relay choke point (wave 45): chat and evidence
+    // are the only kinds with no downstream dedupe/backpressure and a
+    // human/tool-paced honest rate, so buckets mirroring the session
+    // bounds (chat 4 burst / 1 per s, evidence 8 / 2 per s) drop floods
+    // here before they consume room egress. Poses/snapshots/acts are
+    // never bucketed: their honest rates are the stream itself.
+    const inner =
+      msg.payload && typeof msg.payload === 'object' ? msg.payload.msg : null;
+    if (inner && inner.t === 'chat' && !rateOk(conn.chatBucket, 4, 1)) {
+      console.log('[relay] dropping flooded chat from ' + String(conn.id));
+      return;
+    }
+    if (inner && inner.t === 'evidence' && !rateOk(conn.evidenceBucket, 8, 2)) {
+      console.log('[relay] dropping flooded evidence from ' + String(conn.id));
+      return;
+    }
     const data = JSON.stringify({ t: 'relay', from: conn.id, payload: msg.payload });
     if (msg.to) {
       // Targeted delivery (voice negotiation, direct requests).

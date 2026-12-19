@@ -1237,6 +1237,43 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
       !b.inbox.some((m) => m.t === 'peer-join' && m.id === first.id),
       JSON.stringify(b.inbox.map((m) => m.t + ':' + String(m.id)).join(' | ')),
     );
+    // Flood bound at the relay (wave 45): bursts from one socket beyond
+    // the per-kind bucket (chat 4/1s, evidence 8/2s) are not forwarded.
+    const floodCount = (kind: string) =>
+      b.inbox.filter(
+        (m) =>
+          m.t === 'relay' &&
+          (m.payload as { msg?: { t?: string } } | undefined)?.msg?.t === kind,
+      ).length;
+    const chatsBeforeFlood = floodCount('chat');
+    for (let i = 0; i < 10; i++) {
+      a2.send({
+        t: 'to',
+        payload: { kind: 'msg', msg: { t: 'chat', id: first.id, text: 'flood ' + i } },
+      });
+    }
+    await sleep(200);
+    check(
+      'a chat flood is rate-limited at the relay (<=4 forwarded)',
+      floodCount('chat') - chatsBeforeFlood <= 4,
+      floodCount('chat') - chatsBeforeFlood + ' of 10 chats forwarded',
+    );
+    const evidenceBeforeFlood = floodCount('evidence');
+    for (let i = 0; i < 12; i++) {
+      a2.send({
+        t: 'to',
+        payload: {
+          kind: 'msg',
+          msg: { t: 'evidence', id: 'emf5', tool: 'emf', value: 5 },
+        },
+      });
+    }
+    await sleep(200);
+    check(
+      'an evidence flood is rate-limited at the relay (<=8 forwarded)',
+      floodCount('evidence') - evidenceBeforeFlood <= 8,
+      floodCount('evidence') - evidenceBeforeFlood + ' of 12 evidence forwarded',
+    );
     const thief = await connect();
     const claimed = await join(thief, {
       t: 'join',

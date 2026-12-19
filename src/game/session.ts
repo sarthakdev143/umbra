@@ -299,6 +299,8 @@ export class GameSession {
   private poses = new Map<string, { pose: RemotePose; at: number }>();
   /** First sighting of each sender claimed-dead pose, for onPose plausibility. */
   private deadClaims = new Map<string, { x: number; z: number; at: number }>();
+  /** Per-peer receive rate buckets for chat/evidence floods (wave 45). */
+  private rateBuckets = new Map<string, { tokens: number; at: number }>();
   /** When the contract was last published. */
   private lastStateAt = 0;
   /** The heartbeat: the owner republishes the contract, the world is interpolated. */
@@ -375,6 +377,8 @@ export class GameSession {
         // The investigator is gone: their position is gone with them.
         this.poses.delete(id);
         this.deadClaims.delete(id);
+        this.rateBuckets.delete(id + ':chat');
+        this.rateBuckets.delete(id + ':evidence');
       }),
     );
     this.unsubs.push(
@@ -713,6 +717,15 @@ export class GameSession {
       );
       return;
     }
+    // Rate bound (wave 45): readings are tool-paced, seconds apart, and
+    // the bucket is checked only after validation so forged junk does
+    // not spend honest tokens. 8 burst / 2 per s cannot touch honest
+    // play; a flood of distinct valid pairs (which dedupe cannot
+    // help) is dropped here instead of churning publishState.
+    if (!this.rateOk(playerId + ':evidence', 8, 2)) {
+      console.warn('[session] rate-limited evidence from ' + playerId);
+      return;
+    }
     const entry: JournalEntry = {
       evidence: id,
       tool,
@@ -728,6 +741,25 @@ export class GameSession {
     this.cb.onJournal?.(this.match.journal);
     this.cb.onEvidence?.(entry);
     this.publishState();
+  }
+
+  /**
+   * Token bucket for inbound chat/evidence (wave 45). Refills
+   * continuously; one token per accepted message.
+   */
+  private rateOk(key: string, cap: number, refillPerSec: number): boolean {
+    const atMs = now();
+    let bucket = this.rateBuckets.get(key);
+    if (!bucket) {
+      bucket = { tokens: cap, at: atMs };
+      this.rateBuckets.set(key, bucket);
+    }
+    const elapsed = Math.max(0, (atMs - bucket.at) / 1000);
+    bucket.tokens = Math.min(cap, bucket.tokens + elapsed * refillPerSec);
+    bucket.at = atMs;
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
   }
 
   /**
@@ -805,6 +837,12 @@ export class GameSession {
         break;
       }
       case 'chat': {
+        // Chat has no dedupe backstop: a generous bucket (4 burst, 1/s
+        // refill, human-paced chat never reaches it) drops floods here.
+        if (!this.rateOk(from + ':chat', 4, 1)) {
+          console.warn('[session] rate-limited chat from ' + from);
+          break;
+        }
         this.cb.onChat?.(from, msg.text);
         break;
       }

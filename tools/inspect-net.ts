@@ -578,6 +578,7 @@ await inRoom(guest);
 const payouts: unknown[] = [];
 const ownerPayouts: unknown[] = [];
 const evidence: JournalEntry[] = [];
+const ownerChats: string[] = [];
 const acts: string[] = [];
 const guestActs: string[] = [];
 const chatsFrom: { id: string; text: string }[] = [];
@@ -588,6 +589,7 @@ const ownerSession = new GameSession(
   {
     onAct: (_from, kind) => acts.push(kind),
     onEvidence: (entry) => evidence.push(entry),
+    onChat: (_id, text) => ownerChats.push(text),
     onPayout: (payout) => ownerPayouts.push(payout),
   },
   { name: 'Owner', color: '#ffb454' },
@@ -774,6 +776,52 @@ check(
     evidence.filter((e) => e.evidence === 'ball').length === 1 &&
     evidence.filter((e) => e.evidence === 'fingerprints').length === 1,
   evidence.map((e) => e.evidence).join(','),
+);
+/* ---------------------------------------------------------------- the floods */
+
+console.log('\nTHE FLOODS');
+
+// Rate bounds (wave 45): bursts beyond the bucket drop at the receiving
+// session. Chat flood from the guest: bucket 4 burst / 1 per s.
+const chatsBeforeFlood = ownerChats.length;
+for (let i = 0; i < 10; i++) {
+  guest.send('all', { t: 'chat', id: guest.selfId, text: 'flood ' + i });
+}
+await sleep(150);
+check(
+  'a chat flood is rate-limited at the session bound (4 of 10 accepted)',
+  ownerChats.length - chatsBeforeFlood === 4,
+  ownerChats.length - chatsBeforeFlood + ' of 10 chats accepted',
+);
+
+// Evidence flood: 12 distinct valid pairs from the owner in one burst; the
+// guest session bucket (8 burst / 2 per s, fresh for the owner sender)
+// admits 8 and drops the rest. Distinct pairs so journal dedupe cannot
+// mask the rate bound.
+const floodPairs: Array<[string, string]> = [
+  ['spiritbox', 'spiritbox'],
+  ['uv', 'uv'],
+  ['freezing', 'thermometer'],
+  ['candle', 'candle'],
+  ['salt', 'salt'],
+  ['doll', 'camera'],
+  ['light', 'flashlight'],
+  ['smudge', 'smudge'],
+  ['dots', 'dots'],
+  ['ball', 'camera'],
+  ['fingerprints', 'uv'],
+  ['writing', 'book'],
+];
+const journalBeforeFlood = guestSession.journal.list().length;
+for (const [id, tool] of floodPairs) {
+  owner.send('all', { t: 'evidence', id, tool, value: 1 });
+}
+await sleep(200);
+const floodGained = guestSession.journal.list().length - journalBeforeFlood;
+check(
+  'an evidence flood is rate-limited at the session bound (8 of 12 recorded)',
+  floodGained === 8,
+  floodGained + ' of ' + floodPairs.length + ' flooded readings recorded',
 );
 /* ------------------------------------------------------------------ the poses */
 
