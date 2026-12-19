@@ -8,9 +8,9 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
-    // The entry chunk is ~5.4 MB: three, rapier and trystero are all eagerly in
-    // its graph and cannot be split without a load-order rewrite. Accepted; the
-    // size warning is advisory only.
+    // The entry chunk is ~0.9 MB; rapier, trystero and the post-processing
+    // composer split into lazy chunks via dynamic import. The size warning
+    // is advisory only (the CI gzip gate on index-*.js is the real budget).
     chunkSizeWarningLimit: 6144,
   },
   // Rapier ships its wasm inlined as base64, so it must not be pre-bundled.
