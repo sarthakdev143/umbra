@@ -425,3 +425,35 @@ deletion rode in 4918fed; never pushed red). Open: VAL-005 regression
 root cause (net), AC-008 guest wallet/act trace (net), HUD sealed
 prompt (economy), bot upgrades (gameplay), practicals cull guarantee
 (art), Rapier lazy seam (perf), VAL-006 split (tools).
+
+## CI 50506603562 triage + waves 53-61 (2026-12-19/20)
+
+CI on `bc12a40` (40m26s): **VAL-005 PASS, VAL-042 PASS, VAL-044 FAIL
+(1 test only)** — Myling voice range: host-local ghost snapshot echo
+carried the secrecy-stripped `id`, so presence/hunt whispers played
+with `maxDistance: undefined`. AC-008 **PASS** (adapter forwarding by
+elimination; diagnostics probes stay as tripwires). VAL-005 challenge
+permadeath failure root-caused: bot smudge stun (Spirit ×30 ≈162 s)
+froze the forced hunt before the kill check — test setup now clears
+`stunTimer` same-frame (`bc12a40`); bots also stop re-burning an
+already-smoked-out ghost (`af4a73b`, anchor guard).
+(VAL-031 `loading.physics` orphan key was deleted pre-push.)
+
+Landed locally since that push (director-committed, pending Net
+self-change slice + push): `1e30aa6` Myling host id certainty read
+(client secrecy unchanged), `12a62f5` remote carrier pose claims +
+takeover adoption (5 s freshness), `c0fda15` relay act bucket 8/2 s,
+`ba70bdb` multiplayer poll hardening, `df0c1b8` throwAt dedupe,
+`5778b52` lazy base composer (direct render until chunk lands, 5 s
+bounded import in preload).
+In flight (wave 60/61): Net self-change migration finish (DEBUG
+removal + rekeyShare move semantics), Reviewer wave-13,
+Gameplay thrown landed-transforms API (late-join step 1; session
+wiring later), Tools overlap GO/NO-GO re-enable audit, Art orphan
+texture (`generic`/`water_puddle`) disposition, Economy kit re-grant
+exploit audit, Perf chunk-split build verification.
+
+Next push gate: Net slice committed + Reviewer wave-13 PASS →
+single push → CI must confirm VAL-044 green (Myling) with
+VAL-005/042 still green serially. Overlap stays disabled until
+Tools GO verdict + one green overlapped run proves exit isolation.
