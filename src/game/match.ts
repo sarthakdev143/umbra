@@ -14,7 +14,11 @@ import type {
   PlayerInfo,
   Vec3,
 } from '../core/types';
-import { OBJECTIVE_KINDS, objectiveIsOffered, objectiveRule } from './objectives/rules.js';
+import {
+  OBJECTIVE_KINDS,
+  objectiveIsOffered,
+  objectiveRule,
+} from './objectives/rules.js';
 import type { ObjectiveKind } from './objectives/rules.js';
 
 /**
