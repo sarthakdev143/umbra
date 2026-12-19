@@ -262,58 +262,6 @@
       "use": "Procedural fallback material"
     },
     {
-      "id": "water_puddle",
-      "path": "textures/water_puddle",
-      "maps": {
-        "color": "textures/water_puddle/Color.png",
-        "normal": "textures/water_puddle/NormalGL.png",
-        "roughness": "textures/water_puddle/Roughness.png",
-        "ao": "textures/water_puddle/AmbientOcclusion.png",
-        "displacement": "textures/water_puddle/Displacement.png"
-      },
-      "mapSizes": {
-        "color": 231828,
-        "normal": 179976,
-        "roughness": 58259,
-        "ao": 104439,
-        "displacement": 218467
-      },
-      "size": 792969,
-      "source": "procedural://tools/gen-textures.mjs",
-      "sourcePage": "docs/reference/assets.md",
-      "sourceAssetId": null,
-      "provider": "procedural",
-      "title": "water puddle",
-      "license": "CC0 1.0 (generated in-repo)",
-      "use": "Procedural fallback material"
-    },
-    {
-      "id": "generic",
-      "path": "textures/generic",
-      "maps": {
-        "color": "textures/generic/Color.png",
-        "normal": "textures/generic/NormalGL.png",
-        "roughness": "textures/generic/Roughness.png",
-        "ao": "textures/generic/AmbientOcclusion.png",
-        "displacement": "textures/generic/Displacement.png"
-      },
-      "mapSizes": {
-        "color": 159756,
-        "normal": 140053,
-        "roughness": 120696,
-        "ao": 100134,
-        "displacement": 178359
-      },
-      "size": 698998,
-      "source": "procedural://tools/gen-textures.mjs",
-      "sourcePage": "docs/reference/assets.md",
-      "sourceAssetId": null,
-      "provider": "procedural",
-      "title": "generic",
-      "license": "CC0 1.0 (generated in-repo)",
-      "use": "Procedural fallback material"
-    },
-    {
       "id": "fabric",
       "path": "textures/fabric",
       "maps": {
