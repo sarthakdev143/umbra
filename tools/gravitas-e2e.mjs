@@ -49,13 +49,49 @@ const RELAY_PORT = process.env.UMBRA_RELAY_PORT ?? '8787';
 const RELAY_WS = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:' + RELAY_PORT + '/relay';
 const ARTIFACTS = process.env.UMBRA_ARTIFACTS ?? 'e2e-artifacts';
 
+// Optional Playwright parallelism, off by default: playwright.config.ts pins
+// workers: 1 deliberately (SwiftShader CPU contention against a retries:0
+// suite turns slowdowns into flakes), so these only take effect when a leg
+// explicitly opts in with timing data behind it. Unset, the CLI args below
+// are byte-identical to today. Invalid values refuse at startup, before any
+// server is spawned, rather than failing obscurely inside the suite.
+const extraPlaywrightArgs = [];
+const workersRaw = process.env.UMBRA_PLAYWRIGHT_WORKERS;
+if (workersRaw !== undefined) {
+  const workers = Number(workersRaw);
+  if (!Number.isInteger(workers) || workers < 1) {
+    console.error(
+      'UMBRA_PLAYWRIGHT_WORKERS must be a positive integer, got "' +
+        workersRaw +
+        '"; refusing to start',
+    );
+    process.exit(2);
+  }
+  extraPlaywrightArgs.push('--workers=' + workers);
+}
+const shardRaw = process.env.UMBRA_PLAYWRIGHT_SHARD;
+if (shardRaw !== undefined) {
+  const match = /^(\d+)\/(\d+)$/.exec(shardRaw);
+  const shardN = match ? Number(match[1]) : NaN;
+  const shardM = match ? Number(match[2]) : NaN;
+  if (!match || shardM < 1 || shardN < 1 || shardN > shardM) {
+    console.error(
+      'UMBRA_PLAYWRIGHT_SHARD must be "n/m" with 1 <= n <= m, got "' +
+        shardRaw +
+        '"; refusing to start',
+    );
+    process.exit(2);
+  }
+  extraPlaywrightArgs.push('--shard=' + shardRaw);
+}
+
 /**
  * How long the suite is given before it is stopped.
  *
  * A validator's ceiling is the sum of the per-test ceilings in the specs it
  * runs (a test's own test.setTimeout, else the one its describe set, else the
  * config's 120 s) plus 300 s for the relay and the preview to come up. The
- * longest validator is VAL-005 at 24,000 s declared (22,980 s computed), so
+ * longest validator is VAL-005 at 18,000 s declared, so
  * the 7 h default here does not cut a run short before the gate would have.
  */
 const SUITE_TIMEOUT_MS = Number.parseInt(
@@ -257,7 +293,7 @@ function failuresIn(text) {
 
 const playwright = spawn(
   'node',
-  ['node_modules/@playwright/test/cli.js', 'test', ...args],
+  ['node_modules/@playwright/test/cli.js', 'test', ...args, ...extraPlaywrightArgs],
   {
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false,
