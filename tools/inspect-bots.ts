@@ -433,6 +433,20 @@ section("The bot kit, wired like a player's.");
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
     'spawnBots in main.ts',
   );
+  // Permadeath bot death: a bot has no sender path to the host, so the
+  // host must end a Challenge night itself when its own ghost kills a bot -
+  // gated on the permadeath tier, through the same finishMatch loss the
+  // human permadeath act takes. Source-proximity pin (main cannot import).
+  const deathAt = mainSource.indexOf('const bot = G.bots.find((b) => b.id === who)');
+  const deathRegion = deathAt >= 0 ? mainSource.slice(deathAt, deathAt + 700) : '';
+  check(
+    'a bot death on a permadeath tier ends the contract through finishMatch',
+    deathRegion.includes('bot.state.dead = true') &&
+      deathRegion.includes('G.profile?.permadeath') &&
+      deathRegion.includes("finishMatch('loss'") &&
+      deathRegion.includes('caughtLast'),
+    'playerDeath bot branch in main.ts',
+  );
   const smudgeAt = mainSource.indexOf('smudgePiles:');
   const smudgeRegion = smudgeAt >= 0 ? mainSource.slice(smudgeAt, smudgeAt + 1200) : '';
   check(

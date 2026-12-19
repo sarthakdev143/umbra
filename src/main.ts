@@ -1552,7 +1552,17 @@ function startSession(transport: Transport): void {
           return;
         }
         const bot = G.bots.find((b) => b.id === who);
-        if (bot) bot.state.dead = true;
+        if (bot) {
+          bot.state.dead = true;
+          // Permadeath: a bot has no sender path to tell the host - it is
+          // host-side already - so the host ends a Challenge night here,
+          // through the same finishMatch loss the human permadeath act
+          // takes. finishMatch dedupes on phase. On every other tier the
+          // bot simply stays dead and the night continues, as before.
+          if (G.transport?.isHost && G.profile?.permadeath && G.phase === 'in_game') {
+            void finishMatch('loss', t('results.reason.caughtLast'));
+          }
+        }
         return;
       }
       // Some objectives are completed by an act rather than by evidence.
