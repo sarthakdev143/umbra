@@ -11,6 +11,7 @@ import type {
   GhostId,
   JournalEntry,
   Phase,
+  PlayerId,
   PlayerInfo,
   Vec3,
 } from '../core/types';
@@ -62,8 +63,14 @@ export interface PublishedContract {
   mapId: string;
   /** The kind of contract. */
   objective: ObjectiveKind;
-  /** The object in the world, when the contract has one. */
-  item: { kind: ObjectiveKind; pos: Vec3 } | null;
+  /**
+   * The object in the world, when the contract has one. `pos` starts as
+   * the spawn placement every machine stands the item in; the host then
+   * keeps it (and `carrierId`) current as the item is carried, so a host
+   * takeover can adopt the carrier instead of stranding the item at its
+   * spawn point while another machine still carries it.
+   */
+  item: { kind: ObjectiveKind; pos: Vec3; carrierId?: PlayerId | null } | null;
 }
 
 export interface MatchState {

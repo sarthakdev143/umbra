@@ -336,6 +336,7 @@ interface ObjectiveSystemLike {
   update(dt: number, ctx: unknown): void;
   tryPickup(playerId: string, pos: Vec3): boolean;
   drop(playerId: string, pos: Vec3): boolean;
+  restoreCarrier(playerId: string, pos: Vec3, kind?: string): boolean;
   isDelivered(pos: Vec3, radius?: number): boolean;
   destroyed(): boolean;
   readonly item: ObjectiveItemLike | null;
@@ -2376,6 +2377,24 @@ function publishContract(seed: number, mapId: string): void {
 }
 
 /**
+ * Keep the published placement honest about the item's live state.
+ *
+ * The published contract is a copy made at publish time (its item pos was
+ * copied out of the proof contract), so refreshing its carrierId/pos here
+ * cannot disturb the proof or any machine that already spawned its item
+ * from it. The host calls this when the item changes hands or is lost;
+ * the next state publication — this helper's caller publishes right
+ * after — carries it to the room, and a takeover adopts from it.
+ */
+function syncContractItem(): void {
+  const published = G.session?.match.contract;
+  const live = G.objectives?.item;
+  if (!published?.item || !live) return;
+  published.item.carrierId = G.objectives?.carrierId ?? null;
+  published.item.pos = { ...live.pos };
+}
+
+/**
  * The contract for the night being played, when the room told us one.
  *
  * The host publishes the contract before the night begins, so the placement
@@ -3327,12 +3346,35 @@ function openShop(): void {
       if (G.economy?.buy(id)) {
         saveWallet();
         openShop();
+        return;
+      }
+      // A refused buy is named, not swallowed: the buttons are normally
+      // disabled into these states, so a refusal reaching here is a state
+      // that moved under the click - say which wall it hit.
+      const eco = G.economy;
+      const tool = catalogue.find((entry) => entry.id === id);
+      if (tool && (eco?.owned[id] ?? 0) >= tool.maxCarry) {
+        G.ui?.toast(t('shop.refused.maxed'));
+      } else if (eco && !eco.canAfford(id)) {
+        G.ui?.toast(t('shop.refused.cash'));
+      } else {
+        G.ui?.toast(t('shop.refused.generic'));
       }
     },
     (id) => {
       if (G.economy?.upgrade(id)) {
         saveWallet();
         openShop();
+        return;
+      }
+      const eco = G.economy;
+      const maxLevel = maxLevels.get(id) ?? 0;
+      if (maxLevel > 0 && eco && eco.levelOf(id) >= maxLevel) {
+        G.ui?.toast(t('shop.refused.maxRank'));
+      } else if (eco && eco.money < eco.upgradeCost(id)) {
+        G.ui?.toast(t('shop.refused.cash'));
+      } else {
+        G.ui?.toast(t('shop.refused.generic'));
       }
     },
   );
@@ -3954,10 +3996,15 @@ function frame(now: number): void {
     updateAudio(dt);
     handleActions(dt);
 
-    // Publish our own pose so other peers can render this avatar.
+    // Publish our own pose so other peers can render this avatar, at the
+    // configured input rate (CONFIG.net.inputHz): accumulator-gated so
+    // high-refresh clients do not churn the relay several-fold, with
+    // the remainder carried so cadence holds at any frame rate. One
+    // publish per frame maximum, so a stalled frame cannot burst.
     poseAccum += dt;
-    if (poseAccum >= 1 / 20 && G.player) {
-      poseAccum = 0;
+    const poseStep = 1 / CONFIG.net.inputHz;
+    if (poseAccum >= poseStep && G.player) {
+      poseAccum -= poseStep;
       const f = G.player.frame();
       G.transport?.setUserValue(POSE_KEY, {
         x: f.pos.x,
@@ -4124,6 +4171,17 @@ function frame(now: number): void {
             id: event.id,
             data: event.data,
           });
+          // The item changed hands (or was lost): refresh the published
+          // placement and republish, so a host takeover adopts the
+          // carrier instead of stranding the item at its spawn point.
+          if (
+            event.kind === 'objectivePickup' ||
+            event.kind === 'objectiveDrop' ||
+            event.kind === 'objectiveDestroyed'
+          ) {
+            syncContractItem();
+            G.session?.publishState();
+          }
         },
       });
 
@@ -4463,6 +4521,18 @@ function takeOverContract(whoLeft: string): void {
     applyDifficultyProfile();
   }
   takeOverGhost();
+  // The objective item carries on too: adopt the carrier the room's last
+  // publication recorded, so this machine does not strand the item at its
+  // spawn point while another investigator still carries it (and cannot
+  // pick up a second copy of it here).
+  const adoptedItem = session.match.contract?.item;
+  if (adoptedItem?.carrierId && G.objectives) {
+    G.objectives.restoreCarrier(
+      adoptedItem.carrierId,
+      adoptedItem.pos,
+      adoptedItem.kind,
+    );
+  }
   // The contract carries on with the room: the new owner republishes the state
   // it holds, so a machine that joins later is told where the objective item
   // goes.

@@ -95,6 +95,13 @@ export interface ObjectiveSystem {
   tryPickup(playerId: PlayerId, pos: Vec3): boolean;
   /** Drop the item where the player stands. */
   drop(playerId: PlayerId, pos: Vec3): boolean;
+  /**
+   * Adopt a carrier from the published contract after a host takeover:
+   * the item was picked up on another machine, so this replica starts
+   * carried by that player at that position. Refuses (false) when there
+   * is no live item, it is already carried, or the kind does not match.
+   */
+  restoreCarrier(playerId: PlayerId, pos: Vec3, kind?: ObjectiveKind): boolean;
   /** True when the carried item is inside the van radius: the contract is complete. */
   isDelivered(pos: Vec3, radius?: number): boolean;
   /** The item destroyed by the ghost: the contract is lost. */
@@ -446,6 +453,24 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       id: item.id,
       data: { itemKind: item.kind, playerId },
     });
+    return true;
+  }
+
+  restoreCarrier(playerId: PlayerId, pos: Vec3, kind?: ObjectiveKind): boolean {
+    const item = this.current;
+    if (!item || item.destroyed || item.carried) return false;
+    if (kind !== undefined && kind !== item.kind) return false;
+    item.carried = true;
+    item.carrierId = playerId;
+    item.pos.x = pos.x;
+    item.pos.y = pos.y;
+    item.pos.z = pos.z;
+    this.carrierPos = { x: pos.x, y: pos.y, z: pos.z };
+    this.falling = false;
+    this.fallHeight = 0;
+    this.fallVelocity = 0;
+    this.sprintTimer = 0;
+    this.sprintWarned = false;
     return true;
   }
 

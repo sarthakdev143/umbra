@@ -325,6 +325,32 @@ console.log('\nTHE FRAGILE URN');
   );
 }
 
+{
+  // Host takeover: a fresh replica (the new host's system, item still at
+  // its spawn point) adopts the carrier recorded in the published
+  // contract. The kind must match — a mismatched adoption is refused —
+  // and once adopted there is no second pickup: the item is carried
+  // here exactly as it is on the carrier's own machine, delivery and all.
+  const original = createObjectiveSystem();
+  const carriedItem = original.spawn('bone', level, 4242)!;
+  original.tryPickup('p1', carriedItem.pos);
+  original.update(1 / 60, makeContext({ players: [playerAt(van)] }));
+  const adoptedPos = { ...carriedItem.pos };
+
+  const replica = createObjectiveSystem();
+  replica.spawn('bone', level, 4242);
+  const wrongKind = replica.restoreCarrier('p1', adoptedPos, 'urn');
+  const adopted = replica.restoreCarrier('p1', adoptedPos, 'bone');
+  const doublePickup = replica.tryPickup('p2', adoptedPos);
+  replica.update(1 / 60, makeContext({ players: [playerAt(van)] }));
+  const delivered = replica.isDelivered(van);
+  check(
+    'a takeover replica adopts the carrier and cannot double-pickup',
+    adopted && !wrongKind && !doublePickup && replica.carrierId === 'p1' && delivered,
+    `adopted ${adopted}, wrong-kind ${wrongKind}, double pickup ${doublePickup}, delivered ${delivered}`,
+  );
+}
+
 console.log('\nTHE GHOST HAS A FAIR CHANCE');
 for (const kind of ['bone', 'urn'] as const) {
   const objectives = createObjectiveSystem();
