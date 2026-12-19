@@ -927,6 +927,45 @@ check(
   refused.join(', '),
 );
 
+// Carry-limit truth: a wallet already at a tool's carry limit is not
+// refused (the grant is recorded as fulfilled by ownership) and gains no
+// stock - so the only refusals a kit grant can produce today are unknown
+// ids. main surfaces whatever refusal list comes back, loudly.
+{
+  const full = createEconomy(1000);
+  while (full.buy('salt')) {
+    // fill to the carry limit
+  }
+  const atLimit = full.grantKit(['salt']);
+  check(
+    'granting a tool already at its carry limit refuses nothing and adds nothing',
+    atLimit.length === 0 && full.owned['salt'] === 3,
+    'salt owned ' + full.owned['salt'] + ', refused: ' + atLimit.join(', '),
+  );
+}
+
+// Source proximity (main.ts cannot be imported here): both enterMatch
+// grant sites must capture the refused list and warn with the ids named,
+// because the loadout is built from the kit lists whether the wallet
+// granted them or not - silent refusal is inventory/wallet divergence.
+{
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const enterAt = mainSource.indexOf('const starterKit');
+  const enterRegion = enterAt >= 0 ? mainSource.slice(enterAt, enterAt + 1800) : '';
+  check(
+    'enterMatch surfaces starter-kit refusals instead of discarding them',
+    enterRegion.includes('grantKit(starterKit)') &&
+      enterRegion.includes('console.warn') &&
+      enterRegion.includes('refused'),
+    'enterMatch grant sites in main.ts',
+  );
+  check(
+    'enterMatch surfaces tier-kit refusals instead of discarding them',
+    enterRegion.includes('grantKit(tierKit)') && enterRegion.includes('console.warn'),
+    'enterMatch tier grant in main.ts',
+  );
+}
+
 /* -------------------------------------------------------------- the wallet */
 
 console.log('\nTHE WALLET');

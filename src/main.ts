@@ -2621,7 +2621,13 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   // shop's own copy promises, and the counter the investigator throws from
   // is the wallet's, so buying salt raises the salt they have.
   const starterKit = G.economyModule?.TRUCK_KIT ?? [...DEFAULT_LOADOUT, 'crucifix'];
-  G.economy?.grantKit(starterKit);
+  const starterRefused = G.economy?.grantKit(starterKit) ?? [];
+  if (starterRefused.length > 0) {
+    // The loadout below is built from the kit lists whether the wallet
+    // granted them or not, so a silent refusal is inventory/wallet
+    // divergence. Named out loud here; no toast key exists for it.
+    console.warn('[main] truck kit refused by the wallet:', starterRefused.join(', '));
+  }
   saveWallet();
   // The loadout is what the player owns, not a fixed list.
   // The loadout is the standard kit PLUS whatever the player bought, so buying a
@@ -2638,7 +2644,13 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   // tier table itself, so the wallet and the tier cannot be told different
   // kits.
   if (tierKit.length) {
-    G.economy?.grantTierKit(G.difficulty);
+    // grantTierKit(difficulty) is exactly grantKit(startLoadoutFor(difficulty))
+    // and tierKit is that same list off the profile - grant through grantKit
+    // so its refusal list is surfaced here instead of discarded inside.
+    const tierRefused = G.economy?.grantKit(tierKit) ?? [];
+    if (tierRefused.length > 0) {
+      console.warn('[main] tier kit refused by the wallet:', tierRefused.join(', '));
+    }
     // The kit is in the wallet now, so the wallet is written down now: a
     // reload before the shop is visited must not take the kit away again.
     saveWallet();
