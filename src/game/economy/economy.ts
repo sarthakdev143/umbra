@@ -25,7 +25,7 @@
 import type { Difficulty } from '../../core/types.js';
 import { TOOL_DEFS } from '../data/equipment.ts';
 import { DEFAULT_LOADOUT } from '../equipment/system.js';
-import { startLoadoutFor, tierTools } from '../rules/difficulty.ts';
+import { tierTools } from '../rules/difficulty.ts';
 import { UPGRADE_CATALOGUE, maxUpgradeLevel, nextUpgrade } from './upgrades.ts';
 
 export type { UpgradeDef, UpgradeEffect, UpgradeEffectKind } from './upgrades.ts';
@@ -242,14 +242,6 @@ export interface Economy {
    * disagree about.
    */
   grantKit(ids: readonly string[]): readonly string[];
-  /**
-   * Grant the kit a tier hands out.
-   *
-   * The tier table is the source of truth for the kit, so the wallet takes
-   * it from the rules layer instead of from a list a caller hands it: a list
-   * that is empty or out of date cannot leave the wallet empty.
-   */
-  grantTierKit(difficulty: Difficulty): void;
   /** A plain-JSON copy of the current state. */
   snapshot(): EconomySnapshot;
   /** The contracts this wallet has already been paid for. */
@@ -542,10 +534,6 @@ class EconomyImpl implements Economy {
       this.granted.add(id);
     }
     return refused;
-  }
-
-  grantTierKit(difficulty: Difficulty): void {
-    this.grantKit(startLoadoutFor(difficulty));
   }
 
   snapshot(): EconomySnapshot {

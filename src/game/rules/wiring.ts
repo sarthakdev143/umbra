@@ -158,13 +158,7 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'startLoadout',
     effect: 'The kit the team starts the contract with.',
-    hops: [
-      { file: 'src/main.ts', expression: 'G.profile?.startLoadout' },
-      {
-        file: 'src/game/economy/economy.ts',
-        expression: 'startLoadoutFor(difficulty)',
-      },
-    ],
+    hops: [{ file: 'src/main.ts', expression: 'G.profile?.startLoadout' }],
     status: 'wired',
   },
   {

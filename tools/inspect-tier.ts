@@ -899,7 +899,7 @@ check(
 );
 
 const tierWallet = createEconomy(250);
-tierWallet.grantTierKit('challenge');
+tierWallet.grantKit(startLoadoutFor('challenge'));
 check(
   'the wallet takes the kit from the tier table itself',
   kit.every((id) => (tierWallet.owned[id] ?? 0) > 0) &&
@@ -963,6 +963,30 @@ check(
     'enterMatch surfaces tier-kit refusals instead of discarding them',
     enterRegion.includes('grantKit(tierKit)') && enterRegion.includes('console.warn'),
     'enterMatch tier grant in main.ts',
+  );
+}
+
+// Single grant path (wave 34): grantTierKit used to swallow grantKit's
+// refusal list inside the economy. It had no remaining callers (main
+// grants through grantKit directly, surfaced above), so it is deleted -
+// grantKit is the only way a kit enters a wallet, and its refusals are
+// always returned to a caller who must look at them.
+{
+  const economySource = readFileSync('src/game/economy/economy.ts', 'utf8');
+  const mainSource2 = readFileSync('src/main.ts', 'utf8');
+  check(
+    'grantTierKit is deleted: grantKit is the single grant path',
+    !economySource.includes('grantTierKit') && !mainSource2.includes('grantTierKit'),
+    'grantTierKit symbol in economy/main sources',
+  );
+  const tierRefused = createEconomy(0).grantKit([
+    ...startLoadoutFor('challenge'),
+    'not-a-tool',
+  ]);
+  check(
+    'a refusal inside a tier kit propagates through the single path',
+    tierRefused.length === 1 && tierRefused[0] === 'not-a-tool',
+    tierRefused.join(', '),
   );
 }
 
@@ -1112,7 +1136,7 @@ check(
   truckReloaded.usesLeft('salt') + ' uses of salt',
 );
 const tierTruck = createEconomy(0);
-tierTruck.grantTierKit('challenge');
+tierTruck.grantKit(startLoadoutFor('challenge'));
 check(
   'the challenge kit hands the salt over with its uses as well',
   tierTruck.usesLeft('salt') === USES_PER_CONTAINER.salt &&

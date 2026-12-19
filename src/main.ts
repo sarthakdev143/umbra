@@ -526,13 +526,6 @@ interface EconomyLike {
    */
   grantKit(ids: readonly string[]): readonly string[];
   /**
-   * Grant the kit a tier hands out.
-   *
-   * The wallet takes the kit from the tier table itself, so the wallet and
-   * the tier cannot be told different kits.
-   */
-  grantTierKit(difficulty: Difficulty): void;
-  /**
    * How many uses of a consumable the player has left.
    *
    * The wallet owns the consumables, so this is the counter the investigator
@@ -2644,9 +2637,9 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
   // tier table itself, so the wallet and the tier cannot be told different
   // kits.
   if (tierKit.length) {
-    // grantTierKit(difficulty) is exactly grantKit(startLoadoutFor(difficulty))
-    // and tierKit is that same list off the profile - grant through grantKit
-    // so its refusal list is surfaced here instead of discarded inside.
+    // grantKit is the single grant path (there is no tier wrapper to
+    // swallow its refusal list): tierKit is the profile's own list, off
+    // the tier table, so wallet and tier cannot be told different kits.
     const tierRefused = G.economy?.grantKit(tierKit) ?? [];
     if (tierRefused.length > 0) {
       console.warn('[main] tier kit refused by the wallet:', tierRefused.join(', '));
