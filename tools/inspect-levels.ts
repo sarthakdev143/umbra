@@ -557,6 +557,63 @@ allProblems.push(
 );
 
 allProblems.push(
+  ...check('nothing floats: elevated small props rest on furniture', () => {
+    const problems: string[] = [];
+    for (const spec of MAP_SPECS) {
+      const level = generateLevel(spec, seed);
+      const supporters = level.props
+        .filter((q) => !THROWABLE_KINDS.includes(q.kind))
+        .map((q) => {
+          const model = buildProp(q.kind);
+          return model
+            ? {
+                kind: q.kind,
+                x: q.pos.x,
+                z: q.pos.z,
+                rotY: q.rotY,
+                hx: model.half.x * q.scale,
+                hz: model.half.z * q.scale,
+                top: q.pos.y + model.half.y * 2 * q.scale,
+              }
+            : null;
+        })
+        .filter((s): s is NonNullable<typeof s> => s !== null);
+      for (const prop of level.props) {
+        if (!THROWABLE_KINDS.includes(prop.kind)) continue;
+        const floor = Math.round((prop.pos.y - 1.0) / FLOOR_HEIGHT);
+        const room = level.rooms.find(
+          (r) =>
+            r.floor === floor &&
+            prop.pos.x >= r.rect.minX &&
+            prop.pos.x <= r.rect.maxX &&
+            prop.pos.z >= r.rect.minZ &&
+            prop.pos.z <= r.rect.maxZ,
+        );
+        if (!room) continue;
+        const baseY = room.baseY;
+        if (prop.pos.y < baseY + 0.05) continue;
+        const supported = supporters.some((s) => {
+          if (Math.abs(s.top - prop.pos.y) > 0.03) return false;
+          const dx = prop.pos.x - s.x;
+          const dz = prop.pos.z - s.z;
+          const cos = Math.cos(s.rotY);
+          const sin = Math.sin(s.rotY);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          return Math.abs(lx) <= s.hx + 0.06 && Math.abs(lz) <= s.hz + 0.06;
+        });
+        if (!supported)
+          problems.push(
+            `map "${spec.id}": a ${prop.kind} floats at (${prop.pos.x.toFixed(1)}, ${prop.pos.z.toFixed(1)}) ` +
+              `y=${prop.pos.y.toFixed(2)} in ${room.name} with no furniture top under it`,
+          );
+      }
+    }
+    return problems;
+  }),
+);
+
+allProblems.push(
   ...check('the same seed builds the same building', () => {
     const problems: string[] = [];
     for (const spec of MAP_SPECS) {

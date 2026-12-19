@@ -2388,7 +2388,15 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   const { w, d, rng } = ctx;
   // The furniture that has been placed, so that the small things can lie on
   // it: a book on the shelf, a cup on the table.
-  const placed: Array<{ kind: string; x: number; z: number; top: number }> = [];
+  const placed: Array<{
+    kind: string;
+    x: number;
+    z: number;
+    rotY: number;
+    y0: number;
+    scale: number;
+    top: number;
+  }> = [];
 
   for (const run of spec.walls ?? []) {
     const geometry = WALL_GEOMETRY[run.side];
@@ -2451,6 +2459,9 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
         kind: m.item.kind,
         x,
         z,
+        rotY: geometry.rotY + (m.item.turn ?? 0),
+        y0: m.item.y ?? 0,
+        scale: m.item.scale ?? 1,
         top: halfOf(m.item.kind).y * 2 * (m.item.scale ?? 1),
       });
     }
@@ -2459,11 +2470,12 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   for (const item of spec.centre ?? []) {
     const x = (item.x ?? 0) + rng.float(-0.12, 0.12);
     const z = (item.z ?? 0) + rng.float(-0.12, 0.12);
+    const rotY = item.rotY ?? rng.float(-0.22, 0.22);
     out.push({
       kind: item.kind,
       x,
       z,
-      rotY: item.rotY ?? rng.float(-0.22, 0.22),
+      rotY,
       scale: item.scale,
       y: item.y,
       clutter: item.clutter,
@@ -2472,6 +2484,9 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
       kind: item.kind,
       x,
       z,
+      rotY,
+      y0: item.y ?? 0,
+      scale: item.scale ?? 1,
       top: halfOf(item.kind).y * 2 * (item.scale ?? 1),
     });
   }
@@ -2499,6 +2514,9 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
           kind: grid.kind,
           x,
           z,
+          rotY: 0,
+          y0: 0,
+          scale: grid.scale ?? 1,
           top: halfOf(grid.kind).y * 2 * (grid.scale ?? 1),
         });
         if (grid.with) {
@@ -2514,6 +2532,40 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
       }
     }
   }
+
+  // Whether a placed piece of furniture survives downstream placement.
+  // buildProps (generator) drops what is oversized for the room, what
+  // blocks a doorway and what overlaps something placed before it; hero
+  // furniture is never density-thinned and throwables are exempt, so
+  // those three checks are the whole story. Anything that hosts small
+  // things must pass here first, or the small things are left floating
+  // at the top of a host that was dropped after furnish() returned.
+  const survives = (p: (typeof placed)[number]): boolean => {
+    const half = halfOf(p.kind);
+    const cos = Math.abs(Math.cos(p.rotY));
+    const sin = Math.abs(Math.sin(p.rotY));
+    const hx = (cos * half.x + sin * half.z) * p.scale;
+    const hz = (sin * half.x + cos * half.z) * p.scale;
+    if (hx > w / 2 - 0.12 || hz > d / 2 - 0.12) return false;
+    const cx = Math.max(-(w / 2 - hx - 0.12), Math.min(w / 2 - hx - 0.12, p.x));
+    const cz = Math.max(-(d / 2 - hz - 0.12), Math.min(d / 2 - hz - 0.12, p.z));
+    if (ctx.doors.some((door) => Math.hypot(door.x - cx, door.z - cz) < hx + 0.85))
+      return false;
+    const before = placed.indexOf(p);
+    for (let i = 0; i < before; i++) {
+      const o = placed[i];
+      const oh = halfOf(o.kind);
+      const oc = Math.abs(Math.cos(o.rotY));
+      const os = Math.abs(Math.sin(o.rotY));
+      const ohx = (oc * oh.x + os * oh.z) * o.scale;
+      const ohz = (os * oh.x + oc * oh.z) * o.scale;
+      if (Math.abs(cx - o.x) >= hx + ohx + 0.04) continue;
+      if (Math.abs(cz - o.z) >= hz + ohz + 0.04) continue;
+      if (p.y0 >= o.y0 + o.top - 0.01 || o.y0 >= p.y0 + p.top - 0.01) continue;
+      return false;
+    }
+    return true;
+  };
 
   // The small things that lie about.
   //
@@ -2531,7 +2583,7 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
         z = door.z + rng.float(-0.35, 0.35);
         y = 0;
       } else if (item.on) {
-        const host = placed.find((p) => p.kind === item.on);
+        const host = placed.find((p) => p.kind === item.on && survives(p));
         if (!host) continue;
         x = host.x + (item.dx ?? 0);
         z = host.z + (item.dz ?? 0);
@@ -2569,7 +2621,7 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   const SIDES = ['north', 'south', 'east', 'west'] as const;
   const clearOfDoors = (x: number, z: number, dist: number): boolean =>
     ctx.doors.every((door) => Math.hypot(door.x - x, door.z - z) > dist);
-  const hosts = placed.filter((p) => SURFACE_HOSTS.includes(p.kind));
+  const hosts = placed.filter((p) => SURFACE_HOSTS.includes(p.kind) && survives(p));
   const onTop: Array<{ x: number; z: number; r: number; top: number }> = [];
   const onFloor: Array<{ x: number; z: number; r: number }> = [];
   // Per-map scatter targets, capped by draw calls: every scattered thing is
