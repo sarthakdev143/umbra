@@ -9,8 +9,6 @@
 export const LOADING = {
   /** The first step: the renderer is being built. */
   'loading.renderer': 'Starting renderer',
-  /** The step that builds the physics world. */
-  'loading.physics': 'Building physics',
   /** The step that loads the audio engine. */
   'loading.audio': 'Loading audio',
   /** The step that loads the night sky and the reflections. */
