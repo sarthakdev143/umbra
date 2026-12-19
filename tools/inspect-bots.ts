@@ -433,6 +433,14 @@ section("The bot kit, wired like a player's.");
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
     'spawnBots in main.ts',
   );
+  const smudgeAt = mainSource.indexOf('smudgePiles:');
+  const smudgeRegion = smudgeAt >= 0 ? mainSource.slice(smudgeAt, smudgeAt + 1200) : '';
+  check(
+    'the ghost context smudge piles include every bot kit',
+    smudgeRegion.includes('G.botEquipment.values()') &&
+      smudgeRegion.includes('smudgeStates'),
+    'ghostContext smudgePiles in main.ts',
+  );
 }
 
 console.log('');

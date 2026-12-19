@@ -804,6 +804,7 @@ const G = {
         radius: number;
         broken: boolean;
       }[];
+      readonly smudgeStates: readonly { pos: Vec3; radius: number; t: number }[];
     }
   >(),
   avatars: new Map<string, RemoteAvatar>(),
@@ -3493,11 +3494,22 @@ function ghostContext() {
         payload: { pos },
       });
     },
-    smudgePiles: (G.equipment?.smudgeStates ?? []).map((s) => ({
-      pos: s.pos,
-      radius: s.radius,
-      secondsLeft: s.t,
-    })),
+    smudgePiles: [
+      ...(G.equipment?.smudgeStates ?? []).map((s) => ({
+        pos: s.pos,
+        radius: s.radius,
+        secondsLeft: s.t,
+      })),
+      // Bots burn on the host too: their smoke keeps driving the ghost
+      // out long after the initial blindness, like the player's does.
+      ...[...G.botEquipment.values()].flatMap((eq) =>
+        eq.smudgeStates.map((s) => ({
+          pos: s.pos,
+          radius: s.radius,
+          secondsLeft: s.t,
+        })),
+      ),
+    ],
   };
 }
 
