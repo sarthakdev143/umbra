@@ -286,8 +286,15 @@ test.describe('multiplayer', () => {
       timeout: LONG_TIMEOUT,
     });
 
+    // The payout object can lag the results render on the same publish
+    // path as the wallet credit, so poll for it instead of reading once.
+    await expect
+      .poll(async () => (await payoutOf(a)) !== null, {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toBe(true);
     const payout = await payoutOf(a);
-    expect(payout).not.toBeNull();
     expect(payout!.total).toBeGreaterThan(0);
 
     const ids = await Promise.all([selfId(a), selfId(b)]);
@@ -317,6 +324,12 @@ test.describe('multiplayer', () => {
 
     // The report says where the money came from. The panel sets its labels
     // in capitals, so the text is matched the way a player reads it.
+    await expect
+      .poll(async () => (await a.locator('#results').innerText()).toUpperCase(), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [250],
+      })
+      .toContain('YOU WERE PAID');
     const text = await a.locator('#results').innerText();
     expect(text.toUpperCase()).toContain('YOU WERE PAID');
     expect(text.toUpperCase()).toContain('BASE AWARD');
@@ -456,26 +469,45 @@ test.describe('multiplayer', () => {
       )
       .toBe('wraith');
 
-    const after = await b.evaluate(() => {
-      const g = (
-        window as unknown as {
-          __umbra: {
-            phase: string;
-            transport: { isHost: boolean } | null;
-            session: {
-              match: { players: Record<string, unknown> };
-              journal: { list(): unknown[] };
-            } | null;
-          };
-        }
-      ).__umbra;
-      return {
-        phase: g.phase,
-        host: g.transport?.isHost ?? false,
-        players: Object.keys(g.session?.match.players ?? {}),
-        journal: g.session?.journal.list().length ?? 0,
-      };
-    });
+    const readAfter = () =>
+      b.evaluate(() => {
+        const g = (
+          window as unknown as {
+            __umbra: {
+              phase: string;
+              transport: { isHost: boolean } | null;
+              session: {
+                match: { players: Record<string, unknown> };
+                journal: { list(): unknown[] };
+              } | null;
+            };
+          }
+        ).__umbra;
+        return {
+          phase: g.phase,
+          host: g.transport?.isHost ?? false,
+          players: Object.keys(g.session?.match.players ?? {}),
+          journal: g.session?.journal.list().length ?? 0,
+        };
+      });
+    // Roster, phase and host flag settle on the same publish cadence as
+    // the journal/ghost polls above, so wait for the conjunction instead
+    // of reading the settled state once.
+    await expect
+      .poll(
+        async () => {
+          const s = await readAfter();
+          return (
+            s.phase === 'in_game' &&
+            s.host &&
+            !s.players.includes(hostId) &&
+            s.journal > 0
+          );
+        },
+        { timeout: QUICK_TIMEOUT, intervals: [500] },
+      )
+      .toBe(true);
+    const after = await readAfter();
     expect(after.phase).toBe('in_game');
     expect(after.host).toBe(true);
     // The investigator that left is gone from the roster...
