@@ -16,6 +16,7 @@ import type { PlayerState, Vec3 } from '../src/core/types.js';
 import {
   createObjectiveSystem,
   hintRange,
+  ITEM_FLOOR_CLEARANCE,
   isPhysicalObjective,
   OBJECTIVE_KINDS,
   OBJECTIVE_RULES,
@@ -277,6 +278,51 @@ console.log('\nTHE FRAGILE URN');
     for (let i = 0; i < 20; i++) bone.update(0.2, sprintCtx(true));
     check('sustained sprint does not shatter the bone', !bone.destroyed());
   }
+}
+
+{
+  // The carrier dies: the item drops where they fell instead of riding
+  // the corpse — carrierId clears, the drop is announced, and another
+  // investigator can pick it up again from the spot.
+  const objectives = createObjectiveSystem();
+  const item = objectives.spawn('bone', level, 4242)!;
+  const dropEvents: string[] = [];
+  const ctxWith = (players: PlayerState[]) =>
+    makeContext({
+      players,
+      emit: (e) => {
+        dropEvents.push(e.kind);
+      },
+    });
+  objectives.tryPickup('p1', item.pos);
+  objectives.update(1 / 60, ctxWith([playerAt(van)]));
+  objectives.update(1 / 60, ctxWith([{ ...playerAt(van), dead: true }]));
+  const droppedAtDeath = objectives.carrierId === null && !item.carried;
+  const rescuer = { ...playerAt(item.pos), id: 'p2' };
+  const repicked = objectives.tryPickup('p2', rescuer.pos);
+  check(
+    'a dead carrier drops the item for the next investigator',
+    droppedAtDeath && dropEvents.includes('objectiveDrop') && repicked,
+    `carrierId ${objectives.carrierId}, events ${dropEvents.join(',')}, repicked ${repicked}`,
+  );
+}
+
+{
+  // A dropped item rests on the ground where it fell — including
+  // dropped outside every room (the van), where it settles to the
+  // exterior ground instead of hovering at chest height.
+  const objectives = createObjectiveSystem();
+  const item = objectives.spawn('bone', level, 4242)!;
+  objectives.tryPickup('p1', item.pos);
+  objectives.update(1 / 60, makeContext({ players: [playerAt(van)] }));
+  const dropped = objectives.drop('p1', van);
+  for (let i = 0; i < 3; i++) objectives.update(1 / 60, makeContext());
+  const restY = level.bounds.min.y + ITEM_FLOOR_CLEARANCE;
+  check(
+    'a dropped item rests on the ground where it was dropped',
+    dropped && objectives.carrierId === null && Math.abs(item.pos.y - restY) < 0.05,
+    `y=${item.pos.y.toFixed(3)} against exterior rest ${restY.toFixed(3)}`,
+  );
 }
 
 console.log('\nTHE GHOST HAS A FAIR CHANCE');

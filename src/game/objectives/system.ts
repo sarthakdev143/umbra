@@ -292,7 +292,26 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       ? ctx.players.find((player) => player.id === item.carrierId)
       : undefined;
 
-    if (item.carried) {
+    if (item.carried && (!carrier || carrier.dead)) {
+      // The carrier is dead or gone: the item drops where they fell
+      // instead of riding the corpse forever (which also locked it
+      // against pickup). Same transition as an explicit drop, then the
+      // floor settle below takes it from there.
+      const goneId = item.carrierId;
+      item.carried = false;
+      item.carrierId = null;
+      this.sprintTimer = 0;
+      this.sprintWarned = false;
+      this.falling = true;
+      this.fallHeight = DROP_FALL;
+      this.fallVelocity = 0;
+      ctx.emit({
+        kind: 'objectiveDrop',
+        pos: { ...item.pos },
+        id: item.id,
+        data: { itemKind: item.kind, playerId: goneId },
+      });
+    } else if (item.carried) {
       // The urn is fragile in the carrier's hands: sustained sprinting
       // rattles it (warning at half the limit), then shatters it. The
       // timer is consecutive - any non-sprint frame resets it, so brief
@@ -480,6 +499,12 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   }
 
   private floorFor(x: number, z: number, fallback: number): number {
-    return this.level ? floorHeightAt(this.level, x, z, fallback) : fallback;
+    if (!this.level) return fallback;
+    // NaN sentinel: floorHeightAt returns the fallback untouched when no
+    // room contains the point, which would leave an item dropped outside
+    // every room (porch, yard) hovering at chest height forever. Outside
+    // is the exterior ground: the level bounds' floor.
+    const found = floorHeightAt(this.level, x, z, Number.NaN);
+    return Number.isNaN(found) ? this.level.bounds.min.y : found;
   }
 }
