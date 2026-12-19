@@ -7,10 +7,20 @@
  * tools/run-inspect.mjs uses, and says which ones passed and which ones did
  * not.
  *
- * Usage: node tools/run-all-inspect.mjs
+ * Usage: node tools/run-all-inspect.mjs [--jobs N]
  *
  * Each inspector runs in its own process, because an inspector that fails
  * calls process.exit(1) and one that crashes must not take the rest with it.
+ *
+ * --jobs N (1-8) runs up to N inspectors at once. The default is 1, today's
+ * serial behaviour byte for byte: the development laptop has two cores, so
+ * parallelism there would only thrash. --jobs is a deliberate opt-in for
+ * stronger machines. It is never wired into CI: the gate runs every
+ * inspector validator individually (tools/inspect-*.ts are bound in
+ * .gravitas/contracts/core-systems.json), so this script staying serial by
+ * default cannot slow the gate path down. The per-inspector timeout is
+ * unchanged at every jobs level; with --jobs 1 the worst-case wall clock is
+ * the sum of the individual caps, and it shrinks roughly by the jobs factor.
  */
 
 import { spawn } from 'node:child_process';
@@ -106,6 +116,33 @@ const lastLine = (text) => {
   return lines.length ? lines[lines.length - 1] : '(nothing printed)';
 };
 
+/** How many inspectors may run at once: --jobs N or --jobs=N, default 1. */
+const parseJobs = () => {
+  const argv = process.argv.slice(2);
+  let raw;
+  let found = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--jobs') {
+      found = true;
+      raw = argv[i + 1];
+      i += 1;
+    } else if (argv[i].startsWith('--jobs=')) {
+      found = true;
+      raw = argv[i].slice('--jobs='.length);
+    }
+  }
+  if (!found) return 1;
+  const jobs = Number(raw);
+  if (raw === undefined || !Number.isInteger(jobs) || jobs < 1 || jobs > 8) {
+    console.error(
+      '--jobs must be an integer between 1 and 8, got "' + raw + '"; refusing to run',
+    );
+    process.exit(2);
+  }
+  return jobs;
+};
+const jobs = parseJobs();
+
 const names = findInspectors();
 if (names.length === 0) {
   console.error('no inspectors found in tools/');
@@ -115,8 +152,7 @@ if (names.length === 0) {
 console.log('Running ' + names.length + ' inspector(s) from tools/\n');
 
 const failed = [];
-for (const name of names) {
-  const result = await runOne(name);
+const report = (name, result) => {
   if (result.code === 0) {
     console.log(
       'ok    ' + name.padEnd(28) + 'exit 0  ' + lastLine(result.out || result.err),
@@ -140,7 +176,22 @@ for (const name of names) {
       );
     }
   }
-}
+};
+
+// One pool path for every jobs level: with --jobs 1 the single worker walks
+// the sorted list in order, which is exactly the old serial loop. Lines
+// print on completion, so under parallelism their order may differ; the
+// summary below sorts failures by name so the verdict is deterministic.
+let cursor = 0;
+const worker = async () => {
+  while (cursor < names.length) {
+    const name = names[cursor];
+    cursor += 1;
+    report(name, await runOne(name));
+  }
+};
+await Promise.all(Array.from({ length: Math.min(jobs, names.length) }, () => worker()));
+failed.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 console.log('');
 if (failed.length === 0) {
