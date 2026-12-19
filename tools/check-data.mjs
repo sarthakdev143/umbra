@@ -92,15 +92,6 @@ if ('sanityDrainPerSec' in CONFIG.ghost) {
   );
 }
 
-// S13/S15: the ghost proximity drain is GHOST_PROXIMITY_DRAIN_PER_SEC in
-// src/game/sanity.ts, sourced from CONFIG.sanity.decayNearGhost. The old
-// second constant had no reader after the alias; pin its absence.
-if ('sanityDrainPerSec' in CONFIG.ghost) {
-  fail(
-    'CONFIG.ghost.sanityDrainPerSec exists again: GHOST_PROXIMITY_DRAIN_PER_SEC in src/game/sanity.ts is the sole source',
-  );
-}
-
 const pad = (s, n) => String(s).padEnd(n, ' ');
 const line = (label, value) => `  ${pad(label, 34)}${value}`;
 

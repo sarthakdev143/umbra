@@ -1023,7 +1023,9 @@ console.log('\nTHE CURVE');
  * The kinds of contract the lobby offers.
  *
  * The rules layer has seven kinds and three payout groups: identify pays the
- * base, the bone and the urn pay 1.45 of it and every other kind pays 1.2.
+ * base, the bone, the urn and the relic pay 1.45 of it (the relic since the
+ * sealed-relic slice - evidence work plus the carry), and photo, smudge and
+ * escape pay 1.2.
  */
 const CONTRACT_KINDS = [
   'identify',
@@ -1064,6 +1066,37 @@ function nightCost(difficulty: Difficulty): number {
  * have to pay for before the player has bought everything there is.
  */
 const CATALOGUE_COST = UPGRADE_CATALOGUE.reduce((sum, level) => sum + level.cost, 0);
+
+// The relic pays the bone/urn multiplier (1.45x), not the 1.2x group: same
+// ghost and survivors, its award equals the bone's and beats the photo's.
+{
+  const relicTotal = contractReward(
+    'medium',
+    'relic',
+    CURVE_GHOST,
+    true,
+    FULL_TEAM,
+  ).total;
+  const boneTotal = contractReward(
+    'medium',
+    'bone',
+    CURVE_GHOST,
+    true,
+    FULL_TEAM,
+  ).total;
+  const photoTotal = contractReward(
+    'medium',
+    'photo',
+    CURVE_GHOST,
+    true,
+    FULL_TEAM,
+  ).total;
+  check(
+    'the relic pays the bone multiplier (1.45x), not the 1.2x group',
+    relicTotal === boneTotal && relicTotal > photoTotal,
+    'relic $' + relicTotal + ', bone $' + boneTotal + ', photo $' + photoTotal,
+  );
+}
 
 for (const tier of DIFFICULTY_ORDER) {
   const cost = nightCost(tier);

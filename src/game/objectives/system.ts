@@ -135,7 +135,7 @@ const HINT_RANGE_MAX = 30;
  * keys cannot: the relic is the hard objective and the keys are the way out,
  * and neither of them is lost to a ghost that happens to walk past.
  */
-const DESTROYABLE_KINDS: readonly ObjectiveKind[] = ['bone', 'urn'];
+export const DESTROYABLE_KINDS: readonly ObjectiveKind[] = ['bone', 'urn'];
 
 /**
  * Sustained carrier sprint that shatters the urn, in seconds - mirroring
@@ -228,6 +228,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     this.level = level;
     this.vanPos = null;
     this.carrierPos = null;
+    this.readings = 0;
     this.pending.length = 0;
     this.falling = false;
     this.fallHeight = 0;
