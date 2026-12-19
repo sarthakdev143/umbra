@@ -10,6 +10,7 @@
  * Run: node tools/run-inspect.mjs tools/inspect-player.ts
  */
 
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 
 import { CONFIG } from '../src/core/config.js';
@@ -309,6 +310,68 @@ console.log('\nThe teleport: placeAt must not carry velocity with it.');
     `held ${heldHalf.toFixed(3)} under the slab, ${capsuleHalfHeight(rig.player).toFixed(3)} after teleport`,
   );
   inputState.crouch = false;
+}
+
+/* ------------------------------------------------------- the sloped ceiling */
+
+console.log('\nThe sloped ceiling: stand-up waits where the slope is low.');
+
+// A pitched slab (rotated about Z, underside rising with +x): at the
+// spawn spot its underside is ~1.6 m — above the crouched capsule
+// (1.37 m) but below the standing one (2.02 m). Releasing crouch there
+// must hold; walking up-slope to where the underside clears 2.02 m must
+// let the stand-up complete, with the eye never crossing the slope.
+{
+  const rig = await makeRig(FOOT_REST);
+  const slopeCentreY = 1.71;
+  const theta = (20 * Math.PI) / 180;
+  const quat = {
+    x: 0,
+    y: 0,
+    z: Math.sin(theta / 2),
+    w: Math.cos(theta / 2),
+  };
+  const slabBody = rig.physics.world.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed().setTranslation(0, slopeCentreY, 0).setRotation(quat),
+  );
+  rig.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(4, 0.1, 3), slabBody);
+  const undersideAt = (x: number) =>
+    slopeCentreY - 0.1 / Math.cos(theta) + Math.tan(theta) * x;
+
+  inputState.crouch = true;
+  inputState.forward = 0;
+  rig.drive(1);
+  const crouchedHalf = capsuleHalfHeight(rig.player);
+
+  inputState.crouch = false;
+  rig.drive(1);
+  const heldHalf = capsuleHalfHeight(rig.player);
+  check(
+    'stand-up holds where the slope is low',
+    Math.abs(crouchedHalf - 0.365) < 0.02 && Math.abs(heldHalf - crouchedHalf) < 0.02,
+    `half-height ${heldHalf.toFixed(3)} held under slope underside ${undersideAt(0).toFixed(2)}m`,
+  );
+
+  rig.player.yaw = -Math.PI / 2;
+  inputState.forward = 1;
+  let worstEyeClearance = -Infinity;
+  let stoodAtX: number | null = null;
+  rig.drive(3, (p) => {
+    worstEyeClearance = Math.max(
+      worstEyeClearance,
+      rig.camera.position.y - undersideAt(p.position.x),
+    );
+    if (stoodAtX === null && capsuleHalfHeight(p) > 0.6) stoodAtX = p.position.x;
+  });
+  inputState.forward = 0;
+  check(
+    'walking up-slope lets the stand-up complete under the eye line',
+    Math.abs(capsuleHalfHeight(rig.player) - 0.69) < 0.02 &&
+      worstEyeClearance < 0.02 &&
+      stoodAtX !== null &&
+      stoodAtX < 3.8,
+    `half-height ${capsuleHalfHeight(rig.player).toFixed(3)}, stood at x=${stoodAtX?.toFixed(1) ?? 'never'} (slab edge 4.0), worst eye-minus-slope ${worstEyeClearance.toFixed(3)}m`,
+  );
 }
 
 console.log('');

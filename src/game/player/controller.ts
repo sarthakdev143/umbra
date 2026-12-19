@@ -144,9 +144,10 @@ export class PlayerController {
   /** Teleport (used on respawn and on map load). */
   placeAt(p: { x: number; y: number; z: number }): void {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
-    // A teleport must not read back as velocity: the vertical velocity
-    // is worked out from linvel(), and a kinematic body derives that
-    // from the last step's displacement — including this jump.
+    // A teleport must not carry velocity with it. Vertical velocity is
+    // owned state (gravity accumulates it, a jump assigns it, grounded
+    // resets it), so the destination starts from zero — a jump in flight
+    // or a fall cannot relaunch or sink the investigator from here.
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
     this.vy = 0;
     this.lastPos.set(p.x, p.y, p.z);
