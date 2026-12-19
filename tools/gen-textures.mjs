@@ -296,6 +296,16 @@ const PROFILES = {
     colorVariation: 0.2,
     aoStrength: 0.6,
   },
+  fabric: {
+    base: [112, 106, 96],
+    tint: [88, 82, 74],
+    roughness: [0.88, 1.0],
+    octaves: 7,
+    freq: 12,
+    strength: 2.4,
+    colorVariation: 0.14,
+    aoStrength: 0.5,
+  },
   gravel: {
     base: [124, 118, 108],
     tint: [88, 84, 76],

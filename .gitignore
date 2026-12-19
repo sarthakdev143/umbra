@@ -16,6 +16,7 @@ public/assets/textures/*
 !public/assets/textures/ceramic_tile/
 !public/assets/textures/plaster_accent/
 !public/assets/textures/gravel/
+!public/assets/textures/fabric/
 public/assets/hdri
 public/assets/audio
 public/assets/models
