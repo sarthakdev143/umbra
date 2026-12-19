@@ -65,7 +65,7 @@ import type {
   LightInstance,
   PropInstance,
 } from '../src/game/data/schema.js';
-import { tierFor } from '../src/game/rules/difficulty.js';
+import { DIFFICULTY_PROFILES, tierFor } from '../src/game/rules/difficulty.js';
 import type { TierProfile } from '../src/game/rules/tier.js';
 import type { LevelData, PlacedRoom } from '../src/game/level/types.js';
 import type { PlayerId, PlayerState, Vec3, WorldEvent } from '../src/core/types.js';
@@ -697,6 +697,59 @@ console.log('\nThe tier bonus: every threshold path, and the gap honest ghosts s
     'a permanent-hunt tier takes no gap even while the team holds on',
     huntStartsAfterFirst({ ...def('spirit'), tier: tierFor('challenge') }, 100) >= 2,
     'second hunt inside 12s at full sanity on challenge',
+  );
+}
+
+{
+  // Cadence numbers, measured: with the team holding on (never broken),
+  // the first hunt arrives on patience alone at the tier's interval —
+  // 120 - frequency*50, jitter 1 on the first wait — so easy really is
+  // the rarest and insane really is the most frequent, by the amounts
+  // the table claims. And exactly one ghost in the rules takes no
+  // breather at all.
+  const firstHuntAt = (tierName: 'easy' | 'insane'): number => {
+    const profile = DIFFICULTY_PROFILES[tierName];
+    const level = roomLevel('hallway', 20);
+    const player = makePlayer('p1', { x: 20, y: 0, z: 0 }, 100);
+    const rig = makeRig(level, [player]);
+    const ghost = createGhostController(
+      {
+        ...def('spirit'),
+        huntFrequency: profile.huntFrequency,
+        tier: tierFor(tierName),
+      },
+      rig.ctx,
+    );
+    const expected = 120 - profile.huntFrequency * 50;
+    for (let t = 0; t < expected + 15; t += 0.5) {
+      drive(ghost, rig, 0.5);
+      if (
+        rig.events.some((e) => e.kind === 'ghostEvent' && e.data?.type === 'huntStart')
+      ) {
+        return rig.ctx.time;
+      }
+    }
+    return -1;
+  };
+  const easyAt = firstHuntAt('easy');
+  const insaneAt = firstHuntAt('insane');
+  const easyBase = 120 - DIFFICULTY_PROFILES.easy.huntFrequency * 50;
+  const insaneBase = 120 - DIFFICULTY_PROFILES.insane.huntFrequency * 50;
+  check(
+    'patience hunts arrive on the tier interval, easy rarest',
+    Math.abs(easyAt - easyBase) < 5 &&
+      Math.abs(insaneAt - insaneBase) < 5 &&
+      easyAt > insaneAt + 10,
+    `easy first hunt ${easyAt.toFixed(1)}s (base ${easyBase}), insane ${insaneAt.toFixed(1)}s (base ${insaneBase})`,
+  );
+
+  const noBreather = Object.entries(GHOST_RULES)
+    .filter(([, rule]) => rule.huntCooldownFactor === 0)
+    .map(([id]) => id);
+  check(
+    'exactly one ghost takes no breather at all',
+    noBreather.join(',') === 'aswang',
+    noBreather.join(', ') || 'none',
   );
 }
 
