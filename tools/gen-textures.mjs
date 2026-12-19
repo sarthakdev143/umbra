@@ -358,8 +358,8 @@ const PROFILES = {
     aoStrength: 0.5,
   },
   leather: {
-    base: [150, 105, 78],
-    tint: [108, 72, 52],
+    base: [232, 222, 208],
+    tint: [167, 152, 139],
     roughness: [0.55, 0.8],
     octaves: 8,
     freq: 10,

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T06:10:30.800Z",
+  "generated": "2026-12-19T06:14:08.653Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -480,13 +480,13 @@
         "displacement": "textures/leather/Displacement.png"
       },
       "mapSizes": {
-        "color": 200784,
+        "color": 316289,
         "normal": 543837,
         "roughness": 133287,
         "ao": 175355,
         "displacement": 268623
       },
-      "size": 1321886,
+      "size": 1437391,
       "source": "procedural://tools/gen-textures.mjs",
       "sourcePage": "docs/reference/assets.md",
       "sourceAssetId": null,
