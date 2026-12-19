@@ -861,6 +861,22 @@ export class GameSession {
     const y = num(raw.y);
     const z = num(raw.z);
     if (x === null || y === null || z === null) return;
+    // World bounds, drop-don't-clamp: a clamped teleport still lies about
+    // where the sender stands and the ghost targets from poses; dropping
+    // keeps the last honest pose, which staleness handling covers.
+    // Extents sourced from the level planner, duplicated here rather than
+    // importing it into the session layer: CELL=2m and gridW<=40 /
+    // gridD<=32 cells (level/rooms.ts:28,380-381) give an 80x64m building;
+    // the van spawn sits 4m beyond bounds.min.z (level/generator.ts:1234),
+    // so an 8m exterior margin (van offset + 2 cells) covers honest truck
+    // poses. Y: 10 floors max (data/maps.ts:16) x 3m (rooms.ts:29) = 30m,
+    // +2m jump apex/headroom (jumpSpeed 4.2, core/config.ts:23); below
+    // ground the fall-rescue threshold (main.ts:4147, floor-1.2/spawn-3)
+    // bounds how far a falling pose can dip before rescue.
+    if (x < -8 || x > 88 || z < -8 || z > 72 || y < -3 || y > 32) {
+      console.warn('[session] rejected out-of-bounds pose from ' + id);
+      return;
+    }
     // Sanity/stamina are clamped to their real maxima (CONFIG.sanity.max
     // and CONFIG.stamina.max, src/core/config.ts:29,40): a claimed 9999
     // sanity must not make the sender unhuntable to the ghost.

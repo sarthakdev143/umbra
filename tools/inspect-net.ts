@@ -803,6 +803,66 @@ check(
   String(poseOf()?.stamina),
 );
 
+// World bounds: a pose far outside the building is dropped whole (last
+// good pose kept); in-bounds and at-bound poses record normally.
+sendPose({
+  x: 10000,
+  y: 1,
+  z: 1,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+sendPose({
+  x: 1,
+  y: 1,
+  z: -10000,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await sleep(150);
+check(
+  'a pose far outside the building is dropped (last good kept)',
+  poseOf()?.x === 1 && poseOf()?.z === 1,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 40,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.x === 40, 'the in-bounds pose to arrive');
+check(
+  'an in-bounds pose is recorded',
+  poseOf()?.x === 40 && poseOf()?.z === 40,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 88,
+  y: 32,
+  z: 72,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.x === 88, 'the at-bound pose to arrive');
+check(
+  'a pose exactly at the bound is recorded',
+  poseOf()?.x === 88 && poseOf()?.y === 32 && poseOf()?.z === 72,
+  JSON.stringify(poseOf()),
+);
 // Moving dead claims never confirm: each step re-anchors the claim.
 for (let i = 0; i < 10; i++) {
   sendPose({
