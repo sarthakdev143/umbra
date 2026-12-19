@@ -2109,6 +2109,89 @@ console.log('\nThe states.');
 }
 
 {
+  // The Mimic binds afresh every time it copies the Banshee. Copying is
+  // dynamic (every 30-120s), so: stalk A under the Mimic's own rules,
+  // copy Banshee and bind A, keep A across a sanity flip, copy away to
+  // the Spirit and back — the stale binding must not survive the copies,
+  // and the re-copied Banshee binds whoever it notices next (b here).
+  let pickValue = 0.05;
+  const level = roomLevel('hallway', 20);
+  const a = makePlayer('a', { x: 8, y: 0, z: 0 }, 40);
+  const b = makePlayer('b', { x: 15, y: 0, z: 0 }, 100);
+  const rig = makeRig(level, [a, b], undefined, () => pickValue);
+  const mimic = createGhostController(def('the_mimic'), rig.ctx);
+  const copiesOf = (id: string) =>
+    rig.events.filter(
+      (e) =>
+        e.kind === 'ghostEvent' && e.data?.type === 'mimic' && e.data?.copies === id,
+    ).length;
+  const driveUntilCopy = (id: string, maxSeconds: number) => {
+    const before = copiesOf(id);
+    for (let t = 0; t < maxSeconds && copiesOf(id) === before; t += 0.5) {
+      drive(mimic, rig, 0.5);
+    }
+  };
+  const endHuntByLosingTarget = () => {
+    rig.ctx.players.splice(0, rig.ctx.players.length, b);
+    drive(mimic, rig, 0.5);
+    rig.ctx.players.splice(0, rig.ctx.players.length, a, b);
+    drive(mimic, rig, 1);
+  };
+
+  drive(mimic, rig, 0.5);
+  driveUntilCopy('banshee', 40);
+  const copiedBansheeFirst = copiesOf('banshee') > 0;
+  mimic.forceHunt();
+  drive(mimic, rig, 0.5);
+  const firstTarget = mimic.state.targetId;
+  endHuntByLosingTarget();
+  a.sanity = 100;
+  b.sanity = 5;
+  mimic.forceHunt();
+  drive(mimic, rig, 0.5);
+  const secondTarget = mimic.state.targetId;
+  endHuntByLosingTarget();
+
+  pickValue = 0.81;
+  driveUntilCopy('spirit', 45);
+  const copiedSpirit = copiesOf('spirit') > 0;
+  pickValue = 0.05;
+  // The Spirit copy set the next timer with the 0.81 roll still live:
+  // 30 + 0.81 * 90 ~= 103s out, so this poll runs long.
+  driveUntilCopy('banshee', 140);
+  const copiedBansheeAgain = copiesOf('banshee') > 1;
+  check(
+    'the Mimic copies Banshee, then Spirit, then Banshee again',
+    copiedBansheeFirst && copiedSpirit && copiedBansheeAgain,
+    `banshee x${copiesOf('banshee')}, spirit x${copiesOf('spirit')}`,
+  );
+  check(
+    'the copied Banshee binds its first hunt target and keeps it',
+    firstTarget === 'a' && secondTarget === 'a',
+    `first hunt ${firstTarget}, second hunt ${secondTarget} with b lowest`,
+  );
+
+  if (mimic.state.mode === 'hunt') {
+    rig.ctx.players.splice(0, rig.ctx.players.length);
+    drive(mimic, rig, 0.5);
+    rig.ctx.players.splice(0, rig.ctx.players.length, a, b);
+    drive(mimic, rig, 1);
+  }
+  b.pos.x = mimic.position.x + 5;
+  b.pos.z = mimic.position.z;
+  a.pos.x = mimic.position.x + 18;
+  a.pos.z = mimic.position.z;
+  drive(mimic, rig, 0.5);
+  mimic.forceHunt();
+  drive(mimic, rig, 0.5);
+  check(
+    'the re-copied Banshee binds afresh, not to the stale investigator',
+    mimic.state.targetId === 'b',
+    `hunt after re-copy targets ${mimic.state.targetId}`,
+  );
+}
+
+{
   // The Yokai's hunt sense range gates picking up a victim, not starting
   // the hunt: a hunt begun with everybody beyond 8 metres still runs and
   // chases, but it cannot kill past 8 metres.

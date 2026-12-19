@@ -1240,6 +1240,26 @@ class GhostBrain implements GhostController {
     if (Object.keys(copied).length === 0) return;
     this.copiedFrom = pick.id;
     this.rule = { ...this.baseRule, ...copied };
+    // Copy-carried state belongs to the identity being left, not the one
+    // copied: a target binding, curse, age or flame count earned under
+    // the old rules must not leak into the new ones. The hunt in flight,
+    // if any, keeps its target; everything else starts fresh, exactly as
+    // the copied ghost would at the moment it was copied.
+    this.bansheeTargetId = null;
+    if (this.mode !== 'hunt') this.targetId = null;
+    this.enragedState = false;
+    this.ageSteps = 0;
+    this.ageTimer = 0;
+    this.calm = true;
+    this.stateTimer = this.rule.stateSeconds ?? 25;
+    this.flamesBlown = 0;
+    this.curseTimers.clear();
+    this.cursedSet.clear();
+    this.propsMovedCount = 0;
+    this.propHome.clear();
+    this.movedPropIds.clear();
+    this.ghostMovedProps.clear();
+    this.seenSeconds = 0;
     ctx.emit({
       kind: 'ghostEvent',
       pos: this.pos,
