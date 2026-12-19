@@ -193,6 +193,11 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('heartbeat_single', { space: 'local', gain: 0.8, duration: 1.2 })],
   },
 
+  /* A sealed relic refused the pickup: a dull mechanical click. */
+  objectiveSealed: {
+    sounds: [proc('switchClick', { space: 'local', gain: 0.6, duration: 0.12 })],
+  },
+
   /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
     sounds: [

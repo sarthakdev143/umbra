@@ -270,12 +270,17 @@ function worldEventKinds(): string[] {
   const source = readFileSync(repoPath('src', 'core', 'types.ts'), 'utf8');
   const match = /export type WorldEventKind\s*=\s*([\s\S]*?);/.exec(source);
   if (!match) return [];
+  // Strip comments first: an apostrophe in prose ("the relic's seal") would
+  // otherwise pair with the next kind's quote and invent a bogus kind.
+  const body = match[1]
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '');
   const kinds: string[] = [];
   const re = /'([^']+)'/g;
-  let found = re.exec(match[1]);
+  let found = re.exec(body);
   while (found) {
     kinds.push(found[1]);
-    found = re.exec(match[1]);
+    found = re.exec(body);
   }
   return kinds;
 }
