@@ -2572,8 +2572,14 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   const hosts = placed.filter((p) => SURFACE_HOSTS.includes(p.kind));
   const onTop: Array<{ x: number; z: number; r: number; top: number }> = [];
   const onFloor: Array<{ x: number; z: number; r: number }> = [];
-  // The big buildings get fewer scatterings a room: every scattered thing
-  // is its own draw call, and the largest maps were already near the budget.
+  // Per-map scatter targets, capped by draw calls: every scattered thing is
+  // its own draw call, so calls are the binding budget, not triangles.
+  // Measured worst-seed maxima (3 seeds): brownstone 180 calls / 235,260
+  // tris at target 4 (triangle headroom allowed 4; calls bound it there,
+  // one more per room breaches), sunny_meadows 177 calls at its unchanged
+  // target 3 (bound at baseline, before any raise), maple_lodge 175 at the
+  // default 6. The rule held throughout: at least 10% call headroom
+  // (180 of 200) and 21% triangle headroom on every map.
   const SCATTER_BY_MAP: Record<string, number> = {
     brownstone: 4,
     sunny_meadows: 3,
