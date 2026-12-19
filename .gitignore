@@ -26,7 +26,8 @@ public/assets/textures/*
 !public/assets/textures/plastic/
 !public/assets/textures/leaf/
 !public/assets/textures/glass/
-public/assets/hdri
+public/assets/hdri/*
+!public/assets/hdri/moonless_golf_1k.hdr
 public/assets/audio
 public/assets/models
 e2e-artifacts
