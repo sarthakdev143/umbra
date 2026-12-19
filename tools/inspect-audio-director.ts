@@ -932,6 +932,108 @@ check(
   heldOn.length ? heldOn.join(', ') + ' still running' : 'every handle stopped',
 );
 
+/* ------------------------------------------------------------ the voice range */
+
+console.log('\nTHE VOICE RANGE');
+
+// An engine that records the spatial plays with their options, so the
+// range a voice was limited to is observable (loop engine above ignores
+// opts). Wave 58: the Myling's 12 m rule range reaches playSpatial when
+// the ctx carries the ghost id, and is undefined without one (client
+// secrecy by design: the snapshot id never travels, and the range must
+// not reveal which ghost it is).
+class RangeEngine implements AudioEngine {
+  readonly spatial: { id: unknown; maxDistance?: number }[] = [];
+  readonly ready = true;
+  readonly context: AudioContext | null = null;
+  async init(): Promise<void> {}
+  async resume(): Promise<void> {}
+  playOneShot(): void {}
+  playSpatial(
+    id: string,
+    _pos: unknown,
+    opts?: { maxDistance?: number },
+  ): AudioHandle {
+    this.spatial.push({ id, maxDistance: opts?.maxDistance });
+    return {
+      stop: () => undefined,
+      setGain: () => undefined,
+      setPosition: () => undefined,
+      setLevel: () => undefined,
+    };
+  }
+  setListener(): void {}
+  setBus(): void {}
+  setAmbience(): void {}
+  stopAll(): void {}
+  duck(): void {}
+  setMasterVolume(): void {}
+  setOcclusionProvider(): void {}
+}
+
+const rangeCtx = (ghostId: string | undefined) => ({
+  player: {
+    pos: { x: 0, y: 0, z: 0 },
+    carrying: null,
+    flashlightOn: false,
+    sanity: 100,
+    moving: false,
+    sprinting: false,
+    surface: 'wood',
+  },
+  ghost: {
+    id: ghostId,
+    pos: { x: 5, y: 0, z: 0 },
+    mode: 'hunt',
+    distance: 5,
+    visible: true,
+  },
+  active: true,
+  events: { events: [] },
+  dt: 1 / 60,
+});
+
+const mylingEngine = new RangeEngine();
+const mylingDirector = createAudioDirector(mylingEngine as unknown as AudioEngine);
+for (let i = 0; i < 90; i++) {
+  mylingDirector.update(rangeCtx('myling') as never);
+}
+check(
+  'the Myling hunt voice is limited to its 12 m rule range',
+  mylingEngine.spatial.some((s) => s.maxDistance === 12),
+  JSON.stringify(mylingEngine.spatial),
+);
+mylingDirector.dispose();
+
+const noIdEngine = new RangeEngine();
+const noIdDirector = createAudioDirector(noIdEngine as unknown as AudioEngine);
+for (let i = 0; i < 90; i++) {
+  noIdDirector.update(rangeCtx(undefined) as never);
+}
+check(
+  'without a ghost id the range is undefined (client secrecy by design)',
+  noIdEngine.spatial.length > 0 &&
+    noIdEngine.spatial.every((s) => s.maxDistance === undefined),
+  JSON.stringify(noIdEngine.spatial),
+);
+noIdDirector.dispose();
+
+// The event path resolves the range from the event's own ghost data, so
+// it carries even where the snapshot id does not.
+const eventEngine = new RangeEngine();
+const eventDirector = createAudioDirector(eventEngine as unknown as AudioEngine);
+eventDirector.update({
+  ...rangeCtx(undefined),
+  events: {
+    events: [{ kind: 'ghostEvent', data: { ghost: 'myling', type: 'scream' } }],
+  },
+} as never);
+check(
+  'a ghost voice event carries its rule range from the event ghost',
+  eventEngine.spatial.some((s) => s.maxDistance === 12),
+  JSON.stringify(eventEngine.spatial),
+);
+eventDirector.dispose();
 console.log('');
 if (failures.length) {
   console.error(failures.length + ' check(s) failed:');

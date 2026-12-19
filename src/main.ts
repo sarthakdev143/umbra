@@ -4115,8 +4115,13 @@ function frame(now: number): void {
         ? {
             // The id lets the director ask the rules table how far this
             // ghost's own voice carries. The Myling is only heard within
-            // twelve metres.
-            id: G.ghostState.id,
+            // twelve metres. On the host this reads the controller's own
+            // state by certainty (wave 58): the snapshot echo landing in
+            // G.ghostState is wire-shaped with the id stripped for secrecy,
+            // which left the range undefined on the host itself. Clients
+            // receive no id by design; there the range stays undefined
+            // rather than revealing which ghost it is.
+            id: G.ghost?.state.id ?? G.ghostState.id,
             audio: G.ghostState.audio,
             pos: G.ghostState.pos,
             mode: G.ghostState.mode,
