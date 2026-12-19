@@ -2263,7 +2263,7 @@ async function buildMenuScene(): Promise<void> {
         doorClear(c) > doorClear(best) ? c : best,
       );
       const eyeY = baseY + 1.62;
-      const targetY = baseY + 1.3;
+      const targetY = baseY + 1.55;
       const dx = room.pos.x - corner.x;
       const dz = room.pos.z - corner.z;
       G.menuCam = {

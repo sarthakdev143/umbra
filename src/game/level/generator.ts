@@ -705,16 +705,16 @@ interface Fitting {
 /**
  * A warm pendant over the table: the fitting a house has in every main room.
  *
- * Nine candela puts a warm pool under the lamp the torch still wins
- * against at arm's length, so the room reads before the torch comes out
- * but the far corner stays dark.
+ * Seven and a half candela at a steeper decay puts a warm pool under
+ * the lamp with dark falling off toward the corners, so the room reads
+ * before the torch comes out but is never flat.
  */
 const PENDANT: Fitting = {
   kind: 'pendant',
   color: 0xffd9a0,
-  intensity: 9,
+  intensity: 7.5,
   distance: 9,
-  decay: 1.35,
+  decay: 1.6,
   height: 2.25,
 };
 
@@ -722,9 +722,9 @@ const PENDANT: Fitting = {
 const SCONCE: Fitting = {
   kind: 'sconce',
   color: 0xffc98a,
-  intensity: 5.5,
+  intensity: 4.8,
   distance: 6,
-  decay: 1.45,
+  decay: 1.6,
   height: 1.95,
 };
 
@@ -732,9 +732,9 @@ const SCONCE: Fitting = {
 const BULB: Fitting = {
   kind: 'bulb',
   color: 0xffc27a,
-  intensity: 7.5,
+  intensity: 6.5,
   distance: 8.5,
-  decay: 1.4,
+  decay: 1.55,
   height: 2.3,
 };
 
@@ -742,9 +742,9 @@ const BULB: Fitting = {
 const LANTERN: Fitting = {
   kind: 'lantern',
   color: 0xff9a4d,
-  intensity: 5,
+  intensity: 4.4,
   distance: 7.5,
-  decay: 1.5,
+  decay: 1.65,
   height: 1.7,
 };
 
