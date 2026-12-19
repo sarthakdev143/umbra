@@ -242,6 +242,13 @@ export class BotBehaviourEngine implements BotBehaviour {
   private toolTimer = 0;
   /** Seconds until this investigator may use the smoke again. */
   private defenceTimer = 0;
+  /**
+   * Where the ghost stood when the last stick was burned. While it has
+   * not moved off that spot it is already smoked out (blinded ghosts
+   * stand still, some for minutes), so another stick would only spend
+   * the team's supplies.
+   */
+  private smudgeAnchor: Vec3 | null = null;
   /** Seconds since the contract started. */
   private clock = 0;
   /** Rooms this bot has walked through. */
@@ -631,11 +638,17 @@ export class BotBehaviourEngine implements BotBehaviour {
     // room. The team shares its supplies, so the stick is the team's.
     if (ghostDist <= DEFEND_RANGE && this.defenceTimer <= 0) {
       if (ctx.tools?.includes('smudge')) {
-        use('smudge');
-        this.defenceTimer = DEFENCE_COOLDOWN;
-        this.toolTimer = TOOL_COOLDOWN;
-        this.speak(ctx, 'Smoke. Keep it out of this room.');
-        return;
+        const anchor = this.smudgeAnchor;
+        const stillSmokedOut =
+          anchor !== null && ctx.ghostPos !== null && dist2(ctx.ghostPos, anchor) < 1;
+        if (!stillSmokedOut) {
+          use('smudge');
+          this.smudgeAnchor = ctx.ghostPos ? { ...ctx.ghostPos } : null;
+          this.defenceTimer = DEFENCE_COOLDOWN;
+          this.toolTimer = TOOL_COOLDOWN;
+          this.speak(ctx, 'Smoke. Keep it out of this room.');
+          return;
+        }
       }
     }
 

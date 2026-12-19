@@ -196,6 +196,36 @@ section('The investigators.');
 }
 
 {
+  // A ghost already smoked out is not smoked again. The rig holds the
+  // bot at its spot (7 m from a stationary ghost: inside defend range,
+  // outside flee range) for 30 s — past two defence cooldowns — and the
+  // stick is spent once. Once the ghost has moved off that spot and
+  // comes again, it is spent exactly once more.
+  const rig = makeRig({ x: 7, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  const holdSpot = () => {
+    bot.pos.x = 0;
+    bot.pos.z = 0;
+  };
+  for (let i = 0; i < 30 * 30; i++) {
+    holdSpot();
+    bot.update(1 / 30, rig.ctx);
+  }
+  const whileFrozen = rig.used.filter((t) => t === 'smudge').length;
+  rig.ctx.ghostPos = { x: -7, y: 0, z: 0 };
+  for (let i = 0; i < 30; i++) {
+    holdSpot();
+    bot.update(1 / 30, rig.ctx);
+  }
+  const afterReturn = rig.used.filter((t) => t === 'smudge').length;
+  check(
+    'a bot does not re-burn smudge at an already-smoked-out ghost',
+    whileFrozen === 1 && afterReturn === 2,
+    `smudge burns ${whileFrozen} while frozen, ${afterReturn} after it moved and returned`,
+  );
+}
+
+{
   // A ghost far away is read, not smoked.
   const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
   const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
