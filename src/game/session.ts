@@ -94,6 +94,8 @@ export interface RemotePose {
   sanity: number;
   stamina: number;
   dead: boolean;
+  /** Objective item kind this player claims to carry (wave 55), or null. */
+  carryingItem?: string | null;
   /** How long ago (in milliseconds) this position was heard. */
   age: number;
 }
@@ -965,6 +967,14 @@ export class GameSession {
         sanity: clampMax(num(raw.sanity) ?? CONFIG.sanity.max, CONFIG.sanity.max),
         stamina: clampMax(num(raw.stamina) ?? CONFIG.stamina.max, CONFIG.stamina.max),
         dead,
+        // Carrier claim (wave 55): sender-asserted item kind, shape-bounded
+        // only; takeover adoption cross-checks kind/freshness/aliveness.
+        carryingItem:
+          typeof raw.carryingItem === 'string' &&
+          raw.carryingItem.length > 0 &&
+          raw.carryingItem.length <= 16
+            ? raw.carryingItem
+            : null,
         age: 0,
       },
     });

@@ -1056,6 +1056,59 @@ check(
   poseOf()?.x === -8 && poseOf()?.z === -8,
   JSON.stringify(poseOf()),
 );
+// Carrier claim (wave 55): a pose carrying an item kind stores the claim
+// per player on the receiving session; oversized claims store null.
+sendPose({
+  x: 40,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+  carryingItem: 'bone',
+});
+await waitFor(() => poseOf()?.carryingItem === 'bone', 'the carrier claim to arrive');
+check(
+  'a pose carrier claim is stored per player',
+  poseOf()?.carryingItem === 'bone',
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 40,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+  carryingItem: 'x'.repeat(20),
+});
+await sleep(150);
+check(
+  'an oversized carrier claim is stored as null',
+  poseOf()?.carryingItem === null,
+  JSON.stringify(poseOf()),
+);
+// Takeover adoption is main-side and not node-driveable from here, so it
+// is source-pinned like the cadence gate: the fallback block must read
+// pose claims and restore the carrier from a fresh, kind-matching one.
+const takeoverSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const takeoverStart = takeoverSrc.indexOf('function takeOverContract');
+const takeoverBlock = takeoverSrc.slice(
+  takeoverStart,
+  takeoverSrc.indexOf('session.publishState();', takeoverStart),
+);
+check(
+  'takeover adoption falls back to fresh pose carrier claims (source pin)',
+  takeoverBlock.includes('remotePoses()') &&
+    takeoverBlock.includes('carryingItem') &&
+    takeoverBlock.includes('5000') &&
+    takeoverBlock.includes('restoreCarrier'),
+  takeoverBlock.split('\n').slice(0, 10).join(' | '),
+);
 // Drift guard (wave 43): session.ts duplicates the pose bounds as literals
 // sourced from the level planner. Recompute them from the sources and
 // assert the literals still match, so a clamp change upstream fails here

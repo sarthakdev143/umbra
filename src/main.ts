@@ -710,6 +710,7 @@ interface Pose {
   dead: boolean;
   sanity: number;
   stamina: number;
+  carryingItem?: string | null;
 }
 
 /**
@@ -4017,6 +4018,13 @@ function frame(now: number): void {
         dead: G.player.dead,
         sanity: f.sanity,
         stamina: f.stamina,
+        // Carrier claim (wave 55): publish the objective item kind only
+        // while this machine's objectives system records us as carrier,
+        // so a future host can adopt it after a takeover.
+        carryingItem:
+          G.objectives?.carrierId === G.selfId
+            ? (G.objectives?.item?.kind ?? G.objectiveKind)
+            : null,
       } satisfies Pose);
     }
 
@@ -4532,6 +4540,27 @@ function takeOverContract(whoLeft: string): void {
       adoptedItem.pos,
       adoptedItem.kind,
     );
+  } else if (adoptedItem && G.objectives) {
+    // Wave 55 fallback: the published carrierId only ever names the host
+    // itself (remote pickups are invisible to host objectives), so adopt
+    // from a fresh pose carrier claim instead. Cross-checks: kind must
+    // match the contract item, claimant must be a session player other
+    // than the departed host, alive, and the claim younger than 5 s
+    // (poses publish at 30 Hz, so 5 s is >100 missed publishes of slack
+    // for slow frames). A forged claim can at worst misplace the item
+    // on this host; delivery still requires the carrier pose at the van.
+    const claims = session.remotePoses();
+    for (const [pid, pose] of Object.entries(claims)) {
+      if (pose.carryingItem !== adoptedItem.kind) continue;
+      if (pose.dead || pose.age > 5000) continue;
+      if (!session.match.players[pid] || pid === whoLeft) continue;
+      G.objectives.restoreCarrier(
+        pid,
+        { x: pose.x, y: pose.y, z: pose.z },
+        adoptedItem.kind,
+      );
+      break;
+    }
   }
   // The contract carries on with the room: the new owner republishes the state
   // it holds, so a machine that joins later is told where the objective item
