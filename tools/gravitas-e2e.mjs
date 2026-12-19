@@ -336,14 +336,22 @@ const timer = setTimeout(() => {
   killTree(playwright, 'SIGKILL');
 }, SUITE_TIMEOUT_MS);
 
-playwright.on('exit', (code) => {
+// 'close', not 'exit': 'exit' can fire while the child's stdout/stderr
+// pipes still hold buffered output, which would lose the tail of the suite
+// log (and its failure list) to the shutdown below. 'close' fires after the
+// stdio streams end, and it also reports a killing signal instead of a null
+// code silently becoming a bare 1 — under overlap/contention a killed
+// browser otherwise leaves no trace of why the leg failed.
+playwright.on('close', (code, signal) => {
   clearTimeout(timer);
   // 124 is the timeout, and Playwright does not use it for a verdict.
   const status = timedOut ? 124 : (code ?? 1);
   const failed = failuresIn(output);
   console.log('');
   console.log('=== the browser suite');
-  console.log('  exit code    : ' + status);
+  console.log(
+    '  exit code    : ' + status + (signal ? ' (killed by ' + signal + ')' : ''),
+  );
   console.log('  the whole log: ' + logPath);
   if (failed.length > 0) {
     console.log('  what failed  :');
