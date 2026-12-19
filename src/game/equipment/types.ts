@@ -142,6 +142,8 @@ export interface EquipmentSystem {
   scatterSaltAt(pos: Vec3): void;
   /** The salt piles on the floor, broken ones included until swept. */
   readonly saltPileStates: readonly { pos: Vec3; radius: number; broken: boolean }[];
+  /** The smudges burning on the floor, and how long each has left. */
+  readonly smudgeStates: readonly { pos: Vec3; radius: number; t: number }[];
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */
