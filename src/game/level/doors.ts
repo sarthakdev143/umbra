@@ -311,14 +311,29 @@ function buildView(
   const away = 1.9;
 
   // The card: the sky above, the ground below, and it faces the window.
-  const card = viewCard(5.2, 3.4, colours.sky, colours.ground);
-  card.rotateY(rotY);
-  card.translate(
+  // Two halves so the ground can take the gravel map through the exterior
+  // slot while the sky stays a clean vertex-colour gradient through the
+  // sky slot. The split is at the card's mid-height and colour-continuous:
+  // each half carries its share of the same linear gradient.
+  const mid = new THREE.Color(colours.ground).lerp(new THREE.Color(colours.sky), 0.5);
+  const skyCard = viewCard(5.2, 1.7, colours.sky, mid.getHex());
+  skyCard.translate(0, 0.85, 0);
+  skyCard.rotateY(rotY);
+  skyCard.translate(
     placement.centre.x + outward.x * away,
     placement.baseY + placement.sill + placement.height / 2,
     placement.centre.z + outward.z * away,
   );
-  geo.add('exterior', card);
+  geo.add('sky', skyCard);
+  const groundCard = viewCard(5.2, 1.7, mid.getHex(), colours.ground);
+  groundCard.translate(0, -0.85, 0);
+  groundCard.rotateY(rotY);
+  groundCard.translate(
+    placement.centre.x + outward.x * away,
+    placement.baseY + placement.sill + placement.height / 2,
+    placement.centre.z + outward.z * away,
+  );
+  geo.add('exterior', groundCard);
 
   // The shape that says where it is.
   const near = 1.25;

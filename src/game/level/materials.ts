@@ -39,7 +39,8 @@ export type MatSlot =
   | 'leaf'
   | 'emissiveWarm'
   | 'emissiveCool'
-  | 'exterior';
+  | 'exterior'
+  | 'sky';
 
 export interface SlotSpec {
   /**
@@ -257,11 +258,27 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
    * The world beyond a window.
    *
    * The colour of the card is in its vertices, so the material itself is
-   * white: the sky of the card and the ground of the card are the colours
-   * that were put there, and nothing multiplies them.
+   * white: the ground half of the card takes the gravel map multiplied
+   * over its vertex colours, and the sky half is a separate slot (below)
+   * so no texture ever muddies it.
    */
   exterior: {
     match: [['sky'], ['backdrop'], ['exterior'], ['gravel']],
+    color: 0xffffff,
+    roughness: 0.95,
+    metalness: 0,
+    tile: 8,
+    normalScale: 0.15,
+    side: THREE.DoubleSide,
+  },
+  /**
+   * The sky half of a window view card. Vertex colours carry the whole
+   * gradient and no manifest texture ever resolves here (no id carries
+   * 'sky'), so the upper card stays a clean gradient while the ground
+   * half below it takes gravel through the exterior slot.
+   */
+  sky: {
+    match: [['sky']],
     color: 0xffffff,
     roughness: 0.95,
     metalness: 0,
