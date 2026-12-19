@@ -303,6 +303,60 @@ check(
   guardless.money + ' after two id-less payments',
 );
 
+/* ------------------------------------------- grant-once survives reload --- */
+
+// The granted set keys on tool ids in the one persistent wallet snapshot
+// (localStorage 'umbra.wallet', loaded once at boot) - never on the
+// ephemeral session self id, which re-mints on reconnect. So neither a
+// reload nor a fresh session object over the same snapshot can re-grant
+// a sold kit item for free.
+{
+  const before = createEconomy(500);
+  before.grantKit(['crucifix']);
+  const snapshot = before.snapshot();
+  check(
+    'the snapshot carries the granted set',
+    (snapshot.granted ?? []).includes('crucifix'),
+    (snapshot.granted ?? []).join(', '),
+  );
+
+  // Simulate reload: a brand-new economy object from the same snapshot.
+  const reloaded = createEconomy(snapshot);
+  reloaded.sell('crucifix');
+  const cashAfterSell = reloaded.money;
+  reloaded.grantKit(['crucifix']);
+  check(
+    'a sold granted crucifix is not re-granted after a reload',
+    (reloaded.owned['crucifix'] ?? 0) === 0 && reloaded.money === cashAfterSell,
+    'owned ' + (reloaded.owned['crucifix'] ?? 0) + ', cash ' + reloaded.money,
+  );
+
+  // Simulate a second session object over the same persistent snapshot
+  // (the reconnect-with-new-self-id shape): same wallet, same answer.
+  const secondSession = createEconomy(snapshot);
+  secondSession.sell('crucifix');
+  secondSession.grantKit(['crucifix']);
+  check(
+    'a fresh economy over the same snapshot also cannot re-grant',
+    (secondSession.owned['crucifix'] ?? 0) === 0,
+    'owned ' + (secondSession.owned['crucifix'] ?? 0),
+  );
+
+  // Pre-grant-once snapshots (no granted field): owned counts as granted.
+  const legacy = createEconomy({
+    money: 100,
+    owned: { crucifix: 1 },
+    upgrades: {},
+  });
+  legacy.sell('crucifix');
+  legacy.grantKit(['crucifix']);
+  check(
+    'a legacy snapshot without granted still cannot re-grant owned kit',
+    (legacy.owned['crucifix'] ?? 0) === 0,
+    'owned ' + (legacy.owned['crucifix'] ?? 0),
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');
