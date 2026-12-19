@@ -388,6 +388,33 @@ console.log('\nThe sloped ceiling: stand-up waits where the slope is low.');
   );
 }
 
+/* ------------------------------------------------- the teleport camera snap */
+
+console.log('\nThe teleport camera: placeAt moves the eye with the body.');
+
+// Falling below the floor (the fall-rescue situation), the camera rides
+// the fall down. placeAt must snap it to the destination eye height in
+// the same call — before any update tick — or the next rendered frame
+// (and any reader of the camera) still sees the fall.
+{
+  const rig = await makeRig(-20);
+  inputState.crouch = false;
+  inputState.jump = false;
+  rig.drive(0.3);
+  const fallenEyeY = rig.camera.position.y;
+  rig.player.placeAt({ x: 5, y: FOOT_REST, z: 0 });
+  const expectedEyeY =
+    FOOT_REST +
+    CONFIG.world.playerHeight +
+    CONFIG.world.eyeOffset -
+    (0.69 + CONFIG.world.playerRadius);
+  check(
+    'placeAt snaps the camera to the destination eye height immediately',
+    fallenEyeY < -15 && Math.abs(rig.camera.position.y - expectedEyeY) < 0.03,
+    `eye ${fallenEyeY.toFixed(2)} falling, ${rig.camera.position.y.toFixed(3)} right after placeAt (expected ${expectedEyeY.toFixed(2)})`,
+  );
+}
+
 console.log('');
 if (failures.length) {
   console.error(`${failures.length} check(s) failed:`);

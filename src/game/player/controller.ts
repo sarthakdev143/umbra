@@ -151,6 +151,25 @@ export class PlayerController {
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
     this.vy = 0;
     this.lastPos.set(p.x, p.y, p.z);
+    // The camera follows the teleport in the same call: it is only
+    // written by updateCamera, so without this the frame after a rescue
+    // still renders (and reads) from the pre-teleport fall.
+    this.snapCamera(p);
+  }
+
+  /** Put the camera where updateCamera would put it for this body position. */
+  private snapCamera(pos: { x: number; y: number; z: number }): void {
+    const cam = this.render.camera;
+    const footOffset = this.capsuleHalfHeight + CONFIG.world.playerRadius;
+    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
+    cam.position.set(pos.x, pos.y + height, pos.z);
+    cam.rotation.set(0, 0, 0);
+    cam.rotateY(this.yaw + this.sway.x);
+    cam.rotateX(this.pitch + this.sway.y);
+    if (this.dead) {
+      cam.position.y =
+        pos.y - this.capsuleHalfHeight - CONFIG.world.playerRadius + 0.25;
+    }
   }
 
   update(dt: number): void {
