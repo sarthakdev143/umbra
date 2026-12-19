@@ -163,9 +163,13 @@ jobs:
       # lock). Per-validator timing logs (--- VAL-x took Ns) on run
       # 50353154407 justify the pair: VAL-042 leg measured ~Xm overlapping
       # VAL-005's ~Ym. Remove this env to return to the serial gate.
+      # The pair is named explicitly; extension candidates (VAL-005+VAL-044)
+      # wait on timing data from the --- VAL-x took Ns log lines. A malformed
+      # pairs value fails the gate at startup, loudly, by design.
       - name: Run the task contract gate
         env:
           UMBRA_GATE_OVERLAP: '1'
+          UMBRA_GATE_OVERLAP_PAIRS: 'VAL-005+VAL-042'
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
         with:
