@@ -446,7 +446,7 @@ export const readReport = (page: Page): Promise<Report> =>
         .trim();
       items.push({ label, amount: money(inner) });
     }
-    const total = items.find((item) => /^total\b/i.test(item.label))?.amount ?? 0;
+    const total = items.find((item) => /\btotal\s*$/i.test(item.label))?.amount ?? 0;
     // The share is a label and a value: the label is a span and the value
     // is the first bold thing after it. The window is bounded so the match
     // cannot run past the share and pick up something else.

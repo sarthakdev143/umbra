@@ -318,7 +318,7 @@ test.describe('multiplayer', () => {
     // The report says where the money came from. The panel sets its labels
     // in capitals, so the text is matched the way a player reads it.
     const text = await a.locator('#results').innerText();
-    expect(text.toUpperCase()).toContain('YOUR SHARE');
+    expect(text.toUpperCase()).toContain('YOU WERE PAID');
     expect(text.toUpperCase()).toContain('BASE AWARD');
 
     await ctxA.close();

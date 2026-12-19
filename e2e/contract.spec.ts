@@ -645,7 +645,7 @@ test.describe('the contract loop', () => {
       })
       .toBeGreaterThan(0);
     const report = await readReport(page);
-    const parts = report.items.filter((item) => !/^total\b/i.test(item.label));
+    const parts = report.items.filter((item) => !/\btotal\s*$/i.test(item.label));
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.reduce((sum, part) => sum + part.amount, 0)).toBe(report.total);
     expect(report.share).toBe(report.total);
