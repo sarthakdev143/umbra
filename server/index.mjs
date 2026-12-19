@@ -306,8 +306,11 @@ function join(conn, msg) {
     refuse(conn, 'the room is full');
     return;
   }
-  const returned = Boolean(previous) && previous !== conn;
-  if (returned) {
+  // Same socket re-joining its own place, or a new socket taking a place
+  // back: either way the room is not told (it never saw the player leave
+  // and the order is unchanged). Only the ghost-kick differs.
+  const alreadyThere = Boolean(previous);
+  if (previous && previous !== conn) {
     previous.left = true;
     conns.delete(previous);
     previous.close();
@@ -328,7 +331,7 @@ function join(conn, msg) {
   );
   // The room hears about a machine it has not met. A machine that came back to
   // its own place is one it never saw leave.
-  if (returned) return;
+  if (alreadyThere) return;
   for (const peer of room.values()) {
     if (peer !== conn) peer.send(JSON.stringify({ t: 'peer-join', id: conn.id }));
   }

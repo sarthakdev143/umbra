@@ -1218,6 +1218,25 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
       'readyState ' + a.ws.readyState,
     );
 
+    // Same socket, same place: a re-join from the very socket that holds
+    // the place is a refresh, not an arrival. It still answers joined
+    // (session state refreshed) but the room is not told again.
+    const joinedBefore = a2.inbox.filter((m) => m.t === 'joined').length;
+    a2.send({ t: 'join', room: 'auth', id: first.id, token: first.token });
+    check(
+      'a same-socket re-join still answers joined (session refreshed)',
+      await waitFor(
+        () => a2.inbox.filter((m) => m.t === 'joined').length > joinedBefore,
+        'the second joined reply',
+      ),
+      a2.inbox.filter((m) => m.t === 'joined').length + ' joined replies',
+    );
+    await sleep(150);
+    check(
+      'a same-socket re-join does not re-announce the peer',
+      !b.inbox.some((m) => m.t === 'peer-join' && m.id === first.id),
+      JSON.stringify(b.inbox.map((m) => m.t + ':' + String(m.id)).join(' | ')),
+    );
     const thief = await connect();
     const claimed = await join(thief, {
       t: 'join',
