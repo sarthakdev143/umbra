@@ -10,6 +10,8 @@
  * Run: node tools/run-inspect.mjs tools/inspect-player.ts
  */
 
+import { readFileSync } from 'node:fs';
+
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 
@@ -412,6 +414,27 @@ console.log('\nThe teleport camera: placeAt moves the eye with the body.');
     'placeAt snaps the camera to the destination eye height immediately',
     fallenEyeY < -15 && Math.abs(rig.camera.position.y - expectedEyeY) < 0.03,
     `eye ${fallenEyeY.toFixed(2)} falling, ${rig.camera.position.y.toFixed(3)} right after placeAt (expected ${expectedEyeY.toFixed(2)})`,
+  );
+}
+
+/* ------------------------------------------- the permadeath kill setup */
+
+// The challenge permadeath e2e clears the ghost's smudge stun in its
+// kill-step setup: bots legitimately smoke the ghost out (a blinded
+// ghost is frozen with its hunt cancelled, so forceHunt never
+// processes), and without the clear the step measures bot defence
+// instead of the permadeath rule. Pin the setup line so a future edit
+// that drops it fails here first, loudly, instead of as a 300 s timeout.
+{
+  const spec = readFileSync('e2e/contract.spec.ts', 'utf8');
+  const sectionAt = spec.lastIndexOf('and the dead stay dead');
+  const section = sectionAt >= 0 ? spec.slice(sectionAt, sectionAt + 3000) : '';
+  const stunAt = section.indexOf('stunTimer = 0');
+  const forceAt = section.indexOf('g.G.ghost.forceHunt()');
+  check(
+    'the permadeath kill setup clears ghost stun before forcing the hunt',
+    stunAt >= 0 && forceAt > stunAt && section.includes('stunTimer: number'),
+    'e2e/contract.spec.ts challenge kill step',
   );
 }
 

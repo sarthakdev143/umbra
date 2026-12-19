@@ -544,6 +544,7 @@ test.describe('the contract loop', () => {
               ghost: {
                 position: { x: number; y: number; z: number };
                 forceHunt(): void;
+                stunTimer: number;
               };
             };
             player: {
@@ -556,6 +557,11 @@ test.describe('the contract loop', () => {
         }
       ).__umbra;
       if (g.player.sanity !== undefined) g.player.sanity = 1;
+      // The bots may have smoked the ghost out already: a blinded ghost
+      // is frozen and its hunt is cancelled, so a forced hunt would never
+      // even process. Clear the stun so this step measures the permadeath
+      // rule, not the team's smudge defence (which is covered elsewhere).
+      g.G.ghost.stunTimer = 0;
       g.G.ghost.forceHunt();
       const ghost = g.G.ghost.position;
       const player = g.player.position;
