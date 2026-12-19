@@ -379,6 +379,7 @@ export class GameSession {
         this.deadClaims.delete(id);
         this.rateBuckets.delete(id + ':chat');
         this.rateBuckets.delete(id + ':evidence');
+        this.rateBuckets.delete(id + ':act');
       }),
     );
     this.unsubs.push(
@@ -857,6 +858,14 @@ export class GameSession {
         if (msg.id) {
           if (this.seenActIds.has(msg.id)) break;
           this.rememberAct(msg.id);
+        }
+        // Flood bound (wave 46), AFTER dedupe so retransmits never
+        // spend tokens: honest acts are human/tool-paced (tool uses
+        // seconds apart; objective/identify/permadeath one-shot), so
+        // 8 burst / 2 per s has wide headroom and never touches them.
+        if (!this.rateOk(from + ':act', 8, 2)) {
+          console.warn('[session] rate-limited act from ' + from);
+          break;
         }
         this.onAct(from, msg.kind, msg.payload);
         break;

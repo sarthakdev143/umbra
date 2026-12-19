@@ -823,6 +823,42 @@ check(
   floodGained === 8,
   floodGained + ' of ' + floodPairs.length + ' flooded readings recorded',
 );
+// Act flood (wave 46): fresh-id acts beyond the bucket (8 burst / 2 per s)
+// drop at dispatch; duplicates dropped by dedupe never spend tokens.
+// The bucket refills to full first so the counts below are exact.
+await sleep(1100);
+const actsBeforeFlood = acts.length;
+const sendCrucifixAct = (id: string) =>
+  guest.send('all', {
+    t: 'act',
+    kind: 'crucifix',
+    payload: { pos: { x: 5, y: 1, z: 5 }, radius: 4 },
+    id,
+  });
+sendCrucifixAct('flood-a1');
+for (let i = 0; i < 5; i++) sendCrucifixAct('flood-a1');
+for (let i = 2; i <= 6; i++) sendCrucifixAct('flood-a' + i);
+await sleep(150);
+check(
+  'duplicate acts do not spend burst tokens (dedupe first)',
+  acts.length - actsBeforeFlood === 6,
+  acts.length - actsBeforeFlood + ' of 6 fresh acts accepted after 5 dupes',
+);
+for (let i = 7; i <= 16; i++) sendCrucifixAct('flood-a' + i);
+await sleep(150);
+check(
+  'an act flood is rate-limited at dispatch (8 of 16 fresh accepted)',
+  acts.length - actsBeforeFlood === 8,
+  acts.length - actsBeforeFlood + ' of 16 fresh acts accepted',
+);
+await sleep(600);
+sendCrucifixAct('flood-a17');
+await sleep(150);
+check(
+  'a paced act after refill is accepted again',
+  acts.length - actsBeforeFlood === 9,
+  acts.length - actsBeforeFlood + ' acts accepted in total',
+);
 /* ------------------------------------------------------------------ the poses */
 
 console.log('\nTHE POSES');
@@ -1136,11 +1172,16 @@ const act: NetMessage = {
   payload: { ghostId: 'revenant' },
   id: 'act-1',
 };
+const actsBeforeDup = acts.length;
 guest.send('all', act);
 guest.send('all', act);
-await waitFor(() => acts.length > 0, 'the act to arrive');
+await waitFor(() => acts.length > actsBeforeDup, 'the act to arrive');
 await sleep(80);
-check('the same act is applied once', acts.length === 1, acts.length + ' acts');
+check(
+  'the same act is applied once',
+  acts.length - actsBeforeDup === 1,
+  acts.length - actsBeforeDup + ' acts applied',
+);
 
 // An act the guest applied locally, echoed back to it by the room: the same
 // act id is the same act, so it is not applied a second time.
