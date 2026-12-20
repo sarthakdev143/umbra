@@ -2020,6 +2020,194 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   delete (globalThis as unknown as { window?: unknown }).window;
 }
 
+/* --------------------- info counters: reset semantics, both modes */
+
+/**
+ * three 0.187 resets info at the START of WebGLRenderer.render() when
+ * autoReset is on (three.module.js:17567, before the shadow-map render
+ * at 17573), defaults autoReset to true (4188), and no postprocessing
+ * pass touches info at all — so with RenderSystem's autoReset=false +
+ * explicit reset at the frame top, counters accumulate across the
+ * whole frame and the counting pass's snapshot (taken inside the first
+ * pass) cannot be disturbed by later passes drawing the scene again.
+ * The fake renderer here mirrors those semantics line for line: reset
+ * at render start iff autoReset, shadows counted before scene draws.
+ */
+{
+  interface FaithfulInfo {
+    autoReset: boolean;
+    render: { calls: number; triangles: number; points: number; lines: number };
+    reset(): void;
+  }
+  interface FaithfulInternals extends FakeRendererInternals {
+    ssaoModule: unknown;
+  }
+  const makeFaithfulRenderer = (): {
+    renderer: Record<string, unknown>;
+    info: FaithfulInfo;
+    autoResetAtDraw: { value: boolean | null };
+  } => {
+    const info: FaithfulInfo = {
+      autoReset: true,
+      render: { calls: 0, triangles: 0, points: 0, lines: 0 },
+      reset(): void {
+        info.render.calls = 0;
+        info.render.triangles = 0;
+        info.render.points = 0;
+        info.render.lines = 0;
+      },
+    };
+    const autoResetAtDraw: { value: boolean | null } = { value: null };
+    const renderer: Record<string, unknown> = {
+      info,
+      shadowMap: { enabled: true, render(): void {} },
+      setPixelRatio(): void {},
+      setSize(): void {},
+      dispose(): void {},
+      compileAsync: async (): Promise<void> => undefined,
+      // Mirrors WebGLRenderer.render: reset first iff autoReset (17567),
+      // then the draw body runs (shadows at 17573, then scene draws).
+      render(body?: () => void): void {
+        if (info.autoReset) info.reset();
+        autoResetAtDraw.value = info.autoReset;
+        body?.();
+      },
+    };
+    return { renderer, info, autoResetAtDraw };
+  };
+  // One pass's draws in three's order: shadow submissions counted apart
+  // (the init() wrapper's delta arithmetic), then the scene's own draws.
+  const addPassDraws = (
+    internals: FaithfulInternals,
+    info: FaithfulInfo,
+    sceneCalls: number,
+    sceneTriangles: number,
+    shadowCalls: number,
+    shadowTriangles: number,
+  ): void => {
+    const callsBefore = info.render.calls;
+    const trianglesBefore = info.render.triangles;
+    info.render.calls += shadowCalls;
+    info.render.triangles += shadowTriangles;
+    internals.shadowDraws.calls += info.render.calls - callsBefore;
+    internals.shadowDraws.triangles += info.render.triangles - trianglesBefore;
+    info.render.calls += sceneCalls;
+    info.render.triangles += sceneTriangles;
+  };
+
+  // Direct mode: our post-render read sees the full frame — three has
+  // no end-of-render reset, and autoReset is already off by draw time.
+  {
+    const system = new RenderSystem();
+    const internals = system as unknown as FaithfulInternals;
+    const fake = makeFaithfulRenderer();
+    internals.renderer = fake.renderer;
+    internals.buildComposer();
+    const info = fake.info;
+    fake.renderer.render = (): void => {
+      if (info.autoReset) info.reset();
+      fake.autoResetAtDraw.value = info.autoReset;
+      addPassDraws(internals, info, 10, 100, 3, 30);
+    };
+    system.render();
+    const report = system.frameReport();
+    check(
+      'direct mode counts survive the read (no reset after the draw)',
+      fake.autoResetAtDraw.value === false &&
+        report !== null &&
+        report.drawCalls === 10 &&
+        report.triangles === 100 &&
+        report.frameCalls === 13 &&
+        report.frameTriangles === 130 &&
+        report.passes === 0,
+      `autoReset at draw ${fake.autoResetAtDraw.value}, scene ${report?.drawCalls} of ${report?.frameCalls} frame calls`,
+    );
+  }
+
+  // Composer mode: the counting pass snapshots inside the first pass;
+  // the SSAO-style second scene draw and quad passes afterwards move
+  // only the frame totals, never the snapshot.
+  {
+    const system = new RenderSystem();
+    system.setQuality('high');
+    const internals = system as unknown as FaithfulInternals;
+    const fake = makeFaithfulRenderer();
+    internals.renderer = fake.renderer;
+    const renderFake = fake.renderer.render as (body?: () => void) => void;
+    interface TaggedPass {
+      __tag?: string;
+      render(renderer: Record<string, unknown>): void;
+    }
+    class FakeSsaoPass {
+      __tag = 'ssao';
+      constructor() {}
+      render(): void {
+        renderFake(() => addPassDraws(internals, fake.info, 10, 100, 3, 30));
+      }
+    }
+    internals.ssaoModule = FakeSsaoPass;
+    class FakeComposer {
+      private readonly passes: TaggedPass[] = [];
+      addPass(pass: TaggedPass): void {
+        this.passes.push(pass);
+      }
+      setPixelRatio(): void {}
+      setSize(): void {}
+      dispose(): void {}
+      render(): void {
+        for (const pass of this.passes) {
+          if (pass.__tag === 'counting' || pass.__tag === 'ssao') {
+            pass.render(fake.renderer);
+          } else {
+            // Grade/output stand-ins: one fullscreen quad draw each.
+            renderFake(() => {
+              fake.info.render.calls += 1;
+              fake.info.render.triangles += 2;
+            });
+          }
+        }
+      }
+    }
+    class FakeOutputPass {}
+    internals.composerModules = {
+      EffectComposer: FakeComposer,
+      OutputPass: FakeOutputPass,
+      createCountingRenderPass: (
+        _scene: unknown,
+        _camera: unknown,
+        shadows: { calls: number; triangles: number },
+      ): TaggedPass & { sceneCalls: number; sceneTriangles: number } => {
+        const pass = {
+          __tag: 'counting',
+          sceneCalls: 0,
+          sceneTriangles: 0,
+          render(): void {
+            renderFake(() => addPassDraws(internals, fake.info, 10, 100, 3, 30));
+            pass.sceneCalls = fake.info.render.calls - shadows.calls;
+            pass.sceneTriangles = fake.info.render.triangles - shadows.triangles;
+          },
+        };
+        return pass;
+      },
+    };
+    // Synchronous build + render: no await for the optional-pass import
+    // to land and rebuild between them.
+    internals.buildComposer();
+    system.render();
+    const report = system.frameReport();
+    check(
+      'composer mode snapshot is taken in the render pass, immune to later passes',
+      fake.autoResetAtDraw.value === false &&
+        report !== null &&
+        report.drawCalls === 10 &&
+        report.triangles === 100 &&
+        report.frameCalls === 28 &&
+        report.frameTriangles === 264,
+      `scene ${report?.drawCalls} calls vs frame ${report?.frameCalls} (render pass + SSAO redraw + quads), autoReset at draw ${fake.autoResetAtDraw.value}`,
+    );
+  }
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
