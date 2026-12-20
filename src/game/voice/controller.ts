@@ -53,6 +53,13 @@ export interface VoiceController {
   readonly peers: readonly VoicePeer[];
   /** Fires when a peer starts or stops talking. */
   onSpeakingChange(cb: (peerId: string, talking: boolean) => void): () => void;
+  /**
+   * Fires once when a peer voice link dies terminally (connection failed,
+   * or every offer unanswered). A leave/rejoin starts a new episode.
+   */
+  onPeerLinkFailed(
+    cb: (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void,
+  ): () => void;
   /** Fires when the local input level changes (for a speaking indicator). */
   onLevel(cb: (level: number) => void): () => void;
   /** Fires when the voice channel becomes ready or fails. */
@@ -111,6 +118,9 @@ class VoiceControllerImpl implements VoiceController {
 
   private readonly unsubs: Array<() => void> = [];
   private readonly speakingCbs = new Set<(peerId: string, talking: boolean) => void>();
+  private readonly linkFailedCbs = new Set<
+    (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void
+  >();
   private readonly levelCbs = new Set<(level: number) => void>();
   private readonly statusCbs = new Set<(state: VoiceStatus, detail?: string) => void>();
 
@@ -142,6 +152,7 @@ class VoiceControllerImpl implements VoiceController {
       this.voice.onPeerStream((id, stream) => this.handlePeerStream(id, stream)),
       this.voice.onPeerLeave((id) => this.handlePeerLeave(id)),
       this.voice.onLevel((level) => this.emitLevel(level)),
+      this.voice.onPeerLinkFailed((id, reason) => this.emitLinkFailed(id, reason)),
     );
 
     // A stuck key must never leave the microphone live.
@@ -223,6 +234,15 @@ class VoiceControllerImpl implements VoiceController {
     };
   }
 
+  onPeerLinkFailed(
+    cb: (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void,
+  ): () => void {
+    this.linkFailedCbs.add(cb);
+    return () => {
+      this.linkFailedCbs.delete(cb);
+    };
+  }
+
   onLevel(cb: (level: number) => void): () => void {
     this.levelCbs.add(cb);
     return () => {
@@ -258,6 +278,7 @@ class VoiceControllerImpl implements VoiceController {
     window.removeEventListener('pointerdown', this.onUserGesture);
     window.removeEventListener('keydown', this.onUserGesture);
     this.speakingCbs.clear();
+    this.linkFailedCbs.clear();
     this.levelCbs.clear();
     this.statusCbs.clear();
   }
@@ -546,6 +567,19 @@ class VoiceControllerImpl implements VoiceController {
         cb(peerId, talking);
       } catch (err) {
         console.error('[voice] onSpeakingChange:', err);
+      }
+    }
+  }
+
+  private emitLinkFailed(
+    peerId: string,
+    reason: 'connection-failed' | 'offer-unanswered',
+  ): void {
+    for (const cb of [...this.linkFailedCbs]) {
+      try {
+        cb(peerId, reason);
+      } catch (err) {
+        console.error('[voice] onPeerLinkFailed:', err);
       }
     }
   }

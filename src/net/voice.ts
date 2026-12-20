@@ -60,6 +60,14 @@ export interface VoiceChat {
   onPeerStream(cb: (peerId: string, stream: MediaStream) => void): () => void;
   /** A peer left the voice channel; its stream and state are gone. */
   onPeerLeave(cb: (peerId: string) => void): () => void;
+  /**
+   * A peer voice link died terminally - the connection failed, or every
+   * offer went unanswered - fired exactly once per link episode. A peer
+   * that leaves and rejoins starts a new episode and may fire again.
+   */
+  onPeerLinkFailed(
+    cb: (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void,
+  ): () => void;
   /** Local input level in 0..1, for the speaking indicator. */
   onLevel(cb: (level: number) => void): () => void;
   dispose(): void;
@@ -105,6 +113,8 @@ interface PeerLink {
   retry: ReturnType<typeof setTimeout> | null;
   /** Offers re-sent so far, capped by MAX_OFFER_RETRIES. */
   retries: number;
+  /** Terminal failure already surfaced for this link episode (wave 72). */
+  failedNotified: boolean;
 }
 
 function describeError(err: unknown): string {
@@ -146,6 +156,9 @@ class VoiceChatImpl implements VoiceChat {
   private readonly talkingCbs = new Set<(peerId: string, talking: boolean) => void>();
   private readonly streamCbs = new Set<(peerId: string, stream: MediaStream) => void>();
   private readonly leaveCbs = new Set<(peerId: string) => void>();
+  private readonly linkFailedCbs = new Set<
+    (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void
+  >();
   private readonly levelCbs = new Set<(level: number) => void>();
   private readonly unsubs: Array<() => void> = [];
 
@@ -327,6 +340,15 @@ class VoiceChatImpl implements VoiceChat {
     };
   }
 
+  onPeerLinkFailed(
+    cb: (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void,
+  ): () => void {
+    this.linkFailedCbs.add(cb);
+    return () => {
+      this.linkFailedCbs.delete(cb);
+    };
+  }
+
   onLevel(cb: (level: number) => void): () => void {
     this.levelCbs.add(cb);
     return () => {
@@ -343,6 +365,7 @@ class VoiceChatImpl implements VoiceChat {
     this.talkingCbs.clear();
     this.streamCbs.clear();
     this.leaveCbs.clear();
+    this.linkFailedCbs.clear();
     this.levelCbs.clear();
     this.peers.clear();
     this.departed.clear();
@@ -562,6 +585,23 @@ class VoiceChatImpl implements VoiceChat {
     }
   }
 
+  /** Surface a terminal link failure once per episode (wave 72). */
+  private notifyLinkFailed(
+    peerId: string,
+    link: PeerLink,
+    reason: 'connection-failed' | 'offer-unanswered',
+  ): void {
+    if (link.failedNotified || this.disposed) return;
+    link.failedNotified = true;
+    for (const cb of [...this.linkFailedCbs]) {
+      try {
+        cb(peerId, reason);
+      } catch (err) {
+        console.error('[voice] onPeerLinkFailed:', err);
+      }
+    }
+  }
+
   private handleRemoteStream(
     peerId: string,
     stream: MediaStream,
@@ -647,6 +687,7 @@ class VoiceChatImpl implements VoiceChat {
       offerSdp: '',
       retry: null,
       retries: 0,
+      failedNotified: false,
     };
     this.links.set(peerId, link);
 
@@ -666,6 +707,7 @@ class VoiceChatImpl implements VoiceChat {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') {
         console.warn('[voice] peer connection failed:', peerId);
+        this.notifyLinkFailed(peerId, link, 'connection-failed');
       }
     };
 
@@ -691,6 +733,9 @@ class VoiceChatImpl implements VoiceChat {
     if (link.retry) clearTimeout(link.retry);
     if (link.retries >= MAX_OFFER_RETRIES) {
       link.retry = null;
+      // Terminal: every offer went unanswered. Surface it once (wave 72);
+      // the link object (and this flag) dies with the peer in dropPeer().
+      if (!link.answered) this.notifyLinkFailed(peerId, link, 'offer-unanswered');
       return;
     }
     link.retry = setTimeout(() => {

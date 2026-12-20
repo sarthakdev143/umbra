@@ -517,6 +517,79 @@ console.log('a peer that leaves is announced before its state goes');
   voice.dispose();
 }
 
+/* ------------------------------------------------- (5) link failure surface --- */
+
+console.log('');
+console.log('a dead peer link is surfaced exactly once per episode');
+
+{
+  const clock = new FakeClock();
+  clock.install();
+  try {
+    const t = makeTransport('relay', 'aaa');
+    t.transport.peers.set('bbb', { id: 'bbb' });
+    const voice = createVoiceChat(t.transport);
+    const failed: string[] = [];
+    voice.onPeerLinkFailed((peerId, reason) => failed.push(peerId + ':' + reason));
+    const { stream } = fakeStream('mic-linkfail');
+    const pcBase = FakePeerConnection.all.length;
+
+    const enabling = voice.enable();
+    mic.pending.shift()?.resolve(stream);
+    await enabling;
+    await wait(20);
+
+    const pc = FakePeerConnection.all[pcBase];
+    check(
+      'link-fail: one peer connection was opened',
+      FakePeerConnection.all.length === pcBase + 1,
+      `pcs=${FakePeerConnection.all.length - pcBase}`,
+    );
+
+    pc.connectionState = 'connected';
+    pc.onconnectionstatechange?.();
+    check('a connected link surfaces nothing', failed.length === 0);
+
+    pc.connectionState = 'failed';
+    pc.onconnectionstatechange?.();
+    pc.onconnectionstatechange?.();
+    check(
+      'connectionstate failed surfaces once with the peer id',
+      failed.length === 1 && failed[0] === 'bbb:connection-failed',
+      failed.join(' '),
+    );
+
+    // Episode reset: leaving drops the link, rejoining builds a fresh one.
+    t.emit('peer-leave', { id: 'bbb' });
+    check('the failed link is closed on leave', pc.closed === true);
+    t.emit('peer-join', { id: 'bbb' });
+    await wait(20);
+    const pc2 = FakePeerConnection.all[pcBase + 1];
+    pc2.connectionState = 'failed';
+    pc2.onconnectionstatechange?.();
+    check(
+      'a re-joined peer that fails again surfaces again',
+      failed.length === 2 && failed[1] === 'bbb:connection-failed',
+      failed.join(' '),
+    );
+
+    // Offer exhaustion on a fresh peer surfaces as offer-unanswered, once.
+    t.transport.peers.set('ccc', { id: 'ccc' });
+    t.emit('peer-join', { id: 'ccc' });
+    await wait(20);
+    for (let i = 0; i < 40; i++) clock.advance(4000);
+    check(
+      'exhausted offers surface once as offer-unanswered',
+      failed.filter((f) => f === 'ccc:offer-unanswered').length === 1 &&
+        failed.length === 3,
+      failed.join(' '),
+    );
+
+    voice.dispose();
+  } finally {
+    clock.restore();
+  }
+}
 console.log('');
 if (failures > 0) {
   console.error(failures + ' voice check(s) failed.');
