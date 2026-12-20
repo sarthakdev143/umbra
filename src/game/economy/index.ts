@@ -13,6 +13,7 @@ export {
 } from './economy.js';
 export { UPGRADE_CATALOGUE } from './upgrades.js';
 export {
+  CAREER_MAX_ENTRIES,
   CAREER_STORAGE_KEY,
   CAREER_VERSION,
   careerGhostsHtml,

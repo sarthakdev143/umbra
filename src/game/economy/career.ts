@@ -126,6 +126,17 @@ export const CAREER_STORAGE_KEY = 'umbra.career';
 export const CAREER_VERSION = 1;
 
 /**
+ * How many nights the record keeps, newest first-class: older nights are
+ * dropped oldest-first at record and at restore. Uncapped, entries grow
+ * ~259 chars a night and would eventually fill the origin's localStorage
+ * quota (~5 MiB shared with the wallet), where saveWallet's swallowed
+ * setItem throws would silently stop ALL persistence - money, granted
+ * set and the payout guard included. 1000 entries is ~3 years of nightly
+ * play and ~10% of quota; nothing a player can perceive is lost.
+ */
+export const CAREER_MAX_ENTRIES = 1000;
+
+/**
  * The storage the record is kept in.
  *
  * Deliberately small: localStorage has this shape, and so does the fake
@@ -146,6 +157,9 @@ class CareerImpl implements Career {
       return false;
     }
     this.nights.push(entry);
+    if (this.nights.length > CAREER_MAX_ENTRIES) {
+      this.nights.splice(0, this.nights.length - CAREER_MAX_ENTRIES);
+    }
     return true;
   }
 
@@ -197,6 +211,10 @@ class CareerImpl implements Career {
         continue;
       }
       this.nights.push(entry);
+    }
+    // A legacy oversized snapshot trims on load, newest kept.
+    if (this.nights.length > CAREER_MAX_ENTRIES) {
+      this.nights.splice(0, this.nights.length - CAREER_MAX_ENTRIES);
     }
   }
 }

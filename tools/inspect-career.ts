@@ -11,6 +11,7 @@
  */
 
 import {
+  CAREER_MAX_ENTRIES,
   CAREER_STORAGE_KEY,
   careerGhostsHtml,
   careerHeadline,
@@ -428,6 +429,62 @@ check(
     'a payout from two nights ago is still refused after restore',
     replayN1 === 0,
     'replayed N-1 credited ' + replayN1,
+  );
+
+  // Retention cap (wave 65): the career above recorded 2000 nights but
+  // keeps only the newest CAREER_MAX_ENTRIES - the tripwire bound now
+  // holds structurally, not by measurement luck.
+  const retained = growthCareer.entries();
+  check(
+    'career retention is capped at CAREER_MAX_ENTRIES, newest kept',
+    retained.length === CAREER_MAX_ENTRIES &&
+      retained[0]?.contractId === contractIdOf(NIGHTS - 1) &&
+      retained[retained.length - 1]?.contractId ===
+        contractIdOf(NIGHTS - CAREER_MAX_ENTRIES),
+    'retained ' +
+      retained.length +
+      ', oldest ' +
+      retained[retained.length - 1]?.contractId,
+  );
+
+  // A legacy oversized snapshot trims on load, newest kept.
+  const legacyCareer = createCareer();
+  legacyCareer.restore({
+    version: 1,
+    entries: Array.from({ length: 1500 }, (_, i) => ({
+      contractId: 'legacy-' + i,
+      ghostId: 'spirit',
+      ghostName: 'Spirit',
+      difficulty: 'medium',
+      objective: 'identify',
+      outcome: 'win',
+      paid: 300,
+      seconds: 600,
+      identified: true,
+      teamSize: 4,
+      survivors: 4,
+      place: '6 Tanglewood Drive',
+    })),
+  } as never);
+  const legacyEntries = legacyCareer.entries();
+  check(
+    'an oversized legacy career snapshot trims to the cap on load',
+    legacyEntries.length === CAREER_MAX_ENTRIES &&
+      legacyEntries[0]?.contractId === 'legacy-1499' &&
+      legacyEntries[legacyEntries.length - 1]?.contractId === 'legacy-500',
+    'retained ' + legacyEntries.length,
+  );
+
+  // The trim touches career entries only: wallet guard fields survive.
+  const guarded = createEconomy(0);
+  guarded.grantKit(['crucifix']);
+  guarded.applyPayout({ total: 300, shares: { a: 300 }, contractId: 'keep-me' }, 'a');
+  const guardedSnapshot = guarded.snapshot();
+  check(
+    'career trimming leaves wallet granted/paidContracts untouched',
+    (guardedSnapshot.granted ?? []).includes('crucifix') &&
+      (guardedSnapshot.paidContracts ?? []).includes('keep-me'),
+    'granted ' + (guardedSnapshot.granted ?? []).join(', '),
   );
 }
 
