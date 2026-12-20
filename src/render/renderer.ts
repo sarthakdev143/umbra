@@ -753,12 +753,20 @@ export class RenderSystem {
     // import is raced against its own budget: a hung fetch must not hold
     // the loading screen (and therefore the match) hostage.
     let importTimer: ReturnType<typeof setTimeout> | undefined;
-    const importOutcome = await Promise.race([
+    const importOutcomePromise = Promise.race([
       this.loadComposerModules(this.composerEpoch).then(() => 'loaded' as const),
       new Promise<'timeout'>((resolve) => {
         importTimer = setTimeout(() => resolve('timeout'), COMPOSER_IMPORT_BUDGET_MS);
       }),
     ]);
+    // The precompile needs only the renderer and the scene the caller has
+    // already built — not the composer chunk — so it runs concurrently
+    // with the import race instead of after it: the two budgets overlap
+    // (worst case the import's 5s) rather than adding to ~7s. A dispose
+    // landing mid-preload is still bounded by both races and suppressed
+    // by the same disposed checks in each front.
+    const compiledPromise = this.compileSceneWithBudget(scene, camera);
+    const importOutcome = await importOutcomePromise;
     if (importTimer !== undefined) clearTimeout(importTimer);
     if (importOutcome === 'timeout') {
       // Discard the late completion: bumping the epoch voids the pending
@@ -775,7 +783,21 @@ export class RenderSystem {
         );
       }
     }
-    if (!this.renderer || this.disposed) return;
+    await compiledPromise;
+  }
+
+  /**
+   * The shader precompile half of preloadScene, under its own budget:
+   * the compile races PRELOAD_COMPILE_BUDGET_MS, warns once on timeout
+   * or failure, and never rejects into the load.
+   *
+   * @param scene the scene to precompile
+   * @param camera the camera to compile for
+   */
+  private async compileSceneWithBudget(
+    scene: THREE.Object3D,
+    camera: THREE.Camera,
+  ): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timedOut = new Promise<'timeout'>((resolve) => {

@@ -1695,6 +1695,165 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ------------------------------ preload waits overlap, budgets intact */
+
+/**
+ * preloadScene races the composer import (5s) and runs the shader
+ * precompile (2s). The two need only the renderer and the built scene,
+ * so both must be in flight together: the precompile starts before the
+ * import resolves, each front keeps its own budget, an import timeout
+ * still bumps the epoch that discards the late rebuild, and a dispose
+ * mid-preload settles quietly. The chunk import itself is stubbed with
+ * a deferred promise at the seam — its real adoption path is pinned in
+ * the lazy-composer section above.
+ */
+{
+  type PreloadInternals = FakeRendererInternals & {
+    composerEpoch: number;
+    loadComposerModules(epoch: number): Promise<boolean>;
+  };
+  interface Deferred<T> {
+    promise: Promise<T>;
+    resolve(value: T): void;
+  }
+  const deferred = <T>(): Deferred<T> => {
+    let resolveFn: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((resolve) => {
+      resolveFn = resolve;
+    });
+    return { promise, resolve: (value) => resolveFn(value) };
+  };
+  const silenceWarns = (): { warns: string[]; restore(): void } => {
+    const original = console.warn;
+    const warns: string[] = [];
+    console.warn = (...args: unknown[]): void => {
+      warns.push(args.map(String).join(' '));
+    };
+    return {
+      warns,
+      restore(): void {
+        console.warn = original;
+      },
+    };
+  };
+
+  // Concurrency: with the import still pending, the precompile has
+  // already started — synchronously, before preloadScene even yields.
+  {
+    const system = new RenderSystem();
+    const internals = system as unknown as PreloadInternals;
+    const compileGate = deferred<void>();
+    const importGate = deferred<boolean>();
+    let compileStarted = false;
+    internals.renderer = {
+      compileAsync: (): Promise<void> => {
+        compileStarted = true;
+        return compileGate.promise;
+      },
+      dispose(): void {},
+    };
+    internals.loadComposerModules = (): Promise<boolean> => importGate.promise;
+    const preloadPromise = system.preloadScene();
+    const startedBeforeImportResolved = compileStarted;
+    importGate.resolve(true);
+    compileGate.resolve(undefined);
+    await preloadPromise;
+    check(
+      'preload starts the precompile before the composer import resolves',
+      startedBeforeImportResolved,
+      startedBeforeImportResolved
+        ? 'compileAsync was already called while the import was still pending'
+        : 'compileAsync started only after the import resolved (sequential)',
+    );
+  }
+
+  // Both fronts pending forever: the whole preload resolves on the
+  // import budget alone (~5s, not the sequential ~7s), and the timeout
+  // still discards the late rebuild by bumping the epoch.
+  {
+    const system = new RenderSystem();
+    const internals = system as unknown as PreloadInternals;
+    const compileGate = deferred<void>();
+    const importGate = deferred<boolean>();
+    internals.renderer = {
+      compileAsync: (): Promise<void> => compileGate.promise,
+      dispose(): void {},
+    };
+    internals.loadComposerModules = (): Promise<boolean> => importGate.promise;
+    const epochBefore = internals.composerEpoch;
+    const silenced = silenceWarns();
+    const startedAt = Date.now();
+    await system.preloadScene();
+    const elapsed = Date.now() - startedAt;
+    silenced.restore();
+    importGate.resolve(true);
+    compileGate.resolve(undefined);
+    check(
+      'preload worst case is the import budget, not the sum of both budgets',
+      elapsed >= 4500 &&
+        elapsed < 6500 &&
+        internals.composerEpoch === epochBefore + 1 &&
+        system.builtPassNames().length === 0,
+      `resolved after ${elapsed} ms with the epoch bumped ${epochBefore} -> ${internals.composerEpoch} (discards the late rebuild), chain still ${system.builtPassNames().length} passes`,
+    );
+  }
+
+  // The compile front keeps its own budget: import instant, compile
+  // never finishing — preload resolves on the compile budget (~2s).
+  {
+    const system = new RenderSystem();
+    const internals = system as unknown as PreloadInternals;
+    const compileGate = deferred<void>();
+    internals.renderer = {
+      compileAsync: (): Promise<void> => compileGate.promise,
+      dispose(): void {},
+    };
+    internals.loadComposerModules = (): Promise<boolean> => Promise.resolve(true);
+    const silenced = silenceWarns();
+    const startedAt = Date.now();
+    await system.preloadScene();
+    const elapsed = Date.now() - startedAt;
+    silenced.restore();
+    compileGate.resolve(undefined);
+    check(
+      'the precompile budget still bounds its front',
+      elapsed >= 1500 && elapsed < 3500,
+      `resolved after ${elapsed} ms against a compile that never finished`,
+    );
+  }
+
+  // Dispose mid-preload: both fronts settle through their races, nothing
+  // warns, nothing builds, and the awaited load call still returns.
+  {
+    const system = new RenderSystem();
+    const internals = system as unknown as PreloadInternals;
+    const compileGate = deferred<void>();
+    const importGate = deferred<boolean>();
+    internals.renderer = {
+      compileAsync: (): Promise<void> => compileGate.promise,
+      dispose(): void {},
+    };
+    internals.loadComposerModules = (): Promise<boolean> => importGate.promise;
+    const silenced = silenceWarns();
+    const preloadPromise = system.preloadScene();
+    system.dispose();
+    importGate.resolve(true);
+    compileGate.resolve(undefined);
+    const settled = await Promise.race([
+      preloadPromise.then(() => 'resolved' as const),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 3000)),
+    ]);
+    silenced.restore();
+    check(
+      'disposing mid-preload settles quietly with no rebuild',
+      settled === 'resolved' &&
+        silenced.warns.length === 0 &&
+        system.builtPassNames().length === 0,
+      `preload ${settled}, ${silenced.warns.length} warnings after dispose`,
+    );
+  }
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
