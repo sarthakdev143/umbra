@@ -1444,7 +1444,7 @@
       "kind": "audio",
       "reason": "mixkit publishes no wood-floor footstep recording (all 35 footstep-tagged assets inspected; none are wood, tile, concrete, carpet or gravel tagged).",
       "proxy": "footsteps_carpet (mixkit 534, mattress) pitched down, mixed with floorboard_creak_haunted (336).",
-      "fallback": "Procedural Web Audio: filtered noise burst (bandpass 180 Hz, Q 1.4) + decaying wood body resonance at 90 Hz, rendered as a step transient."
+      "fallback": "Procedural (in-tree): `footstep` synth, wood surface spec (synthesis.ts FOOTSTEP_SURFACE_SPEC.wood) — bandpass noise at 320 Hz Q3 over a 92 Hz body thump, low-passed at 2.6 kHz."
     },
     {
       "id": "footsteps_tile",
@@ -1452,7 +1452,7 @@
       "kind": "audio",
       "reason": "No ceramic-tile footstep recording available on mixkit.",
       "proxy": "footsteps_concrete (mixkit 543, tunnel) pitch-shifted up ~1.5 semitones for a harder surface.",
-      "fallback": "Procedural: bright noise transient with a short 2.5 kHz click tail."
+      "fallback": "Procedural (in-tree): `footstep` synth, tile surface spec (synthesis.ts) — bright bandpass noise burst at 4.2 kHz Q6, high-passed at 1.8 kHz, 0.08 s."
     },
     {
       "id": "footsteps_carpet_exact",
@@ -1468,7 +1468,7 @@
       "kind": "audio",
       "reason": "No gravel footstep recording; mixkit only has a stones loop.",
       "proxy": "footsteps_gravel (mixkit 1269, walking on stones) is the intended substitute.",
-      "fallback": "Procedural: dense granular noise bursts (8 grains per step, 3-7 ms spacing)."
+      "fallback": "Procedural (in-tree): `footstep` synth, gravel surface spec (synthesis.ts) — broad bandpass noise at 3.2 kHz Q0.8 with 25 Hz band jitter for the crunch, 0.22 s."
     },
     {
       "id": "whisper",
@@ -1476,7 +1476,7 @@
       "kind": "audio",
       "reason": "mixkit has no whisper asset (catalogue searched for whisper, murmur, mutter, spoken and talking).",
       "proxy": "radio_broken (mixkit 2563) heavily band-passed and gated.",
-      "fallback": "Procedural: narrow bandpass noise at 1.2-2.6 kHz with amplitude-modulated formant envelopes (Web Audio noise + gain LFO)."
+      "fallback": "Procedural (in-tree): `spiritBox`/`spiritBoxResponse` synths (synthesis.ts) — bandpass noise carrier swept around 1.2 kHz with irregular whisper bursts at 700 Hz-2.2 kHz; sanity whispers use `sanityWhisper`."
     },
     {
       "id": "chair_scrape",
@@ -1484,7 +1484,7 @@
       "kind": "audio",
       "reason": "No chair, seat or furniture-drag asset exists in the mixkit catalogue.",
       "proxy": "wood_hit (mixkit 2182) time-reversed and low-passed.",
-      "fallback": "Procedural: band-passed noise with a slow 0.35 s amplitude ramp plus a creak oscillator."
+      "fallback": "Procedural (in-tree, shipped wave 65): `chairScrape` synth (synthesis.ts) — detuned sines sweeping 820-1250 Hz through a resonant bandpass plus grit noise, 0.75 s; triggered when the ghost drags a chair (objectMove in behaviours.ts)."
     },
     {
       "id": "object_throw",
@@ -1492,7 +1492,7 @@
       "kind": "audio",
       "reason": "No throw, toss or hurl asset exists in the mixkit catalogue.",
       "proxy": "impact_deep (mixkit 1143) reversed for the whoosh tail.",
-      "fallback": "Procedural: noise through a bandpass sweeping 300 Hz to 2.5 kHz over 0.25 s (whoosh), then a short impact transient."
+      "fallback": "Procedural (in-tree): `throwWhoosh` synth (synthesis.ts) — bandpass noise sweeping 420-2200-520 Hz over 0.3 s, with `toyDrop` as the landing."
     },
     {
       "id": "ball_rolling",
@@ -1500,7 +1500,7 @@
       "kind": "audio",
       "reason": "No continuous ball-rolling loop; mixkit only has discrete ball bounces.",
       "proxy": "ball_bounce_stop (mixkit 2089) is the intended substitute.",
-      "fallback": "Procedural: low-passed noise with a 6 Hz amplitude modulation, bandpass tracking the roll speed."
+      "fallback": "Procedural (in-tree): `ballRoll` synth (synthesis.ts) — brown noise through a 900 Hz lowpass with a 6 Hz gain wobble, 1.8 s on the ghostBall tell."
     },
     {
       "id": "house_settling",
@@ -1508,7 +1508,7 @@
       "kind": "audio",
       "reason": "No dedicated house-settling recording; mixkit has creaking floors but not structural settling.",
       "proxy": "floorboard_creak_haunted (336) plus floorboard_creak_slow (178).",
-      "fallback": "Procedural: low-frequency creak oscillator (60-140 Hz FM) with slow random trigger timing."
+      "fallback": "Procedural (in-tree): `amb_house_settle` ambience bed (ambience.ts) — brown noise low-passed at 215 Hz with a 96 Hz hum, plus panned door-creak events every 9-26 s; beds start per-map from main's ambience sync."
     },
     {
       "id": "body_fall",
@@ -1516,7 +1516,7 @@
       "kind": "audio",
       "reason": "No clean human-body-drop recording; mixkit only has generic falls.",
       "proxy": "body_fall_heavy (mixkit 753) is the intended substitute.",
-      "fallback": "Procedural: 70 Hz sine thump with 0.12 s decay plus a broadband cloth rustle."
+      "fallback": "Procedural (in-tree, shipped wave 65): `bodyFall` synth (synthesis.ts) — sine thud dropping 70-45 Hz with cloth bursts, layered under the death scream on playerDeath."
     }
   ],
   "playback": {
