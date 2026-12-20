@@ -5582,107 +5582,128 @@ function equipmentContextAt(
   return equipmentCtxAtScratch;
 }
 
+/**
+ * Reused context for the local player's equipmentContext(): the
+ * equipment system reads its context synchronously in tick/use and
+ * stores nothing of it (wave-75 re-verified: the only assignment from
+ * ctx is a spirit-box boolean), and its emit path reenters only event
+ * handling, never equipment. Closures read live game state or the
+ * scratch fields at call time; restoreSanity keeps its exact
+ * spend-before-write ordering — a refused spend restores nothing.
+ */
+const equipmentCtxScratch = {
+  playerId: '',
+  position: FALLBACK_POS,
+  forward: equipmentFwdScratch,
+  dt: 1 / 60,
+  time: 0,
+  ghostPos: null as Vec3 | null,
+  ghostDistance: Infinity,
+  ghostVisible: false,
+  ghostVisibleToCamera: false,
+  ghostEvidence: currentGhostEvidence(),
+  flashlightOn: false,
+  signals: EMPTY_SIGNALS,
+  sanity: 100,
+  tier: undefined as unknown as ReturnType<typeof currentTier>,
+  lineOfSight: (to: Vec3) =>
+    G.physics?.hasLineOfSight(equipmentCtxScratch.position, to) ?? true,
+  distanceToProp: () => Infinity,
+  nearestProp: () => null,
+  random: sharedRandom,
+  // The pills put the investigator's nerve back. They were sold in the shop
+  // and they did nothing at all: the equipment asked the context to restore
+  // the sanity and the context had no way to answer.
+  restoreSanity: (amount: number): boolean => {
+    if (!G.player) return false;
+    if (G.player.sanity >= CONFIG.sanity.max) return false;
+    // The pill is a consumable the wallet owns, so taking one spends it.
+    if (!G.economy?.spend('pills')) return false;
+    G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
+    return true;
+  },
+  // The wallet owns the consumables, so the tool that is raised or lit asks
+  // it first: a use the wallet cannot pay for is refused rather than given.
+  spend: (id: string) => G.economy?.spend(id) ?? false,
+  emit: (event: {
+    kind: string;
+    pos?: Vec3;
+    id?: string;
+    data?: Record<string, unknown>;
+  }) => {
+    G.session?.emit({
+      kind: event.kind as never,
+      pos: event.pos,
+      id: event.id,
+      data: event.data,
+    });
+  },
+  deploySalt: (pos: Vec3, radius: number) => {
+    // The wallet owns the consumables: what the player has is what they
+    // can throw, and a pour takes one use of the salt.
+    if (!G.economy?.spend('salt')) return false;
+    G.session?.emit({ kind: 'saltBreak', pos });
+    // The ghost lives on the host, so the pile has to travel there.
+    if (!G.transport?.isHost) {
+      G.transport?.send('all', {
+        t: 'act',
+        kind: 'salt',
+        payload: { pos, radius },
+      });
+    }
+    return true;
+  },
+  burnSmudge: (pos: Vec3, seconds: number) => {
+    // The stick is a consumable the wallet owns, so burning one spends it.
+    if (!G.economy?.spend('smudge')) return false;
+    G.session?.emit({ kind: 'smudge', pos, id: G.selfId });
+    // A burning smudge drives the ghost out of the room.
+    G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
+    // The ghost lives on the host, so the act has to travel there.
+    if (!G.transport?.isHost) {
+      G.transport?.send('all', {
+        t: 'act',
+        kind: 'smudge',
+        payload: { pos, seconds },
+      });
+    }
+    return true;
+  },
+  extinguishCandle: (pos: Vec3) => {
+    G.session?.emit({ kind: 'lightFlicker', pos });
+  },
+};
+
 function equipmentContext() {
   const p = G.player!;
   const cam = G.render!.camera;
-  const fwd = {
-    x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
-    y: -Math.sin(cam.rotation.x),
-    z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
-  };
+  equipmentFwdScratch.x = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
+  equipmentFwdScratch.y = -Math.sin(cam.rotation.x);
+  equipmentFwdScratch.z = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
   const ghostPos = G.ghostState ? G.ghostState.pos : null;
-  // Measured from the player holding the tool, not from the nearest one.
-  const signals =
-    G.ghost?.evidenceSignalsFor?.(G.selfId) ??
-    G.ghost?.evidenceSignals ??
-    new Map<string, number>();
   const gdist = ghostPos
     ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
     : Infinity;
-  return {
-    playerId: G.selfId,
-    position: p.position,
-    forward: fwd,
-    dt: 1 / 60,
-    time: performance.now() / 1000,
-    ghostPos,
-    ghostDistance: gdist,
-    ghostVisible: gdist < 12,
-    // A ghost that cannot be filmed cannot be photographed either.
-    ghostVisibleToCamera: cameraCanSeeGhost(),
-    // What the ghost in the building leaves behind.
-    ghostEvidence: currentGhostEvidence(),
-    flashlightOn: p.flashlightOn,
-    signals,
-    sanity: p.sanity,
-    // The tier the contract is played on.
-    tier: currentTier(),
-    lineOfSight: (pos: Vec3) => G.physics?.hasLineOfSight(p.position, pos) ?? true,
-    distanceToProp: () => Infinity,
-    nearestProp: () => null,
-    random: () => G.session?.rng.next() ?? Math.random(),
-    // The pills put the investigator's nerve back. They were sold in the shop
-    // and they did nothing at all: the equipment asked the context to restore
-    // the sanity and the context had no way to answer.
-    restoreSanity: (amount: number) => {
-      if (!G.player) return false;
-      if (G.player.sanity >= CONFIG.sanity.max) return false;
-      // The pill is a consumable the wallet owns, so taking one spends it.
-      if (!G.economy?.spend('pills')) return false;
-      G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
-      return true;
-    },
-    // The wallet owns the consumables, so the tool that is raised or lit asks
-    // it first: a use the wallet cannot pay for is refused rather than given.
-    spend: (id: string) => G.economy?.spend(id) ?? false,
-    emit: (event: {
-      kind: string;
-      pos?: Vec3;
-      id?: string;
-      data?: Record<string, unknown>;
-    }) => {
-      G.session?.emit({
-        kind: event.kind as never,
-        pos: event.pos,
-        id: event.id,
-        data: event.data,
-      });
-    },
-    deploySalt: (pos: Vec3, radius: number) => {
-      // The wallet owns the consumables: what the player has is what they
-      // can throw, and a pour takes one use of the salt.
-      if (!G.economy?.spend('salt')) return false;
-      G.session?.emit({ kind: 'saltBreak', pos });
-      // The ghost lives on the host, so the pile has to travel there.
-      if (!G.transport?.isHost) {
-        G.transport?.send('all', {
-          t: 'act',
-          kind: 'salt',
-          payload: { pos, radius },
-        });
-      }
-      return true;
-    },
-    burnSmudge: (pos: Vec3, seconds: number) => {
-      // The stick is a consumable the wallet owns, so burning one spends it.
-      if (!G.economy?.spend('smudge')) return false;
-      G.session?.emit({ kind: 'smudge', pos, id: G.selfId });
-      // A burning smudge drives the ghost out of the room.
-      G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
-      // The ghost lives on the host, so the act has to travel there.
-      if (!G.transport?.isHost) {
-        G.transport?.send('all', {
-          t: 'act',
-          kind: 'smudge',
-          payload: { pos, seconds },
-        });
-      }
-      return true;
-    },
-    extinguishCandle: (pos: Vec3) => {
-      G.session?.emit({ kind: 'lightFlicker', pos });
-    },
-  };
+  equipmentCtxScratch.playerId = G.selfId;
+  equipmentCtxScratch.position = p.position;
+  equipmentCtxScratch.time = performance.now() / 1000;
+  equipmentCtxScratch.ghostPos = ghostPos;
+  equipmentCtxScratch.ghostDistance = gdist;
+  equipmentCtxScratch.ghostVisible = gdist < 12;
+  // A ghost that cannot be filmed cannot be photographed either.
+  equipmentCtxScratch.ghostVisibleToCamera = cameraCanSeeGhost();
+  // What the ghost in the building leaves behind.
+  equipmentCtxScratch.ghostEvidence = currentGhostEvidence();
+  equipmentCtxScratch.flashlightOn = p.flashlightOn;
+  // Measured from the player holding the tool, not from the nearest one.
+  equipmentCtxScratch.signals =
+    G.ghost?.evidenceSignalsFor?.(G.selfId) ??
+    G.ghost?.evidenceSignals ??
+    EMPTY_SIGNALS;
+  equipmentCtxScratch.sanity = p.sanity;
+  // The tier the contract is played on.
+  equipmentCtxScratch.tier = currentTier();
+  return equipmentCtxScratch;
 }
 
 /**

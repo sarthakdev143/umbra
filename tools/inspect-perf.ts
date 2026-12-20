@@ -2456,6 +2456,74 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ---------------- local equipment context: scratch, spend ordering */
+
+/**
+ * Wave 75: the local player's equipmentContext() was the last
+ * fresh-literal ctx in the frame loop. The equipment system reads its
+ * context synchronously in tick/use and stores nothing of it (the one
+ * assignment from ctx is a spirit-box boolean), and its emit path
+ * reenters only event handling, never equipment — so the local ctx is
+ * a reused scratch like the bot one, with restoreSanity keeping its
+ * exact spend-before-write ordering in a stable closure.
+ */
+{
+  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const ctxStart = mainSrc.indexOf('function equipmentContext() {');
+  const ctxSlice = mainSrc.slice(ctxStart, ctxStart + 2200);
+  const restoreAt = mainSrc.indexOf('restoreSanity: (amount: number)');
+  const restoreRegion = restoreAt >= 0 ? mainSrc.slice(restoreAt, restoreAt + 600) : '';
+  const spendAt = restoreRegion.indexOf("spend('pills')");
+  const writeAt = restoreRegion.indexOf('G.player.sanity =');
+  check(
+    'local equipmentContext returns the reused scratch with spend before restore',
+    ctxSlice.includes('return equipmentCtxScratch') &&
+      spendAt >= 0 &&
+      writeAt > spendAt,
+    'restoreSanity closure spends the pill before writing sanity, exactly as the literal did',
+  );
+
+  // The contract the scratch relies on, driven on the real equipment
+  // system: one reused ctx object, mutated in place between uses, with
+  // a spend-gated restoreSanity — sanity rises only on paid pills and
+  // a refused spend restores nothing.
+  const pillPlayer = { sanity: 50 };
+  let pillSpends = 0;
+  let pillAffords = true;
+  const pillCtx = {
+    upgrades: {},
+    signals: new Map<string, number>(),
+    ghostDistance: Infinity,
+    random: () => 0.99,
+    emit: () => undefined,
+    position: { x: 0, y: 0, z: 0 },
+    restoreSanity: (amount: number): boolean => {
+      if (pillPlayer.sanity >= 100) return false;
+      if (!pillAffords) return false;
+      pillSpends++;
+      pillPlayer.sanity = Math.min(100, pillPlayer.sanity + amount);
+      return true;
+    },
+  } as unknown as EquipmentContext;
+  const pillEquipment = createEquipmentSystem();
+  pillEquipment.setLoadout(['pills']);
+  pillEquipment.equip('pills');
+  pillEquipment.use('pills', pillCtx);
+  const afterFirst = pillPlayer.sanity;
+  pillEquipment.use('pills', pillCtx);
+  const afterSecond = pillPlayer.sanity;
+  pillAffords = false;
+  pillEquipment.use('pills', pillCtx);
+  check(
+    'a reused equipment ctx spends per pill use and a refused spend restores nothing',
+    pillSpends === 2 &&
+      afterFirst > 50 &&
+      afterSecond === 100 &&
+      pillPlayer.sanity === 100,
+    `sanity 50 -> ${afterFirst} -> ${afterSecond} (capped), spends ${pillSpends}, refused third use left sanity ${pillPlayer.sanity}`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
