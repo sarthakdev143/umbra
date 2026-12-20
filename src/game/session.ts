@@ -95,6 +95,8 @@ export interface RemotePose {
   sanity: number;
   stamina: number;
   dead: boolean;
+  /** Whether their torch is on (wave 67), strict-true parse. */
+  flashlightOn: boolean;
   /** Objective item kind this player claims to carry (wave 55), or null. */
   carryingItem?: string | null;
   /** How long ago (in milliseconds) this position was heard. */
@@ -1039,9 +1041,14 @@ export class GameSession {
         y,
         z,
         yaw: num(raw.yaw) ?? 0,
-        pitch: num(raw.pitch) ?? 0,
+        // Pitch clamped to the controller clamp +-1.45
+        // (player/controller.ts:178): pitch is non-periodic, unlike yaw,
+        // so an unbounded claim would fold the avatar; the avatar setter
+        // clamps again at +-pi/2 (player/avatar.ts:272). Defence in depth.
+        pitch: Math.max(-1.45, Math.min(1.45, num(raw.pitch) ?? 0)),
         crouch: raw.crouch === true,
         sprint: raw.sprint === true,
+        flashlightOn: raw.flashlightOn === true,
         sanity: clampMax(num(raw.sanity) ?? CONFIG.sanity.max, CONFIG.sanity.max),
         stamina: clampMax(num(raw.stamina) ?? CONFIG.stamina.max, CONFIG.stamina.max),
         dead,

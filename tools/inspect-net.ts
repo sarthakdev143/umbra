@@ -1109,6 +1109,79 @@ check(
     takeoverBlock.includes('restoreCarrier'),
   takeoverBlock.split('\n').slice(0, 10).join(' | '),
 );
+// Torch + pitch (wave 67): strict-true flashlight parse and the receive
+// pitch clamp to the controller clamp (+-1.45).
+sendPose({
+  x: 41,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 99,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+  flashlightOn: true,
+});
+await waitFor(
+  () => poseOf()?.x === 41 && poseOf()?.pitch === 1.45,
+  'the torch pose to arrive',
+);
+check(
+  'flashlightOn:true stores true and pitch 99 clamps to 1.45',
+  poseOf()?.flashlightOn === true && poseOf()?.pitch === 1.45,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 42,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: -99,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+  flashlightOn: 'true',
+});
+await waitFor(() => poseOf()?.pitch === -1.45, 'the clamped pitch to arrive');
+check('pitch -99 clamps to -1.45', poseOf()?.pitch === -1.45, JSON.stringify(poseOf()));
+check(
+  'a string flashlightOn claim stores false (strict-true only)',
+  poseOf()?.flashlightOn === false,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 43,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+  flashlightOn: 1,
+});
+await waitFor(() => poseOf()?.x === 43, 'the numeric claim pose to arrive');
+check(
+  'a numeric flashlightOn claim stores false',
+  poseOf()?.flashlightOn === false,
+  JSON.stringify(poseOf()),
+);
+sendPose({
+  x: 44,
+  y: 1,
+  z: 40,
+  yaw: 0,
+  pitch: 0,
+  sanity: 50,
+  stamina: 50,
+  dead: false,
+});
+await waitFor(() => poseOf()?.x === 44, 'the torchless pose to arrive');
+check(
+  'an absent flashlightOn claim stores false',
+  poseOf()?.flashlightOn === false,
+  JSON.stringify(poseOf()),
+);
 // Drift guard (wave 43): session.ts duplicates the pose bounds as literals
 // sourced from the level planner. Recompute them from the sources and
 // assert the literals still match, so a clamp change upstream fails here
@@ -1768,6 +1841,37 @@ psGuest.dispose();
 psHost.dispose();
 psGuestT.close();
 psHostT.close();
+/* ---------------------------------------------------------- the avatar wiring */
+
+console.log('\\nTHE AVATAR WIRING');
+
+// Source pin (wave 68): pose/snapshot application is main-side and not
+// node-driveable from here, so assert the wiring sites textually: the
+// snapshot handler applies identity + dead, and the per-frame pose loop
+// applies crouch/dead/pitch/flashlight.
+const avatarSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const avatarSnapBlock = avatarSrc.slice(
+  avatarSrc.indexOf('onSnapshot:'),
+  avatarSrc.indexOf('function updateRemoteAvatars'),
+);
+check(
+  'snapshot handler applies avatar identity and dead state (source pin)',
+  avatarSnapBlock.includes('setIdentity(') && avatarSnapBlock.includes('setDead('),
+  avatarSnapBlock.split('\\n').slice(0, 24).join(' | '),
+);
+const avatarPoseBlock = avatarSrc.slice(
+  avatarSrc.indexOf('function updateRemoteAvatars'),
+  avatarSrc.indexOf('function updateAudio'),
+);
+check(
+  'updateRemoteAvatars applies crouch/dead/pitch/flashlight (source pin)',
+  avatarPoseBlock.includes('setCrouch(') &&
+    avatarPoseBlock.includes('setDead(') &&
+    avatarPoseBlock.includes('setPitch(') &&
+    avatarPoseBlock.includes('setFlashlight('),
+  avatarPoseBlock.split('\\n').slice(0, 14).join(' | '),
+);
+
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');

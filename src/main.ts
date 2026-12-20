@@ -710,6 +710,7 @@ interface Pose {
   dead: boolean;
   sanity: number;
   stamina: number;
+  flashlightOn: boolean;
   carryingItem?: string | null;
 }
 
@@ -1979,8 +1980,14 @@ function startSession(transport: Transport): void {
       for (const p of players) {
         // Bots arrive through the snapshot rather than through peer state.
         if (p.id !== G.selfId) {
+          const existed = G.avatars.has(p.id);
           const a = ensureAvatar(p.id);
+          if (!existed) {
+            const info = G.session?.match.players[p.id];
+            if (info) a.setIdentity(info.name, info.color);
+          }
           a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
+          a.setDead(p.dead);
           a.setVisible(true);
         }
         if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
@@ -4111,6 +4118,7 @@ function frame(now: number): void {
         dead: G.player.dead,
         sanity: f.sanity,
         stamina: f.stamina,
+        flashlightOn: f.flashlightOn,
         // Carrier claim (wave 55): publish the objective item kind only
         // while this machine's objectives system records us as carrier,
         // so a future host can adopt it after a takeover.
@@ -4422,6 +4430,10 @@ function updateRemoteAvatars(dt: number): void {
     const a = ensureAvatar(id);
     const p = poses[id] as Pose;
     a.setTarget(p.x, p.y, p.z, p.yaw);
+    a.setCrouch(p.crouch);
+    a.setDead(p.dead);
+    a.setPitch(p.pitch);
+    a.setFlashlight(p.flashlightOn);
     a.setVisible(true);
   }
   for (const a of G.avatars.values()) a.update(dt);
