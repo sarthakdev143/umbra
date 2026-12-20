@@ -1596,6 +1596,104 @@ check(
 churnHost.close();
 churnGuest.close();
 churnNew.close();
+/* ------------------------------------------------------------ the self-change */
+
+console.log('\nTHE SELF-CHANGE');
+
+// Ephemeral identity re-mint on reconnect (wave 56): the fake deps hand
+// out a second user id for the rejoin, so the transport emits
+// self-change mid-session. The host side simulates main's peer-leave
+// roster cleanup (the raw GameSession alone never deletes roster rows).
+const scHub = new FakeHub();
+let scUser = 'self-a';
+const scDeps: TrysteroDeps = {
+  joinRoom: (config, roomId) => scHub.join(roomId, scUser),
+  roles: () => ({}),
+};
+const scHostT = await TrysteroTransport.create(
+  { baseRoomId: 'self-room', host: true },
+  fakeDeps(scHub, 'self-host'),
+);
+const scPaid: Array<Record<string, number>> = [];
+const scHost = new GameSession(scHostT, {}, { name: 'Host', color: '#ffb454' });
+scHostT.on('peer-leave', ({ id }) => {
+  delete scHost.match.players[id];
+});
+const scGuestT = await TrysteroTransport.create(
+  { baseRoomId: 'self-room', host: false, joinRoomId: scHostT.roomId },
+  scDeps,
+);
+const scGuest = new GameSession(
+  scGuestT,
+  { onPayout: (payout) => scPaid.push(payout.shares) },
+  { name: 'Guest', color: '#8fa3b8' },
+);
+await sleep(150);
+scGuest.recordEvidence('emf5', 'emf', 5, scGuestT.selfId);
+// Broadcast-first (wave 59): the real guest flow sends the reading on the
+// wire (main KeyE handler) so the host journal holds it; a purely local
+// record is legitimately wiped by the next host state sync.
+scGuestT.send('all', { t: 'evidence', id: 'emf5', tool: 'emf', value: 5 });
+await sleep(150);
+scHost.match.payout = {
+  total: 1000,
+  shares: { 'self-a': 500 },
+  contractId: 'self-contract-1',
+};
+scHost.publishState();
+await waitFor(
+  () => scGuest.match.payout?.shares?.['self-a'] === 500,
+  'the payout to sync',
+);
+scUser = 'self-b';
+await scGuestT.reconnect();
+check(
+  'transport self id updated on reconnect',
+  scGuestT.selfId === 'self-b',
+  scGuestT.selfId,
+);
+check(
+  'own past journal readings are rekeyed to the new id',
+  scGuest.journal
+    .list()
+    .some((e) => e.evidence === 'emf5' && e.playerId === 'self-b') &&
+    !scGuest.journal.list().some((e) => e.playerId === 'self-a'),
+  scGuest.journal
+    .list()
+    .map((e) => e.evidence + ':' + e.playerId)
+    .join(','),
+);
+check(
+  'an already-synced payout share is rekeyed to the new id',
+  scGuest.match.payout?.shares['self-b'] === 500,
+  JSON.stringify(scGuest.match.payout?.shares),
+);
+await sleep(150);
+check(
+  'roster has exactly one self entry, under the new id',
+  scGuest.match.players['self-b'] !== undefined &&
+    scGuest.match.players['self-a'] === undefined,
+  Object.keys(scGuest.match.players).join(','),
+);
+scHost.match.payout = {
+  total: 700,
+  shares: { 'self-a': 777 },
+  contractId: 'self-contract-2',
+};
+scHost.publishState();
+await waitFor(
+  () => scPaid.some((s) => s['self-b'] === 777),
+  'the late payout to reach the guest',
+);
+check(
+  'a late payout keyed by the old id credits the new id',
+  scPaid.some((s) => s['self-b'] === 777),
+  JSON.stringify(scPaid),
+);
+scGuest.dispose();
+scHost.dispose();
+scGuestT.close();
+scHostT.close();
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');

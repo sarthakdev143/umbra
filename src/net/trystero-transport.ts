@@ -603,11 +603,6 @@ export class TrysteroTransport implements Transport {
     const self = await room.getSelf();
     const previous = this.selfId;
     this.selfId = self.userId;
-    if (previous && previous !== this.selfId) {
-      // This machine is in the room under a new name. The game has to know:
-      // the old id belongs to a connection that is gone.
-      this.emit('self-change', { id: this.selfId });
-    }
     this.roomId = self.roomId;
     this.ledger = new RoomLedger(this.selfId);
     this.peers.clear();
@@ -623,11 +618,18 @@ export class TrysteroTransport implements Transport {
     this.forgetAuth();
     // The room is a new room, so every channel has to be opened again: a
     // machine that is deaf in the room it just came back to hears nothing,
-    // and is told nothing.
+    // and is told nothing. The caches are dropped BEFORE the self-change
+    // emit below: handlers answering it (hello, auth request) must wire
+    // onto the new room, not send on the dead room's cached actions.
     this.msgAction = null;
     this.valueActions.clear();
     this.requestAction = null;
     this.voiceAction = null;
+    if (previous && previous !== this.selfId) {
+      // This machine is in the room under a new name. The game has to know:
+      // the old id belongs to a connection that is gone.
+      this.emit('self-change', { id: this.selfId });
+    }
     // The room's order is worked out again from the room that was joined: the
     // badge names the machine that opened it and this machine is last,
     // because it just joined.

@@ -303,6 +303,10 @@ export class GameSession {
   private deadClaims = new Map<string, { x: number; z: number; at: number }>();
   /** Per-peer receive rate buckets for chat/evidence floods (wave 45). */
   private rateBuckets = new Map<string, { tokens: number; at: number }>();
+  /** The id this machine was last known under (self-change migration). */
+  private lastSelfId = '';
+  /** The id before that, kept so a payout keyed by it still credits us. */
+  private prevSelfId = '';
   /** When the contract was last published. */
   private lastStateAt = 0;
   /** The heartbeat: the owner republishes the contract, the world is interpolated. */
@@ -350,6 +354,7 @@ export class GameSession {
   }
 
   private wire(): void {
+    this.lastSelfId = this.transport.selfId;
     // A machine that has just joined asks the room what it is. Nothing ever
     // asked, so a client only learned the room by waiting for the host to
     // publish something, and the lobby stayed empty until it did.
@@ -410,15 +415,37 @@ export class GameSession {
         if (s.state === 'connected') {
           // The machine is back in the room. Say who it is again, so the owner
           // puts it back in the roster, and ask the room what it is.
+          this.lastSelfId = this.transport.selfId;
           this.sayHello();
           this.transport.requestAuthoritative();
         }
       }),
     );
     this.unsubs.push(
-      this.transport.on('self-change', () => {
-        // The machine is in the room under a new id. It has to say who it is
-        // again, under the new name, and be told what the room is.
+      this.transport.on('self-change', ({ id }) => {
+        // The machine is in the room under a new id (ephemeral identity
+        // re-minted on reconnect). Migrate our own footprint first: the
+        // roster entry, our past journal readings and an already-synced
+        // payout shares are all keyed by the old id, and nothing else
+        // rekeys them locally - if this machine takes over as host in
+        // the window before the next published state, its own published
+        // roster would carry a ghost-self and no self.
+        const prev = this.lastSelfId;
+        this.prevSelfId = prev;
+        this.lastSelfId = id;
+        if (prev && prev !== id) {
+          const mine = this.match.players[prev];
+          if (mine) {
+            delete this.match.players[prev];
+            this.match.players[id] = { ...mine, id };
+          }
+          for (const entry of this.journal.list()) {
+            if (entry.playerId === prev) entry.playerId = id;
+          }
+          this.match.journal = this.journal.list();
+          if (this.match.payout) this.rekeyShare(this.match.payout, prev, id);
+        }
+        // Say who it is again, under the new name, and be told what the room is.
         this.sayHello();
         this.transport.requestAuthoritative();
       }),
@@ -473,6 +500,15 @@ export class GameSession {
     this.journal.clear();
     for (const entry of entries) this.journal.add(entry);
     this.match.journal = this.journal.list();
+    // Own past readings stay keyed by our previous id in the host
+    // journal; rekey them on every rebuild so board attribution by
+    // player id keeps resolving after an identity re-mint (wave 56/59).
+    if (this.prevSelfId && this.prevSelfId !== this.transport.selfId) {
+      for (const entry of this.journal.list()) {
+        if (entry.playerId === this.prevSelfId) entry.playerId = this.transport.selfId;
+      }
+      this.match.journal = this.journal.list();
+    }
     this.cb.onState?.(this.match);
     this.cb.onPlayersChanged?.(this.match.players);
     // The contract carries the payout as well as the message does, so a machine
@@ -798,8 +834,21 @@ export class GameSession {
    * message, so a machine that hears one and not the other is still paid
    * exactly once.
    */
+  /** Move a payout share from a previous self id to the current one. */
+  private rekeyShare(payout: PayoutPayload, from: string, to: string): void {
+    const shares = payout.shares;
+    if (!shares || shares[to] !== undefined || shares[from] === undefined) return;
+    shares[to] = shares[from];
+    delete shares[from];
+  }
+
   private applyPayout(payout: PayoutPayload | undefined): void {
     if (!payout) return;
+    // A payout computed under our previous id (host finished while we
+    // were mid-reconnect) still credits us under the new one.
+    if (this.prevSelfId) {
+      this.rekeyShare(payout, this.prevSelfId, this.transport.selfId);
+    }
     const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
     // A payout without a contract id cannot be told from another one by its
     // id, so it is told by its shape: the same award with the same split is
