@@ -589,7 +589,15 @@ export class RenderSystem {
    * @returns true when the composer modules are ready to build with
    */
   private loadComposerModules(epoch: number): Promise<boolean> {
-    if (this.composerModules !== null) return Promise.resolve(true);
+    if (this.composerModules !== null) {
+      // Already loaded (e.g. the chunk landed after a preload timeout
+      // discarded its rebuild): adopt it if this caller is still the
+      // current one and no chain has been built from it yet.
+      if (!this.disposed && epoch === this.composerEpoch && this.composer === null) {
+        this.buildComposer();
+      }
+      return Promise.resolve(true);
+    }
     if (this.composerLoadFailed) return Promise.resolve(false);
     if (this.composerPromise === null) {
       this.composerPromise = (async (): Promise<boolean> => {
@@ -704,7 +712,7 @@ export class RenderSystem {
       })();
     }
     void this.optionalPassesPromise.then(() => {
-      if (epoch === this.composerEpoch) this.buildComposer();
+      if (!this.disposed && epoch === this.composerEpoch) this.buildComposer();
     });
   }
 

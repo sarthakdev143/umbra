@@ -903,6 +903,215 @@ check(
   `manual choice applied ${clock - lastFlip} ms after a governor flip`,
 );
 
+/* ------------------------------------------- the lazy composer steady state */
+
+/**
+ * The composer chunk loads lazily, so until it lands (or after a preload
+ * timeout discards its rebuild) the renderer draws direct: render() fills
+ * the scene counters itself, frameReport() reads them with an empty built
+ * chain, and the governor still acts on frame times alone. These pins run
+ * that state through a fake renderer seam — the real WebGLRenderer needs a
+ * canvas this harness does not have. The fake render() adds the frame
+ * totals and the shadow draws the init() wrapper would have counted, so
+ * the subtraction under test is render()'s own arithmetic.
+ */
+interface FakeRendererInternals {
+  renderer: unknown;
+  composerModules: unknown;
+  composer: unknown;
+  shadowDraws: { calls: number; triangles: number };
+  optionalPassesPromise: Promise<void> | null;
+  buildComposer(): void;
+}
+
+/** What the fake renderer's info counters look like to the renderer. */
+interface FakeInfo {
+  autoReset: boolean;
+  reset(): void;
+  render: { calls: number; triangles: number; points: number };
+  memory: { textures: number };
+}
+
+/**
+ * A stand-in WebGLRenderer: info counters, an inert shadow map, and a
+ * render() that runs the given body against those counters.
+ *
+ * @param renderBody what one draw adds to the counters
+ * @returns the fake renderer, shaped like the parts the renderer touches
+ */
+function fakeRenderer(renderBody: (info: FakeInfo) => void): Record<string, unknown> {
+  const info: FakeInfo = {
+    autoReset: true,
+    reset(): void {},
+    render: { calls: 0, triangles: 0, points: 0 },
+    memory: { textures: 0 },
+  };
+  return {
+    info,
+    shadowMap: { enabled: true, render(): void {} },
+    setPixelRatio(): void {},
+    setSize(): void {},
+    render(): void {
+      renderBody(info);
+    },
+    dispose(): void {},
+    compileAsync: async (): Promise<void> => undefined,
+    getPixelRatio: (): number => 1,
+  };
+}
+
+/**
+ * Stand-in composer modules: a composer that counts its own constructions.
+ *
+ * @param onBuild called once per EffectComposer construction
+ * @returns the module shape buildComposer builds from
+ */
+function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
+  class FakeComposer {
+    constructor() {
+      onBuild();
+    }
+    setPixelRatio(): void {}
+    setSize(): void {}
+    addPass(): void {}
+    dispose(): void {}
+    render(): void {}
+  }
+  class FakeOutputPass {}
+  return {
+    EffectComposer: FakeComposer,
+    OutputPass: FakeOutputPass,
+    createCountingRenderPass: (): { sceneCalls: number; sceneTriangles: number } => ({
+      sceneCalls: 0,
+      sceneTriangles: 0,
+    }),
+  };
+}
+
+// Direct mode: 13 frame calls of which 3 are shadow draws (and 130
+// triangles of which 30), so the scene line must read 10 calls / 100
+// triangles against a frame total that still carries the shadows, and the
+// pass count must truthfully read zero — no chain is running.
+{
+  const direct = new RenderSystem();
+  const directInternals = direct as unknown as FakeRendererInternals;
+  directInternals.renderer = fakeRenderer((info) => {
+    info.render.calls += 13;
+    info.render.triangles += 130;
+    directInternals.shadowDraws.calls += 3;
+    directInternals.shadowDraws.triangles += 30;
+  });
+  // No composer modules: buildComposer leaves the plain counter render()
+  // fills itself, which is the direct-mode steady state.
+  directInternals.buildComposer();
+  direct.render();
+  const directReport = direct.frameReport();
+  check(
+    'direct render excludes shadow draws from the scene count and reports no passes',
+    directReport !== null &&
+      directReport.drawCalls === 10 &&
+      directReport.triangles === 100 &&
+      directReport.frameCalls === 13 &&
+      directReport.frameTriangles === 130 &&
+      directReport.passes === 0,
+    directReport
+      ? `${directReport.drawCalls} scene calls of ${directReport.frameCalls} frame calls, ${directReport.passes} passes`
+      : 'no report',
+  );
+}
+
+// The governor reads frame times, not the pass chain, so it keeps acting
+// while builtChain is empty.
+{
+  const directGovernorSystem = new RenderSystem();
+  directGovernorSystem.setQuality('high');
+  const directGovernor = new AdaptiveQuality(directGovernorSystem);
+  const directAction = directGovernor.update({
+    fps: 17,
+    frameMs: FRAME_BUDGET.frameMs * 2.4,
+    jsMs: 1.2,
+    render: null,
+    quality: directGovernorSystem.getQuality(),
+    renderScale: directGovernorSystem.getRenderScale(),
+    at: 100000,
+  });
+  if (directAction?.kind === 'scale')
+    directGovernorSystem.setRenderScale(directAction.value);
+  check(
+    'the governor still steps the scale while no composer chain is built',
+    directGovernorSystem.builtPassNames().length === 0 &&
+      directAction?.kind === 'scale' &&
+      directGovernorSystem.getRenderScale() < 1,
+    `built chain ${directGovernorSystem.builtPassNames().length} passes, scale ${directGovernorSystem.getRenderScale()}`,
+  );
+}
+
+// After a preload timeout discards the rebuild, the chunk that lands late
+// is retained (composerModules set, promise cleared) with no chain built.
+// The next match load — preloadScene, the only adoption point on that
+// path — must adopt it exactly once.
+{
+  const adopted = new RenderSystem();
+  adopted.setQuality('low');
+  const adoptedInternals = adopted as unknown as FakeRendererInternals;
+  let adoptedBuilds = 0;
+  adoptedInternals.renderer = fakeRenderer(() => undefined);
+  adoptedInternals.composerModules = fakeComposerModules(() => {
+    adoptedBuilds++;
+  });
+  const chainBeforeAdopt = adopted.builtPassNames().length;
+  await adopted.preloadScene();
+  check(
+    'a match load after a composer timeout adopts the chunk that landed late',
+    chainBeforeAdopt === 0 &&
+      adopted.builtPassNames().join(',') === 'render,grade,output' &&
+      adoptedBuilds === 1,
+    `chain ${adopted.builtPassNames().join(' -> ') || 'none'}, composer built ${adoptedBuilds} time(s)`,
+  );
+  await adopted.preloadScene();
+  check(
+    'a further match load does not rebuild an already built chain',
+    adoptedBuilds === 1 && adopted.builtPassNames().join(',') === 'render,grade,output',
+    `composer built ${adoptedBuilds} time(s)`,
+  );
+}
+
+// Disposing while the SSAO/Bloom chunk is still in flight must leave the
+// late completion with nothing to rebuild: the chain and the composer
+// count stay exactly as they were at dispose.
+{
+  const disposedSystem = new RenderSystem();
+  disposedSystem.setQuality('high');
+  const disposedInternals = disposedSystem as unknown as FakeRendererInternals;
+  let disposedBuilds = 0;
+  disposedInternals.renderer = fakeRenderer(() => undefined);
+  disposedInternals.composerModules = fakeComposerModules(() => {
+    disposedBuilds++;
+  });
+  // Builds the base chain now and kicks the optional-pass load. Through
+  // the seam rather than setQuality: applyQuality reads
+  // window.devicePixelRatio, which this harness does not have.
+  disposedInternals.buildComposer();
+  const chainAtDispose = disposedSystem.builtPassNames().join(',');
+  const buildsAtDispose = disposedBuilds;
+  const pendingOptional = disposedInternals.optionalPassesPromise;
+  disposedSystem.dispose();
+  if (pendingOptional !== null) {
+    await Promise.race([
+      pendingOptional,
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  check(
+    'disposing during the optional-pass load leaves no late rebuild behind',
+    buildsAtDispose === 1 &&
+      disposedBuilds === buildsAtDispose &&
+      disposedSystem.builtPassNames().join(',') === chainAtDispose,
+    `chain ${chainAtDispose} at dispose, composer built ${disposedBuilds} time(s) after`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
