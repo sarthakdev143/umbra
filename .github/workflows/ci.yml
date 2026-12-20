@@ -165,6 +165,10 @@ jobs:
       # UMBRA_GATE_OVERLAP_PAIRS) once the harness exit isolation is fixed.
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
+        env:
+          # Per-validator JSON reports (per-test durations for flake
+          # forensics); uploaded with e2e-artifacts below.
+          UMBRA_GATE_JSON_REPORT_DIR: ${{ runner.temp }}/e2e-json-reports
       - uses: actions/upload-artifact@v4
         with:
           name: gravitas-proof
@@ -179,7 +183,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts
-          path: e2e-artifacts
+          path: |
+            e2e-artifacts
+            ${{ runner.temp }}/e2e-json-reports
           retention-days: 30
           if-no-files-found: warn
         if: always()
