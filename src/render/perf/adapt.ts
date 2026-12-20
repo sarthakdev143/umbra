@@ -86,6 +86,9 @@ export class AdaptiveQuality {
   private cooldownUntil = 0;
   /** Reading time of the last quality-level flip; flips are rate-limited apart from scale steps. */
   private lastQualityFlipAt = Number.NEGATIVE_INFINITY;
+  /** Reading time of the last scale step, and the way it stepped. */
+  private lastScaleFlipAt = Number.NEGATIVE_INFINITY;
+  private lastScaleDirection: 'down' | 'up' | null = null;
 
   /**
    * @param target the renderer the governor drives
@@ -124,6 +127,19 @@ export class AdaptiveQuality {
       // The frame is too slow. The resolution goes first.
       const scale = this.target.getRenderScale();
       if (scale > MIN_RENDER_SCALE + 1e-6) {
+        // A scale step reallocates the render targets (and, direct, the
+        // canvas backing store), so reversing direction is rate-limited
+        // like a quality flip: under alternating readings the scale must
+        // not pump up-down-up every cooldown. Same-direction steps keep
+        // the short cooldown, so sustained relief is unaffected.
+        if (
+          this.lastScaleDirection === 'up' &&
+          reading.at - this.lastScaleFlipAt < GOVERNOR_QUALITY_FLIP_INTERVAL_MS
+        ) {
+          return null;
+        }
+        this.lastScaleFlipAt = reading.at;
+        this.lastScaleDirection = 'down';
         this.cooldownUntil = reading.at + ADAPT_COOLDOWN_MS;
         return {
           kind: 'scale',
@@ -159,6 +175,14 @@ export class AdaptiveQuality {
       const max = this.target.getMaxRenderScale();
       const scale = this.target.getRenderScale();
       if (scale < max - 1e-6) {
+        if (
+          this.lastScaleDirection === 'down' &&
+          reading.at - this.lastScaleFlipAt < GOVERNOR_QUALITY_FLIP_INTERVAL_MS
+        ) {
+          return null;
+        }
+        this.lastScaleFlipAt = reading.at;
+        this.lastScaleDirection = 'up';
         this.cooldownUntil = reading.at + ADAPT_COOLDOWN_MS;
         return { kind: 'scale', value: Math.min(max, scale + RENDER_SCALE_STEP) };
       }

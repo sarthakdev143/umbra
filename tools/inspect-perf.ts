@@ -1339,6 +1339,228 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ------------------------------------------------ governor stability hunt */
+
+/**
+ * Scripted reading sequences through the real governor and renderer, at
+ * the harness's 2000 ms reading cadence: alternating slow/fast readings,
+ * a sustained 1 fps wall then a fast ramp, a lone JS spike among cheap
+ * frames, sustained JS pressure under cheap frames, and the dead band
+ * between restoreAt and dropAt.
+ */
+{
+  interface GovernorSample {
+    frameMs: number;
+    jsMs?: number;
+  }
+  interface GovernorHarness {
+    system: RenderSystem;
+    governor: AdaptiveQuality;
+  }
+  const makeGovernor = (): GovernorHarness => {
+    const system = new RenderSystem();
+    system.setQuality('high');
+    return { system, governor: new AdaptiveQuality(system) };
+  };
+  const driveGovernor = (
+    harness: GovernorHarness,
+    samples: GovernorSample[],
+    startAt: number,
+  ): {
+    scales: number[];
+    qualities: number[];
+    actions: QualityAction[];
+    endAt: number;
+  } => {
+    let at = startAt;
+    const scales: number[] = [];
+    const qualities: number[] = [];
+    const actions: QualityAction[] = [];
+    for (const sample of samples) {
+      at += 2000;
+      const action = harness.governor.update(
+        {
+          fps: 1000 / sample.frameMs,
+          frameMs: sample.frameMs,
+          jsMs: sample.jsMs ?? 1.2,
+          render: null,
+          quality: harness.system.getQuality(),
+          renderScale: harness.system.getRenderScale(),
+          at,
+        },
+        sample.jsMs,
+      );
+      if (action) {
+        actions.push(action);
+        if (action.kind === 'scale') harness.system.setRenderScale(action.value);
+        else harness.system.setEffectiveQuality(action.level);
+      }
+      scales.push(harness.system.getRenderScale());
+      qualities.push(QUALITY_ORDER.indexOf(harness.system.getQuality()));
+    }
+    return { scales, qualities, actions, endAt: at };
+  };
+  const directionReversals = (values: number[]): number => {
+    let reversals = 0;
+    let previous = 0;
+    for (let i = 1; i < values.length; i++) {
+      const step = Math.sign(values[i] - values[i - 1]);
+      if (step !== 0) {
+        if (previous !== 0 && step !== previous) reversals++;
+        previous = step;
+      }
+    }
+    return reversals;
+  };
+  const SLOW = FRAME_BUDGET.frameMs * 2.4;
+  const FAST = FRAME_BUDGET.frameMs * 0.4;
+
+  // Alternating readings: the quality rung is flip-gated, so the scale
+  // rung must not pump up-down-up every other reading either.
+  const alternating = makeGovernor();
+  const alternatingSamples: GovernorSample[] = Array.from({ length: 40 }, (_, i) => ({
+    frameMs: i % 2 === 0 ? SLOW : FAST,
+  }));
+  const alternatingRun = driveGovernor(alternating, alternatingSamples, 0);
+  // A reversal is a scale step against the previous step's direction.
+  // Sustained alternating input eventually reverses even a gated rung,
+  // so the property is the quality rung's own: reversals are separated
+  // by at least the flip interval, however long the trace runs.
+  const reversalAts: number[] = [];
+  {
+    let previous = 0;
+    for (let i = 1; i < alternatingRun.scales.length; i++) {
+      const stepDir = Math.sign(
+        alternatingRun.scales[i] - alternatingRun.scales[i - 1],
+      );
+      if (stepDir !== 0) {
+        if (previous !== 0 && stepDir !== previous) reversalAts.push((i + 1) * 2000);
+        previous = stepDir;
+      }
+    }
+  }
+  let minReversalGap = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < reversalAts.length; i++) {
+    minReversalGap = Math.min(minReversalGap, reversalAts[i] - reversalAts[i - 1]);
+  }
+  check(
+    'alternating slow/fast readings do not pump the render scale faster than the flip interval',
+    reversalAts.length <= 4 && minReversalGap >= GOVERNOR_QUALITY_FLIP_INTERVAL_MS,
+    `${reversalAts.length} scale reversals in 40 alternating readings, min gap ${
+      reversalAts.length > 1 ? minReversalGap : 'n/a'
+    } ms of ${GOVERNOR_QUALITY_FLIP_INTERVAL_MS} ms`,
+  );
+
+  // Recovery from wherever the alternating trace left it: sustained fast
+  // readings must bring quality and scale all the way back.
+  const alternatingRecovery = driveGovernor(
+    alternating,
+    Array.from({ length: 40 }, () => ({ frameMs: FAST })),
+    alternatingRun.endAt,
+  );
+  const alternatingRecoveredAt = alternatingRecovery.scales.findIndex(
+    (_, i) =>
+      alternatingRecovery.qualities[i] === QUALITY_ORDER.indexOf('high') &&
+      alternatingRecovery.scales[i] >= alternating.system.getMaxRenderScale() - 1e-6,
+  );
+  check(
+    'after alternating readings, sustained fast readings fully recover',
+    alternatingRecoveredAt >= 0 && alternatingRecoveredAt < 25,
+    alternatingRecoveredAt >= 0
+      ? `back at high and full scale after ${alternatingRecoveredAt + 1} fast readings`
+      : 'never recovered in 40 fast readings',
+  );
+
+  // Sustained 1 fps: everything is given up and stays given up; then a
+  // fast ramp must recover rung by rung within a bounded count.
+  const wallRun = makeGovernor();
+  const wall = driveGovernor(
+    wallRun,
+    Array.from({ length: 30 }, () => ({ frameMs: 1000 })),
+    0,
+  );
+  const wallActionsBeforeEnd = wall.actions.length;
+  check(
+    'sustained 1 fps frames reach the floor and stop there',
+    wallRun.system.getQuality() === 'low' &&
+      Math.abs(wallRun.system.getRenderScale() - MIN_RENDER_SCALE) < 1e-6 &&
+      wall.actions.every((action, i) => i < wallActionsBeforeEnd),
+    `quality ${wallRun.system.getQuality()}, scale ${wallRun.system.getRenderScale()}, ${wallActionsBeforeEnd} actions in 30 readings`,
+  );
+  const ramp = driveGovernor(
+    wallRun,
+    Array.from({ length: 40 }, () => ({ frameMs: FAST })),
+    wall.endAt,
+  );
+  const recoveredAt = ramp.scales.findIndex(
+    (_, i) =>
+      ramp.qualities[i] === QUALITY_ORDER.indexOf('high') &&
+      ramp.scales[i] >= wallRun.system.getMaxRenderScale() - 1e-6,
+  );
+  check(
+    'a fast ramp recovers from the floor within a bounded count',
+    recoveredAt >= 0 && recoveredAt < 25,
+    recoveredAt >= 0
+      ? `back at high and full scale after ${recoveredAt + 1} fast readings`
+      : 'never recovered in 40 fast readings',
+  );
+
+  // One JS spike among cheap frames: at most a brief scale step, never
+  // a quality drop, and the scale comes back.
+  const spikeRun = makeGovernor();
+  const spike = driveGovernor(
+    spikeRun,
+    [
+      { frameMs: FAST, jsMs: FRAME_BUDGET.jsFrameMs * 10 },
+      ...Array.from({ length: 19 }, () => ({ frameMs: FAST })),
+    ],
+    0,
+  );
+  check(
+    'a lone JS spike among cheap frames costs no quality level and no lasting scale',
+    spikeRun.system.getQuality() === 'high' &&
+      spike.qualities.every((q) => q === QUALITY_ORDER.indexOf('high')) &&
+      Math.abs(spikeRun.system.getRenderScale() - spikeRun.system.getMaxRenderScale()) <
+        1e-6,
+    `${spike.actions.length} actions, quality ${spikeRun.system.getQuality()}, scale ${spikeRun.system.getRenderScale()}`,
+  );
+
+  // Sustained JS pressure under cheap frames is still pressure: the
+  // governor steps down monotonically and never fights itself.
+  const jsRun = makeGovernor();
+  const jsPressure = driveGovernor(
+    jsRun,
+    Array.from({ length: 20 }, () => ({
+      frameMs: FAST,
+      jsMs: FRAME_BUDGET.jsFrameMs * 3.75,
+    })),
+    0,
+  );
+  check(
+    'sustained JS pressure under cheap frames steps down without fighting itself',
+    QUALITY_ORDER.indexOf(jsRun.system.getQuality()) < QUALITY_ORDER.indexOf('high') &&
+      Math.abs(jsRun.system.getRenderScale() - MIN_RENDER_SCALE) < 1e-6 &&
+      directionReversals(jsPressure.scales) === 0 &&
+      directionReversals(jsPressure.qualities) === 0,
+    `quality ${jsRun.system.getQuality()}, scale ${jsRun.system.getRenderScale()} after 20 readings`,
+  );
+
+  // Dead band: pressure between restoreAt and dropAt changes nothing.
+  const deadRun = makeGovernor();
+  const deadBand = driveGovernor(
+    deadRun,
+    Array.from({ length: 30 }, () => ({ frameMs: FRAME_BUDGET.frameMs * 1.15 })),
+    0,
+  );
+  check(
+    'readings inside the dead band change nothing',
+    deadBand.actions.length === 0 &&
+      deadRun.system.getQuality() === 'high' &&
+      deadRun.system.getRenderScale() === 1,
+    `${deadBand.actions.length} actions in 30 readings at 1.15x the frame budget`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
