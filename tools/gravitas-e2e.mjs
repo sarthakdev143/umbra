@@ -84,6 +84,25 @@ if (shardRaw !== undefined) {
   }
   extraPlaywrightArgs.push('--shard=' + shardRaw);
 }
+// Optional JSON report (per-test durations for flake forensics): when
+// UMBRA_E2E_JSON_REPORT names a file, the json reporter is ADDED on top of
+// the configured line reporter (--add-reporter, playwright >= 1.4x) and
+// directed to that file via PLAYWRIGHT_JSON_OUTPUT_FILE, which the runner's
+// reporter-output resolution honors before any outputFile option. The human
+// line log the harness collects is therefore unchanged; unset, both the
+// args and the child env are exactly as before.
+const jsonReportRaw = process.env.UMBRA_E2E_JSON_REPORT;
+let jsonReportPath;
+if (jsonReportRaw !== undefined) {
+  if (!jsonReportRaw.trim()) {
+    console.error(
+      'UMBRA_E2E_JSON_REPORT must name a report file path; refusing to start',
+    );
+    process.exit(2);
+  }
+  jsonReportPath = resolve(process.cwd(), jsonReportRaw);
+  extraPlaywrightArgs.push('--add-reporter=json');
+}
 
 /**
  * How long the suite is given before it is stopped.
@@ -302,7 +321,12 @@ const playwright = spawn(
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false,
     detached: true,
-    env: { ...process.env, UMBRA_BASE: PREVIEW, UMBRA_RELAY: RELAY_WS },
+    env: {
+      ...process.env,
+      UMBRA_BASE: PREVIEW,
+      UMBRA_RELAY: RELAY_WS,
+      ...(jsonReportPath ? { PLAYWRIGHT_JSON_OUTPUT_FILE: jsonReportPath } : {}),
+    },
   },
 );
 // Tracked with the servers, so a stop reaches the browsers the suite started.
