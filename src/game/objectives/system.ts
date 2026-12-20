@@ -170,6 +170,14 @@ const VAN_RADIUS = 2.5;
 const CARRY_HEIGHT = 1.05;
 /** How far in front of the carrier the item is held. */
 const CARRY_FORWARD = 0.35;
+/**
+ * How far the carried item sinks with a crouching carrier, beyond the
+ * pose drop itself: mirrors the remote avatar's body sink (avatar.ts
+ * crouchAmt term, 0.42 m) so the item stays in the carrier's hands
+ * instead of floating at standing chest height. Duplicated literal by
+ * necessity (objectives layering) — keep the two in step.
+ */
+const CARRY_CROUCH_SINK = 0.42;
 /** How far a dropped item may land from the player's feet, in metres. */
 const DROP_JITTER = 0.35;
 /** How high a dropped item falls from before it settles on the floor. */
@@ -211,6 +219,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
   private falling = false;
   /** Latest readings count from the host context; absent stays 0 (sealed). */
   private readings = 0;
+  /** Eased crouch amount for the carried item's ride height. */
+  private carryCrouchAmt = 0;
   /** Consecutive seconds the urn's carrier has been sprinting. */
   private sprintTimer = 0;
   /** Whether the urn has already rattled its warning this sprint run. */
@@ -346,11 +356,19 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
         this.sprintWarned = false;
       }
       if (carrier) {
-        // The item rides in front of the carrier, at chest height.
+        // The item rides in front of the carrier, at chest height. A
+        // crouching carrier's pose already drops by the capsule delta;
+        // the avatar sinks further still, and the item follows it down
+        // by the same sink so it stays in their hands, eased like the
+        // avatar's own crouch blend.
         const forwardX = -Math.sin(carrier.yaw);
         const forwardZ = -Math.cos(carrier.yaw);
+        const crouchTarget = carrier.crouch ? 1 : 0;
+        this.carryCrouchAmt +=
+          (crouchTarget - this.carryCrouchAmt) * Math.min(1, dt * 10);
         item.pos.x = carrier.pos.x + forwardX * CARRY_FORWARD;
-        item.pos.y = carrier.pos.y + CARRY_HEIGHT;
+        item.pos.y =
+          carrier.pos.y + CARRY_HEIGHT - CARRY_CROUCH_SINK * this.carryCrouchAmt;
         item.pos.z = carrier.pos.z + forwardZ * CARRY_FORWARD;
       }
       this.carrierPos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
@@ -361,6 +379,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     }
 
     this.carrierPos = null;
+    this.carryCrouchAmt = 0;
 
     // The ghost breaks the bone and the urn while they lie on the floor.
     if (DESTROYABLE_KINDS.includes(item.kind) && ctx.ghostNear(item.pos)) {

@@ -461,6 +461,35 @@ console.log('\nTHE ITEMS');
   );
 }
 
+/* ------------------------------------------------------------ the carry ride */
+
+console.log('\nTHE CARRY RIDE');
+{
+  // A crouching carrier's pose already drops by the capsule delta; the
+  // ride sinks a further avatar-mirrored 0.42 m so the item stays in
+  // their hands instead of floating at standing chest height.
+  const objectives = createObjectiveSystem();
+  const item = objectives.spawn('bone', level, 4242)!;
+  const carrierAt = (crouch: boolean) =>
+    makeContext({ players: [{ ...playerAt(van), crouch }] });
+  objectives.tryPickup('p1', item.pos);
+  for (let i = 0; i < 30; i++) objectives.update(1 / 60, carrierAt(false));
+  const standingY = item.pos.y;
+  for (let i = 0; i < 60; i++) objectives.update(1 / 60, carrierAt(true));
+  const crouchedY = item.pos.y;
+  check(
+    'a crouched carrier lowers the carried item by the avatar sink',
+    standingY - crouchedY > 0.35 && standingY - crouchedY < 0.49,
+    `${standingY.toFixed(2)} -> ${crouchedY.toFixed(2)}`,
+  );
+  for (let i = 0; i < 60; i++) objectives.update(1 / 60, carrierAt(false));
+  check(
+    'standing back up restores the carried height',
+    Math.abs(item.pos.y - standingY) < 0.05,
+    `${standingY.toFixed(2)} -> ${item.pos.y.toFixed(2)}`,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' objective check(s) failed:');
