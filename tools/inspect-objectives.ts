@@ -234,8 +234,22 @@ console.log('\nTHE SEALED RELIC');
       'the relic refuses a pickup at one reading',
       !sealed.tryPickup('p1', sealed.item!.pos),
     );
+    const sealedEyes = sealedItem.mesh.getObjectByName('objective:relic:eyes') as
+      { material: { emissiveIntensity: number } } | undefined;
+    check(
+      'a sealed relic has dim eyes in the world',
+      sealedEyes !== undefined &&
+        Math.abs(sealedEyes.material.emissiveIntensity - 0.15) < 0.001,
+      `emissiveIntensity=${sealedEyes?.material.emissiveIntensity}`,
+    );
     sealed.update(1 / 60, makeContext({ readingsCount: 2 }));
     check('the relic opens at two readings', sealed.tryPickup('p1', sealed.item!.pos));
+    check(
+      'an unsealed relic has bright eyes in the world',
+      sealedEyes !== undefined &&
+        Math.abs(sealedEyes.material.emissiveIntensity - 0.9) < 0.001,
+      `emissiveIntensity=${sealedEyes?.material.emissiveIntensity}`,
+    );
   }
 }
 
@@ -273,6 +287,18 @@ console.log('\nTHE FRAGILE URN');
     // Sustained sprint past the threshold shatters it.
     for (let i = 0; i < 20 && !urn.destroyed(); i++) urn.update(0.2, sprintCtx(true));
     check('sustained sprint shatters the urn', urn.destroyed());
+    const urnBody = urnItem.mesh.getObjectByName('objective:urn:body');
+    const urnShards = urnItem.mesh.getObjectByName('objective:urn:shards');
+    check(
+      'a shattered urn hides its body and leaves its shards',
+      urnBody?.visible === false && urnShards?.visible === true,
+      `body=${urnBody?.visible} shards=${urnShards?.visible}`,
+    );
+    urn.update(0.2, sprintCtx(false));
+    check(
+      'the shards stay shattered on later ticks',
+      urnBody?.visible === false && urnShards?.visible === true,
+    );
   }
 
   // The bone is untouched by sprinting: only the ghost's linger breaks it.
@@ -359,9 +385,24 @@ console.log('\nTHE FRAGILE URN');
 console.log('\nTHE GHOST HAS A FAIR CHANCE');
 for (const kind of ['bone', 'urn'] as const) {
   const objectives = createObjectiveSystem();
-  objectives.spawn(kind, level, 4242);
+  const spawned = objectives.spawn(kind, level, 4242);
   objectives.update(1 / 60, makeContext({ ghostNear: () => true }));
   check('the ghost can take the ' + kind + ' away', objectives.destroyed());
+  if (kind === 'bone') {
+    check(
+      'a ghost-broken bone is hidden whole, with no shard state',
+      spawned !== null &&
+        spawned.mesh.visible === false &&
+        spawned.mesh.getObjectByName('objective:urn:shards') === undefined,
+    );
+  } else {
+    check(
+      'a ghost-broken urn leaves its shards like a sprint-shattered one',
+      spawned !== null &&
+        spawned.mesh.getObjectByName('objective:urn:body')?.visible === false &&
+        spawned.mesh.getObjectByName('objective:urn:shards')?.visible === true,
+    );
+  }
 }
 for (const kind of ['relic', 'escape'] as const) {
   const objectives = createObjectiveSystem();

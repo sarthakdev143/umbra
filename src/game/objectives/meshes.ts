@@ -194,6 +194,37 @@ export function createUrnMesh(): THREE.Group {
   mesh.name = 'objective:urn:body';
   group.add(mesh);
 
+  // The shards a shattered urn leaves: curved fragments of the belly at
+  // the foot, shown instead of the body when it breaks. World-static:
+  // shattered stays shattered, with no animation of its own.
+  const shards = new THREE.Group();
+  shards.name = 'objective:urn:shards';
+  const shardProfile = URN_PROFILE.slice(3, 9).map(
+    ([radius, height]) => new THREE.Vector2(radius, height - URN_PROFILE[3][1]),
+  );
+  const shardParts = [
+    new THREE.LatheGeometry(shardProfile, 4, 0, Math.PI * 0.62)
+      .rotateX(Math.PI / 2.3)
+      .translate(0.13, 0.015, 0.02),
+    new THREE.LatheGeometry(shardProfile, 4, 1.2, Math.PI * 0.5)
+      .rotateX(Math.PI / 1.9)
+      .rotateY(1.1)
+      .translate(-0.1, 0.012, 0.11),
+    new THREE.LatheGeometry(shardProfile, 4, 2.6, Math.PI * 0.55)
+      .rotateX(Math.PI / 2.1)
+      .rotateY(2.4)
+      .translate(-0.05, 0.018, -0.13),
+    new THREE.LatheGeometry(shardProfile, 4, 4.2, Math.PI * 0.45)
+      .rotateX(Math.PI / 2.6)
+      .rotateY(4.0)
+      .translate(0.08, 0.01, -0.1),
+  ];
+  const shardMesh = new THREE.Mesh(mergeParts(shardParts), clay);
+  shardMesh.name = 'objective:urn:shards:body';
+  shards.add(shardMesh);
+  shards.visible = false;
+  group.add(shards);
+
   group.name = 'objective:urn';
   return group;
 }

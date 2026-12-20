@@ -291,7 +291,8 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     }
 
     if (item.destroyed) {
-      item.mesh.visible = false;
+      // A shattered urn's shards stay visible; other kinds simply vanish.
+      if (item.kind !== 'urn') item.mesh.visible = false;
       return;
     }
 
@@ -355,7 +356,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
       this.carrierPos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
       this.falling = false;
       this.fallHeight = 0;
-      animateObjectiveItem(item, ctx.time, true, 0);
+      animateObjectiveItem(item, ctx.time, true, 0, this.sealed(item));
       return;
     }
 
@@ -386,7 +387,7 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
     }
     item.pos.y = floorY + ITEM_FLOOR_CLEARANCE;
 
-    animateObjectiveItem(item, ctx.time, false, this.fallHeight);
+    animateObjectiveItem(item, ctx.time, false, this.fallHeight, this.sealed(item));
   }
 
   tryPickup(playerId: PlayerId, pos: Vec3): boolean {
@@ -507,11 +508,27 @@ class ObjectiveSystemImpl implements ObjectiveSystem {
 
   /* ------------------------------------------------------------- internals */
 
+  /** Whether the relic's seal currently holds, for its eye glow. */
+  private sealed(item: ObjectiveItem): boolean | undefined {
+    if (item.kind !== 'relic') return undefined;
+    return this.readings < (objectiveRule(item.kind).requiresReadings ?? 0);
+  }
+
   private destroyItem(item: ObjectiveItem, ctx: ObjectiveContext): void {
     item.destroyed = true;
     item.carried = false;
     item.carrierId = null;
-    item.mesh.visible = false;
+    if (item.kind === 'urn') {
+      // A shattered urn stays shattered in the world: the body is hidden
+      // and the terracotta shards at its foot are left where it fell.
+      const body = item.mesh.getObjectByName('objective:urn:body');
+      const shards = item.mesh.getObjectByName('objective:urn:shards');
+      if (body) body.visible = false;
+      if (shards) shards.visible = true;
+      else item.mesh.visible = false;
+    } else {
+      item.mesh.visible = false;
+    }
     this.carrierPos = null;
     this.falling = false;
     this.fallHeight = 0;
