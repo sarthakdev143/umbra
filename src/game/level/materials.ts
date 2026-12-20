@@ -38,7 +38,6 @@ export type MatSlot =
   | 'paper'
   | 'leaf'
   | 'emissiveWarm'
-  | 'emissiveCool'
   | 'exterior'
   | 'sky';
 
@@ -243,16 +242,6 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.2,
     emissive: 0xffd9a0,
     emissiveIntensity: 4.5,
-  },
-  emissiveCool: {
-    match: [['screen'], ['emissive']],
-    color: 0x8fb6d8,
-    roughness: 0.25,
-    metalness: 0,
-    tile: 1,
-    normalScale: 0.2,
-    emissive: 0x7fa8d8,
-    emissiveIntensity: 1.9,
   },
   /**
    * The world beyond a window.
