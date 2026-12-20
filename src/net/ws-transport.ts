@@ -75,6 +75,18 @@ const CONGESTION_BYTES = 256 * 1024;
  */
 const MAX_PENDING = 32;
 
+/**
+ * Hard ceiling for the pre-join VOICE queue (wave 73): when every queued
+ * entry is non-ICE, the queue may grow past MAX_PENDING to this bound
+ * rather than shed an offer/answer/state. 8x the soft cap: honest
+ * pre-join signalling is O(peers) offers/answers plus state flips
+ * inside the 15 s join window, so this is unreachable honestly; past
+ * it the oldest entry goes, so a relay that never answers cannot
+ * grow the queue without end. Entries are small JSON, so even the
+ * pathological bound is a trivial transient allocation.
+ */
+const MAX_PENDING_VOICE_HARD = 256;
+
 /** How long a join may take before the relay is called unreachable. */
 const DEFAULT_JOIN_TIMEOUT_MS = 15000;
 
@@ -561,7 +573,20 @@ export class WsTransport implements Transport {
     const ws = this.current;
     if (!this.selfId || !ws || ws.readyState !== WebSocket.OPEN) {
       this.pendingVoice.push({ target, signal });
-      while (this.pendingVoice.length > MAX_PENDING) this.pendingVoice.shift();
+      // Shed by priority (wave 73): ICE candidates are expendable - many
+      // are gathered per link and losing some rarely strands it, while a
+      // shed offer stalls negotiation until the 4 s retry and a shed
+      // answer likewise. Overflow drops the oldest ICE first (possibly
+      // the entry just pushed); only when no ICE is queued may the
+      // queue grow to the hard ceiling, past which the oldest overall
+      // goes. Flush order of survivors is unchanged. No ICE restart
+      // exists in voice.ts, so this ordering is the whole protection.
+      if (this.pendingVoice.length > MAX_PENDING) {
+        const iceAt = this.pendingVoice.findIndex((q) => q.signal.kind === 'ice');
+        if (iceAt >= 0) this.pendingVoice.splice(iceAt, 1);
+        else if (this.pendingVoice.length > MAX_PENDING_VOICE_HARD)
+          this.pendingVoice.shift();
+      }
       return;
     }
     const payload = { kind: 'voice' as const, signal };

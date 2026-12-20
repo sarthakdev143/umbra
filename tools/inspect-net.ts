@@ -1825,6 +1825,86 @@ check(
 );
 wsSc.dispose();
 wsScT.close();
+/* --------------------------------------------------------- the voice queue */
+
+console.log('\nTHE VOICE QUEUE');
+
+// Wave 73: pre-join voice signalling sheds ICE candidates first, never
+// offers/answers/state, up to a hard ceiling. A queues 40 signals
+// before its joined lands; B records what the flush delivers.
+const vqRelay = newRelay('voicequeue-room');
+const vqB = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-B' });
+const vqGot: Array<{ from: string; label: string }> = [];
+vqB.onVoiceSignal((peerId, signal) => {
+  const label =
+    signal.kind === 'offer'
+      ? 'offer:' + signal.sdp.sdp
+      : signal.kind === 'ice'
+        ? 'ice:' + String(signal.candidate.candidate)
+        : signal.kind;
+  vqGot.push({ from: peerId, label });
+});
+await inRoom(vqB);
+const vqA = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-A' });
+// Synchronous pushes land before A's socket opens, so all 40 queue.
+const vqPushed: string[] = [];
+for (let i = 0; i < 40; i++) {
+  if (i % 4 === 0) {
+    vqA.sendVoiceSignal('all', {
+      kind: 'offer',
+      sdp: { type: 'offer', sdp: 'offer-' + i / 4 },
+    });
+    vqPushed.push('offer:offer-' + i / 4);
+  } else {
+    vqA.sendVoiceSignal('all', {
+      kind: 'ice',
+      candidate: { candidate: 'ice-' + i },
+    });
+    vqPushed.push('ice:ice-' + i);
+  }
+}
+await inRoom(vqA);
+await sleep(200);
+const vqFromA = vqGot.filter((g) => g.from === vqA.selfId).map((g) => g.label);
+const vqOffers = vqFromA.filter((l) => l.startsWith('offer:'));
+const vqIce = vqFromA.filter((l) => l.startsWith('ice:'));
+check(
+  'pre-join flush keeps every offer (ICE shed first)',
+  vqOffers.length === 10 && vqIce.length === 22 && vqFromA.length === 32,
+  'offers=' + vqOffers.length + ' ice=' + vqIce.length + ' total=' + vqFromA.length,
+);
+let vqShed = 8;
+const vqExpected = vqPushed.filter((l) => {
+  if (l.startsWith('ice:') && vqShed > 0) {
+    vqShed--;
+    return false;
+  }
+  return true;
+});
+check(
+  'survivors flush in original order minus the shed ICE',
+  JSON.stringify(vqFromA) === JSON.stringify(vqExpected),
+  vqFromA.join(' ') + ' ||| ' + vqExpected.join(' '),
+);
+// All-non-ICE overflow grows to the hard ceiling, then sheds oldest.
+const vqC = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-C' });
+for (let i = 0; i < 300; i++) {
+  vqC.sendVoiceSignal('all', {
+    kind: 'offer',
+    sdp: { type: 'offer', sdp: 'big-' + i },
+  });
+}
+await inRoom(vqC);
+await sleep(300);
+const vqFromC = vqGot.filter((g) => g.from === vqC.selfId).map((g) => g.label);
+check(
+  'an all-non-ICE queue grows to the 256 hard ceiling, oldest shed',
+  vqFromC.length === 256 && vqFromC[0] === 'offer:big-44',
+  'count=' + vqFromC.length + ' first=' + vqFromC[0],
+);
+vqC.close();
+vqA.close();
+vqB.close();
 /* -------------------------------------------------------------- the prop sync */
 
 console.log('\nTHE PROP SYNC');
