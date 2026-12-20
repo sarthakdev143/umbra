@@ -33,6 +33,22 @@ const THROW_SPEED = 13;
 /** The turn a thrown object makes on the way. */
 const SPIN = new THREE.Vector3(6.2, 4.4, 8.1);
 
+/**
+ * One flight as plain data, for a late joiner to resume mid-air.
+ * `t` mirrors the internal fraction (0..1 through the flight), so
+ * elapsed seconds are `t * duration`. Spin is not carried: every flight
+ * uses the same fixed spin vector, re-derived on restore.
+ */
+export interface FlightSnapshot {
+  id: string;
+  from: { x: number; y: number; z: number };
+  to: { x: number; y: number; z: number };
+  /** Fraction of the flight elapsed, 0..1 (the internal `t`). */
+  t: number;
+  duration: number;
+  arc: number;
+}
+
 /** Where a thrown prop came to rest, keyed by prop id. */
 export interface LandedTransform {
   pos: { x: number; y: number; z: number };
@@ -123,6 +139,65 @@ export class ThrownProps {
       out[id] = { pos: { ...tr.pos }, rot: { ...tr.rot } };
     }
     return out;
+  }
+
+  /**
+   * The flights in the air right now, as plain data. Bounded by the
+   * level's throwable count (one flight per prop, by the re-throw rule).
+   */
+  flightSnapshots(): FlightSnapshot[] {
+    return this.flights.map((f) => ({
+      id: f.id,
+      from: { x: f.from.x, y: f.from.y, z: f.from.z },
+      to: { x: f.to.x, y: f.to.y, z: f.to.z },
+      t: f.t,
+      duration: f.duration,
+      arc: f.arc,
+    }));
+  }
+
+  /**
+   * Resume one flight from a snapshot (a late joiner meeting a prop
+   * already in the air). The curve is a pure function of from/to/t/
+   * duration/arc, and rotation is spin × elapsed, so restoring those
+   * continues the identical trajectory and lands into the landed
+   * record normally. The object's rotation is advanced by the elapsed
+   * part, which assumes it still stands at its throw-start pose — true
+   * of a freshly built scene. Invalid snapshots and missing objects
+   * are refused (false), never thrown. A duplicate restore for the
+   * same prop replaces the flight already carrying it.
+   */
+  restoreFlight(scene: THREE.Object3D, snap: FlightSnapshot): boolean {
+    const s = snap as FlightSnapshot | null;
+    if (!s || typeof s.id !== 'string' || s.id.length === 0) return false;
+    const finiteVec = (v: { x: number; y: number; z: number } | undefined) =>
+      !!v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+    if (!finiteVec(s.from) || !finiteVec(s.to)) return false;
+    if (!Number.isFinite(s.t) || s.t < 0 || s.t > 1) return false;
+    if (!Number.isFinite(s.duration) || s.duration <= 0) return false;
+    if (!Number.isFinite(s.arc) || s.arc < 0) return false;
+    const object = scene.getObjectByName('prop:' + s.id);
+    if (!object) return false;
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      if (this.flights[i]!.object === object) this.flights.splice(i, 1);
+    }
+    this.landed.delete(s.id);
+    const spin = SPIN.clone();
+    const elapsed = s.t * s.duration;
+    object.rotation.x += spin.x * elapsed;
+    object.rotation.y += spin.y * elapsed;
+    object.rotation.z += spin.z * elapsed;
+    this.flights.push({
+      object,
+      id: s.id,
+      from: new THREE.Vector3(s.from.x, s.from.y, s.from.z),
+      to: new THREE.Vector3(s.to.x, s.to.y, s.to.z),
+      t: s.t,
+      duration: s.duration,
+      arc: s.arc,
+      spin,
+    });
+    return true;
   }
 
   /**

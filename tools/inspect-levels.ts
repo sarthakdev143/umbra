@@ -863,6 +863,86 @@ allProblems.push(
   }),
 );
 
+allProblems.push(
+  ...check('a restored flight continues the identical curve', () => {
+    const problems: string[] = [];
+    const makeScene = () => {
+      const scene = new THREE.Scene();
+      const prop = new THREE.Object3D();
+      prop.name = 'prop:ball';
+      prop.position.set(0, 0, 0);
+      scene.add(prop);
+      return { scene, prop };
+    };
+    const a = makeScene();
+    const thrownA = new ThrownProps();
+    thrownA.throwAt(a.scene, 'ball', { x: 10, y: 0, z: 0 });
+    thrownA.update(0.3);
+    const snaps = thrownA.flightSnapshots();
+    if (snaps.length !== 1) problems.push(`expected one snapshot, got ${snaps.length}`);
+    const snap = snaps[0]!;
+
+    const b = makeScene();
+    const thrownB = new ThrownProps();
+    if (!thrownB.restoreFlight(b.scene, snap))
+      problems.push('valid snapshot was refused');
+    // Duplicate restore replaces, never doubles (separate instance: a
+    // second restore re-advances rotation from its throw-start pose, so
+    // rotation equality below is judged on the single-restore path).
+    const c = makeScene();
+    const thrownC = new ThrownProps();
+    thrownC.restoreFlight(c.scene, snap);
+    thrownC.restoreFlight(c.scene, snap);
+    if (thrownC.inFlight !== 1)
+      problems.push(`duplicate restore left ${thrownC.inFlight} flights`);
+
+    for (let sample = 0; sample < 3; sample++) {
+      thrownA.update(0.15);
+      thrownB.update(0.15);
+      const dx = a.prop.position.x - b.prop.position.x;
+      const dy = a.prop.position.y - b.prop.position.y;
+      const dz = a.prop.position.z - b.prop.position.z;
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6 || Math.abs(dz) > 1e-6)
+        problems.push(
+          `sample ${sample} diverged: A(${a.prop.position.x.toFixed(3)},${a.prop.position.y.toFixed(3)}) B(${b.prop.position.x.toFixed(3)},${b.prop.position.y.toFixed(3)})`,
+        );
+    }
+    thrownA.update(2);
+    thrownB.update(2);
+    const landA = thrownA.landedTransforms()['ball'];
+    const landB = thrownB.landedTransforms()['ball'];
+    if (!landA || !landB) {
+      problems.push('a flight never landed into the record');
+    } else if (
+      Math.abs(landA.pos.x - landB.pos.x) > 1e-6 ||
+      Math.abs(landA.rot.x - landB.rot.x) > 1e-6
+    ) {
+      problems.push(
+        `landed records differ: A(${landA.pos.x.toFixed(3)},rot${landA.rot.x.toFixed(3)}) B(${landB.pos.x.toFixed(3)},rot${landB.rot.x.toFixed(3)})`,
+      );
+    }
+
+    const invalid: unknown[] = [
+      { ...snap, duration: 0 },
+      { ...snap, duration: Number.NaN },
+      { ...snap, t: 1.5 },
+      { ...snap, from: { x: Number.NaN, y: 0, z: 0 } },
+      { ...snap, id: 'nope' },
+      null,
+    ];
+    for (const bad of invalid) {
+      let refused = false;
+      try {
+        refused = !thrownB.restoreFlight(b.scene, bad as never);
+      } catch {
+        problems.push('invalid snapshot threw instead of refusing');
+      }
+      if (!refused) problems.push('invalid snapshot was applied');
+    }
+    return problems;
+  }),
+);
+
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
   process.exitCode = 1;
