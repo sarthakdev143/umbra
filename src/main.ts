@@ -2588,13 +2588,19 @@ async function ensurePhysics(): Promise<boolean> {
 async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   if (G.phase === 'in_game' || G.entering) return true;
   G.entering = true;
-  if (!(await ensurePhysics()) || PlayerControllerClass === null) {
+  // Start the physics loads now so the Rapier chunk fetch and world
+  // creation overlap buildLevel's independent fronts (the level-data
+  // import and generation, which need no physics). buildLevel awaits
+  // the promise before it touches physics or the scene, and the check
+  // below keeps the old failure outcome: no match, same toast.
+  const physicsReady = ensurePhysics();
+  await buildLevel(mapId, seed, physicsReady);
+  if (!(await physicsReady) || PlayerControllerClass === null) {
     G.entering = false;
     G.ui?.toast(t('toast.levelGeneratorUnavailable'));
     return false;
   }
   const PlayerCtor = PlayerControllerClass;
-  await buildLevel(mapId, seed);
   if (!G.level) {
     G.entering = false;
     G.ui?.toast(t('toast.levelGeneratorUnavailable'));
@@ -2814,26 +2820,12 @@ function bellPosition(): Vec3 | null {
   return { x: hall.pos.x, y: level.bounds.max.y, z: hall.pos.z };
 }
 
-async function buildLevel(mapId: string, seed: number): Promise<void> {
+async function buildLevel(
+  mapId: string,
+  seed: number,
+  physicsReady: Promise<boolean>,
+): Promise<void> {
   if (!G.levelGen) return;
-  // The physics world is built once and reused, so the previous contract's
-  // geometry has to go before this one's is measured against it. Left in
-  // place, the old walls made every line of sight cross two walls and
-  // blocked it, so the ghost could never see a player and every sound was
-  // muffled.
-  G.physics?.clearLevel();
-  // The previous contract's building is still in the scene. It has to go
-  // before this one's is added, or the two stand inside each other.
-  if (G.level?.group) {
-    G.render?.scene.remove(G.level.group);
-  }
-  G.level?.materials?.dispose();
-  // The menu's building is a preview of a place, not the night: it has to
-  // leave the scene as well, or it stands in the same coordinates as the
-  // building the night is played in.
-  if (G.menuLevel?.group) {
-    G.render?.scene.remove(G.menuLevel.group);
-  }
   const spec = {
     id: mapId,
     name: mapId,
@@ -2875,6 +2867,30 @@ async function buildLevel(mapId: string, seed: number): Promise<void> {
   // menu's building is a preview of a place, not the night, so it is never
   // the building the investigators walk into.
   const level: LevelLike = G.levelGen.generateLevel(resolved, seed);
+  // Physics is first needed now, before the previous contract's geometry
+  // is cleared and this one's colliders are registered — everything
+  // above ran without it, which is what let its load overlap. A failed
+  // load aborts here, before any scene or physics mutation, exactly as
+  // enterMatch's old pre-build check did.
+  if (!(await physicsReady)) return;
+  // The physics world is built once and reused, so the previous contract's
+  // geometry has to go before this one's is measured against it. Left in
+  // place, the old walls made every line of sight cross two walls and
+  // blocked it, so the ghost could never see a player and every sound was
+  // muffled.
+  G.physics?.clearLevel();
+  // The previous contract's building is still in the scene. It has to go
+  // before this one's is added, or the two stand inside each other.
+  if (G.level?.group) {
+    G.render?.scene.remove(G.level.group);
+  }
+  G.level?.materials?.dispose();
+  // The menu's building is a preview of a place, not the night: it has to
+  // leave the scene as well, or it stands in the same coordinates as the
+  // building the night is played in.
+  if (G.menuLevel?.group) {
+    G.render?.scene.remove(G.menuLevel.group);
+  }
   G.render?.scene.add(level.group);
   G.level = level;
   // The building says which night it was, and it has to be this one.

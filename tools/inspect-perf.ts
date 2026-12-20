@@ -17,6 +17,8 @@
  */
 
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 import { generateLevel } from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import {
@@ -1852,6 +1854,56 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
       `preload ${settled}, ${silenced.warns.length} warnings after dispose`,
     );
   }
+}
+
+/* --------------------- enterMatch: physics load overlaps the build */
+
+/**
+ * enterMatch starts ensurePhysics() without awaiting it, so the Rapier
+ * import and world creation run alongside buildLevel's independent
+ * fronts (the level-data import and generation, which consume no
+ * physics). buildLevel awaits the promise after generation and before
+ * clearing the old geometry, touching the scene, or registering
+ * colliders — the first point physics is actually needed — so a failed
+ * load still aborts with the scene untouched, and enterMatch keeps its
+ * old false-plus-toast outcome. main.ts is not node-driveable (DOM side
+ * effects at module scope), so this pins the await structure by source
+ * proximity; the browser path itself is CI-proven.
+ */
+{
+  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const enterStart = mainSrc.indexOf('async function enterMatch');
+  const buildStart = mainSrc.indexOf('async function buildLevel(');
+  const enterSlice = mainSrc.slice(enterStart, buildStart);
+  const buildSlice = mainSrc.slice(buildStart, buildStart + 6000);
+  const at = (text: string, marker: string): number => text.indexOf(marker);
+  const physicsStart = at(enterSlice, 'const physicsReady = ensurePhysics()');
+  const buildCall = at(enterSlice, 'await buildLevel(mapId, seed, physicsReady)');
+  const physicsCheck = at(enterSlice, '!(await physicsReady)');
+  check(
+    'enterMatch starts the physics load overlapped with the build, checks it after',
+    physicsStart >= 0 &&
+      physicsStart < buildCall &&
+      buildCall < physicsCheck &&
+      !enterSlice.includes('await ensurePhysics()'),
+    'ensurePhysics() is created before buildLevel runs and awaited only after it returns',
+  );
+  const dataImport = at(buildSlice, "await import('./game/data/index.js')");
+  const generation = at(buildSlice, 'G.levelGen.generateLevel(resolved, seed)');
+  const physicsAwait = at(buildSlice, 'await physicsReady');
+  const clearLevel = at(buildSlice, 'clearLevel()');
+  const sceneAdd = at(buildSlice, 'scene.add(level.group)');
+  const colliders = at(buildSlice, 'addStaticBox');
+  check(
+    'buildLevel awaits physics after generation, before any physics or scene mutation',
+    dataImport >= 0 &&
+      dataImport < generation &&
+      generation < physicsAwait &&
+      physicsAwait < clearLevel &&
+      clearLevel < colliders &&
+      physicsAwait < sceneAdd,
+    'data import and generation run physics-free; the await guards clearLevel, the scene add, and collider registration',
+  );
 }
 
 /* ------------------------------------------------------------ the overlay */
