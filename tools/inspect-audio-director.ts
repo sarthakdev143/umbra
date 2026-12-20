@@ -949,11 +949,7 @@ class RangeEngine implements AudioEngine {
   async init(): Promise<void> {}
   async resume(): Promise<void> {}
   playOneShot(): void {}
-  playSpatial(
-    id: string,
-    _pos: unknown,
-    opts?: { maxDistance?: number },
-  ): AudioHandle {
+  playSpatial(id: string, _pos: unknown, opts?: { maxDistance?: number }): AudioHandle {
     this.spatial.push({ id, maxDistance: opts?.maxDistance });
     return {
       stop: () => undefined,
