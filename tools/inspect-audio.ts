@@ -10,6 +10,8 @@
  */
 
 import { reachGain } from '../src/audio/spatial';
+import { MAP_BEDS, bedMaterial } from '../src/audio/ambience';
+import { MAP_SPECS } from '../src/game/data/maps';
 import { getGenerator } from '../src/audio/synthesis';
 import { EVENT_TABLE, resolveEventSounds } from '../src/game/audio-director/events';
 import { GHOST_RULES } from '../src/game/ghosts/rules';
@@ -118,6 +120,25 @@ for (const type of ['airball', 'mimic']) {
     `ghostEvent type ${type} resolves to a sound`,
     resolveEventSounds('ghostEvent', { type, ghost: 'myling' }).length > 0,
     type,
+  );
+}
+
+// Map ambience beds resolve: the mixer ignores unknown layer ids
+// silently, so a dangling map id would be a silent bed, not an error.
+// Every id every map names must have a registered bed, and every
+// registered map bed must be named by at least one map.
+{
+  const used = new Set<string>();
+  for (const spec of MAP_SPECS) {
+    for (const id of spec.ambience) {
+      used.add(id);
+      check(`map ${spec.id} bed ${id} resolves`, bedMaterial(id) !== null, id);
+    }
+  }
+  check(
+    'every registered map bed is used by at least one map',
+    MAP_BEDS.every((id) => used.has(id)),
+    MAP_BEDS.filter((id) => !used.has(id)).join(', ') || 'all used',
   );
 }
 
