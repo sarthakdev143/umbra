@@ -3551,8 +3551,8 @@ function speakingIds(): Set<string> {
   return new Set((G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id));
 }
 
-function ghostContext() {
-  const players = collectPlayerStates();
+function ghostContext(playersIn?: PlayerState[]) {
+  const players = playersIn ?? collectPlayerStates();
   // What every investigator is holding, so a ghost can react to the tools in
   // their hands and not only to the one it can see.
   const carrying = new Map<string, string>();
@@ -3711,9 +3711,9 @@ function collectPlayerStates(): PlayerState[] {
   }
 
   const poses = G.session?.remotePoses() ?? {};
-  for (const [id, raw] of Object.entries(poses)) {
+  for (const id in poses) {
     if (id === G.selfId) continue;
-    const p = raw as Pose;
+    const p = poses[id] as Pose;
     states.push({
       id,
       pos: { x: p.x, y: p.y, z: p.z },
@@ -3945,6 +3945,47 @@ function updateFloorPlan(): void {
         : t('map.summary.rooms', { floor: floorLabel, rooms });
   }
 }
+/**
+ * Per-frame scratch for the bot loop and the sanity light read. Both are
+ * filled and consumed synchronously inside frame(): the bot behaviour
+ * copies what it keeps (level, carrying, the smudge anchor) and reads
+ * the rest only during its update, and lightLevelAt keeps no reference
+ * to its list. So one context object serves every bot every frame
+ * instead of a fresh literal, four closures, and a fresh teammate
+ * snapshot per bot. The loop sets currentBot before each bot's
+ * tick/update and clears it after (behaviour calls the delegating
+ * closures only inside that update); useTool alone is rebuilt per bot
+ * because it captures that bot's own kit.
+ */
+const FALLBACK_VAN_POS: Vec3 = { x: 0, y: 1, z: 0 };
+const EMPTY_TOOLS: readonly string[] = [];
+let currentBot: BotController | null = null;
+const botRestoreSanity = (amount: number): boolean =>
+  currentBot !== null && currentBot.restoreSanity(amount);
+const botTeammates: Vec3[] = [];
+const botCtxScratch = {
+  level: G.level,
+  dt: 0,
+  ghostPos: G.ghostState?.pos ?? null,
+  ghostBlinded: G.ghostState?.mode === 'frozen',
+  noMedication: G.profile?.noMedication ?? false,
+  lastGhostPos: G.lastGhostPos,
+  contractComplete: false,
+  vanPos: FALLBACK_VAN_POS,
+  findPath: (nav: unknown, from: Vec3, to: Vec3) =>
+    G.levelGen?.findPath(nav as never, from, to) ?? null,
+  random: () => G.session?.rng.next() ?? Math.random(),
+  useTool: (_toolId: string): boolean => false,
+  say: (text: string): void => {
+    if (currentBot) G.session?.chat(text, currentBot.id);
+  },
+  carrying: null as string | null,
+  tools: EMPTY_TOOLS,
+  teammatePositions: botTeammates,
+};
+/** Reused merged light list for the sanity read; the reader keeps no reference. */
+const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -4021,10 +4062,12 @@ function frame(now: number): void {
       // Every light that reaches the investigator: the fitting in the room
       // and the flames and the moonlight. The rules read a shorter list on
       // purpose, so the nerve has to read both.
-      G.player.lightLevel = lightLevelAt(
-        [...(G.level?.practicals ?? []), ...(G.level?.lights ?? [])],
-        at,
-      );
+      lightScratch.length = 0;
+      if (G.level) {
+        for (const practical of G.level.practicals ?? []) lightScratch.push(practical);
+        for (const light of G.level.lights) lightScratch.push(light);
+      }
+      G.player.lightLevel = lightLevelAt(lightScratch, at);
     }
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
@@ -4076,7 +4119,7 @@ function frame(now: number): void {
     if (G.transport?.isHost) {
       const players = collectPlayerStates();
       if (G.ghost) {
-        const ctx = ghostContext();
+        const ctx = ghostContext(players);
         ctx.dt = dt;
         ctx.players = players;
         G.ghost.update(dt, ctx);
@@ -4270,65 +4313,67 @@ function frame(now: number): void {
 
     // AI investigators.
     if (G.transport?.isHost) {
+      // One snapshot serves every bot's teammate list: positions are the
+      // bots' live state vectors, so a bot updated earlier in this loop
+      // is seen at its new place through the same references.
+      const botFrameStates = collectPlayerStates();
       for (const bot of G.bots) {
         const botEquipment = G.botEquipment.get(bot.id) ?? G.equipment;
-        const restore = (amount: number) => bot.restoreSanity(amount);
-        botEquipment?.tick(dt, equipmentContextAt(bot.state.pos, restore, bot.id));
-        const botCtx = {
-          level: G.level,
+        currentBot = bot;
+        botEquipment?.tick(
           dt,
-          ghostPos: G.ghostState?.pos ?? null,
-          ghostBlinded: G.ghostState?.mode === 'frozen',
-          noMedication: G.profile?.noMedication ?? false,
-          lastGhostPos: G.lastGhostPos,
-          contractComplete: G.contractComplete,
-          vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
-          findPath: (nav: unknown, from: Vec3, to: Vec3) =>
-            G.levelGen?.findPath(nav as never, from, to) ?? null,
-          random: () => G.session?.rng.next() ?? Math.random(),
-          // What the bot is holding, and what it has to hand — from its
-          // own kit, not the host player's.
-          carrying: botEquipment?.carrying ?? 'flashlight',
-          tools: botEquipment?.inventory ?? [],
-          // Where the rest of the team is, so the bots can group up. The list
-          // comes from every investigator in the room, this bot included, so
-          // it is filtered: a bot that finds itself as its nearest teammate
-          // never regroups and pulls the whole team to its own room.
-          teammatePositions: collectPlayerStates()
-            .filter((s) => !s.dead && s.id !== bot.id)
-            .map((s) => s.pos),
-
-          // A bot uses a tool where it stands and records what it learns.
-          useTool: (toolId: string) => {
-            const eq = botEquipment;
-            if (!eq) return false;
-            // A pill puts the investigator who took it back on their feet. The
-            // team shares its kit, but not its nerves.
-            const reading = eq.use(
-              toolId,
-              equipmentContextAt(bot.state.pos, restore, bot.id),
-            );
-            if (!reading || reading.negative) return false;
-            // Only a reading the journal knows about is evidence.
-            if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
-            G.session?.recordEvidence(
-              reading.evidence,
-              reading.tool,
-              reading.value,
-              bot.id,
-              reading.unreliable,
-            );
-            return true;
-          },
-
-          // The investigators talk to the room, so the team hears what they
-          // found and where the ghost was.
-          say: (text: string) => {
-            G.session?.chat(text, bot.id);
-          },
+          equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
+        );
+        // A bot uses a tool where it stands and records what it learns.
+        // This closure is rebuilt per bot because it captures that bot's
+        // own kit; everything else on the context is the shared scratch.
+        botCtxScratch.useTool = (toolId: string): boolean => {
+          const eq = botEquipment;
+          if (!eq) return false;
+          // A pill puts the investigator who took it back on their feet.
+          // The team shares its kit, but not its nerves.
+          const reading = eq.use(
+            toolId,
+            equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
+          );
+          if (!reading || reading.negative) return false;
+          // Only a reading the journal knows about is evidence.
+          if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
+          G.session?.recordEvidence(
+            reading.evidence,
+            reading.tool,
+            reading.value,
+            bot.id,
+            reading.unreliable,
+          );
+          return true;
         };
-        bot.update(dt, botCtx);
+        // Every field is overwritten before the update reads it; see the
+        // scratch declaration above frame() for why reuse is sound.
+        botCtxScratch.level = G.level;
+        botCtxScratch.dt = dt;
+        botCtxScratch.ghostPos = G.ghostState?.pos ?? null;
+        botCtxScratch.ghostBlinded = G.ghostState?.mode === 'frozen';
+        botCtxScratch.noMedication = G.profile?.noMedication ?? false;
+        botCtxScratch.lastGhostPos = G.lastGhostPos;
+        botCtxScratch.contractComplete = G.contractComplete;
+        botCtxScratch.vanPos = G.level?.spawnPoints[0] ?? FALLBACK_VAN_POS;
+        // What the bot is holding, and what it has to hand — from its
+        // own kit, not the host player's.
+        botCtxScratch.carrying = botEquipment?.carrying ?? 'flashlight';
+        botCtxScratch.tools = botEquipment?.inventory ?? EMPTY_TOOLS;
+        // Where the rest of the team is, so the bots can group up. The
+        // list comes from every investigator in the room, this bot
+        // included, so it is filtered: a bot that finds itself as its
+        // nearest teammate never regroups and pulls the whole team to
+        // its own room.
+        botTeammates.length = 0;
+        for (const state of botFrameStates) {
+          if (!state.dead && state.id !== bot.id) botTeammates.push(state.pos);
+        }
+        bot.update(dt, botCtxScratch);
       }
+      currentBot = null;
     }
 
     updateRemoteAvatars(dt);
@@ -4364,10 +4409,10 @@ function frame(now: number): void {
 
 function updateRemoteAvatars(dt: number): void {
   const poses = G.session?.remotePoses() ?? {};
-  for (const [id, raw] of Object.entries(poses)) {
+  for (const id in poses) {
     if (id === G.selfId) continue;
     const a = ensureAvatar(id);
-    const p = raw as Pose;
+    const p = poses[id] as Pose;
     a.setTarget(p.x, p.y, p.z, p.yaw);
     a.setVisible(true);
   }

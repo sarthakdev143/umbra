@@ -47,6 +47,7 @@ import {
 } from '../src/render/perf/budget.js';
 import { PROP_FACTORIES } from '../src/game/props/index.js';
 import { CANDLE_POOL_SIZE } from '../src/game/props/candle.js';
+import { createBot, type BotContext } from '../src/bot/bot.js';
 import { AdaptiveQuality } from '../src/render/perf/adapt.js';
 import { FrameMeter } from '../src/render/perf/measure.js';
 import { formatPerf } from '../src/render/perf/overlay.js';
@@ -434,6 +435,17 @@ check(
         `${drawn} of ${lightsAllowed(quality)}`,
       );
     }
+
+    // Past the pool, a candle burns flame-only: the count cannot grow.
+    const extras = Array.from({ length: 8 }, (_, i) => spawnCandle(4 + i));
+    check(
+      'candles past the pool burn flame-only and add no lights',
+      poolLights().length === CANDLE_POOL_SIZE &&
+        litPoolLights() === CANDLE_POOL_SIZE &&
+        pointsInScene() === basePoints + CANDLE_POOL_SIZE,
+      `${litPoolLights()} lit of ${poolLights().length} pooled, ${pointsInScene()} point lights in the scene`,
+    );
+    for (const extra of extras) extra.dispose();
 
     first.dispose();
     check(
@@ -2257,6 +2269,92 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ---------------- per-frame allocations: bot ctx and lights reused */
+
+/**
+ * The frame loop's bot section used to allocate a BotContext literal,
+ * four closures, a teammate snapshot (collect + filter + map) per bot
+ * per frame, plus a merged lights array spread per frame. The bot
+ * behaviour copies what it keeps (level, carrying, smudge anchor) and
+ * reads the rest synchronously during update, so main now reuses one
+ * scratch context and one pre-loop snapshot, and a scratch lights
+ * list. The behavioral half drives the real bot behaviour with ONE
+ * context object mutated in place between updates — the exact contract
+ * the reuse relies on — and inspect-bots proves the wider equivalence.
+ * main.ts itself is not node-driveable, so the loop structure is
+ * pinned by source proximity.
+ */
+{
+  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const frameStart = mainSrc.indexOf('function frame(now: number): void {');
+  const frameSlice = mainSrc.slice(
+    frameStart,
+    mainSrc.indexOf('G.render?.render();', frameStart),
+  );
+  const botStart = frameSlice.indexOf('// AI investigators.');
+  const botSlice = frameSlice.slice(
+    botStart,
+    frameSlice.indexOf('updateRemoteAvatars(dt);', botStart),
+  );
+  const collectCalls = botSlice.split('collectPlayerStates()').length - 1;
+  check(
+    'the bot loop reuses one context and one snapshot per frame',
+    collectCalls === 1 &&
+      botSlice.includes('bot.update(dt, botCtxScratch)') &&
+      !botSlice.includes('const botCtx = {') &&
+      botSlice.includes('botTeammates.length = 0'),
+    `${collectCalls} collectPlayerStates() call(s) in the bot loop, scratch context reused`,
+  );
+  check(
+    'the sanity light read reuses its list and the ghost reuses the host snapshot',
+    !frameSlice.includes('...(G.level?.practicals') &&
+      frameSlice.includes('lightScratch.length = 0') &&
+      frameSlice.includes('ghostContext(players)'),
+    'no per-frame lights spread; ghostContext receives the already-collected players',
+  );
+
+  const reuseBot = createBot({
+    id: 'reuse-bot',
+    name: 'Reuse',
+    color: 0,
+    spawn: { x: 0, y: 0, z: 0 },
+  });
+  const mates: { x: number; y: number; z: number }[] = [];
+  const reusedCtx: BotContext = {
+    level: { rooms: [], nav: null } as unknown as BotContext['level'],
+    dt: 1 / 60,
+    ghostPos: { x: 100, y: 0, z: 100 },
+    ghostBlinded: false,
+    noMedication: false,
+    lastGhostPos: null,
+    contractComplete: false,
+    vanPos: { x: 0, y: 0, z: 0 },
+    findPath: () => null,
+    random: () => 0.5,
+    carrying: 'flashlight',
+    tools: ['flashlight'],
+    teammatePositions: mates,
+  };
+  for (let i = 0; i < 5; i++) reuseBot.update(1 / 60, reusedCtx);
+  // Mutate the same object in place, as main does between bots/frames:
+  // the behaviour must see the new ghost position on the next update.
+  reusedCtx.ghostPos = { x: reuseBot.state.pos.x + 1, y: 0, z: reuseBot.state.pos.z };
+  reuseBot.update(1 / 60, reusedCtx);
+  const fledFromNearGhost = reuseBot.mode === 'flee';
+  mates.push({ x: reuseBot.state.pos.x + 3, y: 0, z: reuseBot.state.pos.z });
+  reusedCtx.ghostPos = { x: 1000, y: 0, z: 1000 };
+  for (let i = 0; i < 30; i++) reuseBot.update(1 / 60, reusedCtx);
+  check(
+    'bot behaviour reads a reused, in-place-mutated context synchronously',
+    fledFromNearGhost &&
+      Number.isFinite(reuseBot.state.pos.x) &&
+      Number.isFinite(reuseBot.state.pos.z),
+    fledFromNearGhost
+      ? `mode went to flee when the reused ctx ghostPos moved adjacent; still updating after in-place teammate push`
+      : 'mode did not react to the mutated ghostPos',
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
@@ -2375,6 +2473,21 @@ for (const report of reports) {
   );
 }
 console.log('');
+{
+  // The menu renders direct until the composer chunk lands; init kicks
+  // that load so the menu upgrades to the graded chain within a frame or
+  // two instead of staying ungraded until the first match preload.
+  // Source-proximity pin: init() itself needs a canvas, so the boot path
+  // is asserted on the slice that contains it.
+  const rendererSource = readFileSync(repoPath('src/render/renderer.ts'), 'utf8');
+  const initStart = rendererSource.indexOf('async init(');
+  const initSlice = rendererSource.slice(initStart, initStart + 3000);
+  check(
+    'init kicks the composer load so the menu upgrades to graded rendering',
+    initStart >= 0 && initSlice.includes('this.buildComposer(true)'),
+  );
+}
+
 console.log('the lights the shader would carry, by preset:');
 for (const quality of QUALITY_ORDER) {
   console.log(
