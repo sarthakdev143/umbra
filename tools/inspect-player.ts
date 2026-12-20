@@ -530,12 +530,45 @@ console.log('\nThe teleport camera: placeAt moves the eye with the body.');
   // nameplate and jacket colour follow it instead of staying defaults.
   const bodyMat = (avatar as unknown as { bodyMat: THREE.MeshStandardMaterial })
     .bodyMat;
+  const limbs = avatar as unknown as {
+    armL: THREE.Mesh;
+    armR: THREE.Mesh;
+    legL: THREE.Mesh;
+    legR: THREE.Mesh;
+    headMesh: THREE.Mesh;
+  };
+  check(
+    'the constructor colour is the default before identity arrives',
+    bodyMat.color.getHexString() === '8fa3b8',
+    `color=${bodyMat.color.getHexString()}`,
+  );
+  check(
+    'limbs and hips share the one body material with the torso',
+    limbs.armL.material === bodyMat &&
+      limbs.armR.material === bodyMat &&
+      limbs.legL.material === bodyMat &&
+      limbs.legR.material === bodyMat,
+  );
   avatar.setIdentity('Riley', 0x6ea8fe);
   const expected = new THREE.Color(0x6ea8fe);
   check(
     'identity applies the roster colour to the jacket',
     bodyMat.color.equals(expected),
     `color=${bodyMat.color.getHexString()}`,
+  );
+  check(
+    'identity recolours the limbs with the torso (one suit, not a grey mismatch)',
+    limbs.armL.material === bodyMat &&
+      limbs.armR.material === bodyMat &&
+      limbs.legL.material === bodyMat &&
+      limbs.legR.material === bodyMat &&
+      (limbs.armL.material as THREE.MeshStandardMaterial).color.equals(expected),
+  );
+  check(
+    'identity leaves the head skin at its fixed colour',
+    (limbs.headMesh.material as THREE.MeshStandardMaterial).color.getHexString() ===
+      'b9a48c',
+    `skin=${(limbs.headMesh.material as THREE.MeshStandardMaterial).color.getHexString()}`,
   );
 }
 
