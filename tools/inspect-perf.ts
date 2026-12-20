@@ -1906,6 +1906,120 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* -------------------- quality-change preloads: debounce, exact counts */
+
+/**
+ * A live-play quality change schedules a debounced preloadScene whose
+ * compileAsync (in three 0.187) walks the scene synchronously issuing
+ * any new programs, then polls. These pins count compileAsync starts at
+ * the fake seam: a burst of flips inside the debounce window coalesces
+ * into one precompile, a same-profile re-issue schedules none, and a
+ * spaced second flip starts its own precompile no sooner than the
+ * debounce — the first compile's poll still pending is the superseded
+ * case, bounded by the debounce and by three's program cache (already
+ * issued programs are not re-issued). The hitch magnitude itself needs
+ * a real GL context and is CI-proven only.
+ */
+{
+  interface CompileGate {
+    startedAt: number;
+    resolve(): void;
+  }
+  type PreloadInternalsAlias = FakeRendererInternals;
+  const windowStub = { devicePixelRatio: 1, innerWidth: 1280, innerHeight: 720 };
+  (globalThis as unknown as { window?: unknown }).window = windowStub;
+  const makePreloadSystem = (): {
+    system: RenderSystem;
+    compiles: CompileGate[];
+  } => {
+    const system = new RenderSystem();
+    const internals = system as unknown as PreloadInternalsAlias;
+    const compiles: CompileGate[] = [];
+    class FakeComposer {
+      setPixelRatio(): void {}
+      setSize(): void {}
+      addPass(): void {}
+      dispose(): void {}
+      render(): void {}
+    }
+    class FakeOutputPass {}
+    internals.renderer = {
+      setPixelRatio(): void {},
+      setSize(): void {},
+      dispose(): void {},
+      shadowMap: { enabled: true },
+      compileAsync: (): Promise<void> => {
+        let resolveFn: () => void = () => undefined;
+        const promise = new Promise<void>((resolve) => {
+          resolveFn = resolve;
+        });
+        compiles.push({ startedAt: Date.now(), resolve: () => resolveFn() });
+        return promise;
+      },
+    };
+    internals.composerModules = {
+      EffectComposer: FakeComposer,
+      OutputPass: FakeOutputPass,
+      createCountingRenderPass: (): { sceneCalls: number; sceneTriangles: number } => ({
+        sceneCalls: 0,
+        sceneTriangles: 0,
+      }),
+    };
+    return { system, compiles };
+  };
+  const settle = async (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  // A burst of profile-changing flips inside one debounce window starts
+  // exactly one precompile, after the quiet gap, for the final profile.
+  {
+    const { system, compiles } = makePreloadSystem();
+    system.setQuality('high');
+    system.setQuality('low');
+    system.setQuality('ultra');
+    system.setQuality('medium');
+    const startedDuringBurst = compiles.length;
+    await settle(300);
+    const startedAfterBurst = compiles.length;
+    compiles.forEach((gate) => gate.resolve());
+    // Re-issuing the profile already running schedules nothing.
+    system.setQuality('medium');
+    await settle(300);
+    check(
+      'a burst of quality flips coalesces into one debounced precompile',
+      startedDuringBurst === 0 &&
+        startedAfterBurst === 1 &&
+        compiles.length === 1 &&
+        system.getQuality() === 'medium',
+      `${startedAfterBurst} precompile(s) after a 4-flip burst, ${compiles.length} after a same-profile re-issue`,
+    );
+  }
+
+  // A second, spaced flip starts its own precompile while the superseded
+  // compile is still polling — but never sooner than the debounce, so
+  // preload starts cannot pile up faster than one per quiet window.
+  {
+    const { system, compiles } = makePreloadSystem();
+    system.setQuality('high');
+    await settle(300);
+    const firstStartedAt = compiles[0]?.startedAt ?? -1;
+    system.setQuality('low');
+    const startedImmediately = compiles.length;
+    await settle(300);
+    const secondStartedAt = compiles[1]?.startedAt ?? -1;
+    compiles.forEach((gate) => gate.resolve());
+    check(
+      'a spaced flip starts its precompile no sooner than the debounce',
+      firstStartedAt > 0 &&
+        startedImmediately === 1 &&
+        compiles.length === 2 &&
+        secondStartedAt - firstStartedAt >= 140,
+      `second precompile started ${secondStartedAt - firstStartedAt} ms after the first (debounce 150 ms), first still pending`,
+    );
+  }
+  delete (globalThis as unknown as { window?: unknown }).window;
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
