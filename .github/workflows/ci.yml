@@ -275,5 +275,5 @@ jobs:
         continue-on-error: true
         uses: actions/deploy-pages@v4
       - name: Fail if the site was not published
-        if: steps.deployment.outcome == 'failure' && steps.deployment_retry.outcome == 'failure'
+        if: steps.deployment.outcome != 'success' && steps.deployment_retry.outcome != 'success'
         run: exit 1
