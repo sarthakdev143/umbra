@@ -36,7 +36,7 @@
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 // Ports are env-overridable so two harness processes can run side by side in
