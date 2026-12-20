@@ -27,6 +27,11 @@ import {
 } from '../src/game/objectives/index.js';
 import type { ObjectiveContext } from '../src/game/objectives/index.js';
 import { DESTROYABLE_KINDS } from '../src/game/objectives/system.js';
+import {
+  animateObjectiveItem,
+  type ObjectiveItem,
+} from '../src/game/objectives/item.js';
+import { createObjectiveMesh } from '../src/game/objectives/meshes.js';
 import { objectivePool } from '../src/game/match.js';
 
 const failures: string[] = [];
@@ -381,6 +386,39 @@ check(
   hintRange(100000) <= 30,
   hintRange(100000) + ' m',
 );
+
+/* ------------------------------------------------------------ item visuals */
+
+console.log('\nTHE ITEMS');
+{
+  // The relic's eyes are the seal made visible: dim while the readings
+  // gate holds, bright when it lifts. The drive lives in
+  // animateObjectiveItem's optional sealed argument.
+  const mesh = createObjectiveMesh('relic');
+  const item = {
+    id: 'test-relic',
+    kind: 'relic',
+    pos: { x: 0, y: 0, z: 0 },
+    mesh,
+    carried: false,
+    carrierId: null,
+    destroyed: false,
+  } as ObjectiveItem;
+  const eyes = mesh.getObjectByName('objective:relic:eyes') as
+    { material: { emissiveIntensity: number } } | undefined;
+  animateObjectiveItem(item, 0, false, 0, true);
+  check(
+    'a sealed relic has dim eyes',
+    eyes !== undefined && Math.abs(eyes.material.emissiveIntensity - 0.15) < 0.001,
+    `emissiveIntensity=${eyes?.material.emissiveIntensity}`,
+  );
+  animateObjectiveItem(item, 0, false, 0, false);
+  check(
+    'an unsealed relic has bright eyes',
+    eyes !== undefined && Math.abs(eyes.material.emissiveIntensity - 0.9) < 0.001,
+    `emissiveIntensity=${eyes?.material.emissiveIntensity}`,
+  );
+}
 
 console.log('');
 if (failures.length > 0) {

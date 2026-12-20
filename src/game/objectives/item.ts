@@ -232,8 +232,18 @@ export function animateObjectiveItem(
   time: number,
   carried: boolean,
   lift: number,
+  sealed?: boolean,
 ): void {
   const bob = carried ? 0 : Math.sin(time * BOB_SPEED) * BOB_HEIGHT;
   item.mesh.rotation.y = time * SPIN_RATE[item.kind] * (carried ? 0.35 : 1);
   setWorldPosition(item.mesh, item.pos.x, item.pos.y + bob + lift, item.pos.z);
+  // The relic's eyes are the seal made visible: dim while the readings
+  // gate holds, bright when it lifts. Callers that pass no sealed state
+  // leave the material at its authored intensity, as before.
+  if (sealed !== undefined && item.kind === 'relic') {
+    const eyes = item.mesh.getObjectByName('objective:relic:eyes') as
+      THREE.Mesh | undefined;
+    const mat = eyes?.material as THREE.MeshStandardMaterial | undefined;
+    if (mat) mat.emissiveIntensity = sealed ? 0.15 : 0.9;
+  }
 }
