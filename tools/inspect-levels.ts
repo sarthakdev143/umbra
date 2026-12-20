@@ -18,7 +18,16 @@ import { MAP_SPECS } from '../src/game/data/maps.js';
 import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
 import type { PlacedRoom } from '../src/game/level/index.js';
 import { ThrownProps } from '../src/game/props/thrown.js';
-import { buildProp, boxGeometry } from '../src/game/level/props.js';
+import { buildProp, boxGeometry, GeoBuilder } from '../src/game/level/props.js';
+import {
+  attachDoorLeaf,
+  buildDoor,
+  DOOR_SWING_SECONDS,
+  snapDoor,
+  swingDoor,
+  updateDoors,
+} from '../src/game/level/doors.js';
+import { Rng } from '../src/core/rng.js';
 import { FLOOR_HEIGHT } from '../src/game/level/rooms.js';
 
 const seed = 20251214;
@@ -1017,6 +1026,59 @@ allProblems.push(
     return problems;
   }),
 );
+allProblems.push(
+  ...check('a swung door eases to its exact endpoint and settles', () => {
+    const problems: string[] = [];
+    const geo = new GeoBuilder();
+    const built = buildDoor(
+      geo,
+      {
+        centre: { x: 0, y: 0, z: 0 },
+        rotY: 0,
+        width: 1,
+        height: 2.1,
+        sill: 0,
+        kind: 'door',
+        id: 'd1',
+        baseY: 0,
+      },
+      new Rng(7),
+    );
+    const mesh = new THREE.InstancedMesh(built.leaf, new THREE.MeshBasicMaterial(), 1);
+    attachDoorLeaf(built.door, mesh, 0);
+    const read = (): number[] => {
+      const m = new THREE.Matrix4();
+      mesh.getMatrixAt(0, m);
+      return [...m.elements];
+    };
+    const same = (a: number[], b: number[]) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
+
+    snapDoor(built.door, false);
+    const closed = read();
+    snapDoor(built.door, true);
+    const opened = read();
+    snapDoor(built.door, false);
+
+    swingDoor(built.door, true);
+    updateDoors(0.2);
+    const mid = read();
+    if (same(mid, closed) || same(mid, opened))
+      problems.push('mid-swing matrix sits at an endpoint, not between');
+    updateDoors(DOOR_SWING_SECONDS);
+    if (!same(read(), opened))
+      problems.push('settled matrix differs from the snap endpoint');
+    const settled = read();
+    updateDoors(1);
+    if (!same(read(), settled))
+      problems.push('settled door matrix changed on a later tick');
+    snapDoor(built.door, false);
+    if (!same(read(), closed))
+      problems.push('snap apply did not land instantly on the closed endpoint');
+    return problems;
+  }),
+);
+
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
   process.exitCode = 1;

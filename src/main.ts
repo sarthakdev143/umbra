@@ -53,7 +53,7 @@ import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
-import { swingDoor } from './game/level/doors.js';
+import { snapDoor, swingDoor, updateDoors } from './game/level/doors.js';
 import type {
   GhostMode,
   GhostSnapshot,
@@ -2675,7 +2675,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   if (G.session?.match.doors && G.level) {
     for (const snap of G.session.match.doors) {
       const door = G.level.doors.find((d) => d.id === snap.id);
-      if (door) swingDoor(door, snap.open);
+      if (door) snapDoor(door, snap.open);
     }
   }
 
@@ -4146,6 +4146,7 @@ function frame(now: number): void {
   updateThePicture();
   updateFloorPlan();
   G.thrown?.update(dt);
+  updateDoors(dt);
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {

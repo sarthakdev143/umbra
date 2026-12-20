@@ -94,8 +94,8 @@ function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
   return merged;
 }
 
-/** A door's hinge transform in world space, at the door's open or closed angle. */
-function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
+/** A door's hinge transform in world space, at swing angle `angle` (0 = closed, door.theta = open). */
+function leafMatrixAt(door: DoorDef, angle: number): THREE.Matrix4 {
   const hinge = -door.width / 2 + JAMB;
   const cos = Math.cos(door.rotY);
   const sin = Math.sin(door.rotY);
@@ -105,12 +105,18 @@ function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
       door.pos.y + 0.01,
       door.pos.z - hinge * sin,
     ),
-    new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(0, door.rotY + (open ? (door.theta ?? 0) : 0), 0),
-    ),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, door.rotY + angle, 0)),
     new THREE.Vector3(1, 1, 1),
   );
 }
+
+/** A door's hinge transform in world space, at its open or closed angle. */
+function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
+  return leafMatrixAt(door, open ? (door.theta ?? 0) : 0);
+}
+
+/** How long a door takes to swing between its endpoints, in seconds. */
+export const DOOR_SWING_SECONDS = 0.75;
 
 /** One doorway as built: its data, its leaf shape and the leaf's start transform. */
 export interface BuiltDoor {
@@ -175,7 +181,14 @@ export function buildDoor(
   // one, open or not, or a door the ghost opens would have nowhere to go.
   const theta = rng.float(0.22, 1.15);
 
-  const state = { open };
+  const startAngle = open ? theta : 0;
+  const state = {
+    open,
+    angle: startAngle,
+    from: startAngle,
+    target: startAngle,
+    elapsed: DOOR_SWING_SECONDS,
+  };
   const door: DoorDef = {
     id: placement.id,
     pos: { x: centre.x, y: baseY, z: centre.z },
@@ -205,8 +218,23 @@ interface LeafSeat {
 
 const seats = new WeakMap<DoorDef, LeafSeat>();
 
-/** The open flag of every door the generator built, behind its `open` accessor. */
-const states = new WeakMap<DoorDef, { open: boolean }>();
+/** Per-door swing state for every door the generator built, behind its `open` accessor. */
+interface DoorState {
+  open: boolean;
+  /** Current swing angle: 0 closed, door.theta open. */
+  angle: number;
+  /** Angle the current swing started from. */
+  from: number;
+  /** Angle the current swing is heading to. */
+  target: number;
+  /** Seconds elapsed in the current swing. */
+  elapsed: number;
+}
+
+const states = new WeakMap<DoorDef, DoorState>();
+
+/** Doors mid-swing, advanced by updateDoors and dropped when settled. */
+const swingingDoors = new Set<DoorDef>();
 
 /**
  * Doors mid-write in swingDoor(), so a door with no state does not re-enter
@@ -234,7 +262,15 @@ export function swingDoor(door: DoorDef, open: boolean): void {
   if (state) {
     if (state.open === open) return;
     state.open = open;
-  } else if (!swinging.has(door)) {
+    // Set the destination only: updateDoors eases the leaf there over
+    // DOOR_SWING_SECONDS, so a ghost toggle swings instead of snapping.
+    state.from = state.angle;
+    state.target = open ? (door.theta ?? 0) : 0;
+    state.elapsed = 0;
+    swingingDoors.add(door);
+    return;
+  }
+  if (!swinging.has(door)) {
     // A door built elsewhere has no state, so the write re-enters this function.
     swinging.add(door);
     door.open = open;
@@ -246,6 +282,61 @@ export function swingDoor(door: DoorDef, open: boolean): void {
   seat.mesh.instanceMatrix.needsUpdate = true;
   // The mesh culls as one bounding sphere, so it has to cover where the leaf is now.
   seat.mesh.computeBoundingSphere();
+}
+
+/**
+ * Opens or closes a door at its endpoint immediately, with no swing.
+ * For snapshot application: a door a late joiner receives must START at
+ * its published angle, not swing there as a storm of animation.
+ */
+export function snapDoor(door: DoorDef, open: boolean): void {
+  const state = states.get(door);
+  if (!state) {
+    swingDoor(door, open);
+    return;
+  }
+  const angle = open ? (door.theta ?? 0) : 0;
+  state.open = open;
+  state.angle = angle;
+  state.from = angle;
+  state.target = angle;
+  state.elapsed = DOOR_SWING_SECONDS;
+  swingingDoors.delete(door);
+  const seat = seats.get(door);
+  if (!seat) return;
+  seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, angle));
+  seat.mesh.instanceMatrix.needsUpdate = true;
+  seat.mesh.computeBoundingSphere();
+}
+
+/**
+ * Advances every swinging door toward its target with a smoothstep
+ * ease over DOOR_SWING_SECONDS, writing instance matrices only for
+ * doors still moving. Settled doors are dropped from the set and
+ * never touched again until swung.
+ */
+export function updateDoors(dt: number): void {
+  if (swingingDoors.size === 0) return;
+  for (const door of [...swingingDoors]) {
+    const state = states.get(door);
+    if (!state) {
+      swingingDoors.delete(door);
+      continue;
+    }
+    state.elapsed += dt;
+    const k = Math.min(1, state.elapsed / DOOR_SWING_SECONDS);
+    const eased = k * k * (3 - 2 * k);
+    state.angle = state.from + (state.target - state.from) * eased;
+    if (k >= 1) {
+      state.angle = state.target;
+      swingingDoors.delete(door);
+    }
+    const seat = seats.get(door);
+    if (!seat) continue;
+    seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, state.angle));
+    seat.mesh.instanceMatrix.needsUpdate = true;
+    seat.mesh.computeBoundingSphere();
+  }
 }
 
 /**
