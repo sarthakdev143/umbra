@@ -1524,6 +1524,255 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
   }
 }
 
+/* ----------------------------------------- (6) slow-consumer backpressure --- */
+
+console.log('');
+console.log('THE REAL RELAY BAILS OUT A SLOW CONSUMER');
+
+// Wave 74: a peer that stops reading must be evicted once its relay-side
+// write queue passes the backlog bound, while healthy peers are
+// unaffected. Driven against a freshly spawned real server: the slow
+// consumer is a raw socket that joins and then never reads again; a
+// flooder broadcasts padded frames until the room sees the slow peer
+// leave (the eviction announcement), bounded by a drive window.
+{
+  const { spawn } = await import('node:child_process');
+  const { createServer: bpProbeServer, connect: bpConnect } = await import('node:net');
+  const { existsSync } = await import('node:fs');
+  const { join: bpJoin } = await import('node:path');
+  const { repoPath: bpRepoPath } = await import('./repo-root.js');
+  const bpServerPath = existsSync(bpJoin(process.cwd(), 'server', 'index.mjs'))
+    ? bpJoin(process.cwd(), 'server', 'index.mjs')
+    : bpRepoPath('server/index.mjs');
+  const bpPort = await new Promise<number>((resolve, reject) => {
+    const probe = bpProbeServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+  let bpChild: ReturnType<typeof spawn> | null = null;
+  let bpLog = '';
+  const bpClients: Array<{ close: () => void }> = [];
+  let bpSlowSock: ReturnType<typeof bpConnect> | null = null;
+  try {
+    bpChild = spawn(process.execPath, [bpServerPath], {
+      env: { ...process.env, PORT: String(bpPort), WS_PATH: '/relay' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    bpChild.stdout?.on('data', (d: Buffer) => {
+      bpLog += String(d);
+    });
+    bpChild.stderr?.on('data', (d: Buffer) => {
+      bpLog += String(d);
+    });
+    await sleep(300);
+    const bpUrl = 'ws://127.0.0.1:' + bpPort + '/relay';
+    interface BpClient {
+      ws: WebSocket;
+      inbox: Array<Record<string, unknown>>;
+    }
+    const bpConnectClient = (): Promise<BpClient> =>
+      new Promise((resolve, reject) => {
+        const ws = new RealWebSocket(bpUrl);
+        const inbox: BpClient['inbox'] = [];
+        ws.addEventListener('message', (ev) => {
+          try {
+            inbox.push(JSON.parse(String(ev.data)) as Record<string, unknown>);
+          } catch {
+            /* not JSON */
+          }
+        });
+        ws.addEventListener('open', () => resolve({ ws, inbox }));
+        ws.addEventListener('error', () => reject(new Error('bp socket error')));
+      });
+    const bpJoinRoom = async (
+      c: BpClient,
+      name: string,
+    ): Promise<Record<string, unknown>> => {
+      c.ws.send(JSON.stringify({ t: 'join', room: 'bp-room', name }));
+      const ok = await waitFor(
+        () => c.inbox.some((m) => m.t === 'joined'),
+        'the bp joined reply',
+        3000,
+      );
+      if (!ok) throw new Error('no joined reply for ' + name);
+      return c.inbox.find((m) => m.t === 'joined')!;
+    };
+    const bpRelayCount = (c: BpClient): number =>
+      c.inbox.filter((m) => m.t === 'relay').length;
+
+    const healthy = await bpConnectClient();
+    bpClients.push(healthy.ws);
+    const healthyJoined = await bpJoinRoom(healthy, 'Healthy');
+
+    // The slow consumer: a raw socket that joins by hand, reads its
+    // joined reply, and then never reads again.
+    let bpSlowText = '';
+    let bpSlowId = '';
+    let bpSlowClosedFlag = false;
+    const bpSlow = bpConnect({ host: '127.0.0.1', port: bpPort });
+    bpSlowSock = bpSlow;
+    const bpSlowClosed = new Promise<boolean>((resolveClosed) => {
+      bpSlow.on('close', () => {
+        bpSlowClosedFlag = true;
+        resolveClosed(true);
+      });
+    });
+    bpSlow.on('error', () => {});
+    await new Promise<void>((resolveUp, rejectUp) => {
+      let upgraded = false;
+      bpSlow.on('data', (chunk: Buffer) => {
+        bpSlowText += chunk.toString('latin1');
+        if (!upgraded && bpSlowText.includes('\r\n\r\n')) upgraded = true;
+      });
+      bpSlow.on('connect', () => {
+        bpSlow.write(
+          'GET /relay HTTP/1.1\r\nHost: 127.0.0.1:' +
+            bpPort +
+            '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+        );
+        resolveUp();
+        void rejectUp;
+      });
+    });
+    const bpMaskFrame = (text: string): Buffer => {
+      const body = Buffer.from(text, 'utf8');
+      const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+      for (let i = 0; i < body.length; i++) body[i] ^= mask[i & 3];
+      const head = Buffer.from([0x81, 0x80 | body.length]);
+      return Buffer.concat([head, mask, body]);
+    };
+    // The join frame waits for the 101: bytes pipelined with the upgrade
+    // request arrive at the server as the upgrade head, which it drops.
+    await waitFor(() => bpSlowText.includes('\r\n\r\n'), 'the upgrade response', 3000);
+    bpSlow.write(
+      bpMaskFrame(JSON.stringify({ t: 'join', room: 'bp-room', name: 'Slow' })),
+    );
+    const bpSlowJoined = await waitFor(
+      () => bpSlowText.includes('"joined"'),
+      'the slow consumer joined reply',
+      3000,
+    );
+    const bpIdMatch = bpSlowText.match(/"t":"joined","id":"([^"]+)"/);
+    bpSlowId = bpIdMatch ? bpIdMatch[1] : '';
+    check(
+      'slow consumer joined and was named',
+      bpSlowJoined && bpSlowId.length > 0,
+      'id=' + bpSlowId,
+    );
+    bpSlow.pause();
+
+    const flooder = await bpConnectClient();
+    bpClients.push(flooder.ws);
+    await bpJoinRoom(flooder, 'Flooder');
+    const bpEvicted = (): boolean =>
+      healthy.inbox.some((m) => m.t === 'peer-leave' && m.id === bpSlowId);
+
+    // Under-bound paced traffic: forwarded, nobody evicted.
+    for (let i = 0; i < 20; i++) {
+      flooder.ws.send(
+        JSON.stringify({
+          t: 'to',
+          payload: { kind: 'msg', msg: { t: 'pose', pad: 'small-' + i } },
+        }),
+      );
+    }
+    await sleep(300);
+    const bpSmallSeen = healthy.inbox.filter(
+      (m) =>
+        m.t === 'relay' &&
+        String(
+          (m.payload as { msg?: { pad?: unknown } } | undefined)?.msg?.pad ?? '',
+        ).startsWith('small-'),
+    ).length;
+    check(
+      'paced under-bound traffic forwards and evicts nobody',
+      bpSmallSeen >= 20 && !bpEvicted(),
+      'smallSeen=' + bpSmallSeen + ' evicted=' + bpEvicted(),
+    );
+
+    // The flood: padded broadcasts at the slow consumer until the relay
+    // evicts it (the healthy peer sees the leave) or the window ends.
+    const bpPad = 'x'.repeat(60000);
+    let bpFlooded = 0;
+    const bpDeadline = Date.now() + 30000;
+    while (!bpEvicted() && Date.now() < bpDeadline && bpFlooded < 600) {
+      for (let i = 0; i < 20 && !bpEvicted() && bpFlooded < 600; i++) {
+        flooder.ws.send(
+          JSON.stringify({
+            t: 'to',
+            payload: { kind: 'msg', msg: { t: 'pose', pad: bpPad } },
+          }),
+        );
+        bpFlooded++;
+      }
+      await sleep(30);
+    }
+    check(
+      'relay evicts the slow consumer once its backlog passes the bound',
+      bpEvicted(),
+      'flooded=' +
+        bpFlooded +
+        ' healthyId=' +
+        String(healthyJoined.id) +
+        ' log=' +
+        bpLog.trim().split('\n').slice(-1).join(' | '),
+    );
+    check(
+      'the flooder is still connected after the eviction',
+      flooder.ws.readyState === RealWebSocket.OPEN,
+      'readyState=' + flooder.ws.readyState,
+    );
+    bpSlow.resume();
+    const bpSlowShut = await Promise.race([
+      bpSlowClosed,
+      sleep(2000).then(() => false),
+    ]);
+    check(
+      'the evicted socket is closed by the relay',
+      bpSlowShut === true && bpSlowClosedFlag,
+      'closed=' + bpSlowClosedFlag,
+    );
+    const bpBeforeAfter = bpRelayCount(healthy);
+    flooder.ws.send(
+      JSON.stringify({
+        t: 'to',
+        payload: { kind: 'msg', msg: { t: 'pose', pad: 'after-eviction' } },
+      }),
+    );
+    await sleep(250);
+    check(
+      'the healthy peer keeps receiving after the eviction',
+      bpRelayCount(healthy) > bpBeforeAfter,
+      'relay frames ' + bpBeforeAfter + ' -> ' + bpRelayCount(healthy),
+    );
+    check(
+      'the healthy peer was never evicted itself',
+      !healthy.inbox.some((m) => m.t === 'peer-leave' && m.id === healthyJoined.id),
+      '',
+    );
+  } catch (e) {
+    check(
+      'the real relay boots for the backpressure drive',
+      false,
+      String(e) + ' | ' + bpLog.trim(),
+    );
+  } finally {
+    bpSlowSock?.destroy();
+    for (const c of bpClients) {
+      try {
+        c.close();
+      } catch {
+        /* already closed */
+      }
+    }
+    bpChild?.kill();
+  }
+}
 console.log('');
 if (failures > 0) {
   console.error(failures + ' relay check(s) failed.');

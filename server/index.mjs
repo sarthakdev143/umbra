@@ -104,10 +104,15 @@ class Conn {
     this.actBucket = { tokens: 8, at: Date.now() };
   }
 
+  /** True when this socket write queue is past the backlog bound. */
+  backlogged() {
+    return this.socket.writableLength > MAX_BACKLOG_BYTES;
+  }
+
   send(str) {
     // A machine the room has dropped is not written to again.
     if (this.left) return;
-    if (this.socket.writableLength > MAX_BACKLOG_BYTES) {
+    if (this.backlogged()) {
       // A machine this far behind is not in the night any more: every frame in
       // its queue is stale and the queue only grows. It goes, and the room is
       // told, so the contract does not wait on it.
@@ -232,6 +237,17 @@ function onData(conn, chunk) {
       return;
     }
     if (opcode === 0x9) {
+      // The pong is a frame like any other: it takes the same backlog
+      // bound (wave 74). A peer flooding pings while never reading
+      // must not grow this queue past the bound unchecked.
+      if (conn.backlogged()) {
+        console.log(
+          '[relay] dropping ' + String(conn.id ?? 'a socket') + ': its backlog is full',
+        );
+        leave(conn);
+        conn.close();
+        return;
+      }
       conn.socket.write(Buffer.from([0x8a, 0x00]));
       continue;
     }
