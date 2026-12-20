@@ -5,6 +5,16 @@ Three.js renders it, Rapier moves it, Trystero connects it over WebRTC with a
 WebSocket relay as the fallback. This file is the agreement every agent and
 every contributor works under.
 
+## The owner's goal (restated so sessions don't drift)
+
+Become the #1 browser horror game (think Phasmophobia, then beyond): a
+AAA-quality masterpiece that earns ~$1,000/month. It must run well on weak
+laptops; the baseline is Intel HD 4000-class integrated graphics.
+
+Budget constraint: $0 spend. Everything -- hosting, tools, models, assets --
+must be free-tier or open-source. Never propose a paid service, paid asset or
+paid API key.
+
 ## The one rule
 
 Report what actually happened, not what was intended. A claim is only made when
