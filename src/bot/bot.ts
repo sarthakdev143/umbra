@@ -39,6 +39,12 @@ export interface BotOptions {
   spawn: Vec3;
   /** Optional: the tool the bot starts with. */
   tool?: ToolId;
+  /**
+   * Spend one pill from the shared wallet. When supplied, a pill restores
+   * only if this pays - the same rule the human path enforces in its
+   * restoreSanity callback. Absent (older hosts/rigs), restore is free.
+   */
+  spendPill?: () => boolean;
 }
 
 const BOT_NAMES = ['Riley', 'Morgan', 'Casey', 'Rowan'];
@@ -59,11 +65,13 @@ class BotControllerImpl implements BotController {
   readonly state: PlayerState;
 
   private readonly behaviour: BotBehaviour;
+  private readonly spendPill?: () => boolean;
 
   constructor(opts: BotOptions) {
     this.id = opts.id;
     this.name = opts.name;
     this.color = opts.color;
+    this.spendPill = opts.spendPill;
     this.behaviour = createBotBehaviour(opts.spawn, opts.tool ?? null);
     this.state = {
       id: opts.id,
@@ -99,6 +107,9 @@ class BotControllerImpl implements BotController {
 
   restoreSanity(amount: number): boolean {
     if (!(amount > 0) || this.behaviour.sanity >= 100) return false;
+    // A pill the shared wallet cannot pay for restores nothing - the same
+    // gate the human restoreSanity callback enforces in main.
+    if (this.spendPill && !this.spendPill()) return false;
     this.behaviour.sanity = Math.min(100, this.behaviour.sanity + amount);
     // Publish at once, so the pill reads on the meter before the next tick.
     this.state.sanity = this.behaviour.sanity;

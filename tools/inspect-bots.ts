@@ -290,6 +290,49 @@ section('The investigators.');
 }
 
 {
+  // Pill discipline. On a tier that forbids medicine a pill does nothing,
+  // so a bot at low sanity must not loop on it (which would also starve
+  // every reading tool below the pill branch). Off that tier the old
+  // behaviour stands: cooldown-spaced pills at low sanity, none at all
+  // at full sanity.
+  const pillRun = (noMedication: boolean, sanity: number, seconds: number) => {
+    const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'pills']);
+    rig.ctx.noMedication = noMedication;
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+    const writable = bot as unknown as { sanity: number };
+    for (let i = 0; i < 30 * seconds; i++) {
+      writable.sanity = sanity;
+      bot.update(1 / 30, rig.ctx);
+    }
+    return {
+      pills: rig.used.filter((t) => t === 'pills').length,
+      readings: rig.used.filter((t) => t !== 'pills').length,
+    };
+  };
+
+  const challenged = pillRun(true, 20, 10);
+  check(
+    'a bot on a no-medication tier never burns a pill',
+    challenged.pills === 0 && challenged.readings > 0,
+    `${challenged.pills} pills, ${challenged.readings} readings in 10s at sanity 20`,
+  );
+
+  const ordinary = pillRun(false, 20, 5);
+  check(
+    'off that tier, low sanity still takes cooldown-spaced pills',
+    ordinary.pills >= 3 && ordinary.pills <= 5,
+    `${ordinary.pills} pills in 5s at sanity 20`,
+  );
+
+  const fullNerve = pillRun(false, 100, 3);
+  check(
+    'a bot at full sanity never burns a pill',
+    fullNerve.pills === 0,
+    `${fullNerve.pills} pills in 3s at sanity 100`,
+  );
+}
+
+{
   // A ghost far away is read, not smoked.
   const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
   const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
@@ -394,6 +437,56 @@ section('The investigators.');
     'a pill restores the controller sanity on the next tick',
     restored && bot.state.sanity > 20,
     bot.state.sanity + ' after the pill',
+  );
+}
+
+{
+  // Wave 63 leak: a bot's pills restored sanity without spending from the
+  // shared wallet. The human path spends in its restoreSanity callback
+  // (main equipmentContext); the bot path must spend exactly once through
+  // its spendPill hook, and a refused spend must not restore.
+  let spends = 0;
+  const bot = createBot({
+    id: 'b2',
+    name: 'Morgan',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+    spendPill: () => {
+      spends++;
+      return true;
+    },
+  } as never);
+  (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  const restored = bot.restoreSanity(30);
+  check(
+    'a bot pill spends exactly once from the shared wallet',
+    restored === true &&
+      spends === 1 &&
+      (bot as unknown as { behaviour: { sanity: number } }).behaviour.sanity === 50,
+    'spends ' + spends,
+  );
+
+  let refusedSpends = 0;
+  const broke = createBot({
+    id: 'b3',
+    name: 'Casey',
+    color: 0xffffff,
+    spawn: { x: 0, y: 0, z: 0 },
+    tool: 'emf',
+    spendPill: () => {
+      refusedSpends++;
+      return false;
+    },
+  } as never);
+  (broke as unknown as { behaviour: { sanity: number } }).behaviour.sanity = 20;
+  const refusedRestore = broke.restoreSanity(30);
+  check(
+    'a refused bot pill spend restores nothing',
+    refusedRestore === false &&
+      refusedSpends === 1 &&
+      (broke as unknown as { behaviour: { sanity: number } }).behaviour.sanity === 20,
+    'spends ' + refusedSpends,
   );
 }
 

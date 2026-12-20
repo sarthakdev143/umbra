@@ -51,6 +51,13 @@ export interface BotContext {
    * to the stillness anchor heuristic instead of spending smudge.
    */
   ghostBlinded?: boolean;
+  /**
+   * Optional: the tier forbids medicine (challenge). A pill then does
+   * literally nothing, so burning one only spends the investigator's
+   * turns. Absent means unknown: the pill decision falls back to the
+   * sanity threshold alone, as before.
+   */
+  noMedication?: boolean;
   /** Where the ghost was last heard. */
   lastGhostPos: Vec3 | null;
   /** Has the contract been won? */
@@ -666,8 +673,14 @@ export class BotBehaviourEngine implements BotBehaviour {
     }
 
     // Nerve first: an investigator who cannot hold their nerve cannot read
-    // a thermometer.
-    if (this.sanity <= PILL_SANITY && ctx.tools?.includes('pills')) {
+    // a thermometer. On a tier that forbids medicine a pill does nothing
+    // at all, so burning one would loop forever at low sanity and never
+    // reach the reading tools below — skip it and read instead.
+    if (
+      this.sanity <= PILL_SANITY &&
+      ctx.noMedication !== true &&
+      ctx.tools?.includes('pills')
+    ) {
       use('pills');
       this.toolTimer = TOOL_COOLDOWN;
       return;

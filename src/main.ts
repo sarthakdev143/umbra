@@ -3429,6 +3429,8 @@ function spawnBots(): void {
       name: G.botFactory.botName(i),
       color: 0x6ea8fe,
       spawn: { x: at.x, y: at.y + 0.4, z: at.z },
+      // Bot pills draw on the shared wallet like the human path's do.
+      spendPill: () => G.economy?.spend('pills') ?? false,
     });
     G.bots.push(bot);
     // The bot carries its own kit: same loadout as the host player, its
@@ -4237,6 +4239,7 @@ function frame(now: number): void {
           dt,
           ghostPos: G.ghostState?.pos ?? null,
           ghostBlinded: G.ghostState?.mode === 'frozen',
+          noMedication: G.profile?.noMedication ?? false,
           lastGhostPos: G.lastGhostPos,
           contractComplete: G.contractComplete,
           vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
