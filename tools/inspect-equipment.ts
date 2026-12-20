@@ -360,6 +360,31 @@ console.log('\nTHE EMF READER');
   );
 }
 
+/* ------------------------------------------------------------ ghost writing */
+
+console.log('\nTHE WRITING BOOK');
+{
+  // The writing signal is proximity-built by the ghost's evidence runtime
+  // (evidence.ts: ghost with the writing trait, near the book); the book
+  // reads it back as positive evidence. There is no scribble visual on
+  // the prop itself — the readout below is the player-facing chain.
+  const eq = kit('book');
+  const withWriting = (v: number) =>
+    makeContext({ signals: new Map([['writing', v]]) });
+  const wrote = eq.use('book', withWriting(1));
+  check(
+    'a full writing signal reads as writing',
+    wrote?.value === 1 && wrote?.evidence === 'writing' && wrote?.negative !== true,
+    `value=${wrote?.value} evidence=${wrote?.evidence}`,
+  );
+  const blank = eq.use('book', withWriting(0));
+  check(
+    'no writing signal reads as nothing',
+    blank?.value === 0 && blank?.negative === true,
+    `value=${blank?.value}`,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' equipment check(s) failed.');
