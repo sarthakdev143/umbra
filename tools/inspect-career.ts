@@ -357,6 +357,80 @@ check(
   );
 }
 
+/* ------------------------------------------- snapshot growth (wave 64) --- */
+
+// 2,000 synthetic contracts through the public APIs: one payout credited
+// and one career entry recorded per night, ids in the generator's real
+// shape (map:difficulty:objective:ghost:seed). Measures both persisted
+// documents against the ~5 MiB per-origin localStorage budget (counted
+// in UTF-16 code units, so bytes ~= 2 x chars). paidContracts is the
+// wallet's only unbounded field (money/owned/uses/granted are all
+// bounded by the catalogue); career entries are the other unbounded one.
+{
+  const NIGHTS = 2000;
+  const growthWallet = createEconomy(250);
+  const growthCareer = createCareer();
+  const contractIdOf = (i: number): string =>
+    'tanglewood:medium:identify:spirit:' + (1000000 + i);
+  for (let i = 0; i < NIGHTS; i++) {
+    const id = contractIdOf(i);
+    growthWallet.applyPayout({ total: 300, shares: { a: 300 }, contractId: id }, 'a');
+    growthCareer.record({
+      contractId: id,
+      ghostId: 'spirit',
+      ghostName: 'Spirit',
+      difficulty: 'medium',
+      objective: 'identify',
+      outcome: 'win',
+      paid: 300,
+      seconds: 600,
+      identified: true,
+      teamSize: 4,
+      survivors: 4,
+      place: '6 Tanglewood Drive',
+    });
+  }
+  const walletJson = JSON.stringify(growthWallet.snapshot());
+  const careerJson = JSON.stringify(growthCareer.snapshot());
+  const walletChars = walletJson.length;
+  const careerChars = careerJson.length;
+  console.log(
+    '  after ' +
+      NIGHTS +
+      ' nights: wallet ' +
+      walletChars +
+      ' chars (' +
+      Math.round((walletChars / NIGHTS) * 10) / 10 +
+      '/night), career ' +
+      careerChars +
+      ' chars (' +
+      Math.round((careerChars / NIGHTS) * 10) / 10 +
+      '/night)',
+  );
+  check(
+    'wallet snapshot stays a tripwire-small fraction of quota at 2000 nights',
+    walletChars < 120000,
+    walletChars + ' chars',
+  );
+  check(
+    'career snapshot stays a tripwire-small fraction of quota at 2000 nights',
+    careerChars < 700000,
+    careerChars + ' chars',
+  );
+  // The replay guard is intact at depth: the penultimate contracted id is
+  // still refused after a snapshot/restore cycle.
+  const growthReloaded = createEconomy(growthWallet.snapshot());
+  const replayN1 = growthReloaded.applyPayout(
+    { total: 300, shares: { a: 300 }, contractId: contractIdOf(NIGHTS - 2) },
+    'a',
+  );
+  check(
+    'a payout from two nights ago is still refused after restore',
+    replayN1 === 0,
+    'replayed N-1 credited ' + replayN1,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');
