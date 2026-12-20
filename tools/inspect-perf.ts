@@ -48,6 +48,8 @@ import {
 import { PROP_FACTORIES } from '../src/game/props/index.js';
 import { CANDLE_POOL_SIZE } from '../src/game/props/candle.js';
 import { createBot, type BotContext } from '../src/bot/bot.js';
+import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import type { EquipmentContext } from '../src/game/equipment/types.js';
 import { AdaptiveQuality } from '../src/render/perf/adapt.js';
 import { FrameMeter } from '../src/render/perf/measure.js';
 import { formatPerf } from '../src/render/perf/overlay.js';
@@ -2352,6 +2354,70 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     fledFromNearGhost
       ? `mode went to flee when the reused ctx ghostPos moved adjacent; still updating after in-place teammate push`
       : 'mode did not react to the mutated ghostPos',
+  );
+}
+
+/* ------------- ctx constructions left in wave 72: retention verdicts */
+
+/**
+ * Retention-audited in wave 73: objectives and the audio director read
+ * their contexts synchronously and store nothing of them, and the
+ * equipment system reads its context during tick/use (its emit path
+ * reenters only event handling, never equipment) — so those three get
+ * the same scratch treatment as the bot context, with stable closures
+ * where capture-safe. The ghost controller RETAINS its context
+ * (this.ctx, read outside update params), so ghostContext is
+ * deliberately not scratched. The local player's equipmentContext()
+ * also keeps its fresh literal: inspect-bots pins its restoreSanity
+ * shape as written. main.ts is not node-driveable, so the loop
+ * structure is source-pinned; the equipment half is also driven
+ * behaviorally with one reused context object.
+ */
+{
+  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const frameStart = mainSrc.indexOf('function frame(now: number): void {');
+  const frameSlice = mainSrc.slice(
+    frameStart,
+    mainSrc.indexOf('G.render?.render();', frameStart),
+  );
+  check(
+    'objectives and director contexts are reused scratch, not per-frame literals',
+    frameSlice.includes('G.objectives.update(dt, objectivesCtxScratch)') &&
+      frameSlice.includes('G.director?.update(directorCtxScratch)') &&
+      !frameSlice.includes('ghostNear: (pos: Vec3)') &&
+      !frameSlice.includes('G.pendingEvents.splice(0)') &&
+      frameSlice.includes('reliableScratch.length = 0'),
+    'objectives/director updates take the reused scratch contexts; events drained into the reused list',
+  );
+  const equipAtStart = mainSrc.indexOf('function equipmentContextAt(');
+  const equipAtSlice = mainSrc.slice(equipAtStart, equipAtStart + 3000);
+  check(
+    'equipmentContextAt returns the reused scratch, filled per call',
+    equipAtSlice.includes('return equipmentCtxAtScratch') &&
+      equipAtSlice.includes('equipmentCtxAtScratch.playerId =') &&
+      !equipAtSlice.includes('hasLineOfSight(pos, to)'),
+    'one scratch context serves every bot tick/use; lineOfSight reads the current position field',
+  );
+
+  const equipment = createEquipmentSystem();
+  equipment.equip('emf');
+  const reusedEquipCtx = {
+    upgrades: {},
+    signals: new Map<string, number>([['emf', 0]]),
+    ghostDistance: 100,
+    random: () => 0.5,
+    emit: () => undefined,
+    position: { x: 0, y: 0, z: 0 },
+  } as unknown as EquipmentContext;
+  for (let i = 0; i < 60; i++) equipment.tick(1 / 60, reusedEquipCtx);
+  const beforeLevel = equipment.readout()?.level ?? -1;
+  reusedEquipCtx.signals.set('emf', 1);
+  for (let i = 0; i < 120; i++) equipment.tick(1 / 60, reusedEquipCtx);
+  const afterLevel = equipment.readout()?.level ?? -1;
+  check(
+    'equipment reads a reused context synchronously, field mutations visible next tick',
+    afterLevel > beforeLevel && afterLevel >= 3,
+    `EMF level ${beforeLevel} at zero signal, ${afterLevel} after the same ctx signals map was mutated in place`,
   );
 }
 

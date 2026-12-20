@@ -4001,6 +4001,114 @@ const botCtxScratch = {
 /** Reused merged light list for the sanity read; the reader keeps no reference. */
 const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
 
+/**
+ * Wave-73 scratch contexts, each proven transient by retention audit:
+ * the objectives system copies readingsCount/vanPos and calls
+ * emit/ghostNear inline; the audio director iterates events and reads
+ * player/ghost fields during update; equipment reads its context
+ * during tick/use, and its emit path reenters only event handling
+ * (throwProp/swingDoor/toast), never equipment. The ghost controller
+ * is the exception — it retains its context in this.ctx — so
+ * ghostContext is deliberately not scratched.
+ */
+const FALLBACK_POS: Vec3 = { x: 0, y: 0, z: 0 };
+const sharedRandom = (): number => G.session?.rng.next() ?? Math.random();
+let objectivesDt = 0;
+const objectivesGhostNear = (pos: Vec3): boolean => {
+  // The ghost must linger on the item before it breaks it, and never in
+  // the opening moments of a contract.
+  if (G.contractElapsed < OBJECTIVE_GRACE_SECONDS) return false;
+  if (
+    !G.ghostState ||
+    Math.hypot(G.ghostState.pos.x - pos.x, G.ghostState.pos.z - pos.z) > 1.6
+  ) {
+    G.ghostLinger = 0;
+    return false;
+  }
+  G.ghostLinger += objectivesDt;
+  return G.ghostLinger > 1.5;
+};
+const objectivesEmit = (event: {
+  kind: string;
+  pos?: Vec3;
+  id?: string;
+  data?: Record<string, unknown>;
+}): void => {
+  G.session?.emit({
+    kind: event.kind as never,
+    pos: event.pos,
+    id: event.id,
+    data: event.data,
+  });
+  // The item changed hands (or was lost): refresh the published
+  // placement and republish, so a host takeover adopts the carrier
+  // instead of stranding the item at its spawn point.
+  if (
+    event.kind === 'objectivePickup' ||
+    event.kind === 'objectiveDrop' ||
+    event.kind === 'objectiveDestroyed'
+  ) {
+    syncContractItem();
+    G.session?.publishState();
+  }
+};
+const objectivesCtxScratch = {
+  level: G.level,
+  players: [] as PlayerState[],
+  dt: 0,
+  time: 0,
+  vanPos: FALLBACK_VAN_POS,
+  ghostPos: null as Vec3 | null,
+  ghostNear: objectivesGhostNear,
+  readingsCount: 0,
+  random: sharedRandom,
+  emit: objectivesEmit,
+};
+/** Distinct reliable evidence ids this frame; dedupe scratch for the count below. */
+const reliableScratch: string[] = [];
+const directorPlayerScratch = {
+  pos: FALLBACK_POS,
+  carrying: null as string | null,
+  flashlightOn: false,
+  sanity: 100,
+  moving: false,
+  sprinting: false,
+  surface: 'wood',
+};
+const directorGhostScratch: {
+  id: string;
+  audio: NonNullable<typeof G.ghostState>['audio'] | undefined;
+  pos: Vec3;
+  mode: string;
+  distance: number;
+  visible: boolean;
+} = {
+  id: '',
+  audio: undefined,
+  pos: FALLBACK_POS,
+  mode: '',
+  distance: Infinity,
+  visible: false,
+};
+const directorEventsList: typeof G.pendingEvents = [];
+const directorEventsScratch = {
+  events: directorEventsList,
+  local: undefined as { kind: string; pos?: Vec3 } | undefined,
+};
+const directorCtxScratch: {
+  player: typeof directorPlayerScratch;
+  ghost: typeof directorGhostScratch | null;
+  active: boolean;
+  events: typeof directorEventsScratch;
+  dt: number;
+} = {
+  player: directorPlayerScratch,
+  ghost: null,
+  active: true,
+  events: directorEventsScratch,
+  dt: 0,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -4202,102 +4310,70 @@ function frame(now: number): void {
 
     // The audio director decides what the player hears.
     const p = G.player;
-    G.director?.update({
-      player: {
-        pos: p?.position ?? { x: 0, y: 0, z: 0 },
-        carrying: G.equipment?.carrying ?? null,
-        flashlightOn: p?.flashlightOn ?? false,
-        sanity: p?.sanity ?? 100,
-        moving: (p?.speed ?? 0) > 0.4,
-        sprinting: p?.sprint ?? false,
-        surface: p ? footstepSurface(G.physics?.surfaceAt(p.position)) : 'wood',
-      },
-      ghost: G.ghostState
-        ? {
-            // The id lets the director ask the rules table how far this
-            // ghost's own voice carries. The Myling is only heard within
-            // twelve metres. On the host this reads the controller's own
-            // state by certainty (wave 58): the snapshot echo landing in
-            // G.ghostState is wire-shaped with the id stripped for secrecy,
-            // which left the range undefined on the host itself. Clients
-            // receive no id by design; there the range stays undefined
-            // rather than revealing which ghost it is.
-            id: G.ghost?.state.id ?? G.ghostState.id,
-            audio: G.ghostState.audio,
-            pos: G.ghostState.pos,
-            mode: G.ghostState.mode,
-            distance: p
-              ? Math.hypot(
-                  G.ghostState.pos.x - p.position.x,
-                  G.ghostState.pos.z - p.position.z,
-                )
-              : Infinity,
-            visible: G.ghostState.visible,
-          }
-        : null,
-      active: true,
-      events: {
-        events: G.pendingEvents.splice(0),
-        // One moment at a time: the tool in the hand first, then the moments
-        // that bracket the contract, one per frame.
-        local: G.localSound ?? G.localSounds.shift(),
-      },
-      dt,
-    });
+    directorPlayerScratch.pos = p?.position ?? FALLBACK_POS;
+    directorPlayerScratch.carrying = G.equipment?.carrying ?? null;
+    directorPlayerScratch.flashlightOn = p?.flashlightOn ?? false;
+    directorPlayerScratch.sanity = p?.sanity ?? 100;
+    directorPlayerScratch.moving = (p?.speed ?? 0) > 0.4;
+    directorPlayerScratch.sprinting = p?.sprint ?? false;
+    directorPlayerScratch.surface = p
+      ? footstepSurface(G.physics?.surfaceAt(p.position))
+      : 'wood';
+    if (G.ghostState) {
+      // The id lets the director ask the rules table how far this
+      // ghost's own voice carries. On the host this reads the
+      // controller's own state by certainty (wave 58): the snapshot echo
+      // in G.ghostState is wire-shaped with the id stripped for secrecy.
+      directorGhostScratch.id = G.ghost?.state.id ?? G.ghostState.id;
+      directorGhostScratch.audio = G.ghostState.audio;
+      directorGhostScratch.pos = G.ghostState.pos;
+      directorGhostScratch.mode = G.ghostState.mode;
+      directorGhostScratch.distance = p
+        ? Math.hypot(
+            G.ghostState.pos.x - p.position.x,
+            G.ghostState.pos.z - p.position.z,
+          )
+        : Infinity;
+      directorGhostScratch.visible = G.ghostState.visible;
+    }
+    directorCtxScratch.ghost = G.ghostState ? directorGhostScratch : null;
+    directorEventsList.length = 0;
+    for (const ev of G.pendingEvents) directorEventsList.push(ev);
+    G.pendingEvents.length = 0;
+    // One moment at a time: the tool in the hand first, then the moments
+    // that bracket the contract, one per frame.
+    directorEventsScratch.local = G.localSound ?? G.localSounds.shift();
+    directorCtxScratch.dt = dt;
+    G.director?.update(directorCtxScratch);
     // The sound of a tool is heard once, on the frame it was used.
     G.localSound = undefined;
 
     // The objective item: carried out of the building, or lost to the ghost.
     if (G.objectives && p) {
-      G.objectives.update(dt, {
-        // Sealed-relic gate supply: distinct reliable readings on the board.
-        readingsCount: reliableEvidence(G.journalEntries).length,
-        level: G.level,
-        players: collectPlayerStates(),
-        dt,
-        time: performance.now() / 1000,
-        vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
-        ghostPos: G.ghostState?.pos ?? null,
-        ghostNear: (pos: Vec3) => {
-          // The ghost must linger on the item before it breaks it, and never in the
-          // opening moments of a contract.
-          if (G.contractElapsed < OBJECTIVE_GRACE_SECONDS) return false;
-          if (
-            !G.ghostState ||
-            Math.hypot(G.ghostState.pos.x - pos.x, G.ghostState.pos.z - pos.z) > 1.6
-          ) {
-            G.ghostLinger = 0;
-            return false;
-          }
-          G.ghostLinger += dt;
-          return G.ghostLinger > 1.5;
-        },
-        random: () => G.session?.rng.next() ?? Math.random(),
-        emit: (event: {
-          kind: string;
-          pos?: Vec3;
-          id?: string;
-          data?: Record<string, unknown>;
-        }) => {
-          G.session?.emit({
-            kind: event.kind as never,
-            pos: event.pos,
-            id: event.id,
-            data: event.data,
-          });
-          // The item changed hands (or was lost): refresh the published
-          // placement and republish, so a host takeover adopts the
-          // carrier instead of stranding the item at its spawn point.
-          if (
-            event.kind === 'objectivePickup' ||
-            event.kind === 'objectiveDrop' ||
-            event.kind === 'objectiveDestroyed'
-          ) {
-            syncContractItem();
-            G.session?.publishState();
-          }
-        },
-      });
+      objectivesDt = dt;
+      // Sealed-relic gate supply: distinct reliable readings on the
+      // board, counted in place (the dedupe reliableEvidence does,
+      // without its result array).
+      reliableScratch.length = 0;
+      for (const item of G.journalEntries) {
+        const evidenceId =
+          typeof item === 'string'
+            ? item
+            : item && typeof item.evidence === 'string' && !item.unreliable
+              ? item.evidence
+              : null;
+        if (evidenceId !== null && !reliableScratch.includes(evidenceId)) {
+          reliableScratch.push(evidenceId);
+        }
+      }
+      objectivesCtxScratch.readingsCount = reliableScratch.length;
+      objectivesCtxScratch.level = G.level;
+      objectivesCtxScratch.players = collectPlayerStates();
+      objectivesCtxScratch.dt = dt;
+      objectivesCtxScratch.time = performance.now() / 1000;
+      objectivesCtxScratch.vanPos = G.level?.spawnPoints[0] ?? FALLBACK_VAN_POS;
+      objectivesCtxScratch.ghostPos = G.ghostState?.pos ?? null;
+      G.objectives.update(dt, objectivesCtxScratch);
 
       // The host ends the contract and pays for it. The machine that
       // finished the objective tells the host, and the host decides.
@@ -5307,6 +5383,70 @@ function handleActions(dt: number): void {
   void dt;
 }
 
+/**
+ * Reused context for equipmentContextAt (bot ticks and bot tool uses).
+ * The equipment system reads its context synchronously in tick/use and
+ * stores nothing of it, and its emit path reenters only event handling
+ * (throwProp/swingDoor/toast), never equipment — so one object serves
+ * every call, its closures reading the current fields at call time.
+ * The local player's equipmentContext() below keeps its fresh literal.
+ */
+const equipmentFwdScratch = { x: 0, y: 0, z: -1 };
+const EMPTY_SIGNALS: ReadonlyMap<string, number> = new Map();
+const equipmentCtxAtScratch = {
+  playerId: '',
+  position: FALLBACK_POS,
+  forward: equipmentFwdScratch,
+  dt: 1 / 60,
+  time: 0,
+  ghostPos: null as Vec3 | null,
+  ghostDistance: Infinity,
+  ghostVisible: false,
+  ghostVisibleToCamera: false,
+  ghostEvidence: currentGhostEvidence(),
+  flashlightOn: false,
+  signals: EMPTY_SIGNALS,
+  sanity: 100,
+  tier: undefined as unknown as ReturnType<typeof currentTier>,
+  lineOfSight: (to: Vec3) =>
+    G.physics?.hasLineOfSight(equipmentCtxAtScratch.position, to) ?? true,
+  distanceToProp: () => Infinity,
+  nearestProp: () => null,
+  random: sharedRandom,
+  restoreSanity: undefined as ((amount: number) => boolean) | undefined,
+  // The shared wallet owns the consumables, whoever spends them.
+  spend: (id: string) => G.economy?.spend(id) ?? false,
+  emit: (event: {
+    kind: string;
+    pos?: Vec3;
+    id?: string;
+    data?: Record<string, unknown>;
+  }) => {
+    G.session?.emit({
+      kind: event.kind as never,
+      pos: event.pos,
+      id: event.id,
+      data: event.data,
+    });
+  },
+  deploySalt: (pos: Vec3) => {
+    // The team shares one wallet: a bot's pour spends from it like any
+    // investigator's, and the pile lands in the bot's own registry.
+    if (!G.economy?.spend('salt')) return false;
+    G.session?.emit({ kind: 'saltBreak', pos });
+    return true;
+  },
+  burnSmudge: (pos: Vec3, seconds: number) => {
+    if (!G.economy?.spend('smudge')) return false;
+    G.session?.emit({ kind: 'smudge', pos, id: equipmentCtxAtScratch.playerId });
+    G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
+    return true;
+  },
+  extinguishCandle: (pos: Vec3) => {
+    G.session?.emit({ kind: 'lightFlicker', pos });
+  },
+};
+
 /** The equipment context for a position other than the player's own. */
 function equipmentContextAt(
   pos: Vec3,
@@ -5314,83 +5454,45 @@ function equipmentContextAt(
   playerId?: string,
 ) {
   const cam = G.render?.camera;
-  const fwd = cam
-    ? {
-        x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
-        y: -Math.sin(cam.rotation.x),
-        z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
-      }
-    : { x: 0, y: 0, z: -1 };
+  if (cam) {
+    equipmentFwdScratch.x = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
+    equipmentFwdScratch.y = -Math.sin(cam.rotation.x);
+    equipmentFwdScratch.z = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
+  } else {
+    equipmentFwdScratch.x = 0;
+    equipmentFwdScratch.y = 0;
+    equipmentFwdScratch.z = -1;
+  }
   const ghostPos = G.ghostState?.pos ?? null;
   const gdist = ghostPos
     ? Math.hypot(ghostPos.x - pos.x, ghostPos.z - pos.z)
     : Infinity;
-  return {
-    playerId: playerId ?? G.selfId,
-    position: pos,
-    forward: fwd,
-    dt: 1 / 60,
-    time: performance.now() / 1000,
-    ghostPos,
-    ghostDistance: gdist,
-    ghostVisible: gdist < 12,
-    // A ghost that cannot be filmed cannot be photographed either.
-    ghostVisibleToCamera: cameraCanSeeGhost(),
-    // What the ghost in the building leaves behind, so a tool that reaches
-    // past the published field can tell "too far" from "this ghost leaves no
-    // such evidence".
-    ghostEvidence: currentGhostEvidence(),
-    flashlightOn: G.player?.flashlightOn ?? false,
-    // Measured from this investigator, not from whoever stands nearest
-    // the ghost: a bot's tools read the bot's own map.
-    signals:
-      G.ghost?.evidenceSignalsFor?.(playerId ?? G.selfId) ??
-      G.ghost?.evidenceSignals ??
-      new Map<string, number>(),
-    sanity: G.player?.sanity ?? 100,
-    // The tier the contract is played on.
-    tier: currentTier(),
-    lineOfSight: (to: Vec3) => G.physics?.hasLineOfSight(pos, to) ?? true,
-    distanceToProp: () => Infinity,
-    nearestProp: () => null,
-    random: () => G.session?.rng.next() ?? Math.random(),
-    // Whoever is holding the tool gets their own nerve back: the pills are
-    // sold in the truck shop, so they have to do something.
-    restoreSanity,
-    // The shared wallet owns the consumables, whoever spends them.
-    spend: (id: string) => G.economy?.spend(id) ?? false,
-    // Bots only ever run on the host, so the human paths apply directly:
-    // session emits reach the ghost here, and no act has to travel.
-    emit: (event: {
-      kind: string;
-      pos?: Vec3;
-      id?: string;
-      data?: Record<string, unknown>;
-    }) => {
-      G.session?.emit({
-        kind: event.kind as never,
-        pos: event.pos,
-        id: event.id,
-        data: event.data,
-      });
-    },
-    deploySalt: (pos: Vec3) => {
-      // The team shares one wallet: a bot's pour spends from it like any
-      // investigator's, and the pile lands in the bot's own registry.
-      if (!G.economy?.spend('salt')) return false;
-      G.session?.emit({ kind: 'saltBreak', pos });
-      return true;
-    },
-    burnSmudge: (pos: Vec3, seconds: number) => {
-      if (!G.economy?.spend('smudge')) return false;
-      G.session?.emit({ kind: 'smudge', pos, id: playerId ?? G.selfId });
-      G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
-      return true;
-    },
-    extinguishCandle: (pos: Vec3) => {
-      G.session?.emit({ kind: 'lightFlicker', pos });
-    },
-  };
+  equipmentCtxAtScratch.playerId = playerId ?? G.selfId;
+  equipmentCtxAtScratch.position = pos;
+  equipmentCtxAtScratch.time = performance.now() / 1000;
+  equipmentCtxAtScratch.ghostPos = ghostPos;
+  equipmentCtxAtScratch.ghostDistance = gdist;
+  equipmentCtxAtScratch.ghostVisible = gdist < 12;
+  // A ghost that cannot be filmed cannot be photographed either.
+  equipmentCtxAtScratch.ghostVisibleToCamera = cameraCanSeeGhost();
+  // What the ghost in the building leaves behind, so a tool that reaches
+  // past the published field can tell "too far" from "this ghost leaves
+  // no such evidence".
+  equipmentCtxAtScratch.ghostEvidence = currentGhostEvidence();
+  equipmentCtxAtScratch.flashlightOn = G.player?.flashlightOn ?? false;
+  // Measured from this investigator, not from whoever stands nearest
+  // the ghost: a bot's tools read the bot's own map.
+  equipmentCtxAtScratch.signals =
+    G.ghost?.evidenceSignalsFor?.(playerId ?? G.selfId) ??
+    G.ghost?.evidenceSignals ??
+    EMPTY_SIGNALS;
+  equipmentCtxAtScratch.sanity = G.player?.sanity ?? 100;
+  // The tier the contract is played on.
+  equipmentCtxAtScratch.tier = currentTier();
+  // Whoever is holding the tool gets their own nerve back: the pills are
+  // sold in the truck shop, so they have to do something.
+  equipmentCtxAtScratch.restoreSanity = restoreSanity;
+  return equipmentCtxAtScratch;
 }
 
 function equipmentContext() {
