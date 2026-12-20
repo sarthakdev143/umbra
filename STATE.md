@@ -535,3 +535,15 @@ per-test JSON reports flowing to artifacts next run.
 Push gate: Reviewer wave-13 (pinged twice) + in-flight slices
 (Net ws, Perf ghost-ctx, Economy sell/quota, Art crouch-ride, Tools
 profiling, Gameplay proximity swing).
+
+## Round 95 (2026-12-21)
+
+- Landed the last uncommitted wave as slices: career lifetime totals (the
+  record() accumulator had been left removed as a mutation), reused local
+  equipment context, voice-link failure toast, the playwright harness resolve
+  import, and prettier on STATE.md / inspect-audio-director.ts. AGENTS.md now
+  restates the owner's goal (AAA browser horror game, ~$1,000/month, $0 spend).
+- Local gates on the final tree: tsc 0, eslint 0 errors, prettier clean,
+  inspect-career / inspect-perf / inspect-bots PASS.
+- Pushed 91 commits to feat/studio-round. CI must confirm VAL-044 (Myling)
+  green with VAL-005 / VAL-042 still green.
