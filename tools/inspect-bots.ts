@@ -226,6 +226,70 @@ section('The investigators.');
 }
 
 {
+  // Precise blindness beats the stillness anchor: a blinded ghost that
+  // has MOVED off the anchor spot still gets no second stick while the
+  // host says it is blinded; a stationary ghost the host says is NOT
+  // blinded gets smoked on cooldown, anchor or not.
+  const rig = makeRig({ x: 3, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  const holdSpot = () => {
+    bot.pos.x = 0;
+    bot.pos.z = 0;
+  };
+  for (let i = 0; i < 30; i++) {
+    holdSpot();
+    bot.update(1 / 30, rig.ctx);
+  }
+  const burnsByGhostPos = () => rig.used.filter((t) => t === 'smudge').length;
+  const firstBurn = burnsByGhostPos();
+
+  rig.ctx.ghostBlinded = true;
+  rig.ctx.ghostPos = { x: 7, y: 0, z: 0 };
+  for (let i = 0; i < 30 * 13; i++) {
+    holdSpot();
+    bot.update(1 / 30, rig.ctx);
+  }
+  const whileBlindedMoving = burnsByGhostPos();
+
+  rig.ctx.ghostBlinded = false;
+  for (let i = 0; i < 30; i++) {
+    holdSpot();
+    bot.update(1 / 30, rig.ctx);
+  }
+  const afterUnblind = burnsByGhostPos();
+  check(
+    'a blinded ghost is not smoked again even after it moves',
+    firstBurn === 1 && whileBlindedMoving === 1 && afterUnblind === 2,
+    `burns ${firstBurn} initial, ${whileBlindedMoving} while blinded+moved, ${afterUnblind} once unblinded`,
+  );
+}
+
+{
+  // Stationary but NOT blinded: the precise field (false) overrides the
+  // anchor heuristic — the smoke is spent on cooldown as before.
+  const rig = makeRig({ x: 7, y: 0, z: 0 }, ['emf', 'smudge']);
+  rig.ctx.ghostBlinded = false;
+  const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');
+  for (let i = 0; i < 30 * 15; i++) {
+    bot.pos.x = 0;
+    bot.pos.z = 0;
+    bot.update(1 / 30, rig.ctx);
+  }
+  const burns = rig.used.filter((t) => t === 'smudge').length;
+  const dbg = bot as unknown as {
+    sanity: number;
+    defenceTimer: number;
+    toolTimer: number;
+    mode: string;
+  };
+  check(
+    'a stationary unblinded ghost is smoked on cooldown',
+    burns >= 2,
+    `${burns} burns in 15s at a stationary unblinded ghost (mode ${dbg.mode}, sanity ${dbg.sanity.toFixed(1)}, defenceTimer ${dbg.defenceTimer.toFixed(1)}, toolTimer ${dbg.toolTimer.toFixed(1)})`,
+  );
+}
+
+{
   // A ghost far away is read, not smoked.
   const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
   const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf');

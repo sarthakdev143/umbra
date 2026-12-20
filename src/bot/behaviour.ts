@@ -45,6 +45,12 @@ export interface BotContext {
   dt: number;
   /** The ghost's current position, or null. */
   ghostPos: Vec3 | null;
+  /**
+   * Optional: the ghost is blinded/frozen right now (host-derived from
+   * the ghost snapshot mode). Absent means unknown: consumers fall back
+   * to the stillness anchor heuristic instead of spending smudge.
+   */
+  ghostBlinded?: boolean;
   /** Where the ghost was last heard. */
   lastGhostPos: Vec3 | null;
   /** Has the contract been won? */
@@ -639,8 +645,15 @@ export class BotBehaviourEngine implements BotBehaviour {
     if (ghostDist <= DEFEND_RANGE && this.defenceTimer <= 0) {
       if (ctx.tools?.includes('smudge')) {
         const anchor = this.smudgeAnchor;
+        // Precise when the host says: a blinded ghost needs no second
+        // stick whatever it does. The stillness anchor is only the
+        // fallback for contexts that cannot say (undefined field).
         const stillSmokedOut =
-          anchor !== null && ctx.ghostPos !== null && dist2(ctx.ghostPos, anchor) < 1;
+          ctx.ghostBlinded === true ||
+          (ctx.ghostBlinded === undefined &&
+            anchor !== null &&
+            ctx.ghostPos !== null &&
+            dist2(ctx.ghostPos, anchor) < 1);
         if (!stillSmokedOut) {
           use('smudge');
           this.smudgeAnchor = ctx.ghostPos ? { ...ctx.ghostPos } : null;

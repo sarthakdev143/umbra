@@ -4236,6 +4236,7 @@ function frame(now: number): void {
           level: G.level,
           dt,
           ghostPos: G.ghostState?.pos ?? null,
+          ghostBlinded: G.ghostState?.mode === 'frozen',
           lastGhostPos: G.lastGhostPos,
           contractComplete: G.contractComplete,
           vanPos: G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 },
