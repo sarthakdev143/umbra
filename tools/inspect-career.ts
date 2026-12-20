@@ -488,6 +488,68 @@ check(
   );
 }
 
+/* ------------------------------------- legacy snapshot defaults (wave 66) --- */
+
+// A snapshot written before paidContracts existed cannot prove which
+// nights it already credited. Absent (unknown) is not empty (none):
+// unknown refuses the FIRST payout presented after restore - recording
+// its id, crediting nothing - then pays normally from the next night.
+// Present-but-empty is a fresh wallet and pays at once.
+{
+  const legacyWallet = createEconomy({
+    money: 100,
+    owned: { crucifix: 1 },
+    upgrades: {},
+  } as never);
+  const first = legacyWallet.applyPayout(
+    { total: 300, shares: { a: 300 }, contractId: 'legacy-night' },
+    'a',
+  );
+  const second = legacyWallet.applyPayout(
+    { total: 300, shares: { a: 300 }, contractId: 'fresh-night' },
+    'a',
+  );
+  check(
+    'a pre-paidContracts save refuses its first payout, then pays normally',
+    first === 0 && second === 300 && legacyWallet.money === 400,
+    'first ' + first + ', second ' + second + ', money ' + legacyWallet.money,
+  );
+
+  const freshWallet = createEconomy({
+    money: 0,
+    owned: {},
+    upgrades: {},
+    paidContracts: [],
+  });
+  const freshFirst = freshWallet.applyPayout(
+    { total: 300, shares: { a: 300 }, contractId: 'first-night' },
+    'a',
+  );
+  check(
+    'a present-but-empty paidContracts pays at once',
+    freshFirst === 300,
+    'credited ' + freshFirst,
+  );
+
+  // The unknown state itself persists until spent: a snapshot taken
+  // before any payout keeps the refusal for the next load.
+  const unknownWallet = createEconomy({
+    money: 10,
+    owned: {},
+    upgrades: {},
+  } as never);
+  const unknownReloaded = createEconomy(unknownWallet.snapshot());
+  const unknownFirst = unknownReloaded.applyPayout(
+    { total: 300, shares: { a: 300 }, contractId: 'some-night' },
+    'a',
+  );
+  check(
+    'the unknown-paid state survives a snapshot round-trip',
+    unknownFirst === 0 && unknownReloaded.money === 10,
+    'credited ' + unknownFirst,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');

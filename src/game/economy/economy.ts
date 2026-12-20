@@ -161,6 +161,15 @@ export interface EconomySnapshot {
    */
   paidContracts?: string[];
   /**
+   * True when this snapshot cannot prove which nights it already paid
+   * for (written before paidContracts existed). Absent paidContracts is
+   * UNKNOWN, not empty: the first payout presented after such a restore
+   * is recorded and refused (it may be the replay of a night credited
+   * before the field existed), and paying resumes from the next night.
+   * Present-but-empty is a fresh wallet and pays at once.
+   */
+  paidUnknown?: boolean;
+  /**
    * The tool ids a kit grant has already handed this wallet, ever.
    *
    * A grant happens once per id: selling a granted item does not make the
@@ -363,6 +372,8 @@ class EconomyImpl implements Economy {
    * paid twice, however many times the message arrives.
    */
   private readonly paidContracts = new Set<string>();
+  /** Snapshot predates paidContracts: first payout is recorded, not credited. */
+  private paidUnknown = false;
   /**
    * The tool ids a kit grant has already handed this wallet, ever.
    *
@@ -487,6 +498,16 @@ class EconomyImpl implements Economy {
     if (this.paidContracts.has(contractId)) return 0;
     const share = payoutShare(payout, playerId);
     if (share <= 0) return 0;
+    if (this.paidUnknown) {
+      // Legacy save with no paidContracts record: this presentation may
+      // be a replay of a night credited before the field existed (the
+      // host only ever presents the current contract, so a first credit
+      // here could still be that night again). Record it, credit
+      // nothing, and pay normally from the next night on.
+      this.paidUnknown = false;
+      this.paidContracts.add(contractId);
+      return 0;
+    }
     this.paidContracts.add(contractId);
     this.award(share);
     return share;
@@ -543,6 +564,7 @@ class EconomyImpl implements Economy {
       uses: copyUses(this.left),
       upgrades: copyCounts(this.ranks),
       paidContracts: [...this.paidContracts],
+      paidUnknown: this.paidUnknown,
       granted: [...this.granted],
     };
   }
@@ -608,7 +630,12 @@ class EconomyImpl implements Economy {
       if (legal > 0) this.ranks[id] = legal;
     }
     // The contracts already paid for come back with the rest of the
-    // wallet, so a reload cannot pay the same night a second time.
+    // wallet, so a reload cannot pay the same night a second time. A
+    // snapshot with NO paidContracts field at all is not an empty guard:
+    // it predates the field, so nothing in it proves any night unpaid -
+    // mark unknown and let applyPayout spend that doubt on the first
+    // presentation. Present-but-empty is a fresh wallet, pays at once.
+    this.paidUnknown = snapshot.paidUnknown ?? snapshot.paidContracts === undefined;
     for (const id of snapshot.paidContracts ?? []) {
       if (typeof id !== 'string' || !id) continue;
       this.paidContracts.add(id);
@@ -647,7 +674,8 @@ class EconomyImpl implements Economy {
 export function createEconomy(initial?: number | EconomySnapshot): Economy {
   const economy = new EconomyImpl();
   if (typeof initial === 'number') {
-    economy.restore({ money: initial, owned: {}, upgrades: {} });
+    // A fresh wallet: paidContracts present-but-empty, never unknown.
+    economy.restore({ money: initial, owned: {}, upgrades: {}, paidContracts: [] });
   } else if (initial) {
     economy.restore(initial);
   }
