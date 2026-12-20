@@ -902,9 +902,17 @@ async function main() {
   }
 
   const built = await buildOutputManifest(src, classes, outDir);
-  if (classes.tex) manifest.textures = built.textures;
-  if (classes.hdri) manifest.hdri = built.hdri;
-  if (classes.audio) manifest.audio = built.audio;
+  // Keep entries this run did not produce (the in-repo procedural sets and
+  // the generated sky): their files ship in the artifact, and replacing
+  // the arrays wholesale dropped them from the shipped manifest, leaving
+  // those slots flat in the built game even though the PNGs were present.
+  const mergeEntries = (prev, next) => [
+    ...next,
+    ...prev.filter((p) => p && !next.some((n) => n.id === p.id)),
+  ];
+  if (classes.tex) manifest.textures = mergeEntries(manifest.textures, built.textures);
+  if (classes.hdri) manifest.hdri = mergeEntries(manifest.hdri, built.hdri);
+  if (classes.audio) manifest.audio = mergeEntries(manifest.audio, built.audio);
   manifest.generated = new Date().toISOString();
   if (src.missing) manifest.missing = src.missing;
   // What the game plays, in the manifest the game reads.
