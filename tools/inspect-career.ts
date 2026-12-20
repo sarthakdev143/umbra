@@ -781,6 +781,77 @@ check(
   );
 }
 
+/* ------------------------------------- lifetime totals (wave 74) --- */
+
+// The headline and ghosts line promise career totals ("in total"), so
+// summary() counts must survive the 1000-entry retention trim: lifetime
+// counters persisted alongside entries, derived from the full entry list
+// at migration for pre-counter saves.
+{
+  const lifetimeCareer = createCareer();
+  for (let i = 0; i < 1200; i++) {
+    lifetimeCareer.record({
+      contractId: 'life-' + i,
+      ghostId: i < 200 ? 'spirit' : 'mare',
+      ghostName: i < 200 ? 'Spirit' : 'Mare',
+      difficulty: 'medium',
+      objective: 'identify',
+      outcome: i < 600 ? 'win' : 'loss',
+      paid: 10,
+      seconds: 600,
+      identified: i < 200,
+      teamSize: 4,
+      survivors: 4,
+      place: '6 Tanglewood Drive',
+    });
+  }
+  const lifetimeSummary = lifetimeCareer.summary();
+  check(
+    'summary totals stay lifetime-true past the retention cap',
+    lifetimeCareer.entries().length === 1000 &&
+      lifetimeSummary.contracts === 1200 &&
+      lifetimeSummary.survived === 600 &&
+      lifetimeSummary.lost === 600 &&
+      lifetimeSummary.earned === 12000 &&
+      lifetimeSummary.identified.includes('spirit') &&
+      lifetimeSummary.met === 2,
+    'contracts ' +
+      lifetimeSummary.contracts +
+      ', earned ' +
+      lifetimeSummary.earned +
+      ', identified ' +
+      lifetimeSummary.identified.join(','),
+  );
+
+  const legacyLifetime = createCareer();
+  legacyLifetime.restore({
+    version: 1,
+    entries: Array.from({ length: 1500 }, (_, i) => ({
+      contractId: 'mig-' + i,
+      ghostId: 'spirit',
+      ghostName: 'Spirit',
+      difficulty: 'medium',
+      objective: 'identify',
+      outcome: 'win',
+      paid: 10,
+      seconds: 600,
+      identified: true,
+      teamSize: 4,
+      survivors: 4,
+      place: '6 Tanglewood Drive',
+    })),
+  } as never);
+  const migSummary = legacyLifetime.summary();
+  check(
+    'a pre-counter legacy snapshot derives lifetime totals from its entries',
+    legacyLifetime.entries().length === 1000 &&
+      migSummary.contracts === 1500 &&
+      migSummary.earned === 15000 &&
+      migSummary.identified.includes('spirit'),
+    'contracts ' + migSummary.contracts + ', earned ' + migSummary.earned,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');

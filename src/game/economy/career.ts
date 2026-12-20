@@ -85,6 +85,24 @@ export interface CareerSummary {
 }
 
 /**
+ * Lifetime totals, persisted beside the retained entries so summary()
+ * stays true-total after the retention cap trims old nights (wave 74).
+ * Absent in pre-counter snapshots: restore derives them from the full
+ * deduped entry list before trimming, freezing the totals at migration.
+ */
+export interface CareerLifetime {
+  contracts: number;
+  survived: number;
+  lost: number;
+  abandoned: number;
+  earned: number;
+  identified: string[];
+  metGhosts: string[];
+  longest: number;
+  shortest: number;
+}
+
+/**
  * The record as it is stored.
  */
 export interface CareerSnapshot {
@@ -92,6 +110,8 @@ export interface CareerSnapshot {
   version: number;
   /** The nights, oldest first. */
   entries: CareerEntry[];
+  /** Lifetime totals; absent in pre-counter snapshots (see CareerLifetime). */
+  lifetime?: CareerLifetime;
 }
 
 /**
@@ -147,8 +167,60 @@ export interface CareerStorage {
   setItem(key: string, value: string): void;
 }
 
+function emptyLifetime(): CareerLifetime {
+  return {
+    contracts: 0,
+    survived: 0,
+    lost: 0,
+    abandoned: 0,
+    earned: 0,
+    identified: [],
+    metGhosts: [],
+    longest: 0,
+    shortest: 0,
+  };
+}
+
+function accumulateLifetime(lifetime: CareerLifetime, entry: CareerEntry): void {
+  lifetime.contracts += 1;
+  if (entry.outcome === 'win') lifetime.survived += 1;
+  else if (entry.outcome === 'loss') lifetime.lost += 1;
+  else if (entry.outcome === 'abort') lifetime.abandoned += 1;
+  lifetime.earned += entry.paid;
+  if (entry.identified && !lifetime.identified.includes(entry.ghostId)) {
+    lifetime.identified.push(entry.ghostId);
+  }
+  if (!lifetime.metGhosts.includes(entry.ghostId)) {
+    lifetime.metGhosts.push(entry.ghostId);
+  }
+  lifetime.longest = Math.max(lifetime.longest, entry.seconds);
+  lifetime.shortest =
+    lifetime.contracts === 1
+      ? entry.seconds
+      : Math.min(lifetime.shortest, entry.seconds);
+}
+
+function sanitiseLifetime(raw: CareerLifetime | undefined): CareerLifetime {
+  const num = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+  const ids = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  return {
+    contracts: num(raw?.contracts),
+    survived: num(raw?.survived),
+    lost: num(raw?.lost),
+    abandoned: num(raw?.abandoned),
+    earned: num(raw?.earned),
+    identified: ids(raw?.identified),
+    metGhosts: ids(raw?.metGhosts),
+    longest: num(raw?.longest),
+    shortest: num(raw?.shortest),
+  };
+}
+
 class CareerImpl implements Career {
   private readonly nights: CareerEntry[] = [];
+  private lifetime: CareerLifetime = emptyLifetime();
 
   record(entry: CareerEntry): boolean {
     // The same night twice is one night. The payout guard uses the same id,
@@ -157,6 +229,7 @@ class CareerImpl implements Career {
       return false;
     }
     this.nights.push(entry);
+    accumulateLifetime(this.lifetime, entry);
     if (this.nights.length > CAREER_MAX_ENTRIES) {
       this.nights.splice(0, this.nights.length - CAREER_MAX_ENTRIES);
     }
@@ -168,25 +241,19 @@ class CareerImpl implements Career {
   }
 
   summary(): CareerSummary {
-    const earned = this.nights.reduce((sum, night) => sum + night.paid, 0);
-    const identified: string[] = [];
-    for (const night of this.nights) {
-      if (!night.identified) continue;
-      if (identified.includes(night.ghostId)) continue;
-      identified.push(night.ghostId);
-    }
-    const met = new Set(this.nights.map((night) => night.ghostId)).size;
-    const lengths = this.nights.map((night) => night.seconds);
+    // Lifetime totals, not the retained window: the headline and the
+    // ghosts line promise career totals ("in total"), and the counters
+    // survive the entry trim that bounds storage.
     return {
-      contracts: this.nights.length,
-      survived: this.nights.filter((night) => night.outcome === 'win').length,
-      lost: this.nights.filter((night) => night.outcome === 'loss').length,
-      abandoned: this.nights.filter((night) => night.outcome === 'abort').length,
-      earned,
-      identified,
-      met,
-      longest: lengths.length ? Math.max(...lengths) : 0,
-      shortest: lengths.length ? Math.min(...lengths) : 0,
+      contracts: this.lifetime.contracts,
+      survived: this.lifetime.survived,
+      lost: this.lifetime.lost,
+      abandoned: this.lifetime.abandoned,
+      earned: this.lifetime.earned,
+      identified: this.lifetime.identified.slice(),
+      met: this.lifetime.metGhosts.length,
+      longest: this.lifetime.longest,
+      shortest: this.lifetime.shortest,
     };
   }
 
@@ -199,7 +266,15 @@ class CareerImpl implements Career {
   }
 
   snapshot(): CareerSnapshot {
-    return { version: CAREER_VERSION, entries: this.nights.slice() };
+    return {
+      version: CAREER_VERSION,
+      entries: this.nights.slice(),
+      lifetime: {
+        ...this.lifetime,
+        identified: this.lifetime.identified.slice(),
+        metGhosts: this.lifetime.metGhosts.slice(),
+      },
+    };
   }
 
   restore(snapshot: CareerSnapshot): void {
@@ -211,6 +286,15 @@ class CareerImpl implements Career {
         continue;
       }
       this.nights.push(entry);
+    }
+    // Lifetime counters: persisted totals if present, else derived from
+    // the full deduped list BEFORE the trim below freezes them at
+    // migration - a pre-counter save keeps true totals forever after.
+    if (snapshot.lifetime) {
+      this.lifetime = sanitiseLifetime(snapshot.lifetime);
+    } else {
+      this.lifetime = emptyLifetime();
+      for (const entry of this.nights) accumulateLifetime(this.lifetime, entry);
     }
     // A legacy oversized snapshot trims on load, newest kept.
     if (this.nights.length > CAREER_MAX_ENTRIES) {
