@@ -500,6 +500,7 @@ export class RenderSystem {
     const modules = this.composerModules;
     if (modules === null) {
       if (kickLoad) void this.loadComposerModules(epoch);
+      this.resize();
       return;
     }
     const composer = new modules.EffectComposer(this.renderer);
@@ -575,6 +576,11 @@ export class RenderSystem {
     if ((wantsSsao || wantsBloom) && !this.optionalPassesFailed) {
       this.loadOptionalPasses(epoch, wantsSsao, wantsBloom);
     }
+    // Size what was just built now: the late-adoption call sites reach
+    // here with no paired resize(), and the composer constructor sized
+    // its targets from the direct-mode pixel ratio. resize() is
+    // idempotent, so call sites that do pair one simply repeat it.
+    this.resize();
   }
 
   /**

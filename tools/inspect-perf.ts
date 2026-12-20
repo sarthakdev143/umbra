@@ -1221,6 +1221,124 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* -------------------------------------- adoption sizes itself immediately */
+
+/**
+ * buildComposer sizes what it built, because the late-adoption sites
+ * reach it with no paired resize(): a composer adopted out of scaled
+ * direct mode would otherwise keep the constructor's target sizing —
+ * renderer ratio at construction times logical size — until some later
+ * resize. The recording composer captures the ratio its constructor saw
+ * (as three's EffectComposer does) and every setSize it receives.
+ */
+{
+  // Late adoption: direct at scale 0.5, chunk lands, next match load
+  // adopts it through preloadScene — and the composer must already be
+  // sized correctly when that returns, with no resize from the test.
+  const adoptSystem = new RenderSystem();
+  adoptSystem.setQuality('high');
+  const adoptInternals = adoptSystem as unknown as FakeRendererInternals;
+  let adoptRatio = -1;
+  const adoptCtorRatios: number[] = [];
+  const adoptComposerSizes: { width: number; height: number }[] = [];
+  const adoptRenderer = {
+    setPixelRatio(value: number): void {
+      adoptRatio = value;
+    },
+    getPixelRatio(): number {
+      return adoptRatio;
+    },
+    setSize(): void {},
+    compileAsync: async (): Promise<void> => undefined,
+  };
+  adoptInternals.renderer = adoptRenderer;
+  adoptInternals.buildComposer();
+  adoptSystem.setRenderScale(0.5);
+  class AdoptComposer {
+    constructor() {
+      adoptCtorRatios.push(adoptRenderer.getPixelRatio());
+    }
+    setPixelRatio(): void {}
+    setSize(width: number, height: number): void {
+      adoptComposerSizes.push({ width, height });
+    }
+    addPass(): void {}
+    dispose(): void {}
+    render(): void {}
+  }
+  class AdoptOutputPass {}
+  adoptInternals.composerModules = {
+    EffectComposer: AdoptComposer,
+    OutputPass: AdoptOutputPass,
+    createCountingRenderPass: (): { sceneCalls: number; sceneTriangles: number } => ({
+      sceneCalls: 0,
+      sceneTriangles: 0,
+    }),
+  };
+  await adoptSystem.preloadScene();
+  const adoptLast = adoptComposerSizes[adoptComposerSizes.length - 1];
+  check(
+    'late adoption sizes the composer immediately, out of scaled direct mode',
+    adoptCtorRatios.join(',') === '0.5' &&
+      adoptLast !== undefined &&
+      adoptLast.width === 640 &&
+      adoptLast.height === 360 &&
+      adoptRatio === 1 &&
+      adoptSystem.builtPassNames().join(',') === 'render,grade,output',
+    `constructor saw ratio ${adoptCtorRatios.join(',')}, composer ${adoptLast?.width}x${adoptLast?.height} with no resize since adoption, renderer ratio ${adoptRatio}`,
+  );
+
+  // The paired path (applyQuality: buildComposer then resize) through
+  // the seam — the real applyQuality reads window.devicePixelRatio,
+  // which this harness does not have — ends at the same single-scaled
+  // dims: the build's own resize and the caller's repeat it identically.
+  const pairedSystem = new RenderSystem();
+  pairedSystem.setQuality('high');
+  const pairedInternals = pairedSystem as unknown as FakeRendererInternals;
+  let pairedRatio = -1;
+  const pairedComposerSizes: { width: number; height: number }[] = [];
+  pairedInternals.renderer = {
+    setPixelRatio(value: number): void {
+      pairedRatio = value;
+    },
+    getPixelRatio(): number {
+      return pairedRatio;
+    },
+    setSize(): void {},
+  };
+  pairedInternals.buildComposer();
+  pairedSystem.setRenderScale(0.5);
+  class PairedComposer {
+    setPixelRatio(): void {}
+    setSize(width: number, height: number): void {
+      pairedComposerSizes.push({ width, height });
+    }
+    addPass(): void {}
+    dispose(): void {}
+    render(): void {}
+  }
+  class PairedOutputPass {}
+  pairedInternals.composerModules = {
+    EffectComposer: PairedComposer,
+    OutputPass: PairedOutputPass,
+    createCountingRenderPass: (): { sceneCalls: number; sceneTriangles: number } => ({
+      sceneCalls: 0,
+      sceneTriangles: 0,
+    }),
+  };
+  pairedInternals.buildComposer();
+  pairedSystem.resize();
+  const pairedLast = pairedComposerSizes[pairedComposerSizes.length - 1];
+  check(
+    'a build followed by a resize ends at the same dims, not double-scaled',
+    pairedLast !== undefined &&
+      pairedLast.width === 640 &&
+      pairedLast.height === 360 &&
+      pairedRatio === 1,
+    `composer ${pairedLast?.width}x${pairedLast?.height} after ${pairedComposerSizes.length} setSize calls at scale 0.5, renderer ratio ${pairedRatio}`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
