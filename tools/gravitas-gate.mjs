@@ -153,6 +153,28 @@ const writeCheckpoint = () => {
 };
 writeCheckpoint();
 
+// Optional per-leg JSON reports: when UMBRA_GATE_JSON_REPORT_DIR names a
+// directory, each validator's harness spawn gets
+// UMBRA_E2E_JSON_REPORT=<dir>/e2e-<VALIDATOR_ID>.json, so overlapping legs
+// (and serial legs alike) never share a report file. Unset, the child env
+// is exactly as before — the harness only adds its json reporter then.
+const jsonReportDirRaw = process.env.UMBRA_GATE_JSON_REPORT_DIR;
+let jsonReportDir;
+if (jsonReportDirRaw !== undefined) {
+  if (!jsonReportDirRaw.trim()) {
+    console.error(
+      'UMBRA_GATE_JSON_REPORT_DIR must name a directory; refusing to start',
+    );
+    process.exit(2);
+  }
+  jsonReportDir = resolve(jsonReportDirRaw);
+  mkdirSync(jsonReportDir, { recursive: true });
+}
+const jsonReportEnv = (validator) =>
+  jsonReportDir
+    ? { UMBRA_E2E_JSON_REPORT: join(jsonReportDir, 'e2e-' + validator.id + '.json') }
+    : {};
+
 let failed = 0;
 
 const buildRun = (validator) => {
@@ -196,6 +218,7 @@ const runSerial = (validator) => {
     cwd: repo,
     stdio: 'inherit',
     shell: false,
+    env: { ...process.env, ...jsonReportEnv(validator) },
   });
   recordResult(validator, result.status ?? 1, startedAt);
 };
@@ -332,7 +355,11 @@ const runOverlapped = (validator) =>
         cwd: repo,
         stdio: 'inherit',
         shell: false,
-        env: { ...process.env, ...OVERLAP_ENV[validator.id] },
+        env: {
+          ...process.env,
+          ...OVERLAP_ENV[validator.id],
+          ...jsonReportEnv(validator),
+        },
       });
     } catch (error) {
       finish(error.message, true);
