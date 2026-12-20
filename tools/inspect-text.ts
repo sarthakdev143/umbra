@@ -29,6 +29,7 @@ import {
   careerJournal,
 } from '../src/game/economy/career.js';
 import { contractOutcomeReward } from '../src/game/rules/reward.js';
+import { DIFFICULTY_PROFILES } from '../src/game/rules/difficulty.js';
 
 const failures: string[] = [];
 
@@ -154,6 +155,42 @@ check(
   gateWithoutPatience.length === 0,
   gateWithoutPatience.join(', '),
 );
+
+/**
+ * Shop tool copy vs implemented thresholds (wave 73). The descriptions in
+ * data/equipment.ts are what the shop rows print, so their numbers must
+ * be the numbers the equipment actually uses:
+ *  - thermometer: freezing evidence at temperature <= 8.5 (system.ts),
+ *    not 0 C;
+ *  - smudge: base burn 60 s scaled by consumableLifetime - 80 s on easy
+ *    (decay 0.75), blindness clamp(burn/10) = 8 s there, not 60 s / 6 s;
+ *  - spiritbox: no darkness gate exists in spiritBoxChance or the ghost's
+ *    spiritboxActive - range and response chance only.
+ */
+console.log('\nTHE TOOL COPY');
+{
+  const toolDesc = (id: string): string =>
+    TOOL_DEFS.find((tool) => tool.id === id)?.description ?? '';
+  const smudgeBurnEasy = Math.round(60 / DIFFICULTY_PROFILES.easy.itemDecay);
+  const smudgeBlindEasy = Math.min(12, Math.max(4, smudgeBurnEasy / 10));
+  check(
+    'the thermometer copy states the real freezing threshold',
+    toolDesc('thermometer').includes('8.5 C') &&
+      !toolDesc('thermometer').includes('0 C'),
+    toolDesc('thermometer'),
+  );
+  check(
+    'the smudge copy states the easy-tier burn and blindness',
+    toolDesc('smudge').includes(smudgeBurnEasy + ' s') &&
+      toolDesc('smudge').includes('for ' + smudgeBlindEasy + ' s'),
+    toolDesc('smudge'),
+  );
+  check(
+    'the spirit box copy claims no darkness gate',
+    !/dark/.test(toolDesc('spiritbox')),
+    toolDesc('spiritbox'),
+  );
+}
 
 // The same claim, spelled out: lore writes its numbers as words, so the
 // digit regex above cannot see it. The number words are the ones the lore
