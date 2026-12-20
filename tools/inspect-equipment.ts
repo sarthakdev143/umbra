@@ -312,6 +312,54 @@ console.log('\nTHE TIER');
   );
 }
 
+/* ------------------------------------------------------------------- emf */
+
+console.log('\nTHE EMF READER');
+{
+  // The needle chases the field through its five stages; the readout the
+  // HUD shows is the rounded chase value, and only sub-5 readings emit
+  // the emfRead beep event (level 5 returns the positive evidence instead).
+  const eq = kit('emf');
+  let emits = 0;
+  const ctxFor = (signalValue: number) =>
+    makeContext({
+      signals: new Map([['emf', signalValue]]),
+      emit: (ev: { kind: string }) => {
+        if (ev.kind === 'emfRead') emits++;
+      },
+    });
+  const settle = (signalValue: number) => {
+    const ctx = ctxFor(signalValue);
+    for (let i = 0; i < 120; i++) eq.tick(1 / 30, ctx);
+    return eq.use('emf', ctx);
+  };
+
+  const quiet = settle(0);
+  check(
+    'a quiet field reads level 0',
+    quiet?.value === 0 && quiet?.negative === true,
+    `value=${quiet?.value}`,
+  );
+  const emitsAtQuiet = emits;
+  const mid = settle(0.25);
+  check(
+    'a middling field reads level 2 after the needle settles',
+    mid?.value === 2,
+    `value=${mid?.value}`,
+  );
+  check(
+    'sub-5 readings emit the emfRead beep event',
+    emits > emitsAtQuiet,
+    `${emits} emfRead emits`,
+  );
+  const strong = settle(1);
+  check(
+    'a full field reads level 5 as positive evidence',
+    strong?.value === 5 && strong?.negative !== true && strong?.evidence === 'emf5',
+    `value=${strong?.value}`,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' equipment check(s) failed.');
