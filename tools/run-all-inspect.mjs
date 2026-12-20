@@ -116,7 +116,10 @@ const lastLine = (text) => {
   return lines.length ? lines[lines.length - 1] : '(nothing printed)';
 };
 
-/** How many inspectors may run at once: --jobs N or --jobs=N, default 1. */
+/**
+ * How many inspectors may run at once: --jobs N or --jobs=N, else
+ * UMBRA_INSPECT_JOBS, else 1. The flag wins over the env when both are set.
+ */
 const parseJobs = () => {
   const argv = process.argv.slice(2);
   let raw;
@@ -131,11 +134,16 @@ const parseJobs = () => {
       raw = argv[i].slice('--jobs='.length);
     }
   }
-  if (!found) return 1;
-  const jobs = Number(raw);
-  if (raw === undefined || !Number.isInteger(jobs) || jobs < 1 || jobs > 8) {
+  const fromEnv = process.env.UMBRA_INSPECT_JOBS;
+  if (!found && fromEnv === undefined) return 1;
+  const rawValue = found ? raw : fromEnv;
+  const jobs = Number(rawValue);
+  if (rawValue === undefined || !Number.isInteger(jobs) || jobs < 1 || jobs > 8) {
     console.error(
-      '--jobs must be an integer between 1 and 8, got "' + raw + '"; refusing to run',
+      (found ? '--jobs' : 'UMBRA_INSPECT_JOBS') +
+        ' must be an integer between 1 and 8, got "' +
+        rawValue +
+        '"; refusing to run',
     );
     process.exit(2);
   }
@@ -178,20 +186,23 @@ const report = (name, result) => {
   }
 };
 
-// One pool path for every jobs level: with --jobs 1 the single worker walks
-// the sorted list in order, which is exactly the old serial loop. Lines
-// print on completion, so under parallelism their order may differ; the
-// summary below sorts failures by name so the verdict is deterministic.
+// One pool path for every jobs level: with jobs=1 the single worker walks
+// the sorted list in order, exactly the old serial loop. Results are
+// buffered by list index and printed in list order after the pool drains,
+// so the log (and the failure summary built during printing) is
+// deterministic at every jobs level; at jobs=1 the printed text is
+// identical to before, just flushed at the end instead of streaming.
+const results = new Array(names.length);
 let cursor = 0;
 const worker = async () => {
   while (cursor < names.length) {
-    const name = names[cursor];
+    const index = cursor;
     cursor += 1;
-    report(name, await runOne(name));
+    results[index] = await runOne(names[index]);
   }
 };
 await Promise.all(Array.from({ length: Math.min(jobs, names.length) }, () => worker()));
-failed.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+names.forEach((name, index) => report(name, results[index]));
 
 console.log('');
 if (failed.length === 0) {
