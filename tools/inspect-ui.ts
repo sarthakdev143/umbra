@@ -204,6 +204,41 @@ console.log('\nTHE FLOOR PLAN');
   );
 }
 
+/* ------------------------------------------------------------- the 720p fit */
+
+// Every other surface leans on the same guarantees: panels are
+// height-bounded by the viewport, a panel with no scroll body of its own
+// scrolls as a whole, and the two vh-sized bodies (journal, map canvas)
+// shrink with the screen instead of overflowing it. Pin the rules, so a
+// restyle that drops one of them fails here instead of at 720p.
+{
+  check(
+    'panels are height-bounded by the viewport',
+    html.includes('max-height: calc(100vh - 2 *'),
+    'index.html .panel',
+  );
+  check(
+    'a panel with no scroll body scrolls as a whole',
+    html.includes('.panel:not(:has(.panel-scroll)):not(:has(#journal-body))'),
+    'index.html panel fallback',
+  );
+  const journalAt = html.indexOf('#journal-body {');
+  const journalRegion = journalAt >= 0 ? html.slice(journalAt, journalAt + 400) : '';
+  check(
+    'the journal body is height-bounded and scrolls inside it',
+    journalRegion.includes('overflow-y: auto') &&
+      journalRegion.includes('height: min(44vh'),
+    'index.html #journal-body',
+  );
+  const mapAt = html.indexOf('#map-canvas {');
+  const mapRegion = mapAt >= 0 ? html.slice(mapAt, mapAt + 400) : '';
+  check(
+    'the map canvas is sized from the viewport height',
+    mapRegion.includes('height: min(52vh'),
+    'index.html #map-canvas',
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   for (const f of failures) console.error('  - ' + f);
