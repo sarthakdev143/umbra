@@ -1073,6 +1073,19 @@ export class RenderSystem {
     this.height = Math.max(1, h);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
+    if (this.renderer) {
+      // Direct mode has no composer to scale its render targets, so the
+      // render scale rides on the renderer's pixel ratio instead; with a
+      // composer the ratio stays at the profile cap and the composer owns
+      // the scaled targets below. setSize keeps updateStyle=false either
+      // way, so only the backing store ever changes, never the CSS size:
+      // the canvas style is the stylesheet's, at every scale.
+      const base = Math.min(
+        typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        this.profile.pixelRatioCap,
+      );
+      this.renderer.setPixelRatio(this.composer ? base : base * this.renderScale);
+    }
     this.renderer?.setSize(this.width, this.height, false);
     this.composer?.setSize(
       Math.max(1, Math.round(this.width * this.renderScale)),

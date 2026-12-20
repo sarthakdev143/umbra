@@ -1112,6 +1112,115 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ------------------------------------- render scale in direct rendering */
+
+/**
+ * Direct mode has no composer to scale its render targets, so the render
+ * scale rides on the renderer's pixel ratio: at scale 0.5 the backing
+ * store halves while the logical size — and the CSS size, which
+ * setSize(..., false) never touches — stays put. With a composer the
+ * ratio goes back to the profile cap untouched and the composer takes
+ * the scaled dims, exactly as it always has. One system walks the whole
+ * lifecycle: direct at 1, direct at 0.5, composer at 0.5, back to 1. In
+ * this harness there is no window, so the base ratio is the fallback 1
+ * and the sizes are the renderer's fallback canvas.
+ */
+{
+  interface RecordedSize {
+    width: number;
+    height: number;
+    updateStyle: boolean;
+  }
+  const scaleSystem = new RenderSystem();
+  scaleSystem.setQuality('high');
+  const scaleInternals = scaleSystem as unknown as FakeRendererInternals;
+  let pixelRatio = -1;
+  const rendererSizes: RecordedSize[] = [];
+  const composerSizes: { width: number; height: number }[] = [];
+  scaleInternals.renderer = {
+    setPixelRatio(value: number): void {
+      pixelRatio = value;
+    },
+    getPixelRatio(): number {
+      return pixelRatio;
+    },
+    setSize(width: number, height: number, updateStyle: boolean): void {
+      rendererSizes.push({ width, height, updateStyle });
+    },
+  };
+  // Direct steady state: no composer modules, plain scene counter.
+  scaleInternals.buildComposer();
+  scaleSystem.resize();
+  const lastRendererSize = (): RecordedSize => rendererSizes[rendererSizes.length - 1];
+  check(
+    'direct mode at scale 1 keeps the base pixel ratio and the full logical size',
+    pixelRatio === 1 &&
+      lastRendererSize().width === 1280 &&
+      lastRendererSize().height === 720 &&
+      lastRendererSize().updateStyle === false,
+    `pixel ratio ${pixelRatio}, logical ${lastRendererSize().width}x${lastRendererSize().height}`,
+  );
+
+  scaleSystem.setRenderScale(0.5);
+  check(
+    'direct mode at scale 0.5 halves the backing store through the pixel ratio only',
+    pixelRatio === 0.5 &&
+      lastRendererSize().width === 1280 &&
+      lastRendererSize().height === 720 &&
+      lastRendererSize().updateStyle === false,
+    `pixel ratio ${pixelRatio}, logical ${lastRendererSize().width}x${lastRendererSize().height} (backing ${lastRendererSize().width * pixelRatio}x${lastRendererSize().height * pixelRatio})`,
+  );
+
+  class RecordingComposer {
+    setPixelRatio(): void {}
+    setSize(width: number, height: number): void {
+      composerSizes.push({ width, height });
+    }
+    addPass(): void {}
+    dispose(): void {}
+    render(): void {}
+  }
+  class RecordingOutputPass {}
+  scaleInternals.composerModules = {
+    EffectComposer: RecordingComposer,
+    OutputPass: RecordingOutputPass,
+    createCountingRenderPass: (): { sceneCalls: number; sceneTriangles: number } => ({
+      sceneCalls: 0,
+      sceneTriangles: 0,
+    }),
+  };
+  scaleInternals.buildComposer();
+  scaleSystem.resize();
+  const lastComposerSize = composerSizes[composerSizes.length - 1];
+  check(
+    'with a composer the renderer ratio is untouched and the composer takes the scaled dims',
+    pixelRatio === 1 &&
+      lastRendererSize().width === 1280 &&
+      lastComposerSize !== undefined &&
+      lastComposerSize.width === 640 &&
+      lastComposerSize.height === 360,
+    `pixel ratio ${pixelRatio}, composer ${lastComposerSize?.width}x${lastComposerSize?.height} at scale 0.5`,
+  );
+
+  scaleSystem.setRenderScale(1);
+  const restoredComposerSize = composerSizes[composerSizes.length - 1];
+  check(
+    'scaling back to 1 restores the full size on both paths',
+    pixelRatio === 1 &&
+      restoredComposerSize !== undefined &&
+      restoredComposerSize.width === 1280 &&
+      restoredComposerSize.height === 720 &&
+      lastRendererSize().width === 1280,
+    `pixel ratio ${pixelRatio}, composer ${restoredComposerSize?.width}x${restoredComposerSize?.height}`,
+  );
+
+  check(
+    'no sizing call in any mode touches the canvas CSS size',
+    rendererSizes.every((size) => size.updateStyle === false),
+    `${rendererSizes.length} renderer.setSize calls, all with updateStyle=false`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
