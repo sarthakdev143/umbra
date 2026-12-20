@@ -16,7 +16,7 @@ import { pulseEvidence } from './evidence.js';
 import { hasEvidence } from './evidence.js';
 import { GHOST_PROXIMITY_DRAIN_PER_SEC } from '../sanity.js';
 import { ruleFor } from './rules.js';
-import { swingDoor } from '../level/doors.js';
+import { DOOR_SLAM_SECONDS, swingDoor } from '../level/doors.js';
 import {
   dist2D,
   dist3D,
@@ -495,7 +495,7 @@ export function performEvent(
       // The door is thrown shut on the investigator it can reach.
       const door = nearestDoor(level, pos, 18);
       if (!door) return null;
-      swingDoor(door, false);
+      swingDoor(door, false, DOOR_SLAM_SECONDS);
       ctx.emit({
         kind: 'door',
         pos: door.pos,

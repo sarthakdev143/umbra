@@ -118,6 +118,13 @@ function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
 /** How long a door takes to swing between its endpoints, in seconds. */
 export const DOOR_SWING_SECONDS = 0.75;
 
+/**
+ * How long a slammed door takes to shut, in seconds. A slam is a
+ * jumpscare beat, not a swing: near-instant, but still eased so the
+ * leaf does not teleport.
+ */
+export const DOOR_SLAM_SECONDS = 0.15;
+
 /** One doorway as built: its data, its leaf shape and the leaf's start transform. */
 export interface BuiltDoor {
   door: DoorDef;
@@ -188,6 +195,7 @@ export function buildDoor(
     from: startAngle,
     target: startAngle,
     elapsed: DOOR_SWING_SECONDS,
+    duration: DOOR_SWING_SECONDS,
   };
   const door: DoorDef = {
     id: placement.id,
@@ -229,6 +237,8 @@ interface DoorState {
   target: number;
   /** Seconds elapsed in the current swing. */
   elapsed: number;
+  /** Seconds the current swing takes in total. */
+  duration: number;
 }
 
 const states = new WeakMap<DoorDef, DoorState>();
@@ -257,16 +267,23 @@ export function attachDoorLeaf(
  * Every leaf is one instance of the same mesh, so the whole building's doors
  * cost one draw call; swinging one rewrites only its own instance matrix.
  */
-export function swingDoor(door: DoorDef, open: boolean): void {
+export function swingDoor(
+  door: DoorDef,
+  open: boolean,
+  seconds: number = DOOR_SWING_SECONDS,
+): void {
   const state = states.get(door);
   if (state) {
     if (state.open === open) return;
     state.open = open;
     // Set the destination only: updateDoors eases the leaf there over
-    // DOOR_SWING_SECONDS, so a ghost toggle swings instead of snapping.
+    // `seconds`, so a ghost toggle swings instead of snapping (and a
+    // slam, at DOOR_SLAM_SECONDS, arrives as a snap of its own).
     state.from = state.angle;
     state.target = open ? (door.theta ?? 0) : 0;
     state.elapsed = 0;
+    state.duration =
+      Number.isFinite(seconds) && seconds > 0 ? seconds : DOOR_SWING_SECONDS;
     swingingDoors.add(door);
     return;
   }
@@ -301,6 +318,7 @@ export function snapDoor(door: DoorDef, open: boolean): void {
   state.from = angle;
   state.target = angle;
   state.elapsed = DOOR_SWING_SECONDS;
+  state.duration = DOOR_SWING_SECONDS;
   swingingDoors.delete(door);
   const seat = seats.get(door);
   if (!seat) return;
@@ -324,7 +342,7 @@ export function updateDoors(dt: number): void {
       continue;
     }
     state.elapsed += dt;
-    const k = Math.min(1, state.elapsed / DOOR_SWING_SECONDS);
+    const k = Math.min(1, state.elapsed / (state.duration ?? DOOR_SWING_SECONDS));
     const eased = k * k * (3 - 2 * k);
     state.angle = state.from + (state.target - state.from) * eased;
     if (k >= 1) {

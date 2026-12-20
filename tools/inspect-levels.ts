@@ -22,6 +22,7 @@ import { buildProp, boxGeometry, GeoBuilder } from '../src/game/level/props.js';
 import {
   attachDoorLeaf,
   buildDoor,
+  DOOR_SLAM_SECONDS,
   DOOR_SWING_SECONDS,
   snapDoor,
   swingDoor,
@@ -1075,6 +1076,58 @@ allProblems.push(
     snapDoor(built.door, false);
     if (!same(read(), closed))
       problems.push('snap apply did not land instantly on the closed endpoint');
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check('a slammed door settles fast, a normal swing is still travelling', () => {
+    const problems: string[] = [];
+    const geo = new GeoBuilder();
+    const built = buildDoor(
+      geo,
+      {
+        centre: { x: 0, y: 0, z: 0 },
+        rotY: 0,
+        width: 1,
+        height: 2.1,
+        sill: 0,
+        kind: 'door',
+        id: 'd2',
+        baseY: 0,
+      },
+      new Rng(11),
+    );
+    const mesh = new THREE.InstancedMesh(built.leaf, new THREE.MeshBasicMaterial(), 1);
+    attachDoorLeaf(built.door, mesh, 0);
+    const read = (): number[] => {
+      const m = new THREE.Matrix4();
+      mesh.getMatrixAt(0, m);
+      return [...m.elements];
+    };
+    const same = (a: number[], b: number[]) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
+
+    snapDoor(built.door, false);
+    const closed = read();
+    snapDoor(built.door, true);
+    const opened = read();
+
+    // Slam: settled on the exact closed endpoint within 0.2s cumulative.
+    swingDoor(built.door, false, DOOR_SLAM_SECONDS);
+    updateDoors(0.2);
+    if (!same(read(), closed))
+      problems.push('slam had not settled on the closed endpoint by 0.2s');
+
+    // Normal swing at the same cumulative 0.2s is still travelling.
+    swingDoor(built.door, true);
+    updateDoors(0.2);
+    const mid = read();
+    if (same(mid, closed) || same(mid, opened))
+      problems.push('normal swing settled too fast at 0.2s');
+    updateDoors(DOOR_SWING_SECONDS);
+    if (!same(read(), opened))
+      problems.push('normal swing endpoint differs from snap endpoint');
     return problems;
   }),
 );

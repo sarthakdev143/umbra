@@ -53,7 +53,12 @@ import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
-import { snapDoor, swingDoor, updateDoors } from './game/level/doors.js';
+import {
+  DOOR_SLAM_SECONDS,
+  snapDoor,
+  swingDoor,
+  updateDoors,
+} from './game/level/doors.js';
 import type {
   GhostMode,
   GhostSnapshot,
@@ -5303,7 +5308,12 @@ function handleWorldEvents(events: WorldEvent[]): void {
       typeof ev.data?.open === 'boolean'
     ) {
       const door = G.level?.doors.find((d) => d.id === ev.id);
-      if (door) swingDoor(door, ev.data.open);
+      if (door)
+        swingDoor(
+          door,
+          ev.data.open,
+          ev.data.slam === true ? DOOR_SLAM_SECONDS : undefined,
+        );
     } else if (ev.kind === 'objectiveSealed') {
       // The relic refused a pickup: tell the player who tried, and only
       // them. The event carries its attempter; one relayed or unstamped
