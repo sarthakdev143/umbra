@@ -736,6 +736,56 @@ allProblems.push(
   }),
 );
 
+/* ------------------------------------------- the light rig stays bounded */
+
+allProblems.push(
+  ...check('every level rig stays inside the light construction bounds', () => {
+    const problems: string[] = [];
+    // Construction bounds from the generator: one practical per room plus
+    // at most the flicker tube and the TV glow; at most three moon shafts;
+    // one moon and one fill; and no level light casts a shadow map (the
+    // torch is the only shadow caster, and it is player-side). The drawn
+    // counts are the culling rule's business and are pinned in perf.
+    for (const spec of MAP_SPECS) {
+      for (const runSeed of [20251214, 987654321, 424242]) {
+        const level = generateLevel(spec, runSeed);
+        let points = 0;
+        let spots = 0;
+        let directional = 0;
+        let hemisphere = 0;
+        let shadowLights = 0;
+        level.group.traverse((obj) => {
+          const light = obj as THREE.Light & {
+            isPointLight?: boolean;
+            isSpotLight?: boolean;
+            isDirectionalLight?: boolean;
+            isHemisphereLight?: boolean;
+            isLight?: boolean;
+          };
+          if (!light.isLight) return;
+          if (light.isPointLight) points++;
+          else if (light.isSpotLight) spots++;
+          else if (light.isDirectionalLight) directional++;
+          else if (light.isHemisphereLight) hemisphere++;
+          if (light.castShadow) shadowLights++;
+        });
+        const at = `map "${spec.id}" seed ${runSeed}`;
+        if (points > level.rooms.length + 2)
+          problems.push(
+            `${at}: ${points} point lights for ${level.rooms.length} rooms`,
+          );
+        if (spots > 3)
+          problems.push(`${at}: ${spots} spot lights (moon shafts cap at 3)`);
+        if (directional > 1) problems.push(`${at}: ${directional} directional lights`);
+        if (hemisphere > 1) problems.push(`${at}: ${hemisphere} hemisphere lights`);
+        if (shadowLights > 0)
+          problems.push(`${at}: ${shadowLights} level light(s) cast shadows`);
+      }
+    }
+    return problems;
+  }),
+);
+
 /* ------------------------------------------------------------------ report */
 
 console.log('');
