@@ -1773,6 +1773,197 @@ console.log('THE REAL RELAY BAILS OUT A SLOW CONSUMER');
     bpChild?.kill();
   }
 }
+/* --------------------------------------------- (7) pong-branch backpressure --- */
+
+console.log('');
+console.log('THE REAL RELAY BAILS OUT A PING FLOODER');
+
+// Wave 75: the WS-level pong branch takes the same backlog bound as
+// send(). Frame math: a pong is 2 bytes, so the 256 KiB bound needs
+// 131072 pongs queued PAST whatever the kernel absorbs first (the
+// wave-74 flood measured ~3.6 MB total before eviction there, so
+// expect roughly 1.8M pings on this stack). The drive sends masked
+// ping frames in 20000-ping batches until the healthy room member
+// sees the flooder leave, bounded by a 20 s window.
+{
+  const { spawn } = await import('node:child_process');
+  const { createServer: pgProbeServer, connect: pgConnect } = await import('node:net');
+  const { existsSync } = await import('node:fs');
+  const { join: pgJoin } = await import('node:path');
+  const { repoPath: pgRepoPath } = await import('./repo-root.js');
+  const pgServerPath = existsSync(pgJoin(process.cwd(), 'server', 'index.mjs'))
+    ? pgJoin(process.cwd(), 'server', 'index.mjs')
+    : pgRepoPath('server/index.mjs');
+  const pgPort = await new Promise<number>((resolve, reject) => {
+    const probe = pgProbeServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+  let pgChild: ReturnType<typeof spawn> | null = null;
+  let pgLog = '';
+  let pgHealthyWs: WebSocket | null = null;
+  let pgSlowSock: ReturnType<typeof pgConnect> | null = null;
+  try {
+    pgChild = spawn(process.execPath, [pgServerPath], {
+      env: { ...process.env, PORT: String(pgPort), WS_PATH: '/relay' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    pgChild.stdout?.on('data', (d: Buffer) => {
+      pgLog += String(d);
+    });
+    pgChild.stderr?.on('data', (d: Buffer) => {
+      pgLog += String(d);
+    });
+    await sleep(300);
+    const pgUrl = 'ws://127.0.0.1:' + pgPort + '/relay';
+    const pgHealthyInbox: Array<Record<string, unknown>> = [];
+    const pgHealthy = await new Promise<WebSocket>((resolve, reject) => {
+      const ws = new RealWebSocket(pgUrl);
+      ws.addEventListener('message', (ev) => {
+        try {
+          pgHealthyInbox.push(JSON.parse(String(ev.data)) as Record<string, unknown>);
+        } catch {
+          /* not JSON */
+        }
+      });
+      ws.addEventListener('open', () => resolve(ws));
+      ws.addEventListener('error', () => reject(new Error('healthy socket error')));
+    });
+    pgHealthyWs = pgHealthy;
+    pgHealthy.send(JSON.stringify({ t: 'join', room: 'pong-room', name: 'Healthy' }));
+    const pgHealthyJoined = await waitFor(
+      () => pgHealthyInbox.some((m) => m.t === 'joined'),
+      'the healthy joined reply',
+      3000,
+    );
+    const pgHealthyId = String(pgHealthyInbox.find((m) => m.t === 'joined')?.id ?? '');
+    check(
+      'pong drive: healthy peer joined',
+      pgHealthyJoined && pgHealthyId.length > 0,
+      'id=' + pgHealthyId,
+    );
+
+    // The ping flooder: a raw socket that joins by hand, proves the
+    // room flows, then never reads again.
+    let pgSlowText = '';
+    const pgSlow = pgConnect({ host: '127.0.0.1', port: pgPort });
+    pgSlowSock = pgSlow;
+    pgSlow.on('error', () => {});
+    pgSlow.on('data', (chunk: Buffer) => {
+      pgSlowText += chunk.toString('latin1');
+    });
+    await new Promise<void>((resolveUp) => {
+      pgSlow.on('connect', () => {
+        pgSlow.write(
+          'GET /relay HTTP/1.1\r\nHost: 127.0.0.1:' +
+            pgPort +
+            '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+        );
+        resolveUp();
+      });
+    });
+    const pgMaskFrame = (text: string): Buffer => {
+      const body = Buffer.from(text, 'utf8');
+      const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+      for (let i = 0; i < body.length; i++) body[i] ^= mask[i & 3];
+      const head = Buffer.from([0x81, 0x80 | body.length]);
+      return Buffer.concat([head, mask, body]);
+    };
+    await waitFor(() => pgSlowText.includes('\r\n\r\n'), 'the flooder upgrade', 3000);
+    pgSlow.write(
+      pgMaskFrame(JSON.stringify({ t: 'join', room: 'pong-room', name: 'Flooder' })),
+    );
+    const pgSlowJoined = await waitFor(
+      () => pgSlowText.includes('"joined"'),
+      'the flooder joined reply',
+      3000,
+    );
+    const pgSlowMatch = pgSlowText.match(/"t":"joined","id":"([^"]+)"/);
+    const pgSlowId = pgSlowMatch ? pgSlowMatch[1] : '';
+    check(
+      'pong drive: flooder joined and was named',
+      pgSlowJoined && pgSlowId.length > 0,
+      'id=' + pgSlowId,
+    );
+    pgSlow.write(
+      pgMaskFrame(
+        JSON.stringify({
+          t: 'to',
+          payload: { kind: 'msg', msg: { t: 'pose', pad: 'pre-flood' } },
+        }),
+      ),
+    );
+    const pgPreFlood = await waitFor(
+      () =>
+        pgHealthyInbox.some(
+          (m) =>
+            m.t === 'relay' &&
+            (m.payload as { msg?: { pad?: unknown } } | undefined)?.msg?.pad ===
+              'pre-flood',
+        ),
+      'the pre-flood message to reach the healthy peer',
+      3000,
+    );
+    check('room flows normally before the ping flood', pgPreFlood);
+    pgSlow.pause();
+
+    const pgEvicted = (): boolean =>
+      pgHealthyInbox.some((m) => m.t === 'peer-leave' && m.id === pgSlowId);
+    const pgFrame = Buffer.from([0x89, 0x80, 0x12, 0x34, 0x56, 0x78]);
+    const pgBatchPings = 20000;
+    const pgBatch = Buffer.alloc(pgFrame.length * pgBatchPings);
+    for (let i = 0; i < pgBatchPings; i++) pgFrame.copy(pgBatch, i * pgFrame.length);
+    let pgPings = 0;
+    const pgDeadline = Date.now() + 20000;
+    while (!pgEvicted() && Date.now() < pgDeadline) {
+      if (pgSlow.writableLength < 4000000) {
+        pgSlow.write(pgBatch);
+        pgPings += pgBatchPings;
+      }
+      await sleep(25);
+    }
+    check(
+      'pong flood evicts the flooder (room told)',
+      pgEvicted(),
+      'pings=' + pgPings + ' bytesOfPongQueue>262144 after kernel absorption',
+    );
+    const pgLogged = await waitFor(
+      () => pgLog.includes('dropping ' + pgSlowId + ': its backlog is full'),
+      'the eviction log line',
+      3000,
+    );
+    check(
+      'the pong-branch eviction log line is present',
+      pgLogged,
+      pgLog.trim().split('\n').slice(-1).join(' | '),
+    );
+    check(
+      'the healthy peer was never evicted by the ping flood',
+      pgHealthy.readyState === RealWebSocket.OPEN &&
+        !pgHealthyInbox.some((m) => m.t === 'peer-leave' && m.id === pgHealthyId),
+      'readyState=' + pgHealthy.readyState,
+    );
+  } catch (e) {
+    check(
+      'the real relay boots for the pong drive',
+      false,
+      String(e) + ' | ' + pgLog.trim(),
+    );
+  } finally {
+    pgSlowSock?.destroy();
+    try {
+      pgHealthyWs?.close();
+    } catch {
+      /* already closed */
+    }
+    pgChild?.kill();
+  }
+}
 console.log('');
 if (failures > 0) {
   console.error(failures + ' relay check(s) failed.');
