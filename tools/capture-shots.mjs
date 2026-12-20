@@ -70,7 +70,17 @@ browser.on('disconnected', () => {
 
 const ask = async (label, fn, arg) => {
   try {
-    return await page.evaluate(fn, arg);
+    // Bounded: an evaluate against a busy renderer main thread has no
+    // timeout of its own and would hang the whole capture — and every poll
+    // built on ask — until the job cap kills it without naming the shot.
+    // Racing it against the same 30 s bound as the other waits here keeps
+    // that loud; the abandoned evaluate is ignored by the race.
+    return await Promise.race([
+      page.evaluate(fn, arg),
+      wait(30_000).then(() => {
+        throw new Error('timed out after 30000ms');
+      }),
+    ]);
   } catch (err) {
     note('could not ask the page for ' + label + ': ' + String(err).split('\n')[0]);
     return null;
@@ -562,6 +572,24 @@ if (paused) {
  * The investigator stands a couple of metres from it and looks at it, so the
  * photograph is of the object and not of the room it is in.
  */
+// Poll for everything the placement below needs before asking once: the
+// ask silently returns null when the item has not landed yet (the host
+// publishes placement asynchronously), which used to leave the shot framed
+// on wherever the investigator happened to stand while the existence poll
+// after it still passed.
+await subject(
+  '06-objective-placement',
+  'the objective placed in the world',
+  () => {
+    const g = window.__umbra;
+    if (!g?.G?.objectives?.item?.pos) return 'there is no objective item yet';
+    if (!g.player) return 'there is no investigator yet';
+    if (!g.G.level) return 'there is no level yet';
+    if (!g.G.render?.camera) return 'the renderer has no camera yet';
+    return true;
+  },
+  30_000,
+);
 const objective = await ask('objective', () => {
   const g = window.__umbra;
   const item = g.G.objectives?.item;
