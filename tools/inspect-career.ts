@@ -550,6 +550,49 @@ check(
   );
 }
 
+/* ------------------------------------- double-record across reload (67) --- */
+
+// The same night presented again after a reload (payout replay, results
+// re-entry, host-state re-adoption) must stay one night: record() dedupes
+// on contractId, and the restored record carries that id forward.
+{
+  const night = {
+    contractId: 'reload-night',
+    ghostId: 'spirit',
+    ghostName: 'Spirit',
+    difficulty: 'medium',
+    objective: 'identify',
+    outcome: 'win',
+    paid: 300,
+    seconds: 600,
+    identified: true,
+    teamSize: 4,
+    survivors: 4,
+    place: '6 Tanglewood Drive',
+  } as const;
+  const first = createCareer();
+  first.record({ ...night });
+  const reloadedCareer = createCareer();
+  reloadedCareer.restore(first.snapshot());
+  const replayed = reloadedCareer.record({ ...night });
+  check(
+    'the same night recorded again after a reload is still one night',
+    replayed === false &&
+      reloadedCareer.entries().length === 1 &&
+      reloadedCareer.summary().contracts === 1,
+    'entries ' + reloadedCareer.entries().length,
+  );
+  const distinct = reloadedCareer.record({
+    ...night,
+    contractId: 'reload-night-2',
+  });
+  check(
+    'a distinct night after the reload still records',
+    distinct === true && reloadedCareer.entries().length === 2,
+    'entries ' + reloadedCareer.entries().length,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');
