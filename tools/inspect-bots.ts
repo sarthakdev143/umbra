@@ -620,6 +620,37 @@ section("The bot kit, wired like a player's.");
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
     'spawnBots in main.ts',
   );
+  // The bot pill spends from the shared wallet at spawn wiring: the
+  // spendPill callback handed to createBot (spawnBots region above). If
+  // this goes, bot pills restore sanity for free.
+  check(
+    'bots spend pills from the shared wallet at spawn wiring',
+    spawnRegion.includes("spendPill: () => G.economy?.spend('pills')"),
+    'createBot spendPill in spawnBots, main.ts',
+  );
+  // The human pill spend ordering: economy.spend('pills') sits INSIDE
+  // the restoreSanity callback the equipment context hands over, before
+  // the sanity write — so a tier-refused pill (never reaching restore)
+  // is never spent. Anchor on that callback's own region.
+  const restoreAt = mainSource.indexOf('restoreSanity: (amount: number)');
+  const restoreRegion =
+    restoreAt >= 0 ? mainSource.slice(restoreAt, restoreAt + 600) : '';
+  const spendAt = restoreRegion.indexOf("spend('pills')");
+  const writeAt = restoreRegion.indexOf('G.player.sanity =');
+  check(
+    'the human pill spend sits inside restoreSanity, before the restore',
+    spendAt >= 0 && writeAt > spendAt,
+    'restoreSanity callback in main.ts equipmentContext',
+  );
+  // The precise bot ctx fields at the botCtx construction site.
+  const botCtxAt = mainSource.indexOf('const botCtx');
+  const botCtxRegion = botCtxAt >= 0 ? mainSource.slice(botCtxAt, botCtxAt + 1200) : '';
+  check(
+    'the bot context carries ghostBlinded and noMedication from the host',
+    botCtxRegion.includes("ghostBlinded: G.ghostState?.mode === 'frozen'") &&
+      botCtxRegion.includes('noMedication: G.profile?.noMedication'),
+    'botCtx construction in main.ts',
+  );
   // Permadeath bot death: a bot has no sender path to the host, so the
   // host must end a Challenge night itself when its own ghost kills a bot -
   // gated on the permadeath tier, through the same finishMatch loss the
