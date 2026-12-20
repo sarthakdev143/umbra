@@ -78,6 +78,10 @@ export const HUD = {
   'hud.prompt.torchOn': 'turn on the torch',
   /** The prompt under the crosshair while a tool is in hand. */
   'hud.prompt.use': 'use {name}',
+  /** The prompt under the crosshair facing a door that is heading shut. */
+  'hud.prompt.doorOpen': 'open the door',
+  /** The prompt under the crosshair facing a door that is heading open. */
+  'hud.prompt.doorClose': 'close the door',
 
   /* ------------------------------------------------------------ the reading */
   /** The title of the evidence panel. */

@@ -55,8 +55,11 @@ import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js'
 import { lightLevelAt } from './game/sanity.js';
 import {
   DOOR_SLAM_SECONDS,
+  doorTargetOpen,
+  nearestDoorAt,
   snapDoor,
   swingDoor,
+  toggleDoor,
   updateDoors,
 } from './game/level/doors.js';
 import type {
@@ -5390,16 +5393,36 @@ function handleActions(dt: number): void {
   if (wheel !== 0) G.equipment?.cycleSelection(wheel);
   if (input.consumePress('KeyE')) {
     // Use the held tool.
-    // The objective item takes priority over the held tool.
+    // The objective item takes priority over the held tool, and a door
+    // under the crosshair takes priority over both — in that order.
+    let handled = false;
     if (G.objectives && G.objectives.carrierId === null) {
       if (G.objectives.tryPickup(G.selfId, G.player.position)) {
         G.ui?.toast(t('toast.pickedUpObjective'));
         G.carrying.set(G.selfId, 'objective');
+        handled = true;
+      }
+    }
+    if (!handled) {
+      const door = nearestDoorAt(G.level?.doors ?? [], G.player.position, G.player.yaw);
+      if (door) {
+        // Doors are cosmetic (no colliders, no gameplay state rides
+        // them), so the toggle needs no host validation: it swings
+        // locally through swingDoor's claim and mirrors the ghost
+        // door event shape for every other machine.
+        const open = toggleDoor(door);
+        G.session?.emit({
+          kind: 'door',
+          pos: door.pos,
+          id: door.id,
+          data: { open, playerId: G.selfId },
+        });
+        handled = true;
       }
     }
 
     const eq = G.equipment;
-    if (eq && eq.carrying) {
+    if (!handled && eq && eq.carrying) {
       const reading = eq.use(eq.carrying, equipmentContext());
       // The sound of the tool in the investigator's own hands. The director
       // plays it: nothing else ever told the audio that a tool was used.
@@ -5663,11 +5686,32 @@ function equipmentContext() {
  */
 function usePrompt(): string | null {
   const carrying = G.equipment?.carrying;
-  if (!carrying) return null;
   if (carrying === 'flashlight') {
     const on = G.player?.flashlightOn ?? false;
     return '<kbd>F</kbd> ' + t(on ? 'hud.prompt.torchAway' : 'hud.prompt.torchOn');
   }
+  // A door under the crosshair is the E press (when no pickup is in
+  // reach — pickup range is 1.6 m, the objective system's own).
+  if (G.player && G.level) {
+    const item = G.objectives?.item;
+    const pickupInReach =
+      item &&
+      !item.carried &&
+      !item.destroyed &&
+      G.objectives?.carrierId === null &&
+      Math.hypot(item.pos.x - G.player.position.x, item.pos.z - G.player.position.z) <=
+        1.6;
+    if (!pickupInReach) {
+      const door = nearestDoorAt(G.level.doors, G.player.position, G.player.yaw);
+      if (door) {
+        return (
+          '<kbd>E</kbd> ' +
+          t(doorTargetOpen(door) ? 'hud.prompt.doorClose' : 'hud.prompt.doorOpen')
+        );
+      }
+    }
+  }
+  if (!carrying) return null;
   const name = G.toolCatalogue?.find((t) => t.id === carrying)?.name ?? carrying;
   return '<kbd>E</kbd> ' + t('hud.prompt.use', { name: name.toLowerCase() });
 }

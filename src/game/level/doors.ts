@@ -378,6 +378,65 @@ export function snapDoor(door: DoorDef, open: boolean): void {
   seat.mesh.computeBoundingSphere();
 }
 
+/** How close the local player must be to a door to be offered the toggle (mirrors the pickup reach). */
+export const DOOR_INTERACT_RANGE = 2.4;
+
+/** True when the door's leaf is heading open (its current destination). */
+export function doorTargetOpen(door: DoorDef): boolean {
+  const state = states.get(door);
+  return state ? state.target > 0 : door.open;
+}
+
+/**
+ * The door a player facing `yaw` from `pos` is looking at: the nearest
+ * doorway within reach whose centre lies in the front half-cone
+ * (cos ≥ 0.5, about 60°). Standing in the doorway counts as facing it.
+ */
+export function nearestDoorAt(
+  doors: readonly DoorDef[],
+  pos: Vec3,
+  yaw: number,
+  maxDist: number = DOOR_INTERACT_RANGE,
+): DoorDef | null {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  let best: DoorDef | null = null;
+  let bestDist = Infinity;
+  for (const door of doors) {
+    const dx = door.pos.x - pos.x;
+    const dz = door.pos.z - pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > maxDist || d >= bestDist) continue;
+    if (d > 1e-4 && (dx * fx + dz * fz) / d < 0.5) continue;
+    best = door;
+    bestDist = d;
+  }
+  return best;
+}
+
+/**
+ * A player's manual toggle: flips the leaf's destination (not the truth
+ * flag alone, so a proximity-opened door closes on E) and claims
+ * authoritative ownership, exactly as a ghost swing does — proximity
+ * will not fight it while the player stands in the doorway. Returns
+ * the new destination state. Doors are cosmetic (no colliders), so
+ * this needs no host validation: forged spam only reverses swings.
+ */
+export function toggleDoor(door: DoorDef): boolean {
+  const state = states.get(door);
+  if (!state) {
+    door.open = !door.open;
+    return door.open;
+  }
+  const nowOpen = !(state.target > 0);
+  state.open = nowOpen;
+  state.owner = 'ghost';
+  state.proxOpened = false;
+  state.proxBlocked = state.proxInside;
+  beginSwing(door, state, nowOpen, DOOR_SWING_SECONDS);
+  return nowOpen;
+}
+
 /**
  * Advances every swinging door toward its target with a smoothstep
  * ease over DOOR_SWING_SECONDS, writing instance matrices only for

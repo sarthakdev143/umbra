@@ -24,8 +24,11 @@ import {
   buildDoor,
   DOOR_SLAM_SECONDS,
   DOOR_SWING_SECONDS,
+  doorTargetOpen,
+  nearestDoorAt,
   snapDoor,
   swingDoor,
+  toggleDoor,
   updateDoors,
 } from '../src/game/level/doors.js';
 import { Rng } from '../src/core/rng.js';
@@ -1202,6 +1205,93 @@ allProblems.push(
     snapDoor(built.door, false);
     loop({ x: 1 }, 0.5);
     if (!same(read(), closed)) problems.push('proximity reopened a snapped door');
+    return problems;
+  }),
+);
+
+allProblems.push(
+  ...check('door targeting, toggle truth and ownership compose', () => {
+    const problems: string[] = [];
+    const geo = new GeoBuilder();
+    const mkDoor = (id: string, x: number, z: number) =>
+      buildDoor(
+        geo,
+        {
+          centre: { x, y: 0, z },
+          rotY: 0,
+          width: 1,
+          height: 2.1,
+          sill: 0,
+          kind: 'door',
+          id,
+          baseY: 0,
+        },
+        new Rng(31),
+      ).door;
+    const doorHere = mkDoor('here', 0, -1.5);
+    const doorFar = mkDoor('far', 1.5, -2.2);
+    const at = { x: 0, y: 0, z: 0 };
+
+    const ahead = nearestDoorAt([doorFar, doorHere], at, 0);
+    if (ahead !== doorHere)
+      problems.push(`facing -z picks the nearer door, got ${ahead?.id ?? 'none'}`);
+    if (nearestDoorAt([doorHere], at, Math.PI) !== null)
+      problems.push('a door behind the player was targeted');
+    if (nearestDoorAt([doorFar], at, 0) !== null)
+      problems.push('a door beyond interact range was targeted');
+
+    const built = buildDoor(
+      geo,
+      {
+        centre: { x: 0, y: 0, z: 0 },
+        rotY: 0,
+        width: 1,
+        height: 2.1,
+        sill: 0,
+        kind: 'door',
+        id: 'toggle2',
+        baseY: 0,
+      },
+      new Rng(41),
+    );
+    const door = built.door;
+    const mesh2 = new THREE.InstancedMesh(built.leaf, new THREE.MeshBasicMaterial(), 1);
+    attachDoorLeaf(door, mesh2, 0);
+    const read = (): number[] => {
+      const m = new THREE.Matrix4();
+      mesh2.getMatrixAt(0, m);
+      return [...m.elements];
+    };
+    const same = (a: number[], b: number[]) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
+
+    snapDoor(door, false);
+    const closed = read();
+    snapDoor(door, true);
+    const opened = read();
+    snapDoor(door, false);
+
+    // Manual toggle flips the truth flag and swings to the exact endpoint.
+    const nowOpen = toggleDoor(door);
+    if (!nowOpen || door.open !== true)
+      problems.push(
+        `toggle truth flag stale: returned ${nowOpen}, door.open=${door.open}`,
+      );
+    if (!doorTargetOpen(door)) problems.push('toggle destination is not open');
+    updateDoors(DOOR_SWING_SECONDS);
+    if (!same(read(), opened))
+      problems.push('toggle did not settle on the open endpoint');
+
+    // Proximity-open, then manual close claims ownership: proximity
+    // does not reopen it while the player stands inside.
+    snapDoor(door, false);
+    updateDoors(0.05, at);
+    updateDoors(DOOR_SWING_SECONDS, at);
+    toggleDoor(door);
+    updateDoors(DOOR_SWING_SECONDS, at);
+    updateDoors(0.5, at);
+    if (!same(read(), closed))
+      problems.push('proximity reopened a manually closed door');
     return problems;
   }),
 );
