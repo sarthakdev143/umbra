@@ -2421,6 +2421,41 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ---------------- ghost context: no retained ctx, scratch in main */
+
+/**
+ * Wave 74: the ghost controller no longer stores the full context —
+ * update-flow helpers take it as a parameter and only the getter
+ * fields (level, players, speaking, carrying, roomTemperature) are
+ * kept between frames — so main's ghostContext can build into one
+ * reused scratch object. inspect-ghosts proves the two-frame
+ * freshness behaviorally; this pins the structure.
+ */
+{
+  const controllerSrc = readFileSync(
+    repoPath('src', 'game', 'ghosts', 'controller.ts'),
+    'utf8',
+  );
+  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  check(
+    'the ghost controller retains no full context',
+    !controllerSrc.includes('private ctx') &&
+      !controllerSrc.includes('this.ctx') &&
+      controllerSrc.includes('private retainFrames') &&
+      controllerSrc.includes('betweenFramesCtx'),
+    'only the five getter fields are kept between frames; helpers take ctx as a parameter',
+  );
+  const ghostCtxAt = mainSrc.indexOf('function ghostContext(');
+  const ghostCtxSlice = mainSrc.slice(ghostCtxAt, ghostCtxAt + 3500);
+  check(
+    'main builds the ghost context into reused scratch',
+    ghostCtxSlice.includes('return ghostCtxScratch') &&
+      ghostCtxSlice.includes('ghostCarryingScratch.clear()') &&
+      ghostCtxSlice.includes('ghostSaltScratch.length = 0'),
+    'carrying map, salt/protected/smudge lists and speaking set are refilled in place',
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {

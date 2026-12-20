@@ -3583,94 +3583,120 @@ function speakingIds(): Set<string> {
   return new Set((G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id));
 }
 
+/**
+ * Reused ghost context (wave 74): the controller no longer retains the
+ * full context — update-flow helpers take it as a parameter and only
+ * the getter fields are kept between frames — so one object serves
+ * every call with all fields overwritten in ghostContext below. The
+ * closures capture only live game state, never per-call values.
+ */
+const ghostCarryingScratch = new Map<string, string>();
+const ghostSpeakingScratch = new Set<string>();
+const ghostSaltScratch: { pos: Vec3; radius: number; remote?: boolean }[] = [];
+const ghostProtectedScratch: { pos: Vec3; radius: number; by?: string }[] = [];
+const ghostSmudgeScratch: { pos: Vec3; radius: number; secondsLeft: number }[] = [];
+const ghostCtxScratch = {
+  players: [] as PlayerState[],
+  carrying: ghostCarryingScratch,
+  level: G.level,
+  dt: 0,
+  time: 0,
+  findPath: (from: Vec3, to: Vec3) =>
+    G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
+  emit: (e: WorldEvent) => G.session?.emit(e),
+  random: () => G.session?.rng.next() ?? Math.random(),
+  protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
+  protectedRadius: 0,
+  protectedHolder: null as Vec3 | null,
+  playerPos: undefined as Vec3 | undefined,
+  playerFlashlightOn: false,
+  torchOnGhost: false,
+  nearLight: false,
+  saltPiles: ghostSaltScratch,
+  protectedSpots: ghostProtectedScratch,
+  speaking: ghostSpeakingScratch,
+  scatterSalt: (pos: Vec3) => {
+    // The host is the one that knows which pile the ghost walked over, and it
+    // takes the pile off its own list, or the ghost is slowed by it forever.
+    const index = G.remoteSalt.findIndex(
+      (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
+    );
+    if (index >= 0) {
+      G.remoteSalt.splice(index, 1);
+      // The pile is scattered on the host's say-so, so the host also
+      // records the disturbed-salt reading; nobody else can.
+      G.equipment?.noteSaltDisturbed?.({
+        signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+      });
+    }
+    G.transport?.send('all', {
+      t: 'act',
+      kind: 'saltScatter',
+      payload: { pos },
+    });
+  },
+  smudgePiles: ghostSmudgeScratch,
+};
+
 function ghostContext(playersIn?: PlayerState[]) {
   const players = playersIn ?? collectPlayerStates();
+  ghostSmudgeScratch.length = 0;
+  for (const s of G.equipment?.smudgeStates ?? []) {
+    ghostSmudgeScratch.push({ pos: s.pos, radius: s.radius, secondsLeft: s.t });
+  }
+  // Bots burn on the host too: their smoke keeps driving the ghost
+  // out long after the initial blindness, like the player's does.
+  for (const eq of G.botEquipment.values()) {
+    for (const s of eq.smudgeStates) {
+      ghostSmudgeScratch.push({ pos: s.pos, radius: s.radius, secondsLeft: s.t });
+    }
+  }
   // What every investigator is holding, so a ghost can react to the tools in
   // their hands and not only to the one it can see.
-  const carrying = new Map<string, string>();
+  ghostCarryingScratch.clear();
   for (const p of players) {
-    if (p.carrying) carrying.set(p.id, p.carrying);
+    if (p.carrying) ghostCarryingScratch.set(p.id, p.carrying);
   }
-  return {
-    players,
-    carrying,
-    level: G.level,
-    dt: 0,
-    time: performance.now() / 1000,
-    findPath: (from: Vec3, to: Vec3) =>
-      G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
-    emit: (e: WorldEvent) => G.session?.emit(e),
-    random: () => G.session?.rng.next() ?? Math.random(),
-    protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
-    protectedRadius: G.equipment?.protectionRadius ?? 0,
-    protectedHolder: G.equipment?.holderPosition ?? null,
-    playerPos: G.player?.position,
-    playerFlashlightOn: G.player?.flashlightOn ?? false,
-    torchOnGhost: torchOnGhost(),
-    nearLight: nearLightAtGhost(),
-    saltPiles: [
-      ...(G.equipment?.saltPileStates ?? [])
-        .filter((pile) => !pile.broken)
-        .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
-      // Bots pour on the host too: their piles slow and scatter under the
-      // ghost exactly like the host player's do.
-      ...[...G.botEquipment.values()].flatMap((eq) =>
-        eq.saltPileStates
-          .filter((pile) => !pile.broken)
-          .map((pile) => ({ pos: pile.pos, radius: pile.radius })),
-      ),
-      ...G.remoteSalt.map((pile) => ({ ...pile, remote: true })),
-    ],
-    protectedSpots: [
-      ...G.remoteCrucifix,
-      // A bot's raised crucifix holds the ghost off where the bot stands.
-      ...[...G.botEquipment.entries()].flatMap(([id, eq]) => {
-        const holder = eq.holderPosition;
-        return holder && eq.protectedAt(holder)
-          ? [{ pos: holder, radius: eq.protectionRadius, by: id }]
-          : [];
-      }),
-    ],
-    // Who is talking right now. The ghost cannot hear who is speaking on its
-    // own, and the Yokai comes for a room that is being talked in.
-    speaking: speakingIds(),
-    scatterSalt: (pos: Vec3) => {
-      // The host is the one that knows which pile the ghost walked over, and it
-      // takes the pile off its own list, or the ghost is slowed by it forever.
-      const index = G.remoteSalt.findIndex(
-        (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
-      );
-      if (index >= 0) {
-        G.remoteSalt.splice(index, 1);
-        // The pile is scattered on the host's say-so, so the host also
-        // records the disturbed-salt reading; nobody else can.
-        G.equipment?.noteSaltDisturbed?.({
-          signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
-        });
-      }
-      G.transport?.send('all', {
-        t: 'act',
-        kind: 'saltScatter',
-        payload: { pos },
-      });
-    },
-    smudgePiles: [
-      ...(G.equipment?.smudgeStates ?? []).map((s) => ({
-        pos: s.pos,
-        radius: s.radius,
-        secondsLeft: s.t,
-      })),
-      // Bots burn on the host too: their smoke keeps driving the ghost
-      // out long after the initial blindness, like the player's does.
-      ...[...G.botEquipment.values()].flatMap((eq) =>
-        eq.smudgeStates.map((s) => ({
-          pos: s.pos,
-          radius: s.radius,
-          secondsLeft: s.t,
-        })),
-      ),
-    ],
-  };
+  ghostCtxScratch.players = players;
+  ghostCtxScratch.level = G.level;
+  ghostCtxScratch.dt = 0;
+  ghostCtxScratch.time = performance.now() / 1000;
+  ghostCtxScratch.protectedRadius = G.equipment?.protectionRadius ?? 0;
+  ghostCtxScratch.protectedHolder = G.equipment?.holderPosition ?? null;
+  ghostCtxScratch.playerPos = G.player?.position;
+  ghostCtxScratch.playerFlashlightOn = G.player?.flashlightOn ?? false;
+  ghostCtxScratch.torchOnGhost = torchOnGhost();
+  ghostCtxScratch.nearLight = nearLightAtGhost();
+  ghostSaltScratch.length = 0;
+  for (const pile of G.equipment?.saltPileStates ?? []) {
+    if (!pile.broken) ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius });
+  }
+  // Bots pour on the host too: their piles slow and scatter under the
+  // ghost exactly like the host player's do.
+  for (const eq of G.botEquipment.values()) {
+    for (const pile of eq.saltPileStates) {
+      if (!pile.broken) ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius });
+    }
+  }
+  for (const pile of G.remoteSalt) {
+    ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius, remote: true });
+  }
+  ghostProtectedScratch.length = 0;
+  for (const spot of G.remoteCrucifix) ghostProtectedScratch.push(spot);
+  // A bot's raised crucifix holds the ghost off where the bot stands.
+  for (const [id, eq] of G.botEquipment.entries()) {
+    const holder = eq.holderPosition;
+    if (holder && eq.protectedAt(holder)) {
+      ghostProtectedScratch.push({ pos: holder, radius: eq.protectionRadius, by: id });
+    }
+  }
+  // Who is talking right now. The ghost cannot hear who is speaking on its
+  // own, and the Yokai comes for a room that is being talked in.
+  ghostSpeakingScratch.clear();
+  for (const peer of G.voice?.peers ?? []) {
+    if (peer.talking) ghostSpeakingScratch.add(peer.id);
+  }
+  return ghostCtxScratch;
 }
 
 /**

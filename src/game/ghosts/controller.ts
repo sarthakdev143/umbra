@@ -188,8 +188,17 @@ class GhostBrain implements GhostController {
   private readonly playerEvidence = new Map<PlayerId, EvidenceRuntime>();
   /** Cooldown state for the three witnessed tells. */
   private readonly tells: TellRuntime = createTellRuntime();
-  /** The context of the current frame; it carries what the player can see. */
-  private ctx: GhostContext;
+  /**
+   * The between-frame snapshot the public getters read: only the ctx
+   * fields huntThreshold/huntSpeedNow transitively read outside update,
+   * refreshed at construction and every update. The full context is
+   * never retained — update-flow helpers take it as a parameter.
+   */
+  private framesLevel!: LevelData;
+  private framesPlayers!: PlayerState[];
+  private framesSpeaking: GhostContext['speaking'];
+  private framesCarrying: GhostContext['carrying'];
+  private framesRoomTemperature: GhostContext['roomTemperature'];
   private readonly env: GhostEnvironment = {
     observed: false,
     watched: false,
@@ -344,7 +353,7 @@ class GhostBrain implements GhostController {
     // snapshot so a client is told the answers rather than the roster id.
     const audio = ghostAudioView(def.sound);
     if (audio) this.snapshot.audio = audio;
-    this.ctx = ctx;
+    this.retainFrames(ctx);
 
     // The ghost materialises in a room of the building.
     const rooms = ctx.level.rooms;
@@ -380,7 +389,7 @@ class GhostBrain implements GhostController {
   update(dt: number, ctx: GhostContext): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     this.time += dt;
-    this.ctx = ctx;
+    this.retainFrames(ctx);
 
     // The clock on the disappearance a ghost gets when it is filmed.
     if (this.vanishSecondsLeft > 0) this.vanishSecondsLeft -= dt;
@@ -663,8 +672,28 @@ class GhostBrain implements GhostController {
     this.vanishSecondsLeft = Math.max(this.vanishSecondsLeft, duration);
   }
 
+  /** Refresh the between-frame snapshot from the current context. */
+  private retainFrames(ctx: GhostContext): void {
+    this.framesLevel = ctx.level;
+    this.framesPlayers = ctx.players;
+    this.framesSpeaking = ctx.speaking;
+    this.framesCarrying = ctx.carrying;
+    this.framesRoomTemperature = ctx.roomTemperature;
+  }
+
+  /** A ctx-shaped view of the retained fields, for the public getters. */
+  private betweenFramesCtx(): GhostContext {
+    return {
+      level: this.framesLevel,
+      players: this.framesPlayers,
+      speaking: this.framesSpeaking,
+      carrying: this.framesCarrying,
+      roomTemperature: this.framesRoomTemperature,
+    } as GhostContext;
+  }
+
   get huntThreshold(): number {
-    return this.huntThresholdFor(this.ctx);
+    return this.huntThresholdFor(this.betweenFramesCtx());
   }
 
   get visibility(): number {
@@ -685,7 +714,8 @@ class GhostBrain implements GhostController {
 
   /** The pace it would hunt at right now, in m/s. */
   get huntSpeedNow(): number {
-    return this.huntSpeed(this.ctx, this.targetPlayer(this.ctx));
+    const ctx = this.betweenFramesCtx();
+    return this.huntSpeed(ctx, this.targetPlayer(ctx));
   }
 
   /** The pace it walks at right now, in m/s. */
@@ -1117,7 +1147,7 @@ class GhostBrain implements GhostController {
     if (sight !== undefined && (this.mode === 'hunt' || this.mode === 'event')) {
       for (const p of ctx.players) {
         if (p.dead) continue;
-        if (!this.watchedBy(p)) continue;
+        if (!this.watchedBy(ctx, p)) continue;
         p.sanity = clamp(p.sanity - sight * dt, 0, CONFIG.sanity.max);
       }
     }
@@ -1298,7 +1328,7 @@ class GhostBrain implements GhostController {
     for (const p of ctx.players) {
       if (p.dead) continue;
       const d = dist3D(this.pos, p.pos);
-      if (!this.sharesRoom(p) && d > 3) continue;
+      if (!this.sharesRoom(ctx, p) && d > 3) continue;
       if (d < best) {
         best = d;
         victim = p;
@@ -1320,10 +1350,10 @@ class GhostBrain implements GhostController {
   }
 
   /** True when the investigator shares the ghost's room. */
-  private sharesRoom(p: PlayerState): boolean {
-    const room = roomAt(this.ctx.level, this.pos);
+  private sharesRoom(ctx: GhostContext, p: PlayerState): boolean {
+    const room = roomAt(ctx.level, this.pos);
     if (room === null) return false;
-    const other = roomAt(this.ctx.level, p.pos);
+    const other = roomAt(ctx.level, p.pos);
     return other !== null && other.id === room.id;
   }
 
@@ -1672,8 +1702,8 @@ class GhostBrain implements GhostController {
    * The Phantom bleeds the sanity of anybody who looks at it while it is
    * manifesting, so the ghost has to know who is looking.
    */
-  private watchedBy(p: PlayerState): boolean {
-    if (!hasLineOfSight(this.ctx.level, p.pos, this.pos)) return false;
+  private watchedBy(ctx: GhostContext, p: PlayerState): boolean {
+    if (!hasLineOfSight(ctx.level, p.pos, this.pos)) return false;
     return inViewCone(p, this.pos);
   }
 
@@ -2297,7 +2327,7 @@ class GhostBrain implements GhostController {
     return resolveVisibility({
       mode: this.mode,
       beam: this.beamOnGhost(ctx),
-      distance: this.distanceToPlayer(),
+      distance: this.distanceToPlayer(ctx),
       areaLit: this.env.areaLit,
       camera: this.cameraOnGhost(ctx),
       vanished: this.vanishSecondsLeft > 0 || this.huntVanishLeft > 0,
@@ -2350,8 +2380,8 @@ class GhostBrain implements GhostController {
   }
 
   /** Distance from the ghost to the player the view follows. */
-  private distanceToPlayer(): number {
-    const player = this.ctx.playerPos;
+  private distanceToPlayer(ctx: GhostContext): number {
+    const player = ctx.playerPos;
     if (player !== undefined) return dist3D(this.pos, player);
     return this.env.nearestDist;
   }

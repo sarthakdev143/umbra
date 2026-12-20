@@ -3260,6 +3260,32 @@ console.log('\nThe rooms: which rooms the ghost prefers.');
   );
 }
 
+{
+  // Wave 74: the controller no longer retains the full context, so one
+  // ctx object reused across frames (as main's scratch now does) must
+  // be re-read every update — salt piles param-passed, roomTemperature
+  // through the refreshed between-frame snapshot behind the getters.
+  const level = roomLevel('kitchen', 12);
+  const player = makePlayer('p1', { x: 15, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('hantu'), rig.ctx);
+  rig.ctx.roomTemperature = () => 24;
+  rig.ctx.saltPiles = [{ pos: { ...ghost.position }, radius: 2 }];
+  drive(ghost, rig, 1);
+  const warmSlowed = ghost.roamSpeedNow;
+  const warmHunt = ghost.huntSpeedNow;
+  rig.ctx.roomTemperature = () => -5;
+  rig.ctx.saltPiles = [];
+  drive(ghost, rig, 1);
+  const coldFree = ghost.roamSpeedNow;
+  const coldHunt = ghost.huntSpeedNow;
+  check(
+    'a reused ctx is re-read every frame (no stale salt piles or temperature)',
+    coldFree > warmSlowed * 1.5 && coldHunt > warmHunt,
+    `${warmSlowed.toFixed(2)} m/s warm+slowed / ${warmHunt.toFixed(2)} hunt, then ${coldFree.toFixed(2)} / ${coldHunt.toFixed(2)} cold+clear on the same ctx object`,
+  );
+}
+
 /* ------------------------------------------------------------------- the end */
 
 if (failures.length) {
