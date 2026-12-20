@@ -738,12 +738,12 @@ section("The bot kit, wired like a player's.");
   const botRegion = botAt >= 0 ? mainSource.slice(botAt, botAt + 700) : '';
   check(
     'the bot snapshot carries the bot sprint state',
-    botRegion.includes('(bot.state as unknown as PlayerState).sprint'),
+    botRegion.includes('sprint: bot.state.sprint'),
     'collectPlayerStates bot block in main.ts',
   );
   check(
     'the bot snapshot carries the bot held tool',
-    botRegion.includes('(bot.state as unknown as PlayerState).carrying'),
+    botRegion.includes('carrying: bot.state.carrying'),
     'collectPlayerStates bot block in main.ts',
   );
 }

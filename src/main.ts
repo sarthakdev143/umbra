@@ -639,14 +639,7 @@ interface EconomyModuleApi {
 interface BotController {
   readonly id: string;
   readonly name: string;
-  readonly state: {
-    id: string;
-    pos: Vec3;
-    yaw: number;
-    sanity: number;
-    stamina: number;
-    dead: boolean;
-  };
+  readonly state: PlayerState;
   update(dt: number, ctx: unknown): void;
   /** Give the investigator back some nerve, as a pill does. */
   restoreSanity(amount: number): boolean;
@@ -3762,14 +3755,12 @@ function collectPlayerStates(): PlayerState[] {
       yaw: bot.state.yaw,
       pitch: 0,
       crouch: false,
-      // sprint/carrying ride the runtime state object beyond its declared
-      // read-model type; cast at this one site rather than widening it.
-      sprint: (bot.state as unknown as PlayerState).sprint,
+      sprint: bot.state.sprint,
       sanity: bot.state.sanity,
       stamina: bot.state.stamina,
       flashlightOn: true,
       dead: bot.state.dead,
-      carrying: (bot.state as unknown as PlayerState).carrying,
+      carrying: bot.state.carrying,
     });
   }
 
