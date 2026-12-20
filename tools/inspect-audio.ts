@@ -88,6 +88,39 @@ check(
   (EVENT_TABLE.playerDeath?.sounds ?? []).some((s) => s.id === 'bodyFall'),
 );
 
+// Reverse coverage: every world-event kind the ghost behaviours, tells and
+// controller actually emit resolves to a non-empty sound list, so no
+// behaviour is silent. ghostEvent is included bare (table default) and
+// with the airball/mimic types that have no cue-name mapping (voice path).
+for (const kind of [
+  'footstep',
+  'door',
+  'objectThrow',
+  'lightFlicker',
+  'ghostBall',
+  'ghostCandle',
+  'ghostDoll',
+  'heartbeat',
+  'breath',
+  'playerDeath',
+  'saltBreak',
+  'sanityDrain',
+  'ghostEvent',
+]) {
+  check(
+    `emitted event ${kind} resolves to a sound`,
+    resolveEventSounds(kind, {}).length > 0,
+    kind,
+  );
+}
+for (const type of ['airball', 'mimic']) {
+  check(
+    `ghostEvent type ${type} resolves to a sound`,
+    resolveEventSounds('ghostEvent', { type, ghost: 'myling' }).length > 0,
+    type,
+  );
+}
+
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed:`);
   for (const f of failures) console.error('  - ' + f);
