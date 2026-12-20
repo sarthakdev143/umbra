@@ -24,6 +24,7 @@ export {
   createCareer,
   loadCareer,
   saveCareer,
+  trimCareerSnapshot,
 } from './career.js';
 
 export type {

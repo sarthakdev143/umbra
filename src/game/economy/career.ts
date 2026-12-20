@@ -247,14 +247,45 @@ export function loadCareer(storage: CareerStorage): Career {
 }
 
 /**
- * Write the record to storage.
+ * Write the record to storage. Returns true on success, false when the
+ * write failed for ANY reason - callers distinguish nothing, so a retry
+ * with a trimmed payload (trimCareerSnapshot) is safe on transient
+ * errors too. The failure is signalled, never swallowed silently: a
+ * quota-full store that fails invisibly would stop persistence while
+ * play continues in memory.
  */
-export function saveCareer(career: Career, storage: CareerStorage): void {
+export function saveCareer(career: Career, storage: CareerStorage): boolean {
   try {
     storage.setItem(CAREER_STORAGE_KEY, JSON.stringify(career.snapshot()));
+    return true;
   } catch {
-    /* storage may be unavailable */
+    return false;
   }
+}
+
+/**
+ * A snapshot trimmed to its newest `keepNewest` entries, for retrying a
+ * failed save with a smaller payload. Pure: mirrors restore()'s dedupe
+ * (first occurrence of a contractId wins) and cap semantics, so a
+ * trimmed-then-restored record equals the original trimmed the same way.
+ */
+export function trimCareerSnapshot(
+  snapshot: CareerSnapshot,
+  keepNewest: number,
+): CareerSnapshot {
+  const keep = Math.max(0, Math.floor(keepNewest));
+  const seen = new Set<string>();
+  const deduped: CareerEntry[] = [];
+  for (const entry of snapshot.entries ?? []) {
+    if (!entry || typeof entry.contractId !== 'string') continue;
+    if (seen.has(entry.contractId)) continue;
+    seen.add(entry.contractId);
+    deduped.push(entry);
+  }
+  return {
+    version: CAREER_VERSION,
+    entries: keep === 0 ? [] : deduped.slice(-keep),
+  };
 }
 
 /* --------------------------------------------------------------- the voice */

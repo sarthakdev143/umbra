@@ -2,7 +2,7 @@
  * The between-contract economy: money, the truck shop and the per-tool upgrades.
  *
  * Pure logic only - no rendering, no networking, no audio. A shop menu drives it
- * with `buy` / `sell` / `upgrade`; the match layer drives it with `award` and
+ * with `buy` / `upgrade`; the match layer drives it with `award` and
  * `applyPayout`.
  *
  * Money is tracked per player: every investigator owns their own `Economy`, exactly
@@ -18,8 +18,8 @@
  *
  * Prices are the real shop prices (TOOL_DEFS). Upgrade costs are derived from those
  * same prices, so a $65 D.O.T.S. projector is a bigger investment than a $15 candle.
- * The real game has no upgrade system and no selling, so the 50% refund and the
- * upgrade tracks are the clone's own rules (see docs/reference/mechanics.md).
+ * The real game has no upgrade system, so the upgrade tracks are the
+ * clone's own rules (see docs/reference/mechanics.md).
  */
 
 import type { Difficulty } from '../../core/types.js';
@@ -29,9 +29,6 @@ import { tierTools } from '../rules/difficulty.ts';
 import { UPGRADE_CATALOGUE, maxUpgradeLevel, nextUpgrade } from './upgrades.ts';
 
 export type { UpgradeDef, UpgradeEffect, UpgradeEffectKind } from './upgrades.ts';
-
-/** Fraction of the purchase price returned when an item is sold back. */
-export const SELL_REFUND_RATE = 0.5;
 
 /**
  * How many uses one container of a consumable gives.
@@ -172,8 +169,8 @@ export interface EconomySnapshot {
   /**
    * The tool ids a kit grant has already handed this wallet, ever.
    *
-   * A grant happens once per id: selling a granted item does not make the
-   * next grant hand it back, and thrown consumable uses are never refilled
+   * A grant happens once per id: an item no longer owned does not make
+   * the next grant hand it back, and thrown consumable uses are never refilled
    * by a grant. Absent in snapshots written before the grant-once rule;
    * `restore` then treats everything the wallet owned at that point as
    * already granted, so an old wallet cannot re-enter the free loop.
@@ -216,8 +213,6 @@ export interface Economy {
    * a no-medication tier - the only item effect a tier disables).
    */
   buy(toolId: string, tier?: { readonly noMedication?: boolean }): boolean;
-  /** Sell one of a tool back. False when none is owned. */
-  sell(toolId: string): boolean;
   /**
    * Buy the next upgrade level of a tool. False when unaffordable, maxed,
    * or when the tool's effect is disabled on the selected tier (pills on
@@ -386,7 +381,7 @@ class EconomyImpl implements Economy {
    * The tool ids a kit grant has already handed this wallet, ever.
    *
    * Grant-once-ever: a grant adds an id here on success and never grants
-   * it again, so selling a granted item requires repurchase and thrown
+   * it again, so an item no longer owned requires repurchase and thrown
    * consumable uses stay thrown until the player buys more.
    */
   private readonly granted = new Set<string>();
@@ -451,20 +446,6 @@ class EconomyImpl implements Economy {
     // A consumable is bought as a container and thrown as a use, so the
     // purchase has to bring the uses with it: the player paid for them.
     this.addUses(toolId, usesPerContainer(toolId));
-    return true;
-  }
-
-  sell(toolId: string): boolean {
-    const item = this.itemFor(toolId);
-    if (!item) return false;
-    const owned = this.countOf(toolId);
-    if (owned <= 0) return false;
-    const refund = Math.floor(item.price * SELL_REFUND_RATE);
-    if (owned === 1) delete this.stock[toolId];
-    else this.stock[toolId] = owned - 1;
-    // A container that goes back to the shop takes its uses with it.
-    this.addUses(toolId, -usesPerContainer(toolId));
-    this.cash += refund;
     return true;
   }
 
@@ -538,9 +519,8 @@ class EconomyImpl implements Economy {
         continue;
       }
       // Grant-once-ever: an id a grant has already handed out is never
-      // granted again. Selling a granted item therefore requires
-      // repurchase at shop price, and a sold item cannot be farmed by
-      // selling it back every contract. Bought items are unaffected:
+      // granted again. An item no longer owned therefore requires
+      // repurchase at shop price. Bought items are unaffected:
       // `buy` does not touch this set.
       if (this.granted.has(id)) continue;
       // A tool the player already owns (bought, or otherwise held) has
@@ -659,7 +639,7 @@ class EconomyImpl implements Economy {
     // sold starter item. A snapshot written before the set existed has
     // no `granted`: everything the wallet owned when it was written
     // counts as already granted (backward-compatible default), so an
-    // upgraded wallet cannot re-enter the sell-and-regrant loop.
+    // upgraded wallet cannot re-enter the free re-grant loop.
     this.granted.clear();
     if (Array.isArray(snapshot.granted)) {
       for (const id of snapshot.granted) {

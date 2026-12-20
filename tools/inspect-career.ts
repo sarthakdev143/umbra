@@ -13,6 +13,7 @@
 import {
   CAREER_MAX_ENTRIES,
   CAREER_STORAGE_KEY,
+  trimCareerSnapshot,
   careerGhostsHtml,
   careerHeadline,
   careerJournal,
@@ -321,9 +322,13 @@ check(
     (snapshot.granted ?? []).join(', '),
   );
 
-  // Simulate reload: a brand-new economy object from the same snapshot.
-  const reloaded = createEconomy(snapshot);
-  reloaded.sell('crucifix');
+  // Simulate reload: a brand-new economy object from the same snapshot,
+  // in the post-sale state (granted present, item no longer owned).
+  const reloaded = createEconomy({
+    ...snapshot,
+    owned: {},
+    money: snapshot.money + 15,
+  });
   const cashAfterSell = reloaded.money;
   reloaded.grantKit(['crucifix']);
   check(
@@ -334,8 +339,7 @@ check(
 
   // Simulate a second session object over the same persistent snapshot
   // (the reconnect-with-new-self-id shape): same wallet, same answer.
-  const secondSession = createEconomy(snapshot);
-  secondSession.sell('crucifix');
+  const secondSession = createEconomy({ ...snapshot, owned: {} });
   secondSession.grantKit(['crucifix']);
   check(
     'a fresh economy over the same snapshot also cannot re-grant',
@@ -344,12 +348,14 @@ check(
   );
 
   // Pre-grant-once snapshots (no granted field): owned counts as granted.
-  const legacy = createEconomy({
+  // Restore seeds the set from owned; the no-longer-owned state is then
+  // reached by snapshot round-trip with owned stripped (sell() is gone).
+  const legacySeed = createEconomy({
     money: 100,
     owned: { crucifix: 1 },
     upgrades: {},
   });
-  legacy.sell('crucifix');
+  const legacy = createEconomy({ ...legacySeed.snapshot(), owned: {} });
   legacy.grantKit(['crucifix']);
   check(
     'a legacy snapshot without granted still cannot re-grant owned kit',
@@ -689,6 +695,89 @@ check(
       maxedUp.money === moneyAtMax &&
       maxedUp.upgradeCost('salt') === 0,
     'rank ' + maxedUp.levelOf('salt') + ', money ' + maxedUp.money,
+  );
+}
+
+/* ------------------------------------- quota signal + trim (wave 72) --- */
+
+// saveCareer reports storage failure instead of swallowing it, so the
+// caller (main) can retry with a trimmed payload. trimCareerSnapshot is
+// the pure trim Gameplay's retry uses: newest kept, restore semantics.
+{
+  const quotaError = (): Error => {
+    const err = new Error('QuotaExceededError');
+    err.name = 'QuotaExceededError';
+    return err;
+  };
+  let failNext = true;
+  const flaky = new MemoryStorage();
+  const realSet = flaky.setItem.bind(flaky);
+  flaky.setItem = (key: string, value: string): void => {
+    if (failNext) {
+      failNext = false;
+      throw quotaError();
+    }
+    realSet(key, value);
+  };
+  const quotaCareer = createCareer();
+  quotaCareer.record({
+    contractId: 'quota-night',
+    ghostId: 'spirit',
+    ghostName: 'Spirit',
+    difficulty: 'medium',
+    objective: 'identify',
+    outcome: 'win',
+    paid: 300,
+    seconds: 600,
+    identified: true,
+    teamSize: 4,
+    survivors: 4,
+    place: '6 Tanglewood Drive',
+  });
+  const quotaSave = saveCareer(quotaCareer, flaky);
+  check(
+    'a quota failure on saveCareer is signalled, not swallowed',
+    quotaSave === false,
+    'saveCareer returned ' + String(quotaSave),
+  );
+  const recoveredSave = saveCareer(quotaCareer, flaky);
+  const recoveredLoad = loadCareer(flaky);
+  check(
+    'saveCareer succeeds once storage recovers and the record loads back',
+    recoveredSave === true && recoveredLoad.entries().length === 1,
+    'entries ' + recoveredLoad.entries().length,
+  );
+
+  const bigSnapshot = {
+    version: 1,
+    entries: Array.from({ length: 1500 }, (_, i) => ({
+      contractId: 'trim-' + i,
+      ghostId: 'spirit',
+      ghostName: 'Spirit',
+      difficulty: 'medium',
+      objective: 'identify',
+      outcome: 'win',
+      paid: 300,
+      seconds: 600,
+      identified: true,
+      teamSize: 4,
+      survivors: 4,
+      place: '6 Tanglewood Drive',
+    })),
+  };
+  const trimmed = trimCareerSnapshot(bigSnapshot, 100);
+  check(
+    'trimCareerSnapshot keeps exactly the newest entries',
+    trimmed.entries.length === 100 &&
+      trimmed.entries[0]?.contractId === 'trim-1400' &&
+      trimmed.entries[99]?.contractId === 'trim-1499',
+    'kept ' + trimmed.entries.length + ', first ' + trimmed.entries[0]?.contractId,
+  );
+  const trimmedZero = trimCareerSnapshot(bigSnapshot, 0);
+  check(
+    'trimCareerSnapshot to zero keeps nothing',
+    trimmedZero.entries.length === 0,
+    'kept ' + trimmedZero.entries.length,
   );
 }
 

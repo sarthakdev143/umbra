@@ -216,17 +216,26 @@ check(
     ', crucifix ' +
     (kitWallet.owned['crucifix'] ?? 0),
 );
-const cashBeforeSell = kitWallet.money;
-kitWallet.sell('crucifix');
-const cashAfterSell = kitWallet.money;
-check('selling the granted crucifix pays the refund', cashAfterSell > cashBeforeSell);
-kitWallet.grantKit(['crucifix']);
+// Post-sale state reached by snapshot fixture (sell() deleted wave 71):
+// granted still holds crucifix, owned no longer does, balance is the
+// post-sale figure. The old "selling pays the refund" pin went with the
+// operation it tested - director-flagged, see wave-71 report.
+const cashAfterSell = kitWallet.money + 15;
+const kitAfterSale = createEconomy({
+  ...kitWallet.snapshot(),
+  owned: { salt: 1 },
+  money: cashAfterSell,
+});
+kitAfterSale.grantKit(['crucifix']);
 check(
-  'selling a granted item is not undone by the next grant',
-  (kitWallet.owned['crucifix'] ?? 0) === 0 && kitWallet.money === cashAfterSell,
-  'crucifix owned ' + (kitWallet.owned['crucifix'] ?? 0) + ', cash ' + kitWallet.money,
+  'a granted item no longer owned is not re-granted',
+  (kitAfterSale.owned['crucifix'] ?? 0) === 0 && kitAfterSale.money === cashAfterSell,
+  'crucifix owned ' +
+    (kitAfterSale.owned['crucifix'] ?? 0) +
+    ', cash ' +
+    kitAfterSale.money,
 );
-const kitRestored = createEconomy(kitWallet.snapshot());
+const kitRestored = createEconomy(kitAfterSale.snapshot());
 kitRestored.grantKit(['crucifix']);
 check(
   'the granted-set survives a snapshot/restore cycle',
@@ -234,7 +243,7 @@ check(
   'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after the reload',
 );
 check(
-  'repurchase after selling a granted item still works',
+  'buying back a granted item still works',
   kitRestored.buy('crucifix') === true && (kitRestored.owned['crucifix'] ?? 0) === 1,
   'crucifix owned ' + (kitRestored.owned['crucifix'] ?? 0) + ' after buying it back',
 );
