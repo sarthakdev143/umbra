@@ -509,3 +509,27 @@ Economy upgrades, Art light budget, Perf allocations, Tools profiling).
 Next push → CI must show: VAL-044 green (Myling fix + deterministic
 trigger), VAL-005/042 serial green, shots with restored procedural
 sets (visual change expected, subjects must still pass).
+
+## Waves 75-94 (2026-12-20)
+
+Committed: Perf ghost-ctx retention redesign in flight; Net ws-parity
+audit in flight. **Door ruling (director):** visual-only doors stand —
+colliders rejected (no player reopen verb → ghost-slam soft-lock;
+binary colliders strictly worse; animated colliders deferred unless
+door-blocking becomes a pillar). Eased swings + 0.15s slams + snapshot
+late-join landed; Gameplay adding proximity auto-swing (cosmetic,
+local-visual only, ghost ownership wins). **Avatar wave:** menu now
+renders graded (init kicks composer load); remote/bot avatars derive
+torch lens, crouch, pitch, dead-visibility, identity (name+colour) —
+all wired in main; carried-item hand mesh proven duplicate (world
+mesh already rides) — no edit. Ghost avatar despawn on phase exit
+wired. **Economy:** sell() ruled dead code → deletion briefed;
+paidUnknown + tier shop guards wired in main with named refusal toast.
+**Art:** urn shards + relic seal eyes wired; every map ambience bed
+resolves (pin); evidence-device visuals absent by architecture (HUD
+readout design — viewmodel epic deferred, pins added for EMF/writing
+signal chains). **Tools:** capture-shots failures all named+bounded;
+per-test JSON reports flowing to artifacts next run.
+Push gate: Reviewer wave-13 (pinged twice) + in-flight slices
+(Net ws, Perf ghost-ctx, Economy sell/quota, Art crouch-ride, Tools
+profiling, Gameplay proximity swing).
