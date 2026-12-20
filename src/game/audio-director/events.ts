@@ -159,6 +159,11 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     ],
   },
 
+  /* A chair dragged across the floor — legs squealing on the boards. */
+  chairScrape: {
+    sounds: [proc('chairScrape', { space: 'spatial', gain: 0.55, duration: 0.75 })],
+  },
+
   /* Something broken — the crack, then the pieces on the floor. */
   objectBreak: {
     sounds: [
@@ -224,9 +229,12 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('heartbeat', { space: 'local', gain: 0.5, duration: 4 })],
   },
 
-  /* The player died — a scream where they fell. */
+  /* The player died — a scream where they fell, and the body hitting the floor. */
   playerDeath: {
-    sounds: [proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 })],
+    sounds: [
+      proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 }),
+      proc('bodyFall', { space: 'spatial', gain: 0.7, duration: 0.5 }),
+    ],
   },
 
   /* The ghost died — its death cry. */
@@ -337,6 +345,7 @@ const EVENT_ALIASES: Record<string, string> = {
   playerdeath: 'playerDeath',
   ghostdeath: 'ghostDeath',
   objectthrow: 'objectThrow',
+  chairscrape: 'chairScrape',
   objectbreak: 'objectBreak',
   ghostevent: 'ghostEvent',
   objectivehint: 'objectiveHint',

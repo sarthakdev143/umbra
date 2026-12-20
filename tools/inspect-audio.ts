@@ -10,6 +10,8 @@
  */
 
 import { reachGain } from '../src/audio/spatial';
+import { getGenerator } from '../src/audio/synthesis';
+import { EVENT_TABLE, resolveEventSounds } from '../src/game/audio-director/events';
 import { GHOST_RULES } from '../src/game/ghosts/rules';
 
 /** The reach a sound carries when nothing says otherwise: "the usual 20 m". */
@@ -49,6 +51,41 @@ check(
   'the Myling is quieter than an ordinary sound inside its reach',
   reachGain(3, myling ?? 0) < reachGain(3, USUAL_REACH),
   `${reachGain(3, myling ?? 0).toFixed(3)} against ${reachGain(3, USUAL_REACH).toFixed(3)}`,
+);
+
+// The chair scrape and the body fall are synthesized and wired: a dragged
+// chair names its own sound through the ghostEvent precedence path, and a
+// death carries the thud under the scream.
+const scrape = getGenerator('chairScrape');
+check(
+  'the chair scrape is synthesized',
+  !!scrape && scrape.kind === 'oneshot' && scrape.duration === 0.75,
+  scrape ? `${scrape.kind} ${scrape.duration}s` : 'no generator',
+);
+const bodyFall = getGenerator('bodyFall');
+check(
+  'the body fall is synthesized',
+  !!bodyFall && bodyFall.kind === 'oneshot' && bodyFall.duration === 0.5,
+  bodyFall ? `${bodyFall.kind} ${bodyFall.duration}s` : 'no generator',
+);
+const scrapeRule = EVENT_TABLE.chairScrape;
+check(
+  'a dragged chair is spatial in the table',
+  !!scrapeRule &&
+    scrapeRule.sounds[0]?.id === 'chairScrape' &&
+    scrapeRule.sounds[0]?.space === 'spatial',
+);
+check(
+  'a dragged chair resolves through the ghostEvent sound path',
+  resolveEventSounds('ghostEvent', {
+    type: 'objectMove',
+    ghost: 'myling',
+    sound: 'chairScrape',
+  }).some((s) => s.id === 'chairScrape' && s.space === 'spatial'),
+);
+check(
+  'a death carries the body fall',
+  (EVENT_TABLE.playerDeath?.sounds ?? []).some((s) => s.id === 'bodyFall'),
 );
 
 if (failures.length) {

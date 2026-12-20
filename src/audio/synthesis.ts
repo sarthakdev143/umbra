@@ -1035,6 +1035,58 @@ export function doorCreak(ctx: AudioContext, opts: SynthOptions = {}): Procedura
   };
 }
 
+/** A chair dragged across the floor: legs squealing, grit under them. */
+export function chairScrape(
+  ctx: AudioContext,
+  opts: SynthOptions = {},
+): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const rate = opts.rate ?? 1;
+  const g = opts.gain ?? 1;
+  const at = ctx.currentTime + 0.01;
+
+  // The squeal: two detuned sines sliding up through a resonant bandpass,
+  // the way doorCreak's saws sing but higher and thinner.
+  const squeal = b.osc('sine', 820 * rate);
+  const squeal2 = b.osc('sine', 1240 * rate);
+  const smix = b.gain(0.1 * g);
+  const sbp = b.filter('bandpass', 1800, 5);
+  const senv = b.gain(0.0001);
+  b.connect(squeal, smix);
+  b.connect(squeal2, smix);
+  b.connect(smix, sbp);
+  b.connect(sbp, senv);
+  b.connect(senv, b.output);
+
+  squeal.frequency.setValueAtTime(820 * rate, at);
+  squeal.frequency.exponentialRampToValueAtTime(1250 * rate, at + 0.55);
+  squeal2.frequency.setValueAtTime(1240 * rate, at);
+  squeal2.frequency.exponentialRampToValueAtTime(1890 * rate, at + 0.55);
+  sbp.frequency.setValueAtTime(1700, at);
+  sbp.frequency.exponentialRampToValueAtTime(2600, at + 0.6);
+  senv.gain.setValueAtTime(0.0001, at);
+  senv.gain.exponentialRampToValueAtTime(0.5 * g, at + 0.15);
+  senv.gain.exponentialRampToValueAtTime(0.0001, at + 0.7);
+
+  // The grit: legs on boards, a bandpassed noise sweep (lighterClick's scrape).
+  const grit = b.noise('white', 0.8);
+  const gbp = b.filter('bandpass', 2000, 2.5);
+  const genv = b.gain(0.0001);
+  b.connect(grit, gbp);
+  b.connect(gbp, genv);
+  b.connect(genv, b.output);
+  gbp.frequency.setValueAtTime(2000, at);
+  gbp.frequency.exponentialRampToValueAtTime(3300, at + 0.6);
+  genv.gain.setValueAtTime(0.0001, at);
+  genv.gain.exponentialRampToValueAtTime(0.3 * g, at + 0.08);
+  genv.gain.exponentialRampToValueAtTime(0.0001, at + 0.65);
+
+  b.start(squeal, at);
+  b.start(squeal2, at);
+  b.startNoise(grit, at, b.rand());
+  return oneShot(b, 0.75);
+}
+
 /* -------------------------------------------------------------------------- */
 /* 12. A human cry — two formants, a breaking pitch and the breath in it      */
 /* -------------------------------------------------------------------------- */
@@ -1940,6 +1992,42 @@ export function saltShatter(
   return oneShot(b, 0.6);
 }
 
+/** A body hitting the floor: the thud, then cloth settling over it. */
+export function bodyFall(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
+  const b = new VoiceBuilder(ctx);
+  const g = opts.gain ?? 1;
+  const at = ctx.currentTime + 0.005;
+
+  // The thud: saltShatter's falling sine, deeper and left to ring.
+  const thud = b.osc('sine', 70);
+  const thudEnv = b.gain(0.0001);
+  b.connect(thud, thudEnv);
+  b.connect(thudEnv, b.output);
+  thud.frequency.setValueAtTime(70, at);
+  thud.frequency.exponentialRampToValueAtTime(45, at + 0.18);
+  thudEnv.gain.setValueAtTime(0.0001, at);
+  thudEnv.gain.exponentialRampToValueAtTime(0.85 * g, at + 0.012);
+  thudEnv.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+
+  // Cloth and settling weight: short bursts like saltShatter's grains.
+  for (let i = 0; i < 5; i++) {
+    const src = b.noise('white', 0.15);
+    const bp = b.filter('bandpass', 700 + b.rand() * 900, 4);
+    const env = b.gain(0.0001);
+    b.connect(src, bp);
+    b.connect(bp, env);
+    b.connect(env, b.output);
+    const when = at + 0.01 + i * (0.02 + b.rand() * 0.03);
+    env.gain.setValueAtTime(0.0001, when);
+    env.gain.exponentialRampToValueAtTime(0.12 * g, when + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
+    b.startNoise(src, when, b.rand() * 0.1);
+  }
+
+  b.start(thud, at);
+  return oneShot(b, 0.5);
+}
+
 /** Salt being poured out of the bag. */
 export function saltPour(ctx: AudioContext, opts: SynthOptions = {}): ProceduralVoice {
   const b = new VoiceBuilder(ctx);
@@ -2533,6 +2621,8 @@ const registry: Record<string, GeneratorEntry> = {
 
   /* The world sounds that had nothing to say for themselves. */
   throwwhoosh: { kind: 'oneshot', duration: 0.45, create: (c, o) => throwWhoosh(c, o) },
+  chairscrape: { kind: 'oneshot', duration: 0.75, create: (c, o) => chairScrape(c, o) },
+  bodyfall: { kind: 'oneshot', duration: 0.5, create: (c, o) => bodyFall(c, o) },
   debrisscatter: {
     kind: 'oneshot',
     duration: 0.7,

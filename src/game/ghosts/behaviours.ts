@@ -419,11 +419,21 @@ export function performEvent(
       if (!prop) return null;
       prop.pos.x += (ctx.random() - 0.5) * 0.6;
       prop.pos.z += (ctx.random() - 0.5) * 0.6;
+      // A chair dragged across the floor names its own sound, ahead of the
+      // voice resolution (the same precedence a named footstep surface gets).
       ctx.emit({
         kind: 'ghostEvent',
         pos: prop.pos,
         id: prop.id,
-        data: { type: 'objectMove', propId: prop.id, ghost: def.id },
+        data:
+          prop.kind === 'chair'
+            ? {
+                type: 'objectMove',
+                propId: prop.id,
+                ghost: def.id,
+                sound: 'chairScrape',
+              }
+            : { type: 'objectMove', propId: prop.id, ghost: def.id },
       });
       return prop.id;
     }
