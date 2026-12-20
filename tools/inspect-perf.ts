@@ -1561,6 +1561,140 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   );
 }
 
+/* ------------------------------------- governor at the meter, raw frames */
+
+/**
+ * The wave-65 sequences were reading-level; production feeds the governor
+ * from FrameMeter, one update per rendered frame on a 90-frame averaged
+ * reading (main.ts governQuality). These pins drive raw per-frame times
+ * through the real meter into the real governor and record the rung
+ * trajectories the player would actually get.
+ */
+{
+  interface RawFrame {
+    ms: number;
+    jsMs: number;
+  }
+  interface MeterRun {
+    scales: number[];
+    qualities: number[];
+    actions: number;
+  }
+  const meterReversals = (values: number[]): number => {
+    let reversals = 0;
+    let previous = 0;
+    for (let i = 1; i < values.length; i++) {
+      const step = Math.sign(values[i] - values[i - 1]);
+      if (step !== 0) {
+        if (previous !== 0 && step !== previous) reversals++;
+        previous = step;
+      }
+    }
+    return reversals;
+  };
+  /**
+   * Runs raw frames through a fresh meter and governor on a fresh system.
+   *
+   * @param frames the raw frame times and JS costs, one per rendered frame
+   * @returns the per-frame scale and quality trajectories and action count
+   */
+  const driveMeter = (frames: RawFrame[]): MeterRun => {
+    const system = new RenderSystem();
+    system.setQuality('high');
+    const governor = new AdaptiveQuality(system);
+    let frameStamp = 0;
+    let clockNow = 0;
+    const meter = new FrameMeter(system, () => clockNow);
+    const scales: number[] = [];
+    const qualities: number[] = [];
+    let actions = 0;
+    for (const frame of frames) {
+      frameStamp += frame.ms;
+      clockNow = frameStamp;
+      meter.beginFrame(frameStamp);
+      clockNow += frame.jsMs;
+      const reading = meter.endFrame();
+      const action = governor.update(reading, reading?.jsMs);
+      if (action) {
+        actions++;
+        if (action.kind === 'scale') system.setRenderScale(action.value);
+        else system.setEffectiveQuality(action.level);
+      }
+      scales.push(system.getRenderScale());
+      qualities.push(QUALITY_ORDER.indexOf(system.getQuality()));
+    }
+    return { scales, qualities, actions };
+  };
+  const atCeiling = (run: MeterRun, i: number): boolean =>
+    run.qualities[i] === QUALITY_ORDER.indexOf('high') && run.scales[i] >= 1 - 1e-6;
+  const atFloor = (run: MeterRun, i: number): boolean =>
+    run.qualities[i] === 0 && Math.abs(run.scales[i] - MIN_RENDER_SCALE) < 1e-6;
+
+  // (a) Pure alternating raw frames: the settled 90-frame mean sits at
+  // 20.5 ms, inside the dead band. The one early action is the partial
+  // window at stream start (periods 33, 8, 33 average 24.7 ms before
+  // the window fills) — a single step, never a flap.
+  const alternatingRaw = driveMeter(
+    Array.from({ length: 600 }, (_, i) => ({ ms: i % 2 === 0 ? 8 : 33, jsMs: 2 })),
+  );
+  check(
+    'meter level: alternating 8/33ms raw frames never flap the scale',
+    alternatingRaw.actions <= 2 &&
+      meterReversals(alternatingRaw.scales) === 0 &&
+      alternatingRaw.qualities.every((q) => q === QUALITY_ORDER.indexOf('high')),
+    `${alternatingRaw.actions} actions (partial-window step at stream start), ${meterReversals(alternatingRaw.scales)} reversals in 600 frames`,
+  );
+
+  // (b) Sustained 1 fps raw frames: everything is given up; record how
+  // many frames relief takes to reach the floor.
+  const wallRaw = driveMeter(
+    Array.from({ length: 150 }, () => ({ ms: 1000, jsMs: 20 })),
+  );
+  const floorAt = wallRaw.scales.findIndex((_, i) => atFloor(wallRaw, i));
+  check(
+    'meter level: sustained 1fps reaches the floor fast',
+    floorAt >= 0 && floorAt < 40 && meterReversals(wallRaw.scales) === 0,
+    floorAt >= 0
+      ? `at low + minimum scale from frame ${floorAt + 1}, ${wallRaw.actions} actions in 150 frames`
+      : 'never reached the floor in 150 frames',
+  );
+
+  // (c) The same wall, then a fast ramp: recovery is bounded by the flip
+  // interval and the meter window draining, not by anything sticking.
+  const rampFrames: RawFrame[] = [
+    ...Array.from({ length: 150 }, () => ({ ms: 1000, jsMs: 20 })),
+    ...Array.from({ length: 1300 }, () => ({ ms: 1000 / 60, jsMs: 3 })),
+  ];
+  const rampRaw = driveMeter(rampFrames);
+  const recoveredAt = rampRaw.scales.findIndex(
+    (_, i) => i >= 150 && atCeiling(rampRaw, i),
+  );
+  check(
+    'meter level: recovery from the floor completes within bounded frames',
+    recoveredAt >= 150 &&
+      recoveredAt - 150 < 1300 &&
+      meterReversals(rampRaw.scales) <= 1,
+    recoveredAt >= 150
+      ? `back at high + full scale ${recoveredAt - 150 + 1} fast frames after the ramp`
+      : 'never recovered in 1300 fast frames',
+  );
+
+  // (d) Alternating frames whose mean sits in the restore zone, with a
+  // 600 ms spike every 120 frames: each spike transit pushes the window
+  // mean over the drop line, each exit brings it back under restore —
+  // the shape that pumped the scale at reading level.
+  const spikeFrames: RawFrame[] = Array.from({ length: 720 }, (_, i) =>
+    i % 120 === 119 ? { ms: 600, jsMs: 10 } : { ms: i % 2 === 0 ? 8 : 25, jsMs: 2 },
+  );
+  const spikeRaw = driveMeter(spikeFrames);
+  const spikeReversals = meterReversals(spikeRaw.scales);
+  check(
+    'meter level: spike transits through the averaged window do not pump the scale',
+    spikeReversals <= 1,
+    `${spikeReversals} scale reversals and ${spikeRaw.actions} actions in 720 frames with a 600ms spike every 120`,
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
