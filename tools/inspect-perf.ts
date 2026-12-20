@@ -2208,6 +2208,55 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   }
 }
 
+/* ------------------- shadow policy: per-frame, by proof, not habit */
+
+/**
+ * The only shadow-casting light in the game is the flashlight, parented
+ * to the camera: its shadow camera moves on any look input, so its map
+ * must re-render whenever the camera moves — in active play, most
+ * frames. The casters are the avatar parts (transforms eased toward
+ * network targets every update), while level and loose-prop casters are
+ * stripped at load and the ghost does not cast at all. Nothing in the
+ * renderer can prove a frame in which no caster moved — remote avatar
+ * motion arrives from outside it — so the policy stays three's default:
+ * shadowMap.autoUpdate untouched (per-frame), needsUpdate never used.
+ * These pins guard that policy against a future "optimization" that
+ * would stale the torch shadows of moving players.
+ */
+{
+  const shadowSystem = new RenderSystem();
+  check(
+    'the flashlight casts with a per-frame auto-updating shadow',
+    shadowSystem.flashlight.castShadow === true &&
+      shadowSystem.flashlight.shadow.autoUpdate === true,
+    'camera-parented spotlight: its shadow POV changes on any look input',
+  );
+
+  const shadowGhost = new GhostAvatar();
+  let ghostCasts = false;
+  shadowGhost.group.traverse((object) => {
+    if ((object as THREE.Mesh).isMesh && (object as THREE.Mesh).castShadow) {
+      ghostCasts = true;
+    }
+  });
+  shadowGhost.dispose();
+  check(
+    'the ghost casts no shadow',
+    ghostCasts === false,
+    'no ghost mesh has castShadow set, so its motion never forces a map update',
+  );
+
+  const rendererSrc = readFileSync(repoPath('src', 'render', 'renderer.ts'), 'utf8');
+  check(
+    'the renderer keeps three per-frame shadow updates (no needsUpdate gating)',
+    rendererSrc.includes('shadowMap.enabled = this.profile.shadows') &&
+      rendererSrc.includes('PCFShadowMap') &&
+      !rendererSrc.includes('shadowMap.autoUpdate = false') &&
+      !rendererSrc.includes('shadowMap.needsUpdate'),
+    'enabled/type come from the profile; autoUpdate and needsUpdate are never touched',
+  );
+}
+
 /* ------------------------------------------------------------ the overlay */
 
 const sampleReading: PerfReading = {
