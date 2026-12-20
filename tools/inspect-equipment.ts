@@ -68,11 +68,15 @@ console.log('\nTHE MEDICINE');
 {
   const eq = kit('pills');
   let restored = 0;
+  let spendsEnabled = 0;
   const reading = eq.use(
     'pills',
     makeContext({
       sanity: 40,
+      // Mirrors main's human restore callback, where the wallet spend
+      // lives: one spend per successful restore.
       restoreSanity: (amount: number) => {
+        spendsEnabled++;
         restored = amount;
         return true;
       },
@@ -80,8 +84,8 @@ console.log('\nTHE MEDICINE');
   );
   check(
     'the medicine puts the investigator nerve back',
-    restored > 0,
-    restored + ' points',
+    restored > 0 && spendsEnabled === 1,
+    restored + ' points, spends ' + spendsEnabled,
   );
   check(
     'the medicine says what it did',
@@ -93,12 +97,14 @@ console.log('\nTHE MEDICINE');
   // nothing quietly.
   const challenge = getDifficultyProfile('challenge');
   let restoredOnChallenge = 0;
+  let spendsOnChallenge = 0;
   const challengeReading = eq.use(
     'pills',
     makeContext({
       sanity: 40,
       tier: challenge,
       restoreSanity: (amount: number) => {
+        spendsOnChallenge++;
         restoredOnChallenge = amount;
         return true;
       },
@@ -106,8 +112,8 @@ console.log('\nTHE MEDICINE');
   );
   check(
     'the medicine does nothing on the challenge tier',
-    restoredOnChallenge === 0,
-    restoredOnChallenge + ' points',
+    restoredOnChallenge === 0 && spendsOnChallenge === 0,
+    restoredOnChallenge + ' points, spends ' + spendsOnChallenge,
   );
   check(
     'the medicine says why it did nothing',
