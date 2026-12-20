@@ -511,6 +511,7 @@ trigger), VAL-005/042 serial green, shots with restored procedural
 sets (visual change expected, subjects must still pass).
 
 ## Waves 75-94 (2026-12-20)
+(Door-a typo in the heading above this section's first commit is fixed here: ruling = option (a) status quo.)
 
 Committed: Perf ghost-ctx retention redesign in flight; Net ws-parity
 audit in flight. **Door ruling (director):** visual-only doors stand —
