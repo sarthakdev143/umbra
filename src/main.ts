@@ -317,6 +317,9 @@ interface VoiceControllerLike {
   onSpeakingChange(cb: (peerId: string, talking: boolean) => void): () => void;
   onLevel(cb: (level: number) => void): () => void;
   onStatus(cb: (state: string, detail?: string) => void): () => void;
+  onPeerLinkFailed?(
+    cb: (peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void,
+  ): () => void;
   retryPlayback?(): void;
   dispose(): void;
 }
@@ -1443,6 +1446,18 @@ function startSession(transport: Transport): void {
     G.voice.onStatus((state) => {
       if (state === 'live') G.ui?.toast(t('toast.microphoneLive'));
       else if (state === 'denied') G.ui?.toast(t('toast.microphoneBlocked'));
+    });
+    // A peer's voice link died. The net layer already guarantees this
+    // fires once per episode, so no debounce lives here.
+    G.voice.onPeerLinkFailed?.((peerId, reason) => {
+      const name =
+        G.session?.match.players[peerId]?.name ?? t('toast.voiceReason.teammate');
+      const why = t(
+        reason === 'offer-unanswered'
+          ? 'toast.voiceReason.offerUnanswered'
+          : 'toast.voiceReason.connectionFailed',
+      );
+      G.ui?.toast(t('toast.voiceLinkFailed', { name, reason: why }));
     });
     void G.voice.enable().catch(() => undefined);
   }

@@ -65,4 +65,12 @@ export const TOASTS = {
   'toast.connectionBackedUp': 'The connection is backed up',
   /** Some kit items could not be added to the wallet at contract start. */
   'toast.kitRefused': '{count} kit items could not be added to your wallet',
+  /** A peer's voice link failed. */
+  'toast.voiceLinkFailed': 'Voice link failed with {name}: {reason}',
+  /** Why a voice link failed: the connection itself died. */
+  'toast.voiceReason.connectionFailed': 'connection failed',
+  /** Why a voice link failed: the peer never answered. */
+  'toast.voiceReason.offerUnanswered': 'they did not answer',
+  /** Fallback peer name in the voice-link toast. */
+  'toast.voiceReason.teammate': 'a teammate',
 } as const;
