@@ -149,17 +149,6 @@ export class WsTransport implements Transport {
     return this.ledger.owner;
   }
 
-  /** The relay assigns the id; the caller must await 'peer-join'-style readiness. */
-  setSelf(id: string): void {
-    this.selfId = id;
-    // The id was set here, not handed out by the relay: this machine holds no
-    // signature for it.
-    this.relayToken = '';
-    const ledger = new RoomLedger(id);
-    for (const peer of this.peers.keys()) ledger.admit(peer);
-    this.ledger = ledger;
-  }
-
   /* ------------------------------------------------------------- the socket */
 
   /**
