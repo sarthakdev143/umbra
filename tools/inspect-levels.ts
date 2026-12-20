@@ -1132,6 +1132,80 @@ allProblems.push(
   }),
 );
 
+allProblems.push(
+  ...check('proximity swings only its own doors and respects the slam', () => {
+    const problems: string[] = [];
+    const geo = new GeoBuilder();
+    const built = buildDoor(
+      geo,
+      {
+        centre: { x: 0, y: 0, z: 0 },
+        rotY: 0,
+        width: 1,
+        height: 2.1,
+        sill: 0,
+        kind: 'door',
+        id: 'd3',
+        baseY: 0,
+      },
+      new Rng(23),
+    );
+    const mesh = new THREE.InstancedMesh(built.leaf, new THREE.MeshBasicMaterial(), 1);
+    attachDoorLeaf(built.door, mesh, 0);
+    const read = (): number[] => {
+      const m = new THREE.Matrix4();
+      mesh.getMatrixAt(0, m);
+      return [...m.elements];
+    };
+    const same = (a: number[], b: number[]) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
+    const loop = (pos: { x: number }, seconds: number) => {
+      const steps = Math.round(seconds * 60);
+      for (let i = 0; i < steps; i++) updateDoors(1 / 60, { x: pos.x, y: 0, z: 0 });
+    };
+
+    snapDoor(built.door, false);
+    const closed = read();
+    snapDoor(built.door, true);
+    const opened = read();
+    snapDoor(built.door, false);
+
+    // Approach inside range: the door swings open on its own.
+    loop({ x: 1 }, 0.05);
+    loop({ x: 1 }, DOOR_SWING_SECONDS);
+    if (!same(read(), opened))
+      problems.push('proximity approach did not open the door');
+
+    // Inside the hysteresis band it stays open; beyond it, proximity
+    // closes only the door proximity itself opened.
+    loop({ x: 1.9 }, 0.8);
+    if (!same(read(), opened)) problems.push('door closed inside the hysteresis band');
+    loop({ x: 2.5 }, 0.8);
+    if (!same(read(), closed))
+      problems.push('proximity-opened door did not close on exit');
+
+    // Slam guard: approach opens it, a ghost slam while the player is
+    // inside must not be undone by proximity until the player leaves.
+    loop({ x: 1 }, 0.05);
+    loop({ x: 1 }, DOOR_SWING_SECONDS);
+    swingDoor(built.door, false, DOOR_SLAM_SECONDS);
+    loop({ x: 1 }, 0.5);
+    if (!same(read(), closed)) problems.push('proximity reopened a slammed door');
+    loop({ x: 5 }, 0.1);
+    loop({ x: 1 }, 0.05);
+    loop({ x: 1 }, DOOR_SWING_SECONDS);
+    if (!same(read(), opened))
+      problems.push('door did not reopen after exit and return');
+
+    // Snap ownership: a snapshot close while inside likewise blocks
+    // proximity until exit.
+    snapDoor(built.door, false);
+    loop({ x: 1 }, 0.5);
+    if (!same(read(), closed)) problems.push('proximity reopened a snapped door');
+    return problems;
+  }),
+);
+
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
   process.exitCode = 1;

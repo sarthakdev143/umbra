@@ -4151,7 +4151,7 @@ function frame(now: number): void {
   updateThePicture();
   updateFloorPlan();
   G.thrown?.update(dt);
-  updateDoors(dt);
+  updateDoors(dt, G.player?.position);
 
   // Push to talk works anywhere: hold V.
   if (G.voice) {

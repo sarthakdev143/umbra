@@ -196,6 +196,10 @@ export function buildDoor(
     target: startAngle,
     elapsed: DOOR_SWING_SECONDS,
     duration: DOOR_SWING_SECONDS,
+    owner: 'proximity' as 'ghost' | 'proximity',
+    proxOpened: false,
+    proxInside: false,
+    proxBlocked: false,
   };
   const door: DoorDef = {
     id: placement.id,
@@ -215,6 +219,7 @@ export function buildDoor(
     },
   };
   states.set(door, state);
+  allDoors.add(door);
   return { door, leaf: leafShape(leafW, leafH), leafMatrix: leafMatrix(door, open) };
 }
 
@@ -239,7 +244,32 @@ interface DoorState {
   elapsed: number;
   /** Seconds the current swing takes in total. */
   duration: number;
+  /** Who drives this leaf's target: ghost truth, or local proximity. */
+  owner: 'ghost' | 'proximity';
+  /** True when proximity opened this door (so proximity may close it). */
+  proxOpened: boolean;
+  /** Latched while the local player is inside the proximity range. */
+  proxInside: boolean;
+  /**
+   * Set when the ghost acted while the player was inside: proximity
+   * must not reopen until the player leaves range entirely.
+   */
+  proxBlocked: boolean;
 }
+
+/** Every door the generator built, for the proximity pass. */
+const allDoors = new Set<DoorDef>();
+
+/**
+ * How close the local player must be to a closed door for it to swing
+ * open on approach: a leaf is ~0.9 m wide and the player walks 2.6 m/s,
+ * so at 1.6 m from the doorway centre the leaf is most of the way open
+ * (0.75 s swing) before the capsule reaches it.
+ */
+export const PROXIMITY_RANGE = 1.6;
+
+/** Extra distance beyond PROXIMITY_RANGE before proximity lets go. */
+export const PROXIMITY_HYSTERESIS = 0.6;
 
 const states = new WeakMap<DoorDef, DoorState>();
 
@@ -267,6 +297,21 @@ export function attachDoorLeaf(
  * Every leaf is one instance of the same mesh, so the whole building's doors
  * cost one draw call; swinging one rewrites only its own instance matrix.
  */
+/** Start (or retarget) a swing from the leaf's current angle. */
+function beginSwing(
+  door: DoorDef,
+  state: DoorState,
+  open: boolean,
+  seconds: number,
+): void {
+  state.from = state.angle;
+  state.target = open ? (door.theta ?? 0) : 0;
+  state.elapsed = 0;
+  state.duration =
+    Number.isFinite(seconds) && seconds > 0 ? seconds : DOOR_SWING_SECONDS;
+  swingingDoors.add(door);
+}
+
 export function swingDoor(
   door: DoorDef,
   open: boolean,
@@ -274,17 +319,20 @@ export function swingDoor(
 ): void {
   const state = states.get(door);
   if (state) {
-    if (state.open === open) return;
+    // Already heading to (or settled at) that destination: nothing to do.
+    // The truth flag alone cannot decide this — proximity may have the
+    // leaf travelling the other way while the truth flag stays put.
+    if (state.open === open && state.target === (open ? (door.theta ?? 0) : 0)) return;
     state.open = open;
+    // Ghost truth takes ownership: proximity must not reopen (or close)
+    // this leaf again until the player has left its range entirely.
+    state.owner = 'ghost';
+    state.proxOpened = false;
+    state.proxBlocked = state.proxInside;
     // Set the destination only: updateDoors eases the leaf there over
     // `seconds`, so a ghost toggle swings instead of snapping (and a
     // slam, at DOOR_SLAM_SECONDS, arrives as a snap of its own).
-    state.from = state.angle;
-    state.target = open ? (door.theta ?? 0) : 0;
-    state.elapsed = 0;
-    state.duration =
-      Number.isFinite(seconds) && seconds > 0 ? seconds : DOOR_SWING_SECONDS;
-    swingingDoors.add(door);
+    beginSwing(door, state, open, seconds);
     return;
   }
   if (!swinging.has(door)) {
@@ -314,6 +362,9 @@ export function snapDoor(door: DoorDef, open: boolean): void {
   }
   const angle = open ? (door.theta ?? 0) : 0;
   state.open = open;
+  state.owner = 'ghost';
+  state.proxOpened = false;
+  state.proxBlocked = state.proxInside;
   state.angle = angle;
   state.from = angle;
   state.target = angle;
@@ -333,7 +384,39 @@ export function snapDoor(door: DoorDef, open: boolean): void {
  * doors still moving. Settled doors are dropped from the set and
  * never touched again until swung.
  */
-export function updateDoors(dt: number): void {
+export function updateDoors(dt: number, playerPos?: Vec3): void {
+  // Proximity pass (local visual only): the local player's approach may
+  // swing a door it owns open, and leaving the hysteresis band closes
+  // only doors proximity itself opened. Ghost/snapshot state is never
+  // written here — `state.open` stays the replicated truth, and remote
+  // avatars never trigger this (main passes only the local player).
+  // A peer therefore sees this avatar walk through a leaf that is
+  // closed on their screen if they approached it: accepted cosmetic
+  // divergence, of the same kind swing transients already have.
+  if (playerPos) {
+    for (const door of allDoors) {
+      const st = states.get(door);
+      if (!st) continue;
+      const d = Math.hypot(playerPos.x - door.pos.x, playerPos.z - door.pos.z);
+      if (!st.proxInside && d <= PROXIMITY_RANGE) {
+        st.proxInside = true;
+        if (!st.proxBlocked && st.target === 0) {
+          st.owner = 'proximity';
+          st.proxOpened = true;
+          beginSwing(door, st, true, DOOR_SWING_SECONDS);
+        }
+      } else if (st.proxInside && d > PROXIMITY_RANGE + PROXIMITY_HYSTERESIS) {
+        st.proxInside = false;
+        st.proxBlocked = false;
+        if (st.owner === 'proximity' && st.proxOpened) {
+          st.proxOpened = false;
+          beginSwing(door, st, false, DOOR_SWING_SECONDS);
+        } else if (st.owner === 'ghost') {
+          st.owner = 'proximity';
+        }
+      }
+    }
+  }
   if (swingingDoors.size === 0) return;
   for (const door of [...swingingDoors]) {
     const state = states.get(door);
