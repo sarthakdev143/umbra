@@ -728,6 +728,26 @@ section("The bot kit, wired like a player's.");
   );
 }
 
+{
+  // The bot snapshot carries the bot's real sprint and held tool: the
+  // ghost reads both (sprintNear speed, carrying reactions), so a
+  // hardcoded false/null here would make every bot walk unarmed in the
+  // snapshot while it sprints and works in the world.
+  const mainSource = readFileSync('src/main.ts', 'utf8');
+  const botAt = mainSource.indexOf('The AI investigators are part of the room');
+  const botRegion = botAt >= 0 ? mainSource.slice(botAt, botAt + 700) : '';
+  check(
+    'the bot snapshot carries the bot sprint state',
+    botRegion.includes('(bot.state as unknown as PlayerState).sprint'),
+    'collectPlayerStates bot block in main.ts',
+  );
+  check(
+    'the bot snapshot carries the bot held tool',
+    botRegion.includes('(bot.state as unknown as PlayerState).carrying'),
+    'collectPlayerStates bot block in main.ts',
+  );
+}
+
 console.log('');
 if (failures > 0) {
   console.error(failures + ' bot check(s) failed.');

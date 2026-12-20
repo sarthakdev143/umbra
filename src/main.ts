@@ -3762,12 +3762,14 @@ function collectPlayerStates(): PlayerState[] {
       yaw: bot.state.yaw,
       pitch: 0,
       crouch: false,
-      sprint: false,
+      // sprint/carrying ride the runtime state object beyond its declared
+      // read-model type; cast at this one site rather than widening it.
+      sprint: (bot.state as unknown as PlayerState).sprint,
       sanity: bot.state.sanity,
       stamina: bot.state.stamina,
       flashlightOn: true,
       dead: bot.state.dead,
-      carrying: null,
+      carrying: (bot.state as unknown as PlayerState).carrying,
     });
   }
 
