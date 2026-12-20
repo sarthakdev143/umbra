@@ -593,6 +593,47 @@ check(
   );
 }
 
+/* ------------------------------------- tier-disabled buys (wave 68) --- */
+
+// The only item effect a tier disables is medicine on Challenge
+// (noMedication). Buying pills while that tier is selected must refuse:
+// cash and uses both unchanged. On a tier that allows medicine the same
+// buy pays and grants its use, as before.
+{
+  const shopper = createEconomy(200);
+  const refusedBuy = (
+    shopper as unknown as {
+      buy: (id: string, tier?: { noMedication?: boolean }) => boolean;
+    }
+  ).buy('pills', { noMedication: true });
+  check(
+    'buying pills on a no-medication tier is refused, wallet unchanged',
+    refusedBuy === false &&
+      shopper.money === 200 &&
+      shopper.usesLeft('pills') === 0 &&
+      (shopper.owned['pills'] ?? 0) === 0,
+    'money ' + shopper.money + ', pills owned ' + (shopper.owned['pills'] ?? 0),
+  );
+  const allowedBuy = (
+    shopper as unknown as {
+      buy: (id: string, tier?: { noMedication?: boolean }) => boolean;
+    }
+  ).buy('pills', { noMedication: false });
+  check(
+    'buying pills on a medication tier pays and grants the use',
+    allowedBuy === true &&
+      shopper.money === 200 - shopper.priceOf('pills') &&
+      shopper.usesLeft('pills') === 1,
+    'money ' + shopper.money + ', uses ' + shopper.usesLeft('pills'),
+  );
+  const untieredBuy = shopper.buy('salt');
+  check(
+    'a buy with no tier supplied behaves as before',
+    untieredBuy === true && shopper.usesLeft('salt') === 2,
+    'salt uses ' + shopper.usesLeft('salt'),
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');

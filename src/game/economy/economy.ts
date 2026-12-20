@@ -210,8 +210,12 @@ export interface Economy {
    * of throwing something the player never paid for.
    */
   spend(toolId: string): boolean;
-  /** Buy one more of a tool. False when unaffordable or the carry limit is reached. */
-  buy(toolId: string): boolean;
+  /**
+   * Buy one more of a tool. False when unaffordable, at the carry limit,
+   * or when the tool's effect is disabled on the selected tier (pills on
+   * a no-medication tier - the only item effect a tier disables).
+   */
+  buy(toolId: string, tier?: { readonly noMedication?: boolean }): boolean;
   /** Sell one of a tool back. False when none is owned. */
   sell(toolId: string): boolean;
   /** Buy the next upgrade level of a tool. False when unaffordable or maxed. */
@@ -429,9 +433,13 @@ class EconomyImpl implements Economy {
     return this.ranks;
   }
 
-  buy(toolId: string): boolean {
+  buy(toolId: string, tier?: { readonly noMedication?: boolean }): boolean {
     const item = this.itemFor(toolId);
     if (!item) return false;
+    // Pills on a no-medication tier can never take effect that night:
+    // refuse before any money moves. (Uses would persist to a later
+    // tier, but a purchase made for tonight must not silently defer.)
+    if (toolId === 'pills' && tier?.noMedication === true) return false;
     if (this.countOf(toolId) >= item.maxCarry) return false;
     if (this.cash < item.price) return false;
     this.cash -= item.price;
