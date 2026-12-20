@@ -599,7 +599,7 @@ section("The bot kit, wired like a player's.");
   const loopAt = mainSource.indexOf('G.botEquipment.get(bot.id)');
   const loopRegion = loopAt >= 0 ? mainSource.slice(loopAt, loopAt + 2500) : '';
   const ctxAt = mainSource.indexOf('function equipmentContextAt(');
-  const ctxRegion = ctxAt >= 0 ? mainSource.slice(ctxAt, ctxAt + 3000) : '';
+  const ctxRegion = ctxAt >= 0 ? mainSource.slice(ctxAt, ctxAt + 6500) : '';
   check(
     'bots tick and use tools through their own equipment instance',
     loopRegion.includes('botEquipment?.tick') &&
@@ -650,6 +650,33 @@ section("The bot kit, wired like a player's.");
     botCtxRegion.includes("ghostBlinded: G.ghostState?.mode === 'frozen'") &&
       botCtxRegion.includes('noMedication: G.profile?.noMedication'),
     'botCtx construction in main.ts',
+  );
+  // Wallet load: an absent paidContracts stays undefined (the restore
+  // then marks the first payout recorded-not-credited), never collapsed
+  // to an empty guard a reload could replay.
+  const paidAt = mainSource.indexOf('paidContracts: Array.isArray');
+  const paidRegion = paidAt >= 0 ? mainSource.slice(paidAt, paidAt + 400) : '';
+  check(
+    'wallet load passes undefined for absent paidContracts',
+    paidRegion.includes(': undefined'),
+    'loadWallet in main.ts',
+  );
+  // Shop tier pass + refusal derivation: buy/upgrade receive the tier
+  // profile, and the no-medication refusal is named before the generic.
+  const shopAt = mainSource.indexOf('G.ui?.showShop(');
+  const shopRegion = shopAt >= 0 ? mainSource.slice(shopAt, shopAt + 3000) : '';
+  check(
+    'shop callbacks pass the tier profile to buy and upgrade',
+    shopRegion.includes('buy(id, G.profile ?? undefined)') &&
+      shopRegion.includes('upgrade(id, G.profile ?? undefined)'),
+    'openShop callbacks in main.ts',
+  );
+  const noMedAt = shopRegion.indexOf('shop.refused.noMedication');
+  const genericAt = shopRegion.indexOf('shop.refused.generic');
+  check(
+    'the no-medication refusal is named before the generic one',
+    noMedAt >= 0 && genericAt > noMedAt,
+    'openShop refusal derivation in main.ts',
   );
   // Permadeath bot death: a bot has no sender path to the host, so the
   // host must end a Challenge night itself when its own ghost kills a bot -

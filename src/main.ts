@@ -489,8 +489,8 @@ interface EconomyLike {
   readonly money: number;
   readonly owned: Record<string, number>;
   readonly upgrades: Record<string, number>;
-  buy(id: string): boolean;
-  upgrade(id: string): boolean;
+  buy(id: string, tier?: { readonly noMedication?: boolean }): boolean;
+  upgrade(id: string, tier?: { readonly noMedication?: boolean }): boolean;
   levelOf(id: string): number;
   priceOf(id: string): number;
   upgradeCost(id: string): number;
@@ -1282,9 +1282,13 @@ function loadWallet(): EconomySnapshot {
       owned: record(parsed?.owned),
       uses: record(parsed?.uses),
       upgrades: record(parsed?.upgrades),
+      // Absent in wallets stored before paidContracts existed: left
+      // undefined so the wallet's restore marks the first payout
+      // as recorded-not-credited (paidUnknown) instead of trusting an
+      // empty guard that a reload could replay.
       paidContracts: Array.isArray(parsed?.paidContracts)
         ? parsed.paidContracts.filter((id): id is string => typeof id === 'string')
-        : [],
+        : undefined,
       // Absent in wallets stored before grant-once existed: left undefined
       // so the wallet's restore applies its owned->granted default.
       granted: Array.isArray(parsed?.granted)
@@ -3376,7 +3380,7 @@ function openShop(): void {
     eco.money,
     items,
     (id) => {
-      if (G.economy?.buy(id)) {
+      if (G.economy?.buy(id, G.profile ?? undefined)) {
         saveWallet();
         openShop();
         return;
@@ -3386,7 +3390,9 @@ function openShop(): void {
       // that moved under the click - say which wall it hit.
       const eco = G.economy;
       const tool = catalogue.find((entry) => entry.id === id);
-      if (tool && (eco?.owned[id] ?? 0) >= tool.maxCarry) {
+      if (id === 'pills' && G.profile?.noMedication) {
+        G.ui?.toast(t('shop.refused.noMedication'));
+      } else if (tool && (eco?.owned[id] ?? 0) >= tool.maxCarry) {
         G.ui?.toast(t('shop.refused.maxed'));
       } else if (eco && !eco.canAfford(id)) {
         G.ui?.toast(t('shop.refused.cash'));
@@ -3395,14 +3401,16 @@ function openShop(): void {
       }
     },
     (id) => {
-      if (G.economy?.upgrade(id)) {
+      if (G.economy?.upgrade(id, G.profile ?? undefined)) {
         saveWallet();
         openShop();
         return;
       }
       const eco = G.economy;
       const maxLevel = maxLevels.get(id) ?? 0;
-      if (maxLevel > 0 && eco && eco.levelOf(id) >= maxLevel) {
+      if (id === 'pills' && G.profile?.noMedication) {
+        G.ui?.toast(t('shop.refused.noMedication'));
+      } else if (maxLevel > 0 && eco && eco.levelOf(id) >= maxLevel) {
         G.ui?.toast(t('shop.refused.maxRank'));
       } else if (eco && eco.money < eco.upgradeCost(id)) {
         G.ui?.toast(t('shop.refused.cash'));

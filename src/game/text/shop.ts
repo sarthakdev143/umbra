@@ -42,4 +42,6 @@ export const SHOP = {
   'shop.refused.maxRank': 'That upgrade is already maxed',
   /** Why a purchase was refused, for any reason not named above. */
   'shop.refused.generic': 'That could not be done',
+  /** Why a medicine purchase was refused: the tier forbids medicine. */
+  'shop.refused.noMedication': 'Medicine does nothing on this tier',
 } as const;
