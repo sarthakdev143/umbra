@@ -462,3 +462,50 @@ SwiftShader saturation — is untouched; measured overlapped pair
 1150 s red vs 1171 s green serial = ≈21 s saving at 1/1 failure.
 Revisit only with a lighter partner leg from fresh timings, larger
 runners, or explicit risk acceptance; flip site is ci.yml:164-165.)
+
+## Waves 62-74 + asset-pipeline catch (2026-12-20)
+
+Committed locally since `7671bae` (director):
+**Asset pipeline:** `4c939d8` CI manifest merge preserved procedural sets
+(fetch-assets wholesale replace had dropped 10 sets — flat slots in
+production builds; next CI shots will differ), `f199744` orphan sets
+deleted + wood_floor tracked, `b6a2e38` planning list cleaned,
+`2901a91` chairScrape/bodyFall synths wired, `df7734c`/`1961308`
+catalogue+docs accuracy, `5554280` dormant emissiveCool removed.
+Determinism proven byte-identical (seeded hash noise, no tIME chunks).
+Loader is manifest-faithful (no extension probing); sky loads by
+hardcoded path (manifest hdri[] unconsumed by src/).
+**Net:** `2298ba1` self-change migration (roster/journal/payout true-move
+rekey, transport emit reorder, DEBUG purged). inspect-net hang-on-exit
+root-caused: undisposed fixture sessions (heartbeat interval) — fixed
+in fixture, 13.1s clean exit; production innocent. Props late-join
+wiring briefed (match fields + STATE_FIELDS + enterMatch apply-once).
+**Economy:** grant-once + payout-replay + career-dedupe all proven safe
+and pinned; career capped at 1000 (`ae070b3`); pre-field save exploit
+fixed via paidUnknown (`feb253e`, main one-liner debt); tier buy guard
+(`f6f2115`, main wiring debt). Main debts queued to Gameplay:
+paidUnknown pass-through, buy(id, profile), quota-throw trim-retry.
+**Bots:** smudge precise blind-state (`ee6fc2a`), pill wallet spend
+seam + main wiring (`cd26a35`), noMedication pill guard (`cd26a35`).
+Director restored human pill-spend line after a lane mutation left it
+missing (net diff verified empty; Gameplay source pins in flight).
+**Perf:** lazy composer adoption fixes, direct-mode governor scale,
+buildComposer self-sizing, scale reversal gate + meter-level pins
+(gate load-bearing under spike transits), preload overlap (~7s→5s),
+enterMatch physics overlap (`91dc706`), info-lifecycle + shadow-policy
+pins (keep per-frame shadows — flashlight rides camera), debounce pins.
+**Tools:** JSON per-test reports wired gate→CI artifacts (`617ee6e`,
+`cc57daf`, `d1e9892`); analyzer tool (`14dd58b`); capture-shots bounded
+asks + named failures incl. screenshot-failure exit-1 (`22dcc70`,
+`ea5de7b`); deploy fail-loud (`5e0ecef`); inspector UMBRA_INSPECT_JOBS
+env (`ad8fa6d`); CI timing audits closed (no lever ≥2min; gate legs
+dominate). Overlap NO-GO stands.
+**Gameplay:** thrown props landed/flight APIs + pins (`bf0810c`,
+`204c486`); equipment spend-ordering pin (`8cec43d`); main-wiring
+source pins in flight.
+**Reviewer wave-13 still outstanding** (pinged) — push gate now
+Reviewer-only plus in-flight slices (Net props wiring, Gameplay pins,
+Economy upgrades, Art light budget, Perf allocations, Tools profiling).
+Next push → CI must show: VAL-044 green (Myling fix + deterministic
+trigger), VAL-005/042 serial green, shots with restored procedural
+sets (visual change expected, subjects must still pass).
