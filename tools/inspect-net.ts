@@ -1837,6 +1837,38 @@ check(
     ' props ' +
     Object.keys(psGuest.match.props ?? {}).length,
 );
+// Doors (wave 69): published door states land deep-copied on the guest;
+// an oversized list caps at the session bound.
+psHost.match.doors = [
+  { id: 'door-a', open: true },
+  { id: 'door-b', open: false },
+];
+psHost.publishState();
+await waitFor(() => psGuest.match.doors?.length === 2, 'the door states to sync');
+check(
+  'door states land on the guest session from published state',
+  psGuest.match.doors?.[0]?.id === 'door-a' &&
+    psGuest.match.doors?.[0]?.open === true &&
+    psGuest.match.doors?.[1]?.open === false,
+  JSON.stringify(psGuest.match.doors),
+);
+if (psGuest.match.doors?.[0]) psGuest.match.doors[0].open = false;
+check(
+  'guest door copies are deep (host objects unaffected)',
+  psHost.match.doors[0]?.open === true,
+  JSON.stringify(psHost.match.doors),
+);
+psHost.match.doors = Array.from({ length: 300 }, (_, i) => ({
+  id: 'd' + i,
+  open: true,
+}));
+psHost.publishState();
+await sleep(200);
+check(
+  'an oversized door list is capped at the session bound (<=256)',
+  (psGuest.match.doors?.length ?? 999) <= 256,
+  'doors ' + psGuest.match.doors?.length,
+);
 psGuest.dispose();
 psHost.dispose();
 psGuestT.close();

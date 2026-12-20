@@ -106,6 +106,8 @@ export interface MatchState {
   props?: Record<string, LandedTransform>;
   /** Flights in the air at publish time, for a late joiner to resume. */
   flights?: FlightSnapshot[];
+  /** Door open states by door id (late-join fidelity, wave 69). */
+  doors?: Array<{ id: string; open: boolean }>;
   /**
    * The contract's payout, published by the host.
    *

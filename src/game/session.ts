@@ -157,6 +157,7 @@ const STATE_FIELDS = [
   'payout',
   'props',
   'flights',
+  'doors',
 ] as const satisfies readonly (keyof MatchState)[];
 const SNAPSHOT_KEY = 'snapshot';
 /** The key the game publishes each investigator's position under. */
@@ -521,6 +522,15 @@ export class GameSession {
         .slice(0, 64)
         .map((f) => ({ ...f, from: { ...f.from }, to: { ...f.to } }));
     }
+    // Doors ride the same copy+cap treatment (wave 69): deep-copied so a
+    // joiner mutating its copy cannot corrupt the published object,
+    // capped at 256 (generous ceiling over any planner door count).
+    if (Array.isArray(published.doors)) {
+      this.match.doors = published.doors
+        .slice(0, 256)
+        .filter((d) => !!d && typeof d.id === 'string' && typeof d.open === 'boolean')
+        .map((d) => ({ id: d.id, open: d.open }));
+    }
     // The journal arrives whole with the contract. The local record is rebuilt
     // from it, so the next reading does not wipe the night's evidence.
     const entries = Array.isArray(published.journal) ? published.journal : [];
@@ -683,6 +693,7 @@ export class GameSession {
       // lobby states stay byte-identical to before.
       ...(this.match.props ? { props: this.match.props } : {}),
       ...(this.match.flights ? { flights: this.match.flights } : {}),
+      ...(this.match.doors ? { doors: this.match.doors } : {}),
     });
   }
 

@@ -2670,6 +2670,14 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
       G.thrown.restoreFlight(G.render.scene, snap);
     }
   }
+  // Door states (wave 69), same once-only apply: swing each published
+  // door to its host-recorded state; unknown ids are skipped.
+  if (G.session?.match.doors && G.level) {
+    for (const snap of G.session.match.doors) {
+      const door = G.level.doors.find((d) => d.id === snap.id);
+      if (door) swingDoor(door, snap.open);
+    }
+  }
 
   // The plan follows the level: the same rooms the generator placed.
   G.map?.setLevel(planLevel(G.level));
@@ -4217,6 +4225,10 @@ function frame(now: number): void {
       if (G.transport?.isHost && G.thrown && G.session) {
         G.session.match.props = G.thrown.landedTransforms();
         G.session.match.flights = G.thrown.flightSnapshots();
+        G.session.match.doors = (G.level?.doors ?? []).map((d) => ({
+          id: d.id,
+          open: d.open,
+        }));
       }
       const f = G.player.frame();
       G.transport?.setUserValue(POSE_KEY, {
