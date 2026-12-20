@@ -43,6 +43,7 @@ import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 import { EVIDENCE_DEFS } from './data/evidence.js';
 import { TOOL_DEFS } from './data/equipment.js';
+import type { FlightSnapshot, LandedTransform } from './props/thrown.js';
 
 /**
  * The contract's payout, as the host published it.
@@ -152,6 +153,8 @@ const STATE_FIELDS = [
   'outcome',
   'resultReason',
   'payout',
+  'props',
+  'flights',
 ] as const satisfies readonly (keyof MatchState)[];
 const SNAPSHOT_KEY = 'snapshot';
 /** The key the game publishes each investigator's position under. */
@@ -494,6 +497,28 @@ export class GameSession {
         }
       }
     }
+    // Props/flights deep-copied (wave 66): the field copy above shares
+    // references on in-process transports, so a joiner mutating its copy
+    // must not corrupt the published object. Caps bound a hostile or
+    // corrupt host state for the joiner (flights 64 / props 256: generous
+    // ceilings over planner maxima, one flight per throwable by the
+    // re-throw rule in thrown.ts).
+    if (published.props && typeof published.props === 'object') {
+      const propsCopy: Record<string, LandedTransform> = {};
+      let kept = 0;
+      for (const [id, tr] of Object.entries(published.props)) {
+        if (kept >= 256) break;
+        if (!tr?.pos || !tr?.rot) continue;
+        propsCopy[id] = { pos: { ...tr.pos }, rot: { ...tr.rot } };
+        kept++;
+      }
+      this.match.props = propsCopy;
+    }
+    if (Array.isArray(published.flights)) {
+      this.match.flights = published.flights
+        .slice(0, 64)
+        .map((f) => ({ ...f, from: { ...f.from }, to: { ...f.to } }));
+    }
     // The journal arrives whole with the contract. The local record is rebuilt
     // from it, so the next reading does not wipe the night's evidence.
     const entries = Array.isArray(published.journal) ? published.journal : [];
@@ -652,6 +677,10 @@ export class GameSession {
       outcome: this.match.outcome,
       resultReason: this.match.resultReason,
       payout: this.match.payout,
+      // Late-join prop fidelity (wave 66): carried only when present, so
+      // lobby states stay byte-identical to before.
+      ...(this.match.props ? { props: this.match.props } : {}),
+      ...(this.match.flights ? { flights: this.match.flights } : {}),
     });
   }
 

@@ -142,6 +142,24 @@ export class ThrownProps {
   }
 
   /**
+   * Replace the landed record with a seeded one (a late joiner's first
+   * sync): entries with non-finite numbers are skipped, the rest are
+   * copied in, so mutating the caller's record cannot move ours.
+   */
+  seedLanded(record: Record<string, LandedTransform>): void {
+    this.landed.clear();
+    for (const [id, tr] of Object.entries(record ?? {})) {
+      if (!id || !tr?.pos || !tr?.rot) continue;
+      const { pos, rot } = tr;
+      if (![pos.x, pos.y, pos.z, rot.x, rot.y, rot.z].every(Number.isFinite)) continue;
+      this.landed.set(id, {
+        pos: { x: pos.x, y: pos.y, z: pos.z },
+        rot: { x: rot.x, y: rot.y, z: rot.z },
+      });
+    }
+  }
+
+  /**
    * The flights in the air right now, as plain data. Bounded by the
    * level's throwable count (one flight per prop, by the re-throw rule).
    */

@@ -2640,6 +2640,22 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
     }
   }
 
+  // Late-join prop fidelity (wave 66), applied ONCE here: enterMatch
+  // runs once per match entry (phase/entering guard above), so seeding
+  // landed props and resuming flights cannot fight live local flights
+  // on later state syncs. The level group is already in the scene, so
+  // prop objects resolve by name. A fresh host build carries no
+  // published props in its own match yet, so this is a no-op there.
+  if (G.thrown && G.session?.match.props) {
+    G.thrown.seedLanded(G.session.match.props);
+    if (G.render?.scene) G.thrown.applyLanded(G.render.scene);
+  }
+  if (G.thrown && G.session?.match.flights && G.render?.scene) {
+    for (const snap of G.session.match.flights) {
+      G.thrown.restoreFlight(G.render.scene, snap);
+    }
+  }
+
   // The plan follows the level: the same rooms the generator placed.
   G.map?.setLevel(planLevel(G.level));
 
@@ -4024,6 +4040,14 @@ function frame(now: number): void {
     const poseStep = 1 / CONFIG.net.inputHz;
     if (poseAccum >= poseStep && G.player) {
       poseAccum -= poseStep;
+      // Late-join prop fidelity (wave 66): the host keeps the published
+      // match prop/flight truth current at pose cadence, so the next
+      // session state publish carries it to late joiners. A takeover
+      // host runs this same block, so no special case is needed.
+      if (G.transport?.isHost && G.thrown && G.session) {
+        G.session.match.props = G.thrown.landedTransforms();
+        G.session.match.flights = G.thrown.flightSnapshots();
+      }
       const f = G.player.frame();
       G.transport?.setUserValue(POSE_KEY, {
         x: f.pos.x,

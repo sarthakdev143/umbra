@@ -15,6 +15,7 @@ import type {
   PlayerInfo,
   Vec3,
 } from '../core/types';
+import type { FlightSnapshot, LandedTransform } from './props/thrown.js';
 import {
   OBJECTIVE_KINDS,
   objectiveIsOffered,
@@ -101,6 +102,10 @@ export interface MatchState {
   outcome?: 'win' | 'loss' | 'abort';
   /** The line the results screen shows under the title. */
   resultReason?: string;
+  /** Landed thrown-prop transforms by prop id (late-join fidelity). */
+  props?: Record<string, LandedTransform>;
+  /** Flights in the air at publish time, for a late joiner to resume. */
+  flights?: FlightSnapshot[];
   /**
    * The contract's payout, published by the host.
    *

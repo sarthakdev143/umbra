@@ -993,6 +993,30 @@ allProblems.push(
   }),
 );
 
+allProblems.push(
+  ...check('seedLanded restores a landed record and skips invalid entries', () => {
+    const problems: string[] = [];
+    const scene = new THREE.Scene();
+    const prop = new THREE.Object3D();
+    prop.name = 'prop:ball';
+    scene.add(prop);
+    const thrown = new ThrownProps();
+    const record = {
+      ball: { pos: { x: 7, y: 1, z: 7 }, rot: { x: 0, y: 0, z: 0 } },
+      broken: { pos: { x: Number.NaN, y: 0, z: 0 }, rot: { x: 0, y: 0, z: 0 } },
+    };
+    thrown.seedLanded(record as never);
+    // Defensive copy in: scribbling on the caller's record cannot move ours.
+    record.ball.pos.x = 999;
+    const applied = thrown.applyLanded(scene);
+    if (applied !== 1) problems.push(`seed+apply applied ${applied}, expected 1`);
+    if (Math.abs(prop.position.x - 7) > 1e-9)
+      problems.push(`seeded prop at x=${prop.position.x}, expected 7`);
+    if ('broken' in thrown.landedTransforms())
+      problems.push('invalid seeded entry was kept');
+    return problems;
+  }),
+);
 if (allProblems.length > 0) {
   console.error('FAIL: ' + allProblems.length + ' level check(s) failed');
   process.exitCode = 1;

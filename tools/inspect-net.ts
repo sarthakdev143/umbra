@@ -1694,6 +1694,80 @@ scGuest.dispose();
 scHost.dispose();
 scGuestT.close();
 scHostT.close();
+/* -------------------------------------------------------------- the prop sync */
+
+console.log('\nTHE PROP SYNC');
+
+// Late-join prop fidelity (wave 66): props/flights ride the published
+// state deep-copied, capped at the session bound.
+const psHub = new FakeHub();
+const psHostT = await TrysteroTransport.create(
+  { baseRoomId: 'prop-room', host: true },
+  fakeDeps(psHub, 'prop-host'),
+);
+const psGuestT = await TrysteroTransport.create(
+  { baseRoomId: 'prop-room', host: false, joinRoomId: psHostT.roomId },
+  fakeDeps(psHub, 'prop-guest'),
+);
+const psHost = new GameSession(psHostT, {}, { name: 'Host', color: '#ffb454' });
+const psGuest = new GameSession(psGuestT, {}, { name: 'Guest', color: '#8fa3b8' });
+await sleep(150);
+psHost.match.props = { ball: { pos: { x: 1, y: 2, z: 3 }, rot: { x: 0, y: 0, z: 0 } } };
+psHost.match.flights = [
+  {
+    id: 'ball',
+    from: { x: 0, y: 0, z: 0 },
+    to: { x: 9, y: 0, z: 0 },
+    t: 0.5,
+    duration: 1,
+    arc: 1,
+  },
+];
+psHost.publishState();
+await waitFor(() => psGuest.match.props?.['ball']?.pos.x === 1, 'the props to sync');
+check(
+  'props and flights land on the guest session from published state',
+  psGuest.match.props?.['ball']?.pos.y === 2 &&
+    psGuest.match.flights?.[0]?.id === 'ball' &&
+    psGuest.match.flights?.[0]?.to.x === 9,
+  JSON.stringify(psGuest.match.props) + ' ' + JSON.stringify(psGuest.match.flights),
+);
+if (psGuest.match.props?.['ball']) psGuest.match.props['ball'].pos.x = 999;
+if (psGuest.match.flights?.[0]) psGuest.match.flights[0].to.x = 999;
+check(
+  'guest prop/flight copies are deep (host objects unaffected)',
+  psHost.match.props['ball']?.pos.x === 1 && psHost.match.flights?.[0]?.to.x === 9,
+  JSON.stringify(psHost.match.props) + ' ' + JSON.stringify(psHost.match.flights),
+);
+psHost.match.flights = Array.from({ length: 100 }, (_, i) => ({
+  id: 'f' + i,
+  from: { x: 0, y: 0, z: 0 },
+  to: { x: 1, y: 0, z: 0 },
+  t: 0,
+  duration: 1,
+  arc: 0,
+}));
+psHost.match.props = Object.fromEntries(
+  Array.from({ length: 300 }, (_, i) => [
+    'p' + i,
+    { pos: { x: i, y: 0, z: 0 }, rot: { x: 0, y: 0, z: 0 } },
+  ]),
+);
+psHost.publishState();
+await sleep(200);
+check(
+  'oversized flights/props lists are capped at the session bound',
+  (psGuest.match.flights?.length ?? 999) <= 64 &&
+    Object.keys(psGuest.match.props ?? {}).length <= 256,
+  'flights ' +
+    psGuest.match.flights?.length +
+    ' props ' +
+    Object.keys(psGuest.match.props ?? {}).length,
+);
+psGuest.dispose();
+psHost.dispose();
+psGuestT.close();
+psHostT.close();
 /* ----------------------------------------------------------- the stolen contract */
 
 console.log('\nTHE STOLEN CONTRACT');
