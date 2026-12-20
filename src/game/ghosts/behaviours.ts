@@ -449,7 +449,7 @@ export function performEvent(
         kind: 'ghostEvent',
         pos: prop.pos,
         id: prop.id,
-        data: { type: 'airball', propId: prop.id, ghost: def.id },
+        data: { type: 'airball', propId: prop.id, ghost: def.id, sound: 'throwWhoosh' },
       });
       return prop.id;
     }

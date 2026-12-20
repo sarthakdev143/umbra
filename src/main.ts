@@ -2305,6 +2305,10 @@ async function buildMenuScene(): Promise<void> {
 function restoreMenuScene(): void {
   const render = G.render;
   if (!render) return;
+  // The night's ghost goes with the night's building: the frame loop
+  // only poses the avatar inside a contract, so without this it would
+  // stand frozen in the menu's building.
+  G.ghostAvatar?.despawn();
   // The night's building goes first: it stands where the menu's building
   // stands.
   if (G.level?.group) {
@@ -4982,6 +4986,9 @@ async function finishMatch(
 ): Promise<void> {
   if (G.phase === 'post_game') return;
   G.phase = 'post_game';
+  // The ghost leaves with the contract: frozen behind the results
+  // screen it would hang mid-room for the whole debrief.
+  G.ghostAvatar?.despawn();
   // The night is over, and it says so.
   cueSound('contractEnd');
   G.contractComplete = outcome === 'win';

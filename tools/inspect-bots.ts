@@ -700,6 +700,32 @@ section("The bot kit, wired like a player's.");
       smudgeRegion.includes('smudgeStates'),
     'ghostContext smudgePiles in main.ts',
   );
+  // The ghost avatar despawns on every exit from in_game: in
+  // restoreMenuScene (return-to-truck and leave-room both funnel there)
+  // and in finishMatch (results). Without it the body freezes at its
+  // last resolved pose through the lobby/results screens.
+  const restoreAt2 = mainSource.indexOf('function restoreMenuScene(');
+  const restoreRegion2 =
+    restoreAt2 >= 0 ? mainSource.slice(restoreAt2, restoreAt2 + 900) : '';
+  const finishAt = mainSource.indexOf('async function finishMatch(');
+  const finishRegion = finishAt >= 0 ? mainSource.slice(finishAt, finishAt + 700) : '';
+  check(
+    'the ghost avatar despawns on every exit from in_game',
+    restoreRegion2.includes('ghostAvatar?.despawn()') &&
+      finishRegion.includes('ghostAvatar?.despawn()'),
+    'restoreMenuScene + finishMatch in main.ts',
+  );
+  // The airball names its sound, so the audio director's named-sound
+  // precedence (data.sound first) plays the whoosh instead of a voice.
+  const behavioursSource = readFileSync('src/game/ghosts/behaviours.ts', 'utf8');
+  const airballAt = behavioursSource.indexOf("case 'airball':");
+  const airballRegion =
+    airballAt >= 0 ? behavioursSource.slice(airballAt, airballAt + 700) : '';
+  check(
+    'the airball event names the throwWhoosh sound',
+    airballRegion.includes("sound: 'throwWhoosh'"),
+    'airball emit in behaviours.ts',
+  );
 }
 
 console.log('');
