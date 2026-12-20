@@ -68,6 +68,15 @@ browser.on('disconnected', () => {
   if (!closing) note('browser disconnected');
 });
 
+// Backstop: the capture flow below is top-level awaited code, so a throw
+// outside the guarded helpers (launch, navigation, mkdir) would otherwise
+// crash with a bare stack and no name. Name it fatal and keep the nonzero
+// exit Node would have produced anyway.
+process.on('unhandledRejection', (err) => {
+  console.error('fatal: unhandled rejection: ' + (err && err.stack ? err.stack : err));
+  process.exit(1);
+});
+
 const ask = async (label, fn, arg) => {
   try {
     // Bounded: an evaluate against a busy renderer main thread has no
@@ -284,7 +293,12 @@ const shot = async (name) => {
     shots += 1;
     console.log('shot', file);
   } catch (err) {
-    note('could not take ' + name + ': ' + String(err).split('\n')[0]);
+    const reason = String(err).split('\n')[0];
+    note('could not take ' + name + ': ' + reason);
+    // A screenshot that could not be written is a missing shot, not a page
+    // problem: route it through missingSubjects so the run still exits
+    // nonzero naming it, instead of passing with a hole in the artifact set.
+    missingSubjects.push(name + ': screenshot could not be taken (' + reason + ')');
   }
   return file;
 };
