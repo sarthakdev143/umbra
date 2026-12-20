@@ -1767,6 +1767,64 @@ scGuest.dispose();
 scHost.dispose();
 scGuestT.close();
 scHostT.close();
+/* --------------------------------------------------- the relay self-change */
+
+console.log('\nTHE RELAY SELF-CHANGE');
+
+// Wave 70 parity: the relay transport must announce a re-minted id the way
+// Trystero does, or the session migration (wave 56) never runs on relay
+// rooms. Driven through the dropped-incarnation path: the relay tells this
+// machine its own old place is gone (peer-leave for self), the transport
+// rejoins presenting no id, and the relay names it afresh.
+const wsScRelay = newRelay('selfchange-room');
+const wsScT = new WsTransport({
+  url: wsScRelay.url,
+  room: 'lobby',
+  name: 'RelayGuest',
+});
+const wsScEvents: string[] = [];
+wsScT.on('self-change', ({ id }) => wsScEvents.push(id));
+const wsSc = new GameSession(wsScT, {}, { name: 'RelayGuest', color: '#8fa3b8' });
+await inRoom(wsScT);
+const wsScOldId = wsScT.selfId;
+wsSc.recordEvidence('emf5', 'emf', 5, wsScOldId);
+wsSc.match.payout = {
+  total: 900,
+  shares: { [wsScOldId]: 400 },
+  contractId: 'ws-self-1',
+};
+const wsScConn = wsScRelay.connOf('lobby', wsScOldId);
+check(
+  'wire: relay holds the guest connection to drop',
+  wsScConn !== null,
+  String(wsScConn?.id),
+);
+wsScConn?.socket.deliver({ t: 'peer-leave', id: wsScOldId });
+await waitFor(
+  () => wsScT.selfId !== wsScOldId && wsScT.selfId !== '',
+  'the relay to re-mint the id',
+);
+await sleep(150);
+check(
+  'relay re-mint emits self-change exactly once with the new id',
+  wsScEvents.length === 1 && wsScEvents[0] === wsScT.selfId,
+  wsScEvents.join(',') + ' self=' + wsScT.selfId,
+);
+check(
+  'session migrates journal and payout share on relay self-change',
+  wsSc.journal.list().some((e) => e.playerId === wsScT.selfId) &&
+    !wsSc.journal.list().some((e) => e.playerId === wsScOldId) &&
+    wsSc.match.payout?.shares[wsScT.selfId] === 400 &&
+    wsSc.match.payout?.shares[wsScOldId] === undefined,
+  wsSc.journal
+    .list()
+    .map((e) => e.playerId)
+    .join(',') +
+    ' ' +
+    JSON.stringify(wsSc.match.payout?.shares),
+);
+wsSc.dispose();
+wsScT.close();
 /* -------------------------------------------------------------- the prop sync */
 
 console.log('\nTHE PROP SYNC');

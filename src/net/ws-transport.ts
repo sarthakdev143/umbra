@@ -94,6 +94,14 @@ export class WsTransport implements Transport {
    * signature belongs to one place in one room.
    */
   relayToken = '';
+  /**
+   * The id of an incarnation deliberately dropped by
+   * comeBackUnderNewId() (wave 70): that path clears selfId before
+   * rejoining with no id, so without this the fresh id the relay mints
+   * would never announce itself as a self-change and the session
+   * identity migration would never run on relay rooms.
+   */
+  private droppedSelfId = '';
 
   private readonly opts: WsTransportOptions;
   /** The room's order and its owner. The one place the answer comes from. */
@@ -255,7 +263,8 @@ export class WsTransport implements Transport {
     switch (msg.t) {
       case 'joined': {
         const peers = (msg.peers as string[]) ?? [];
-        const previous = this.selfId;
+        const previous = this.selfId || this.droppedSelfId;
+        this.droppedSelfId = '';
         this.selfId = String(msg.id);
         // The signature that goes with the place the relay gave us. It is what
         // this machine presents when it comes back, so a rejoin is the same
@@ -418,6 +427,10 @@ export class WsTransport implements Transport {
    * as a second player.
    */
   private comeBackUnderNewId(): void {
+    // Remember the dropped id: the rejoin presents no id, so the relay
+    // mints a fresh one, and the joined handler needs this to announce
+    // the change (wave 70).
+    this.droppedSelfId = this.selfId;
     this.selfId = '';
     // The signature was for the id the relay has counted as gone, and a
     // signature belongs to one place in one room: the new incarnation is given
