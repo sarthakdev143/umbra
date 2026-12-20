@@ -634,6 +634,64 @@ check(
   );
 }
 
+/* ------------------------------------- upgrade refusals (wave 69) --- */
+
+// Max rank and insufficient funds refuse unpaid; a valid upgrade charges
+// exactly once. Pills upgrades on a no-medication tier refuse like the
+// buy does (wave 68): the rank would persist, but a purchase made for
+// tonight cannot take effect tonight.
+{
+  const upgrader = (
+    money: number,
+  ): {
+    upgrade: (id: string, tier?: { noMedication?: boolean }) => boolean;
+    money: number;
+    levelOf: (id: string) => number;
+    upgradeCost: (id: string) => number;
+  } => createEconomy(money) as never;
+
+  const rich = upgrader(100000);
+  const firstCost = rich.upgradeCost('pills');
+  const bought = rich.upgrade('pills', { noMedication: false });
+  check(
+    'a valid upgrade charges once and raises the rank',
+    bought === true && rich.levelOf('pills') === 1 && rich.money === 100000 - firstCost,
+    'rank ' + rich.levelOf('pills') + ', money ' + rich.money,
+  );
+
+  const refusedTier = upgrader(100000);
+  const tierBuy = refusedTier.upgrade('pills', { noMedication: true });
+  check(
+    'a pills upgrade on a no-medication tier is refused, wallet unchanged',
+    tierBuy === false &&
+      refusedTier.money === 100000 &&
+      refusedTier.levelOf('pills') === 0,
+    'money ' + refusedTier.money + ', rank ' + refusedTier.levelOf('pills'),
+  );
+
+  const brokeUp = upgrader(0);
+  const brokeBuy = brokeUp.upgrade('salt');
+  check(
+    'an upgrade with insufficient funds is refused unpaid',
+    brokeBuy === false && brokeUp.money === 0 && brokeUp.levelOf('salt') === 0,
+    'money ' + brokeUp.money,
+  );
+
+  const maxedUp = upgrader(1000000);
+  while (maxedUp.upgrade('salt')) {
+    // climb to max rank
+  }
+  const moneyAtMax = maxedUp.money;
+  const overMax = maxedUp.upgrade('salt');
+  check(
+    'an upgrade past max rank is refused unpaid',
+    overMax === false &&
+      maxedUp.money === moneyAtMax &&
+      maxedUp.upgradeCost('salt') === 0,
+    'rank ' + maxedUp.levelOf('salt') + ', money ' + maxedUp.money,
+  );
+}
+
 console.log('');
 if (failures.length > 0) {
   console.error(failures.length + ' career check(s) failed:');

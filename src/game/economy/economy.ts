@@ -218,8 +218,12 @@ export interface Economy {
   buy(toolId: string, tier?: { readonly noMedication?: boolean }): boolean;
   /** Sell one of a tool back. False when none is owned. */
   sell(toolId: string): boolean;
-  /** Buy the next upgrade level of a tool. False when unaffordable or maxed. */
-  upgrade(toolId: string): boolean;
+  /**
+   * Buy the next upgrade level of a tool. False when unaffordable, maxed,
+   * or when the tool's effect is disabled on the selected tier (pills on
+   * a no-medication tier, as buy).
+   */
+  upgrade(toolId: string, tier?: { readonly noMedication?: boolean }): boolean;
   /** Current upgrade level of a tool, 0 when it has none. */
   levelOf(toolId: string): number;
   /** Purchase price of a tool, 0 when the shop does not sell it. */
@@ -464,7 +468,10 @@ class EconomyImpl implements Economy {
     return true;
   }
 
-  upgrade(toolId: string): boolean {
+  upgrade(toolId: string, tier?: { readonly noMedication?: boolean }): boolean {
+    // Pills here would only ever take effect on a later night; refuse
+    // before money moves, as buy does.
+    if (toolId === 'pills' && tier?.noMedication === true) return false;
     const next = nextUpgrade(toolId, this.levelOf(toolId));
     if (!next) return false;
     if (this.cash < next.cost) return false;
