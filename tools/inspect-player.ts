@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../src/core/config.js';
 import type { InputManager, InputState } from '../src/game/input.js';
 import { PLAYER_FOOT_OFFSET, PlayerController } from '../src/game/player/controller.js';
+import { RemoteAvatar } from '../src/game/player/avatar.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import type { RenderSystem } from '../src/render/renderer.js';
 
@@ -435,6 +436,106 @@ console.log('\nThe teleport camera: placeAt moves the eye with the body.');
     'the permadeath kill setup clears ghost stun before forcing the hunt',
     stunAt >= 0 && forceAt > stunAt && section.includes('stunTimer: number'),
     'e2e/contract.spec.ts challenge kill step',
+  );
+}
+
+{
+  // The remote avatar derives its pose from the replicated frame: torch
+  // lens follows flashlightOn, the body sinks when crouched and stands
+  // back up when the flag clears, and a dead investigator is not left
+  // standing in the room.
+  const avatar = new RemoteAvatar(0x8fa3b8, 'Tester');
+  const lens = (avatar as unknown as { torchLens: THREE.MeshStandardMaterial })
+    .torchLens;
+  const bodyOf = avatar as unknown as { body: THREE.Group };
+  avatar.setTarget(0, 0, 0, 0);
+  avatar.setVisible(true);
+  avatar.update(DT);
+  check('the remote torch lens is lit by default', lens.emissiveIntensity === 2.4);
+  avatar.setFlashlight(false);
+  avatar.update(DT);
+  check(
+    'the remote torch lens goes dark when their torch is off',
+    lens.emissiveIntensity === 0.05,
+  );
+  avatar.setFlashlight(true);
+  avatar.setCrouch(true);
+  for (let i = 0; i < 60; i++) avatar.update(DT);
+  check(
+    'a crouching remote investigator sinks and compresses',
+    bodyOf.body.position.y < -0.3 && bodyOf.body.scale.y < 0.8,
+    `y=${bodyOf.body.position.y.toFixed(2)} scaleY=${bodyOf.body.scale.y.toFixed(2)}`,
+  );
+  avatar.setCrouch(false);
+  for (let i = 0; i < 60; i++) avatar.update(DT);
+  check(
+    'standing back up restores the remote investigator',
+    bodyOf.body.scale.y > 0.95 && bodyOf.body.position.y > -0.1,
+    `y=${bodyOf.body.position.y.toFixed(2)} scaleY=${bodyOf.body.scale.y.toFixed(2)}`,
+  );
+  avatar.setDead(true);
+  avatar.setVisible(true);
+  avatar.update(DT);
+  check(
+    'a dead remote investigator is not left standing in the room',
+    avatar.group.visible === false,
+  );
+  avatar.setDead(false);
+  avatar.update(DT);
+  check(
+    'a revived remote investigator is visible again',
+    avatar.group.visible === true,
+  );
+
+  // Aim pitch: positive aims up (the controller's convention), smoothed
+  // like crouch, clamped at the setter, composed with crouch.
+  const parts = avatar as unknown as {
+    headMesh: THREE.Mesh;
+    torchGroup: THREE.Group;
+  };
+  avatar.setPitch(0.6);
+  for (let i = 0; i < 120; i++) avatar.update(DT);
+  check(
+    'a remote investigator aiming up pitches head and torch up',
+    Math.abs(parts.headMesh.rotation.x - 0.6) < 0.02 &&
+      Math.abs(parts.torchGroup.rotation.x - 0.48) < 0.02,
+    `head=${parts.headMesh.rotation.x.toFixed(2)} torch=${parts.torchGroup.rotation.x.toFixed(2)}`,
+  );
+  avatar.setPitch(-0.6);
+  for (let i = 0; i < 120; i++) avatar.update(DT);
+  check(
+    'aiming down pitches the other way',
+    Math.abs(parts.headMesh.rotation.x + 0.6) < 0.02 &&
+      Math.abs(parts.torchGroup.rotation.x + 0.72) < 0.02,
+    `head=${parts.headMesh.rotation.x.toFixed(2)} torch=${parts.torchGroup.rotation.x.toFixed(2)}`,
+  );
+  avatar.setPitch(99);
+  for (let i = 0; i < 120; i++) avatar.update(DT);
+  check(
+    'an out-of-range pitch claim is clamped at the setter',
+    parts.headMesh.rotation.x <= Math.PI / 2 + 0.001 &&
+      parts.torchGroup.rotation.x <= -0.12 + Math.PI / 2 + 0.001,
+    `head=${parts.headMesh.rotation.x.toFixed(2)}`,
+  );
+  avatar.setPitch(0.4);
+  avatar.setCrouch(true);
+  for (let i = 0; i < 60; i++) avatar.update(DT);
+  check(
+    'crouch and pitch compose',
+    bodyOf.body.scale.y < 0.8 && Math.abs(parts.headMesh.rotation.x - 0.4) < 0.02,
+    `scaleY=${bodyOf.body.scale.y.toFixed(2)} head=${parts.headMesh.rotation.x.toFixed(2)}`,
+  );
+
+  // Identity arrives after construction (snapshot roster entry): the
+  // nameplate and jacket colour follow it instead of staying defaults.
+  const bodyMat = (avatar as unknown as { bodyMat: THREE.MeshStandardMaterial })
+    .bodyMat;
+  avatar.setIdentity('Riley', 0x6ea8fe);
+  const expected = new THREE.Color(0x6ea8fe);
+  check(
+    'identity applies the roster colour to the jacket',
+    bodyMat.color.equals(expected),
+    `color=${bodyMat.color.getHexString()}`,
   );
 }
 

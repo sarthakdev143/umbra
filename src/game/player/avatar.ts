@@ -17,6 +17,17 @@ export class RemoteAvatar {
   private legL!: THREE.Mesh;
   private legR!: THREE.Mesh;
   private nameTexture: THREE.CanvasTexture | null = null;
+  private torchLens!: THREE.MeshStandardMaterial;
+  private bodyMat!: THREE.MeshStandardMaterial;
+  private headMesh!: THREE.Mesh;
+  private torchGroup!: THREE.Group;
+  private flashlightOn = true;
+  private pitchTarget = 0;
+  private pitchAmt = 0;
+  private crouchTarget = 0;
+  private crouchAmt = 0;
+  private dead = false;
+  private visibleWanted = true;
   private target = new THREE.Vector3();
   private targetYaw = 0;
   private speed = 0;
@@ -30,6 +41,7 @@ export class RemoteAvatar {
       roughness: 0.85,
       metalness: 0.02,
     });
+    this.bodyMat = mat;
     const skin = new THREE.MeshStandardMaterial({
       color: 0xb9a48c,
       roughness: 0.9,
@@ -69,6 +81,7 @@ export class RemoteAvatar {
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), skin);
     head.position.y = 1.62;
+    this.headMesh = head;
     head.castShadow = true;
 
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.42, 6, 12), mat);
@@ -129,11 +142,13 @@ export class RemoteAvatar {
       new THREE.CylinderGeometry(0.025, 0.025, 0.008, 14),
       torchLens,
     );
+    this.torchLens = torchLens;
     lens.rotation.x = Math.PI / 2;
     lens.position.z = -0.162;
     torch.add(barrel, torchHead, lens);
     torch.position.set(0, -0.27, -0.02);
     torch.rotation.x = -0.12;
+    this.torchGroup = torch;
     armR.add(torch);
 
     this.armL = armL;
@@ -154,6 +169,9 @@ export class RemoteAvatar {
   }
 
   setName(name: string): void {
+    // No DOM in the headless inspectors: the plate simply stays blank
+    // there instead of throwing on canvas creation.
+    if (typeof document === 'undefined') return;
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 64;
@@ -209,11 +227,65 @@ export class RemoteAvatar {
     this.legL.rotation.x = -swing;
     this.legR.rotation.x = -swing * 0.8;
     this.armL.rotation.x = swing * 0.8;
-    this.body.position.y = Math.abs(Math.sin(t * 7)) * 0.035 * stride;
+    // Crouch is derived every frame from the replicated flag: the body
+    // sinks and compresses smoothly, and stands back up on its own when
+    // the flag clears instead of sticking crouched.
+    this.crouchAmt += (this.crouchTarget - this.crouchAmt) * Math.min(1, dt * 10);
+    this.body.position.y =
+      Math.abs(Math.sin(t * 7)) * 0.035 * stride - 0.42 * this.crouchAmt;
+    this.body.scale.y = 1 - 0.28 * this.crouchAmt;
+    // Aim pitch is derived every frame like crouch: peer pitch>0 aims up
+    // (the controller applies it as cam.rotateX(pitch)), so a positive
+    // rotation.x lifts the torch with it. The head pitches around its
+    // own centre; the torch pitches on its base carry angle.
+    this.pitchAmt += (this.pitchTarget - this.pitchAmt) * Math.min(1, dt * 10);
+    this.headMesh.rotation.x = this.pitchAmt;
+    this.torchGroup.rotation.x = -0.12 + this.pitchAmt;
+    // The lens follows the remote torch state, never stuck lit.
+    this.torchLens.emissiveIntensity = this.flashlightOn ? 2.4 : 0.05;
+    // Dead investigators are not standing in the room: visibility is
+    // derived last so a caller's setVisible(true) cannot resurrect them.
+    this.group.visible = this.visibleWanted && !this.dead;
+  }
+
+  /**
+   * The remote investigator's identity, applied after construction when
+   * the snapshot or hello finally names them: nameplate text and the
+   * jacket colour both come from here, so a bot or peer is who their
+   * roster entry says they are instead of the construction defaults.
+   */
+  setIdentity(name: string, color: number | string): void {
+    this.setName(name);
+    this.bodyMat.color.set(color as THREE.ColorRepresentation);
+  }
+
+  /** Whether the remote investigator's torch is on (from their frame). */
+  setFlashlight(on: boolean): void {
+    this.flashlightOn = on;
+  }
+
+  /**
+   * Where the remote investigator is aiming (from their pose, radians;
+   * positive is up, as in the controller). Clamped to ±90 degrees here
+   * so a wild claim cannot fold the figure backwards.
+   */
+  setPitch(pitch: number): void {
+    this.pitchTarget = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch));
+  }
+
+  /** Whether the remote investigator is crouching (from their pose). */
+  setCrouch(crouched: boolean): void {
+    this.crouchTarget = crouched ? 1 : 0;
+  }
+
+  /** Whether the remote investigator is down (from their pose). */
+  setDead(dead: boolean): void {
+    this.dead = dead;
   }
 
   setVisible(v: boolean): void {
-    this.group.visible = v;
+    this.visibleWanted = v;
+    this.group.visible = v && !this.dead;
   }
 
   dispose(): void {

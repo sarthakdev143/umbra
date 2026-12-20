@@ -482,7 +482,11 @@ export class RenderSystem {
       this.shadowDraws.triangles += this.renderer.info.render.triangles - triangles;
     };
 
-    this.buildComposer();
+    // Kick the composer chunk loading now, behind the menu: the menu
+    // renders direct until it lands, then upgrades to the graded chain
+    // on its own. Without the kick the menu stayed ungraded (no grade
+    // pass) until the first match preload.
+    this.buildComposer(true);
     this.resize();
   }
 

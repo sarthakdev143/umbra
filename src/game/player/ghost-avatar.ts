@@ -634,6 +634,23 @@ export class GhostAvatar {
   }
 
   /**
+   * Take the body off the stage entirely: hidden, unresolved, and with no
+   * memory of where it was drawn. The frame loop only calls update()
+   * inside a contract, so without this the body would freeze at its last
+   * resolved state — visible, mid-room — through the results and lobby
+   * screens after the contract ends. The next update() places it at
+   * once, wherever the new contract says it is.
+   */
+  despawn(): void {
+    this.resolution = 0;
+    this.placed = false;
+    this.material.opacity = 0;
+    this.voidMaterial.opacity = 0;
+    this.eyeMaterial.opacity = 0;
+    this.group.visible = false;
+  }
+
+  /**
    * Moves the drawn body towards the position it was told about.
    *
    * The body is not the ghost: it is the picture of the ghost. The ghost

@@ -2564,6 +2564,30 @@ const BODY_SPEED = 6;
 }
 
 {
+  // Despawning hides the body at once and forgets where it was drawn, so
+  // it cannot freeze visible into the lobby or glide in from stale ground
+  // at the next contract: the frame loop stops calling update() outside
+  // a contract, and nothing else resets the picture.
+  const body = makeBody();
+  body.update({ x: 0, y: 0, z: 0 }, 'hunt', true, 1 / 60);
+  for (let i = 0; i < 30; i++) body.update({ x: 1, y: 0, z: 0 }, 'hunt', true, 1 / 60);
+  const wasVisible = body.group.visible;
+  body.despawn();
+  check(
+    'despawn hides the body at once',
+    wasVisible && body.group.visible === false,
+    wasVisible ? 'was visible, now hidden' : 'was never visible',
+  );
+  body.update({ x: 9, y: 0, z: 3 }, 'roam', true, 1 / 60);
+  const there = Math.hypot(at(body).x - 9, at(body).z - 3);
+  check(
+    'after despawn the body is placed at once, not walked across',
+    there < 0.001,
+    there.toFixed(3) + 'm away after one frame',
+  );
+}
+
+{
   // The same walk, drawn at the network's rate and at the frame rate.
   function drawWalk(hz: number): { length: number; longest: number; end: number } {
     const body = makeBody();
