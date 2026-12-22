@@ -77,7 +77,7 @@
     },
     {
       "id": "AC-019",
-      "statement": "The colour grade answers the investigator\u2019s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
+      "statement": "The colour grade answers the investigator’s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
     },
     {
       "id": "AC-020",
@@ -93,7 +93,7 @@
     },
     {
       "id": "AC-023",
-      "statement": "The investigator's own tools make a sound, and the ghost's signature tells \u2014 the ball, the candle, the doll and the crucifix \u2014 are heard."
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells — the ball, the candle, the doll and the crucifix — are heard."
     },
     {
       "id": "AC-024",
@@ -134,6 +134,22 @@
     {
       "id": "AC-033",
       "statement": "The wallet's guard against paying the same night twice does not swallow a night it cannot identify: a payout that carries no contract id is paid, and the next one is paid too."
+    },
+    {
+      "id": "AC-034",
+      "statement": "The relay's membership is exact: a peer that joins another room leaves the first, a peer that joins the same room again is announced once, and a departure is announced once."
+    },
+    {
+      "id": "AC-035",
+      "statement": "A peer's identity is fixed for the life of its connection and cannot be taken by another peer, so the room's roster never keeps an investigator who is not there."
+    },
+    {
+      "id": "AC-036",
+      "statement": "The relay refuses a frame whose declared length is beyond what it accepts, and still serves a frame of the largest size it accepts."
+    },
+    {
+      "id": "AC-037",
+      "statement": "The relay drops a peer that has stopped answering, so a room never keeps an investigator nobody can reach."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -147,7 +163,15 @@
     "reason_codes": ["shared-module", "multiple-files", "netcode"]
   },
   "budget_profile": "balanced",
-  "allowed_write_scope": ["src", "e2e", "tools", ".github", ".gravitas/contracts"],
+  "allowed_write_scope": [
+    "src",
+    "e2e",
+    "tools",
+    ".github",
+    ".gravitas/contracts",
+    "server",
+    "docs"
+  ],
   "validators": [
     {
       "id": "VAL-001",
@@ -401,6 +425,12 @@
       "command": ["node", "tools/check-lines.mjs"],
       "criterion_ids": ["AC-032"],
       "timeout": 300
+    },
+    {
+      "id": "VAL-019",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-relay.ts"],
+      "criterion_ids": ["AC-034", "AC-035", "AC-036", "AC-037"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -421,7 +451,8 @@
     "VAL-015",
     "VAL-016",
     "VAL-017",
-    "VAL-018"
+    "VAL-018",
+    "VAL-019"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
