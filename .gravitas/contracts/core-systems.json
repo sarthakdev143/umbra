@@ -77,7 +77,7 @@
     },
     {
       "id": "AC-019",
-      "statement": "The colour grade answers the investigator’s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
+      "statement": "The colour grade answers the investigator\u2019s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
     },
     {
       "id": "AC-020",
@@ -93,7 +93,7 @@
     },
     {
       "id": "AC-023",
-      "statement": "The investigator's own tools make a sound, and the ghost's signature tells — the ball, the candle, the doll and the crucifix — are heard."
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells \u2014 the ball, the candle, the doll and the crucifix \u2014 are heard."
     },
     {
       "id": "AC-024",
@@ -110,6 +110,26 @@
     {
       "id": "AC-027",
       "statement": "Every ghost plays by its own description: no ability belongs to no ghost, the Onryo hunts at any sanity after the third flame, the Yokai is roused by talk, and Thaye ages."
+    },
+    {
+      "id": "AC-028",
+      "statement": "Every world event the game raises makes a sound, so the ghost breaking the objective the investigator is carrying is heard rather than passing in silence."
+    },
+    {
+      "id": "AC-029",
+      "statement": "Every tool in the shop's catalogue makes a sound when it is used, including the candle."
+    },
+    {
+      "id": "AC-030",
+      "statement": "The world-event vocabulary is closed: a kind the world does not know does not compile, and no cast lets one through."
+    },
+    {
+      "id": "AC-031",
+      "statement": "Every inspector in the repository runs and passes, and a new one is registered by being written rather than by being listed somewhere."
+    },
+    {
+      "id": "AC-032",
+      "statement": "The repository stores LF and says so in three places, so the formatter and the runner agree on a checkout made on any machine."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -155,7 +175,8 @@
         "AC-024",
         "AC-025",
         "AC-026",
-        "AC-027"
+        "AC-027",
+        "AC-030"
       ],
       "timeout": 300
     },
@@ -358,6 +379,24 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghosts.ts"],
       "criterion_ids": ["AC-027"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-016",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-events.ts"],
+      "criterion_ids": ["AC-028", "AC-029", "AC-030"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-017",
+      "command": ["node", "tools/run-all-inspect.mjs"],
+      "criterion_ids": ["AC-031"],
+      "timeout": 900
+    },
+    {
+      "id": "VAL-018",
+      "command": ["node", "tools/check-lines.mjs"],
+      "criterion_ids": ["AC-032"],
+      "timeout": 300
     }
   ],
   "required_validators": [
@@ -375,7 +414,10 @@
     "VAL-012",
     "VAL-013",
     "VAL-014",
-    "VAL-015"
+    "VAL-015",
+    "VAL-016",
+    "VAL-017",
+    "VAL-018"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
