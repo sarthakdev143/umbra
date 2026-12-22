@@ -136,6 +136,10 @@ These are open, and each one is written down rather than glossed over:
   before the wallet ever saw it. Every machine now also keeps the payout it was handed, so a
   client's report says what the contract paid and what that investigator took, which it used to
   leave out entirely.
+- The invite a player shares carries the room and the way the host is connected, so the friend
+  who follows it lands in the same room. It used to carry only the room, which sent a guest
+  looking on the other transport, where the host is not. A room whose host leaves before the
+  night says so, rather than sitting there with no way to begin the contract and no reason why.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.

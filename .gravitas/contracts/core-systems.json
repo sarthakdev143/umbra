@@ -158,6 +158,14 @@
     {
       "id": "AC-039",
       "statement": "Every machine's report says what the contract paid and what that investigator took, not only the host's."
+    },
+    {
+      "id": "AC-040",
+      "statement": "The invite a player shares carries the room and the way the host is connected, so the friend who follows it lands in the same room rather than in an empty one."
+    },
+    {
+      "id": "AC-041",
+      "statement": "The room says so when the host leaves before the night, instead of sitting there with no way to begin the contract and no reason why."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -336,7 +344,9 @@
         "AC-023",
         "AC-024",
         "AC-025",
-        "AC-039"
+        "AC-039",
+        "AC-040",
+        "AC-041"
       ],
       "timeout": 1500
     },
