@@ -28,10 +28,15 @@ const WS_PATH = process.env.WS_PATH ?? '/relay';
  * peer and drops the ones that do not answer, so a room only ever holds
  * peers that are actually there.
  *
- * A peer that has not answered the previous ping by the time of the next
- * one is dropped, so a dead peer is gone within two intervals.
+ * A peer has to miss two pings in a row before it is dropped. One is not
+ * enough: a machine that is busy — a runner drawing the whole game in
+ * software — can be a long way from answering, and a peer that is only
+ * slow is still there.
  */
 const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MS ?? 15000);
+
+/** How many pings a peer may answer late before it is dropped. */
+const HEARTBEAT_MISSES = 2;
 
 /** @type {Map<string, Set<Conn>>} */
 const rooms = new Map();
@@ -88,6 +93,8 @@ class Conn {
     this.id = null;
     /** True while the relay is waiting for the answer to its last ping. */
     this.awaitingPong = false;
+    /** How many pings in a row the peer has not answered. */
+    this.missedPings = 0;
   }
 
   send(str) {
@@ -124,6 +131,14 @@ class Conn {
       return;
     }
     this.awaitingPong = true;
+  }
+
+  /**
+   * The peer answered, or said something at all: either way it is there.
+   */
+  heardFromPeer() {
+    this.awaitingPong = false;
+    this.missedPings = 0;
   }
 
   close() {
@@ -190,7 +205,7 @@ const MAX_HEADER_BYTES = 14;
 function onData(conn, chunk) {
   // Anything the peer sends is proof of life, so a peer that talks is never
   // dropped by the heartbeat no matter how quiet it was before.
-  conn.awaitingPong = false;
+  conn.heardFromPeer();
   // The buffer is copied rather than aliased: a view onto the socket's own
   // read buffer would be a view onto memory the socket may reuse.
   conn.buffer = Buffer.concat([conn.buffer, chunk]);
@@ -242,7 +257,7 @@ function onData(conn, chunk) {
     }
     if (opcode === 0xa) {
       // A pong: the peer is alive.
-      conn.awaitingPong = false;
+      conn.heardFromPeer();
       continue;
     }
     if (opcode === 0x1 || opcode === 0x2) {
@@ -367,13 +382,16 @@ server.on('upgrade', (req, socket) => {
 const heartbeat = setInterval(() => {
   for (const conn of [...conns]) {
     if (conn.awaitingPong) {
-      // The peer never answered the last ping. Its socket is dead even
-      // though nothing said so, so the room is keeping an investigator who
-      // can never be reached.
-      conn.close();
-      leave(conn);
-      conns.delete(conn);
-      continue;
+      conn.missedPings++;
+      if (conn.missedPings >= HEARTBEAT_MISSES) {
+        // The peer has not answered for two pings in a row. Its socket is
+        // dead even though nothing said so, so the room is keeping an
+        // investigator who can never be reached.
+        conn.close();
+        leave(conn);
+        conns.delete(conn);
+        continue;
+      }
     }
     conn.ping();
   }

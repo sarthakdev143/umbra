@@ -654,11 +654,13 @@ async function boot(): Promise<void> {
       G.ui?.toast('Invite code copied');
     },
     onCopyLink: () => {
-      const link =
-        location.origin +
-        location.pathname +
-        '?room=' +
-        encodeURIComponent(G.transport?.roomId ?? '');
+      // The link carries the way the host is connected as well as the room.
+      // It used to carry only the room, so a friend who opened it looked
+      // for the room on the other transport, where the host is not, and the
+      // two of them never met.
+      const params = new URLSearchParams(location.search);
+      params.set('room', G.transport?.roomId ?? '');
+      const link = location.origin + location.pathname + '?' + params.toString();
       void navigator.clipboard?.writeText(link);
       G.ui?.toast('Invite link copied');
     },
@@ -1337,6 +1339,12 @@ function startSession(transport: Transport): void {
     if (wasHost && G.phase === 'in_game') {
       G.ui?.toast('The host left — the contract is over');
       void finishMatch('loss', 'The host left the building');
+    } else if (wasHost) {
+      // The host left before the night began. Nobody is left who can start
+      // the contract, and the player was told nothing at all: the room sat
+      // there with no way to begin and no reason why.
+      G.ui?.setLobbyError('The host left the room. Leave and start a new one.');
+      G.ui?.toast('The host left the room');
     }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {

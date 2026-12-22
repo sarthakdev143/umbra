@@ -492,7 +492,7 @@ try {
 
   /* --- a peer that has stopped answering --- */
   const mute = await rawClient(PORT, { answerPings: false });
-  await sleep(HEARTBEAT_MS * 3);
+  await sleep(HEARTBEAT_MS * 4);
   check(
     'a peer that stops answering is dropped',
     mute.closed,
@@ -502,7 +502,7 @@ try {
 
   /* --- a peer that keeps answering --- */
   const alive = await rawClient(PORT);
-  await sleep(HEARTBEAT_MS * 3);
+  await sleep(HEARTBEAT_MS * 4);
   check(
     'a peer that keeps answering is kept',
     !alive.closed,
