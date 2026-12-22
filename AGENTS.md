@@ -5,6 +5,16 @@ Three.js renders it, Rapier moves it, Trystero connects it over WebRTC with a
 WebSocket relay as the fallback. This file is the agreement every agent and
 every contributor works under.
 
+## The owner's goal (restated so sessions don't drift)
+
+Become the #1 browser horror game (think Phasmophobia, then beyond): a
+AAA-quality masterpiece that earns ~$1,000/month. It must run well on weak
+laptops; the baseline is Intel HD 4000-class integrated graphics.
+
+Budget constraint: $0 spend. Everything -- hosting, tools, models, assets --
+must be free-tier or open-source. Never propose a paid service, paid asset or
+paid API key.
+
 ## The one rule
 
 Report what actually happened, not what was intended. A claim is only made when
@@ -45,7 +55,7 @@ long build runs on GitHub Actions.
 | Work | Where |
 ||:--|:--|
 | Type check, lint, format | local, seconds |
-| Production build | local, about a second |
+| Production build | local, a couple of seconds |
 | Playwright suite | GitHub Actions only |
 | Asset fetch and processing | GitHub Actions only |
 | Screenshots of the game | GitHub Actions only |
@@ -55,9 +65,16 @@ Local commands that are known to work:
 ```bash
 node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
 node node_modules/eslint/bin/eslint.js .
-node node_modules/prettier/bin/prettier.cjs --write . && node node_modules/prettier/bin/prettier.cjs --check .
+node node_modules/prettier/bin/prettier.cjs --write .
+node node_modules/prettier/bin/prettier.cjs --check .
 node node_modules/vite/bin/vite.js build
+node tools/check-data.mjs
+node tools/run-all-inspect.mjs
 ```
+
+The shell on the development machine is PowerShell, so the commands are one per
+line: PowerShell 5.1 has no `&&` and no `||`. The browser suite is not on
+that list because a browser never runs here.
 
 ## The completion gate
 
@@ -78,12 +95,34 @@ gate exits non-zero when it cannot prove that, and CI refuses to deploy.
 The browser suite is one of those validators, so a claim about the game playing
 correctly always rests on a real run on a hosted runner.
 
+The contract in `.gravitas/contracts/core-systems.json` is the shape of the
+round: every validator it declares is required, and every criterion is bound to
+one that proves it. Alongside it the repository carries its inspectors under
+`tools/`, each one runnable in node with
+`node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
+`node tools/run-all-inspect.mjs` runs all of them. The runner finds them by
+scanning `tools/` for `inspect-*.ts` files, so a new inspector is registered by
+being written, and the count on its screen is the count in the repository. An
+inspector is how a system proves itself without a browser — and an inspector
+that never runs is not a validator, so CI runs the whole set rather than a
+list that has to be remembered.
+
 ## Branches and commits
 
 - `main` is trunk: always green, always deployable, never pushed to directly.
 - Short-lived branch, pull request, green CI, rebase merge, delete the branch.
 - Conventional Commits, one logical change per commit.
 - `git status` is clean before any push.
+
+## Line endings
+
+The repository stores LF and the working tree reads LF. `.gitattributes` says
+so (`* text=auto eol=lf`), the formatter's own rule is `endOfLine: "lf"` and
+`.editorconfig` says `end_of_line = lf`. Without the first of those, a
+machine with `core.autocrlf=true` checks the files out as CRLF while the
+formatter and the runner both expect LF, and `prettier --check .` fails on
+files nobody touched. Pictures, audio and archives are marked binary, so they
+are never translated. `node tools/check-lines.mjs` proves all of that.
 
 ## Assets
 
@@ -94,13 +133,23 @@ copied.
 ## Layout
 
 ```
-src/core        shared types, config, maths, RNG
-src/render      Three.js scene, materials, lighting
-src/physics     Rapier world and character controller
-src/net         transports, protocol, room negotiation
-src/game        session, match state, equipment, economy, objectives, ghosts
-src/ui          screens and HUD
-e2e             Playwright suites, run on Actions
-tools           asset pipeline, CI helpers, the contract gate
-.gravitas       task contracts (committed) and session state (ignored)
+src/core                shared types, config, maths, seeded RNG
+src/render              renderer, post-processing chain, night sky
+src/physics             Rapier world, character controller, occlusion tests
+src/net                 transports, protocol, the room ledger, voice chat
+src/audio               the audio engine, synthesis, spatialisation, footsteps, ghost voices
+src/game                session, match state, equipment, economy, objectives, ghosts, levels
+src/game/rules          the tier table, the challenge rules, the payout
+src/game/audio-director the continuous layers and the world-event sounds
+src/game/objectives     the kinds of contract and the rules that finish them
+src/game/props          the props the game spawns, including the ones the ghost throws
+src/game/level          the building generator, the nav grid and the props
+src/game/player         the investigator and the ghost avatar
+src/game/voice          push-to-talk voice chat
+src/ui                  screens and HUD
+src/bot                 AI investigators
+e2e                    Playwright suites, run on Actions
+server                 the WebSocket relay
+tools                  asset pipeline, CI helpers, inspectors, the contract gate
+.gravitas              task contracts (committed) and session state (ignored)
 ```

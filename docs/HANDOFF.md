@@ -52,6 +52,10 @@ restrictive networks.
 - An **audio director** runs the continuous layers (the EMF buzz climbing with the needle,
   the spirit box carrier, the heartbeat quickening with insanity, breathing, the sanity
   drone) and maps every world event to a sound, with the ghost's cues spatialised.
+- **Every moment has a sound**: the objective picked up, the objective put down and the
+  objective broken by the ghost are all heard, and so is every tool in the catalogue. The
+  kinds the world can raise live in one list, so an event cannot be added to the game
+  without a sound to go with it.
 - The **ghost has a body**: a hooded dark figure with two cold eyes in the hollow of the hood
   and a cold rim of light, whose hem dissolves into the floor. It resolves when it is close, in
   the torch beam, or hunting. It walks with footsteps, so a ghost that is hunting is something
@@ -117,13 +121,18 @@ These are open, and each one is written down rather than glossed over:
   of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
   is simpler than the live game's.
 - A departing host ends the contract rather than migrating authority to another player.
-- The upgrade catalogue is written twice, once for the shop and once for the tools, and the two
-  have to be kept in step by hand. A tool whose upgrade is in one and not the other sells the
-  player a number that changes nothing.
-- The recorded sounds the event table asks for have mostly never been published: the manifest
-  carries two audio files. A missing file is a silent no-op, so the ghost announced its hunt, its
-  footfall and the things it threw in silence until they were synthesised. The recorded ones will
-  take over when the pipeline lands them.
+- The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
+  measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
+  agree, so a tool cannot sell the player a number that changes nothing.
+- The recorded sounds the event table asks for are published: the asset list carries 83
+  recordings, and `tools/inspect-sounds.ts` checks every sound id the tables name against that
+  list rather than against the generated manifest, which only exists after the CI asset pull.
+  Every one of them resolves, and the ones that do not have a recording are covered by a
+  procedural generator or a documented fallback.
+- The world-event vocabulary is closed. The kinds the world can raise live in one list in
+  `src/core/types.ts`, the type is derived from it, and a kind outside it does not compile.
+  Three events the game raises — the objective picked up, the objective put down and the
+  objective broken by the ghost — had been outside it and made no sound at all; they do now.
 - The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
   calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
   preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
@@ -178,10 +187,13 @@ npm run lint       # eslint and prettier
 npm run build      # production build
 npm run server     # the relay on :8787
 npm run test:e2e   # the browser suite (needs the relay and preview running)
+node tools/run-all-inspect.mjs                      # every inspector in the repository, in node
 node tools/run-inspect.mjs tools/inspect-level.ts   # the level, the spawn and the sightlines, measured in node
 node tools/run-inspect.mjs tools/inspect-payout.ts  # the split, the breakdown and the wallet
 node tools/run-inspect.mjs tools/inspect-tier.ts    # the tier reaching the gear, the readings and the kit
 node tools/run-inspect.mjs tools/inspect-ghosts.ts  # every ghost playing by its own description
+node tools/run-inspect.mjs tools/inspect-events.ts  # every world event and every tool making a sound
+node tools/check-lines.mjs                          # the repository stores LF, and it says so
 ```
 
 ### Heavy work belongs in CI
