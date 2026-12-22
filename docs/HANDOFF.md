@@ -121,6 +121,13 @@ These are open, and each one is written down rather than glossed over:
   of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
   is simpler than the live game's.
 - A departing host ends the contract rather than migrating authority to another player.
+- The relay keeps the room exactly, and it is measured rather than assumed. A peer that joins
+  another room leaves the first, a peer that joins the same room again is announced once and
+  keeps its identity, a departure is announced once, and a peer that has stopped answering is
+  dropped, so the roster never keeps an investigator nobody can reach. A frame whose declared
+  length is beyond the megabyte the relay accepts is refused before any of it is buffered, and
+  a frame of exactly that size is still served. `tools/inspect-relay.ts` proves all of it in
+  node, over the wire, with a client that speaks the framing by hand.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.
@@ -193,6 +200,7 @@ node tools/run-inspect.mjs tools/inspect-payout.ts  # the split, the breakdown a
 node tools/run-inspect.mjs tools/inspect-tier.ts    # the tier reaching the gear, the readings and the kit
 node tools/run-inspect.mjs tools/inspect-ghosts.ts  # every ghost playing by its own description
 node tools/run-inspect.mjs tools/inspect-events.ts  # every world event and every tool making a sound
+node tools/run-inspect.mjs tools/inspect-relay.ts   # the relay's rooms, identities, frames and heartbeat
 node tools/check-lines.mjs                          # the repository stores LF, and it says so
 ```
 
