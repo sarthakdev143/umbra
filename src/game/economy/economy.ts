@@ -320,10 +320,17 @@ class EconomyImpl implements Economy {
 
   applyPayout(payout: PublishedPayout, playerId: string): number {
     const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
-    if (this.paidContracts.has(contractId)) return 0;
+    // The guard is the contract id: the same night is never paid twice.
+    //
+    // A payout that carries no id cannot be told apart from another, so the
+    // guard is left off rather than collapsing every id-less payout onto one
+    // key. It used to collapse them all onto the empty string, so the first
+    // id-less payout was paid and every night after it was silently dropped:
+    // the money was never lost in the arithmetic, it was never paid at all.
+    if (contractId && this.paidContracts.has(contractId)) return 0;
     const share = payoutShare(payout, playerId);
     if (share <= 0) return 0;
-    this.paidContracts.add(contractId);
+    if (contractId) this.paidContracts.add(contractId);
     this.award(share);
     return share;
   }
