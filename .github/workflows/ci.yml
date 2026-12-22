@@ -104,16 +104,14 @@ jobs:
       - name: Install the Gravitas reliability runtime
         run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
       - name: The rules still hold
-        run: |
-          node tools/run-inspect.mjs tools/inspect-rules.ts
-          node tools/run-inspect.mjs tools/inspect-hunt.ts
-          node tools/run-inspect.mjs tools/inspect-identify.ts
-          node tools/run-inspect.mjs tools/inspect-lights.ts
-          node tools/run-inspect.mjs tools/inspect-sanity.ts
-          node tools/run-inspect.mjs tools/inspect-sounds.ts
-          node tools/run-inspect.mjs tools/inspect-payout.ts
-          node tools/run-inspect.mjs tools/inspect-tier.ts
-          node tools/run-inspect.mjs tools/inspect-ghosts.ts
+        # Every inspector in the repository, found by scanning tools/ for
+        # inspect-*.ts. The list used to be written out here, and an
+        # inspector that was not on it never ran anywhere: inspect-level.ts
+        # was written and nobody ever ran it. The runner finds them, so a
+        # new inspector is registered by being written.
+        run: node tools/run-all-inspect.mjs
+      - name: The line endings are LF
+        run: node tools/check-lines.mjs
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4
