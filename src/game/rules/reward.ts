@@ -31,7 +31,7 @@ import { getDifficultyProfile } from './difficulty.js';
  * on src/core and src/game/data.
  */
 export type RewardObjective =
-  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
+  'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic';
 
 export interface RewardBreakdown {
   /** The base award of the contract. */
