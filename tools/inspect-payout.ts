@@ -104,6 +104,24 @@ check(
   wallet.money + ' after the second night',
 );
 
+// A payout that carries no contract id cannot be told apart from another, so
+// the guard that stops the same night being paid twice has nothing to hold
+// on to. It used to collapse every id-less payout onto the empty string, so
+// the first one was paid and every night after it was silently dropped.
+const idless = createEconomy(0);
+const idlessFirst = idless.applyPayout({ ...split }, 'a');
+const idlessSecond = idless.applyPayout({ ...split }, 'a');
+check(
+  'a payout without a contract id is paid',
+  idlessFirst === mine,
+  idlessFirst + ' against ' + mine,
+);
+check(
+  'a payout without a contract id does not swallow the next night',
+  idlessSecond === mine && idless.money === mine * 2,
+  idlessSecond + ' on the second night, and ' + idless.money + ' in the wallet',
+);
+
 /* ------------------------------------------------------------ the breakdown */
 
 console.log('\nTHE BREAKDOWN');
