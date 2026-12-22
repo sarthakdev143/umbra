@@ -128,6 +128,14 @@ These are open, and each one is written down rather than glossed over:
   length is beyond the megabyte the relay accepts is refused before any of it is buffered, and
   a frame of exactly that size is still served. `tools/inspect-relay.ts` proves all of it in
   node, over the wire, with a client that speaks the framing by hand.
+- The contract's money travels once. The payout rides the match state and has no message of its
+  own, so a machine is handed the award once; the wallet remembers the contracts it has paid and
+  is the only authority on whether a night has been paid. The application used to keep a second
+  list of paid contracts of its own, and that one was wrong: it collapsed every payout without
+  a contract id onto a single key, so the first was paid and every night after it was dropped
+  before the wallet ever saw it. Every machine now also keeps the payout it was handed, so a
+  client's report says what the contract paid and what that investigator took, which it used to
+  leave out entirely.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.

@@ -150,6 +150,14 @@
     {
       "id": "AC-037",
       "statement": "The relay drops a peer that has stopped answering, so a room never keeps an investigator nobody can reach."
+    },
+    {
+      "id": "AC-038",
+      "statement": "The money travels once: the payout rides the match state and has no message of its own, so a machine is handed the award once and the contract id is the only guard against paying a night twice."
+    },
+    {
+      "id": "AC-039",
+      "statement": "Every machine's report says what the contract paid and what that investigator took, not only the host's."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -327,7 +335,8 @@
         "AC-022",
         "AC-023",
         "AC-024",
-        "AC-025"
+        "AC-025",
+        "AC-039"
       ],
       "timeout": 1500
     },
@@ -393,7 +402,7 @@
     {
       "id": "VAL-013",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-payout.ts"],
-      "criterion_ids": ["AC-025", "AC-033"],
+      "criterion_ids": ["AC-025", "AC-033", "AC-038"],
       "timeout": 600
     },
     {
