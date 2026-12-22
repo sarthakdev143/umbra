@@ -27,7 +27,7 @@
  */
 
 import { FOOTSTEP_SURFACES } from '../../audio/index.js';
-import type { Vec3 } from '../../core/types.js';
+import type { Vec3, WorldEventKind } from '../../core/types.js';
 
 /** Where a sound is heard. */
 export type SoundSpace = 'local' | 'spatial';
@@ -174,6 +174,65 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     ],
   },
 
+  /* The investigator picked the objective up, or put it down again.
+     Both used to make no sound at all: the kinds were not in the world-event
+     vocabulary, so they found no rule here and the item the contract was
+     about moved without a word. The variant picks the sound by what it is —
+     a bone, an urn or a relic. */
+  objectivePickup: {
+    sounds: [
+      rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
+      rec('wood_hit', { space: 'spatial', gain: 0.25, duration: 0.7 }),
+    ],
+    variants: {
+      urn: [
+        rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
+        rec('fall_impact', { space: 'spatial', gain: 0.22, duration: 0.7 }),
+      ],
+      relic: [
+        rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
+        rec('fall_impact', { space: 'spatial', gain: 0.22, duration: 0.7 }),
+      ],
+    },
+  },
+  objectiveDrop: {
+    sounds: [
+      rec('fall_impact', { space: 'spatial', gain: 0.6, duration: 1 }),
+      proc('staticBurst', { space: 'spatial', gain: 0.12, rate: 1.6, duration: 0.5 }),
+    ],
+    variants: {
+      bone: [rec('wood_hit', { space: 'spatial', gain: 0.65, duration: 0.9 })],
+      urn: [rec('glass_hit_metal', { space: 'spatial', gain: 0.55, duration: 0.9 })],
+      relic: [rec('fall_impact', { space: 'spatial', gain: 0.6, duration: 1 })],
+    },
+  },
+
+  /* The ghost broke the objective the investigator was carrying.
+     It used to make no sound at all: the event was raised with a kind that
+     was not in the world-event vocabulary, so it found no rule here and the
+     moment the contract was lost passed in silence. The variant picks the
+     sound by what was broken — a bone snaps, an urn shatters, a relic tears. */
+  objectiveDestroyed: {
+    sounds: [
+      rec('glass_break', { space: 'spatial', gain: 0.85, duration: 1.5 }),
+      proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
+    ],
+    variants: {
+      bone: [
+        rec('wood_hit', { space: 'spatial', gain: 0.9, duration: 1 }),
+        proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
+      ],
+      urn: [
+        rec('glass_break', { space: 'spatial', gain: 0.9, duration: 1.5 }),
+        rec('glass_debris', { space: 'spatial', gain: 0.5, duration: 1.2 }),
+      ],
+      relic: [
+        rec('impact_horror', { space: 'spatial', gain: 0.85, duration: 1.4 }),
+        proc('staticBurst', { space: 'spatial', gain: 0.3, rate: 0.9, duration: 0.9 }),
+      ],
+    },
+  },
+
   /* An investigator raised a crucifix. */
   crucifix: {
     sounds: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2.2 })],
@@ -314,6 +373,13 @@ export const TOOL_TABLE: Record<string, readonly EventSound[]> = {
   salt: [proc('staticBurst', { space: 'local', gain: 0.35, rate: 1.4, duration: 0.6 })],
   uv: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
   dots: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
+  /* The candle is lit with a lighter and then burns. It was the one tool in
+     the catalogue with no sound at all: the shop sold it, the loadout carried
+     it, the investigator could light it, and nothing came out. */
+  candle: [
+    rec('switch_click', { space: 'local', gain: 0.4, duration: 0.8 }),
+    proc('crucifixBurn', { space: 'local', gain: 0.18, rate: 1.4, duration: 1.6 }),
+  ],
   flashlight: [rec('switch_click', { space: 'local', gain: 0.45, duration: 1 })],
   pills: [rec('click_classic', { space: 'local', gain: 0.4, duration: 1 })],
   book: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
@@ -354,7 +420,7 @@ export function normalizeSurface(surface: string | undefined): string {
  * doors. Footsteps build their id from `data.surface`.
  */
 export function resolveEventSounds(
-  kind: string,
+  kind: WorldEventKind,
   data?: Record<string, unknown>,
 ): readonly EventSound[] {
   if (kind === 'footstep') {
@@ -397,6 +463,9 @@ export function resolveEventSounds(
 function variantOf(kind: string, data?: Record<string, unknown>): string {
   if (typeof data?.variant === 'string') return data.variant;
   if (typeof data?.state === 'string') return data.state;
+  // What was broken: a bone, an urn and a relic do not sound alike, and the
+  // objective event carries the kind of the item in `itemKind`.
+  if (typeof data?.itemKind === 'string') return data.itemKind;
   if (kind === 'door' && typeof data?.open === 'boolean') {
     return data.open ? 'open' : 'close';
   }

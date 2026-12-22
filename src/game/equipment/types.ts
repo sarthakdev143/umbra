@@ -2,7 +2,13 @@
  * Equipment contract. Implemented by src/game/equipment/index.ts.
  */
 
-import type { EvidenceId, PlayerId, ToolId, Vec3 } from '../../core/types';
+import type {
+  EvidenceId,
+  PlayerId,
+  ToolId,
+  Vec3,
+  WorldEventKind,
+} from '../../core/types';
 import type { TierProfile } from '../rules/tier.js';
 
 /**
@@ -95,9 +101,15 @@ export interface EquipmentContext {
   nearestProp: (kind: string) => { id: string; pos: Vec3 } | null;
   /** Random helper, deterministic per match seed. */
   random: () => number;
-  /** Emit a world event (footstep, click, static burst...). */
+  /**
+   * Emit a world event (footstep, click, static burst...).
+   *
+   * The kind is a `WorldEventKind`, not a string: a kind that is not in the
+   * vocabulary does not compile, so an event can never reach the audio
+   * director without a name the director can resolve.
+   */
   emit: (event: {
-    kind: string;
+    kind: WorldEventKind;
     pos?: Vec3;
     id?: string;
     data?: Record<string, unknown>;

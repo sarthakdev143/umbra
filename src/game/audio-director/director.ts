@@ -19,7 +19,7 @@
  */
 
 import type { AudioEngine, AudioHandle } from '../../audio/index.js';
-import type { Vec3 } from '../../core/types.js';
+import type { Vec3, WorldEventKind } from '../../core/types.js';
 import { ruleFor } from '../ghosts/rules.js';
 import {
   eventPosition,
@@ -31,9 +31,16 @@ import { LoopManager } from './loops.js';
 
 /** World events raised this frame. */
 export interface DirectorEvents {
-  /** World events raised this frame. */
+  /**
+   * World events raised this frame.
+   *
+   * The kind is a `WorldEventKind`, so the director is only ever handed an
+   * event it can resolve to a sound. It used to say `string`, which is how an
+   * event like `objectiveDestroyed` arrived here, found no rule and made no
+   * sound at all.
+   */
   events: {
-    kind: string;
+    kind: WorldEventKind;
     pos?: Vec3;
     id?: string;
     data?: Record<string, unknown>;
@@ -135,7 +142,7 @@ function voiceRangeOf(ghost: string | undefined): number | undefined {
  * itself. Any other sound carries as far as it always did.
  */
 function voiceRangeFor(ev: {
-  kind: string;
+  kind: WorldEventKind;
   data?: Record<string, unknown>;
 }): number | undefined {
   if (!GHOST_VOICE_EVENTS.has(ev.kind)) return undefined;
