@@ -526,8 +526,6 @@ const G = {
   deadPlayers: new Set<string>(),
   /** The payout the host published, and the share this machine took. */
   payout: null as PayoutPayload | null,
-  /** The contract this machine has already been paid for. */
-  paidContractId: null as string | null,
   /** The objective this machine has already reported to the host. */
   objectiveReported: null as 'done' | 'lost' | null,
   objectivePhotographed: false,
@@ -1079,8 +1077,9 @@ function startSession(transport: Transport): void {
       // machine reads the same outcome off the same state. The machine that
       // asks for the outcome does not get to decide it.
       if (state.phase === 'post_game' && G.phase !== 'post_game') {
-        // The payout travels with the state as well as in its own message,
-        // so a machine that hears one and not the other is still paid once.
+        // The payout travels with the state, so this machine is handed the
+        // money once: the state is the only channel it comes on, and the
+        // contract id in it is what stops the night being paid twice.
         if (state.payout) applyPayout(state.payout);
         void finishMatch(
           state.outcome ?? 'loss',
@@ -1090,11 +1089,6 @@ function startSession(transport: Transport): void {
     },
     onJournal: (entries) => {
       G.journalEntries = entries;
-    },
-    onPayout: (payout) => {
-      // The host published the split; this machine takes the share that
-      // belongs to it and nobody else's.
-      applyPayout(payout);
     },
     onEvent: (event) => {
       if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
@@ -1594,7 +1588,6 @@ async function startMatch(): Promise<void> {
   // the last one are gone.
   G.deadPlayers.clear();
   G.payout = null;
-  G.paidContractId = null;
   G.objectiveReported = null;
   G.session.match.payout = undefined;
   G.session.match.outcome = undefined;
@@ -3164,13 +3157,23 @@ function buildPayout(
  * Take this machine's share of the contract's money.
  *
  * The wallet is personal, so every machine credits itself and nobody else.
- * The contract id is the guard: a payout that arrives twice, or one left
- * over from an earlier contract, must not pay twice.
+ * The wallet is also the only authority on whether a night has been paid: it
+ * remembers the contracts it has paid, so a payout that arrives again — the
+ * state is published again and again — is paid once.
+ *
+ * The application used to keep its own list of paid contracts on top of the
+ * wallet's. That was two authorities and one of them wrong: it compared the
+ * contract ids as they came, so every payout that carried no id collapsed
+ * onto the empty string and every night after the first was dropped here,
+ * before the wallet ever saw it.
  */
 function applyPayout(payout: PayoutPayload): void {
   if (!G.economy) return;
-  if (G.paidContractId === payout.contractId) return;
-  G.paidContractId = payout.contractId;
+  // Every machine keeps the payout it was handed, so every results screen
+  // shows the same award and the same share. The client used to show
+  // neither: it had no payout of its own, so its report said how much was
+  // in the wallet and nothing about what the contract paid.
+  G.payout = payout;
   const share = G.economy.applyPayout(payout, G.selfId);
   if (share <= 0) return;
   saveWallet();
@@ -3222,11 +3225,11 @@ async function finishMatch(
     const payout = buildPayout(outcome, contractId);
     if (payout) {
       G.payout = payout;
+      // The payout travels with the state and nowhere else. It used to go
+      // out in a message of its own as well, so every machine was handed
+      // the same money twice and only the contract id kept it from being
+      // paid twice.
       G.session.match.payout = payout;
-      // The message goes out on its own, and the state carries the same
-      // payout, so a machine that hears one and not the other is still paid
-      // exactly once.
-      G.transport.send('all', { t: 'payout', payout });
     }
     G.session.match.phase = 'post_game';
     G.session.match.outcome = outcome;

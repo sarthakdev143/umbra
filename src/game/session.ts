@@ -30,19 +30,6 @@ export interface SessionCallbacks {
     events: WorldEvent[],
   ) => void;
   onJournal?: (entries: JournalEntry[]) => void;
-  /** The contract's payout, published by the host. */
-  onPayout?: (payout: {
-    total: number;
-    shares: Record<string, number>;
-    contractId: string;
-    breakdown?: {
-      base: number;
-      difficulty: number;
-      objective: number;
-      ghost: number;
-      survival: number;
-    };
-  }) => void;
   onChat?: (id: PlayerId, text: string) => void;
   onEvidence?: (entry: JournalEntry) => void;
   /** An event raised on this machine, so the host hears its own world too. */
@@ -117,7 +104,15 @@ export class GameSession {
     );
   }
 
-  /** Host: push the authoritative match state to everyone. */
+  /**
+   * Host: push the authoritative match state to everyone.
+   *
+   * The payout travels with the state and nowhere else. It used to travel
+   * twice — in a message of its own and inside the state — so every machine
+   * was handed the same money twice and only the contract id kept it from
+   * being paid twice. One channel, one payout, and the contract id is what
+   * stops a night being paid again.
+   */
   publishState(): void {
     if (!this.transport.isHost) return;
     this.transport.setAuthoritative(STATE_KEY, {
@@ -227,10 +222,6 @@ export class GameSession {
           this.cb.onPlayersChanged?.(this.match.players);
           this.publishState();
         }
-        break;
-      }
-      case 'payout': {
-        this.cb.onPayout?.(msg.payout);
         break;
       }
       case 'chat': {

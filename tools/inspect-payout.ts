@@ -9,6 +9,7 @@
  * Run: node tools/run-inspect.mjs tools/inspect-payout.ts
  */
 
+import { readFileSync } from 'node:fs';
 import {
   createEconomy,
   publishPayout,
@@ -120,6 +121,31 @@ check(
   'a payout without a contract id does not swallow the next night',
   idlessSecond === mine && idless.money === mine * 2,
   idlessSecond + ' on the second night, and ' + idless.money + ' in the wallet',
+);
+
+/* --------------------------------------------------------------- the route */
+
+/*
+ * The money used to travel twice: in a message of its own and inside the
+ * match state. Every machine was handed the same payout twice, and only the
+ * contract id kept it from being paid twice — which left the payout without
+ * an id free to be paid twice. It travels on the state now, and only on the
+ * state, so a machine is handed it once.
+ */
+const REPO_ROOT = new URL('../', import.meta.url);
+const protocol = readFileSync(new URL('src/net/protocol.ts', REPO_ROOT), 'utf8');
+const session = readFileSync(new URL('src/game/session.ts', REPO_ROOT), 'utf8');
+check(
+  'the payout has no message of its own',
+  !/t:\s*'payout'/.test(protocol),
+  'the protocol names ' +
+    (protocol.match(/t:\s*'payout'/g)?.length ?? 0) +
+    ' payout message(s)',
+);
+check(
+  'the payout travels with the match state',
+  /payout:\s*this\.match\.payout/.test(session),
+  'the state carries it',
 );
 
 /* ------------------------------------------------------------ the breakdown */

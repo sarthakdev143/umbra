@@ -52,8 +52,10 @@ export interface MatchState {
   /**
    * The contract's payout, published by the host.
    *
-   * The state carries it as well as the payout message, so a machine that
-   * hears one and not the other is still paid exactly once.
+   * It travels with the state and nowhere else, so a machine is handed the
+   * money once: the state is the channel every other part of the match
+   * travels on, and a late joiner reads the payout off it like everything
+   * else.
    */
   payout?: {
     total: number;
