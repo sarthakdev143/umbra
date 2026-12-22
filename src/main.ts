@@ -33,6 +33,7 @@ import type {
   PlayerState,
   Vec3,
   WorldEvent,
+  WorldEventKind,
   QualityLevel,
 } from './core/types';
 
@@ -2780,8 +2781,8 @@ function frame(now: number): void {
           return G.ghostLinger > 1.5;
         },
         random: () => G.session?.rng.next() ?? Math.random(),
-        emit: (event: { kind: string; pos?: Vec3 }) => {
-          G.session?.emit({ kind: event.kind as never, pos: event.pos });
+        emit: (event: { kind: WorldEventKind; pos?: Vec3 }) => {
+          G.session?.emit({ kind: event.kind, pos: event.pos });
         },
       });
 
@@ -3598,8 +3599,8 @@ function equipmentContext() {
     distanceToProp: () => Infinity,
     nearestProp: () => null,
     random: () => G.session?.rng.next() ?? Math.random(),
-    emit: (event: { kind: string; pos?: Vec3 }) => {
-      G.session?.emit({ kind: event.kind as never, pos: event.pos });
+    emit: (event: { kind: WorldEventKind; pos?: Vec3 }) => {
+      G.session?.emit({ kind: event.kind, pos: event.pos });
     },
     deploySalt: (pos: Vec3, radius: number) => {
       if (G.saltLeft <= 0) return false;

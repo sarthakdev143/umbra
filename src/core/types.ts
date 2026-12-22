@@ -74,33 +74,78 @@ export interface GhostSnapshot {
   targetId: PlayerId | null;
 }
 
-export type WorldEventKind =
-  | 'footstep'
-  | 'door'
-  | 'objectThrow'
-  | 'objectBreak'
-  | 'lightFlicker'
-  | 'ghostEvent'
-  | 'heartbeat'
-  | 'breath'
-  | 'playerDeath'
-  | 'ghostDeath'
-  | 'freeze'
-  | 'smudge'
-  | 'saltBreak'
+/**
+ * Every world event the game can raise.
+ *
+ * The list is the single source of truth: the type below is derived from it,
+ * so a kind that is not named here cannot be written into a `WorldEvent`
+ * without the compiler noticing. The set used to be a hand-written union that
+ * had fallen behind the code — the equipment system raised `spiritBox` and
+ * `emfRead`, the objective system raised `objectiveDestroyed`, and none of the
+ * three was in it. The mismatch was hidden by casting the kind to `never` on
+ * the way out, so the compiler could not catch it, and `objectiveDestroyed`
+ * reached the audio director, found no rule for itself and made no sound at
+ * all.
+ *
+ * The list is also a runtime value, so a validator can check that every kind
+ * in it resolves to a sound. See tools/inspect-events.ts.
+ */
+export const WORLD_EVENT_KINDS = [
+  'footstep',
+  'door',
+  'objectThrow',
+  'objectBreak',
+  'lightFlicker',
+  'ghostEvent',
+  'heartbeat',
+  'breath',
+  'playerDeath',
+  'ghostDeath',
+  'freeze',
+  'smudge',
+  'saltBreak',
   /** An investigator raised a crucifix. */
-  | 'crucifix'
-  | 'photograph'
-  | 'temperature'
-  | 'sanityDrain'
+  'crucifix',
+  'photograph',
+  'temperature',
+  'sanityDrain',
   /** The investigator is near the hidden objective. */
-  | 'objectiveHint'
+  'objectiveHint',
   /** The ghost pushed a ball across the floor. */
-  | 'ghostBall'
+  'ghostBall',
   /** The ghost put a lit candle or lamp out. */
-  | 'ghostCandle'
+  'ghostCandle',
   /** The ghost manifested the voodoo doll. */
-  | 'ghostDoll';
+  'ghostDoll',
+  /** The spirit box answered, or the EMF needle ticked to a new level. */
+  'spiritBox',
+  'emfRead',
+  /** The investigator picked the objective up, or put it down again. */
+  'objectivePickup',
+  'objectiveDrop',
+  /** The ghost destroyed the objective the investigator was carrying. */
+  'objectiveDestroyed',
+] as const;
+
+/**
+ * The kind of a world event.
+ *
+ * Derived from WORLD_EVENT_KINDS, so the two cannot drift apart.
+ */
+export type WorldEventKind = (typeof WORLD_EVENT_KINDS)[number];
+
+/**
+ * True when a string names a world event.
+ *
+ * The guard for the places where a kind arrives as a string rather than as a
+ * literal: a message off the wire, or a rule read out of a table.
+ */
+export function isWorldEventKind(value: unknown): value is WorldEventKind {
+  return (
+    typeof value === 'string' &&
+    (WORLD_EVENT_KINDS as readonly string[]).includes(value)
+  );
+}
 
 export interface WorldEvent {
   kind: WorldEventKind;
