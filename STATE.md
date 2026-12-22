@@ -547,3 +547,8 @@ profiling, Gameplay proximity swing).
   inspect-career / inspect-perf / inspect-bots PASS.
 - Pushed 91 commits to feat/studio-round. CI must confirm VAL-044 (Myling)
   green with VAL-005 / VAL-042 still green.
+
+## Round 96 — critique volumes (2026-12-23)
+
+- **CI 50683559856 on 27473ff: FAIL (1h1m27s).** VAL-005, VAL-006, VAL-042, VAL-044
+  failed; 22 ACs unfresh; shots job failed with 09-ghost:
