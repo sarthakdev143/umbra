@@ -21,6 +21,7 @@ import {
 import { DEFAULT_LOADOUT } from './game/equipment';
 import type { SpawnableProp } from './game/props';
 import { OBJECTIVE_LABELS, objectivePool, type ObjectiveKind } from './game/match';
+import { objectiveComplete as objectivesComplete } from './game/objectives/rules';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { getTool } from './game/data/equipment.js';
@@ -1630,8 +1631,7 @@ async function enterMatch(mapId: string, seed: number): Promise<void> {
     G.objectives &&
     (G.objectiveKind === 'bone' ||
       G.objectiveKind === 'urn' ||
-      G.objectiveKind === 'relic' ||
-      G.objectiveKind === 'escape')
+      G.objectiveKind === 'relic')
   ) {
     const item = G.objectives.spawn(G.objectiveKind, G.level, seed);
     const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
@@ -2963,39 +2963,22 @@ function updateAudio(dt: number): void {
 /**
  * Whether the contract's objective has been met.
  *
- * Every objective the lobby offers must be winnable, otherwise a player can pick one
- * and be unable to finish it.
+ * The rules live in src/game/objectives/rules.ts, where every objective the
+ * lobby offers has one, and where they can be measured. Every objective the
+ * lobby offers must be winnable, otherwise a player can pick one and be
+ * unable to finish it.
  */
 function objectiveComplete(): boolean {
-  const kind = G.objectiveKind;
-  if (kind === 'identify') {
-    // The contract is won when the team submits the ghost from the board, not
-    // the moment the board notices: the reading that names it is the last
-    // thing the investigator does, not the last thing the game does.
-    return false;
-  }
-  if (kind === 'bone' || kind === 'urn' || kind === 'relic') {
-    return (
-      !!G.objectives &&
-      G.objectives.carrierId === G.selfId &&
-      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
-    );
-  }
-  if (kind === 'photo' || kind === 'hunt') {
-    return G.objectivePhotographed;
-  }
-  if (kind === 'smudge') {
-    return G.objectiveSmudged;
-  }
-  if (kind === 'escape') {
-    // Getting out of the building with the objective done.
-    return (
-      !!G.objectives &&
-      G.objectives.carrierId === G.selfId &&
-      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
-    );
-  }
-  return false;
+  const objectives = G.objectives;
+  return objectivesComplete({
+    kind: G.objectiveKind,
+    carrying: objectives !== null && objectives.carrierId === G.selfId,
+    delivered:
+      objectives !== null &&
+      objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 }),
+    photographed: G.objectivePhotographed,
+    smudged: G.objectiveSmudged,
+  });
 }
 
 /** The line on the results screen for the objective that was completed. */
@@ -3007,12 +2990,8 @@ function objectiveWonText(): string {
       return 'You got the objective out of the building';
     case 'photo':
       return 'You photographed the ghost';
-    case 'hunt':
-      return 'You captured the ghost';
     case 'smudge':
       return 'You drove the ghost out with a smudge';
-    case 'escape':
-      return 'You got out of the building';
     default:
       return 'You identified the ghost';
   }

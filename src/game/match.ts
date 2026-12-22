@@ -14,8 +14,17 @@ import type {
   PlayerInfo,
 } from '../core/types';
 
-export type ObjectiveKind =
-  'identify' | 'photo' | 'smudge' | 'hunt' | 'bone' | 'urn' | 'relic' | 'escape';
+/**
+ * The objectives a contract can have.
+ *
+ * Every kind here has a rule behind it in src/game/objectives/rules.ts, and
+ * that is what makes the list safe: an objective with no rule is a contract
+ * nobody can finish. Two kinds used to live here with no rule at all —
+ * 'hunt', whose label promised the ghost's spirit at the van and which was
+ * actually finished by taking a photograph, and 'escape', which put nothing
+ * in the building and could not be finished in any way.
+ */
+export type ObjectiveKind = 'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic';
 
 export interface Objective {
   id: string;
@@ -118,19 +127,21 @@ export class Journal {
 export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
   // The relic is in every pool: the lobby was offering it at every tier
   // while it was in no pool at all, so it was on offer and legal nowhere.
-  if (difficulty === 'challenge') return ['identify', 'bone', 'urn', 'relic'];
-  if (difficulty === 'insane')
-    return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
-  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge', 'hunt', 'escape'];
+  //
+  // Every kind in a pool has to be one the game can finish, and the two
+  // that used to be here are gone: 'hunt' and 'escape' had no rule behind
+  // them, so a player who picked one was in a contract that could never be
+  // won and nothing said so.
+  if (difficulty === 'easy') return ['identify', 'bone', 'urn'];
+  if (difficulty === 'medium') return ['identify', 'bone', 'urn', 'photo'];
+  return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
 }
 
 export const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   identify: 'Identify the ghost using the evidence board',
   photo: 'Take a photo of the ghost',
   smudge: 'Burn a smudge to force the ghost out',
-  hunt: 'Hunt the ghost and bring its spirit to the van',
   bone: 'Find the bone and bring it to the van',
   urn: 'Find the urn and bring it to the van',
   relic: 'Find the relic and bring it to the van',
-  escape: 'Escape the building',
 };

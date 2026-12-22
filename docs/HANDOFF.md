@@ -140,6 +140,14 @@ These are open, and each one is written down rather than glossed over:
   who follows it lands in the same room. It used to carry only the room, which sent a guest
   looking on the other transport, where the host is not. A room whose host leaves before the
   night says so, rather than sitting there with no way to begin the contract and no reason why.
+- Every objective the lobby offers can be finished. The kind of an objective and the way it is
+  finished live in one table in `src/game/objectives/rules.ts`, so they cannot drift apart, and
+  `tools/inspect-objectives.ts` plays every objective the lobby offers through it and puts the
+  item of every carrying objective into a real building. The lobby used to offer two objectives
+  that no rule could finish: 'hunt', whose label promised the ghost's spirit at the van and
+  which was actually finished by a photograph, and 'escape', which put nothing in the building
+  and could not be finished in any way. A player who picked one was in a contract that could
+  never be won.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.

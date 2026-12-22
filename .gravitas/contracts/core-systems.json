@@ -166,6 +166,10 @@
     {
       "id": "AC-041",
       "statement": "The room says so when the host leaves before the night, instead of sitting there with no way to begin the contract and no reason why."
+    },
+    {
+      "id": "AC-042",
+      "statement": "Every objective the lobby offers can be finished: the kind of an objective and the way it is finished live in one table, so a contract that cannot be won cannot be offered."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -450,6 +454,12 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-relay.ts"],
       "criterion_ids": ["AC-034", "AC-035", "AC-036", "AC-037"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-020",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-objectives.ts"],
+      "criterion_ids": ["AC-042"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -471,7 +481,8 @@
     "VAL-016",
     "VAL-017",
     "VAL-018",
-    "VAL-019"
+    "VAL-019",
+    "VAL-020"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
