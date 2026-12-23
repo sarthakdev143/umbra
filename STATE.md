@@ -602,3 +602,26 @@ profiling, Gameplay proximity swing).
 - Next: re-run CI on feat/studio-round (5f75475) to confirm the fixed seed stabilises
   VAL-042/044, then resolve the main->studio-round 24-file reconciliation (studio base,
   fold PR 29's new fixes) and land PR 28 on main.
+
+## Round 100 — PR 29 reconciled into the studio round (2026-12-23)
+
+- PR #29 (arena branch) merged to main (d88d2e2, rebase). Then main merged into
+  feat/studio-round: 24 conflict files reconciled deliberately (85464f4).
+  Studio-side architecture kept where it was strictly more complete: session
+  owner/handover + onPayout channel, economy paidUnknown legacy-wallet guard,
+  reward BASE_REWARD=240 single source (check-data pins no config copy),
+  objectives table (match re-export, OBJECTIVE_RULES objects), relay signed
+  identities + backlog eviction. PR 29 folds kept: WORLD_EVENT_KINDS const array
+  vocabulary (spiritBox/emfRead/objectivePickup/Drop/Destroyed + three new sound
+  rules in events.ts), relay membership/heartbeat ideas where studio lacked them,
+  the inspector runner/binding/LF/gravitas-runtime checks in CI, and PR 29's new
+  multiplayer leave-before-night test (multiplayer.spec now passes e2e tsc).
+- Contract merged: studio's 54 ACs (50 + PR29's 4 sound/runner ACs as 51-54),
+  46 validators (44 + VAL-045 inspect-events, VAL-046 inspect-runner); all 33
+  inspectors on disk bound exactly (check-inspectors-bound passes).
+- Local gates on the merged tree: tsc (src+e2e) 0, eslint 0 errors, prettier clean,
+  check-data PASSED, check-lines 0 CR, all 33 inspectors PASS, vite build OK.
+- Added world-event vocabulary completion: objectivePickup/Drop/Destroyed now have
+  sound rules (procedural), emit shims typed WorldEventKind (no as-never casts),
+  inspect-audio-director reads the const array, inspect-events path fixed to
+  REPO_ROOT, inspect-runner bundle check fixed to the run's own dir.
