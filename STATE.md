@@ -625,3 +625,12 @@ profiling, Gameplay proximity swing).
   sound rules (procedural), emit shims typed WorldEventKind (no as-never casts),
   inspect-audio-director reads the const array, inspect-events path fixed to
   REPO_ROOT, inspect-runner bundle check fixed to the run's own dir.
+
+## Round 101 — VAL-042/044 fixes, merged tree pushed (2026-12-23)
+
+- From run 51335213211 artifacts, the three remaining reds and their fixes:
+  1. multiplayer.spec:169 (host leaves before the night): lobby showed no error.
+     Fix: peer-leave handler now sets the lobby error (toast.hostLeft) when the
+     owner leaves in the lobby phase. Handover mid-night unchanged.
+  2. multiplayer.spec:276 (YOUR SHARE): the merged test asserted two different
+     share labels (studio YOU
