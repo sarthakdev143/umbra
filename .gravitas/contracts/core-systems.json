@@ -222,6 +222,10 @@
     {
       "id": "AC-055",
       "statement": "Every roster ghost has a mechanically distinct silhouette, shaped eyes and a translucent manifestation: no two ghosts share measured geometry, and no eye geometry is a chevron."
+    },
+    {
+      "id": "AC-056",
+      "statement": "Every contract objective object reads as the thing it is named for: the bone is a full-length femur resting visibly (never buried in its crate), grounded, aged, and within triangle budget."
     }
   ],
   "non_goals": [
@@ -739,6 +743,16 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghost-avatar.ts"],
       "criterion_ids": ["AC-055"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-048",
+      "command": [
+        "node",
+        "tools/run-inspect.mjs",
+        "tools/inspect-objectives-meshes.ts"
+      ],
+      "criterion_ids": ["AC-056"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -788,7 +802,8 @@
     "VAL-044",
     "VAL-045",
     "VAL-046",
-    "VAL-047"
+    "VAL-047",
+    "VAL-048"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

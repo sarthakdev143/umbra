@@ -158,6 +158,63 @@ export function floorHeightAt(
 }
 
 /**
+ * When the contract drops an item inside a loose container prop - rooms keep
+ * crates at their centres and the bone can be placed on the same spot - the
+ * model rests on the container's rim instead of being buried behind its walls.
+ * The logical position stays where the contract published it; only the mesh
+ * is lifted, and only while that prop stays where it was.
+ */
+function containerRest(
+  level: LevelData,
+  x: number,
+  y: number,
+  z: number,
+): { restY: number; prop: THREE.Object3D; origin: THREE.Vector3 } | null {
+  const bounds = new THREE.Box3();
+  let best: { restY: number; prop: THREE.Object3D; origin: THREE.Vector3 } | null =
+    null;
+  level.group.updateMatrixWorld(true);
+  for (const candidate of level.props) {
+    // shortcut: only loose crates act as containers; add other kinds when they appear
+    if (candidate.kind !== 'crate') continue;
+    const object = level.group.getObjectByName('prop:' + candidate.id);
+    if (!object) continue;
+    bounds.setFromObject(object);
+    if (
+      x < bounds.min.x ||
+      x > bounds.max.x ||
+      z < bounds.min.z ||
+      z > bounds.max.z ||
+      bounds.max.y <= y + 0.01
+    ) {
+      continue;
+    }
+    if (!best || bounds.max.y + 0.004 > best.restY) {
+      best = {
+        restY: bounds.max.y + 0.004,
+        prop: object,
+        origin: object.position.clone(),
+      };
+    }
+  }
+  return best;
+}
+
+/** The rim height for an item still lying at the spot it was spawned on. */
+function restHeightOf(item: ObjectiveItem): number | null {
+  const data = item.mesh.userData;
+  const restY = data.restY as number | undefined;
+  const prop = data.restProp as THREE.Object3D | undefined;
+  const origin = data.restOrigin as THREE.Vector3 | undefined;
+  const spawn = data.restSpawn as { x: number; z: number } | undefined;
+  if (restY === undefined || !prop || !origin || !spawn) return null;
+  if (Math.abs(item.pos.x - spawn.x) > 0.02 || Math.abs(item.pos.z - spawn.z) > 0.02)
+    return null;
+  if (prop.position.distanceToSquared(origin) > 0.0025) return null;
+  return restY;
+}
+
+/**
  * Builds the item for a contract: the mesh, the deterministic spawn point and
  * the initial state. Returns null when the kind needs no physical item.
  */
@@ -193,6 +250,14 @@ export function createObjectiveItem(
   const mesh = createObjectiveMesh(kind);
   mesh.name = `objective:${kind}`;
   mesh.position.set(pos.x, pos.y, pos.z);
+  const rest = containerRest(level, pos.x, pos.y, pos.z);
+  if (rest) {
+    mesh.userData.restY = rest.restY;
+    mesh.userData.restProp = rest.prop;
+    mesh.userData.restOrigin = rest.origin;
+    mesh.userData.restSpawn = { x: pos.x, z: pos.z };
+    mesh.position.y = rest.restY;
+  }
 
   return {
     id: `objective-${kind}-${(seed >>> 0).toString(36)}`,
@@ -236,7 +301,13 @@ export function animateObjectiveItem(
 ): void {
   const bob = carried ? 0 : Math.sin(time * BOB_SPEED) * BOB_HEIGHT;
   item.mesh.rotation.y = time * SPIN_RATE[item.kind] * (carried ? 0.35 : 1);
-  setWorldPosition(item.mesh, item.pos.x, item.pos.y + bob + lift, item.pos.z);
+  const restY = carried ? null : restHeightOf(item);
+  setWorldPosition(
+    item.mesh,
+    item.pos.x,
+    (restY ?? item.pos.y) + bob + lift,
+    item.pos.z,
+  );
   // The relic's eyes are the seal made visible: dim while the readings
   // gate holds, bright when it lifts. Callers that pass no sealed state
   // leave the material at its authored intensity, as before.
