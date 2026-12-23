@@ -40,7 +40,8 @@
 
 import { joinRoom as trysteroJoinRoom, roles as trysteroRoles } from 'trystero';
 import type { MessageAction, UserState } from 'trystero';
-import { baseRoomId, hostUserId } from './protocol';
+import { t } from '../game/text/index.js';
+import { baseRoomId, hostUserId, namesNoRoom, normaliseRoomId } from './protocol';
 import { RoomLedger } from './room';
 import type {
   NetMessage,
@@ -198,21 +199,28 @@ export class TrysteroTransport implements Transport {
       ...(opts.turnConfig?.length ? { turnConfig: opts.turnConfig } : {}),
     };
 
-    const room = deps.joinRoom(
-      config,
-      opts.host ? opts.baseRoomId : (opts.joinRoomId ?? opts.baseRoomId),
-    );
+    // The room is named the way the room itself names it: one alphabet,
+    // one case. A code the host published upper-case names the same room when
+    // it is typed in lower-case, and a code that no host could have
+    // published names no room at all - the join is refused before the room is
+    // entered, and the player is told why.
+    const base = normaliseRoomId(opts.baseRoomId);
+    const join = normaliseRoomId(opts.joinRoomId ?? opts.baseRoomId);
+    if (namesNoRoom(base)) {
+      throw new Error(t('menu.join.error.unreachable'));
+    }
+    const room = deps.joinRoom(config, opts.host ? base : join);
     const self = await room.getSelf();
-    const t = new TrysteroTransport(room, opts.host, deps, config);
-    t.selfId = self.userId;
-    t.roomId = self.roomId;
-    t.ledger = new RoomLedger(t.selfId);
-    t.readPeers(room);
-    t.ledger.reset(t.roomOrder([...t.peers.keys()]));
+    const transport = new TrysteroTransport(room, opts.host, deps, config);
+    transport.selfId = self.userId;
+    transport.roomId = self.roomId;
+    transport.ledger = new RoomLedger(transport.selfId);
+    transport.readPeers(room);
+    transport.ledger.reset(transport.roomOrder([...transport.peers.keys()]));
 
-    t.bindRoom(room);
+    transport.bindRoom(room);
 
-    return t;
+    return transport;
   }
 
   /** True when this machine owns the room. */

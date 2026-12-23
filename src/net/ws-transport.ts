@@ -22,6 +22,7 @@
 
 import { t } from '../game/text/index.js';
 import { RoomLedger } from './room';
+import { namesNoRoom, normaliseRoomId } from './protocol';
 import type {
   NetMessage,
   PeerInfo,
@@ -53,6 +54,20 @@ export interface WsTransportOptions {
   maxPeers?: number;
   /** How long the relay may take to answer a join before it is called a failure. */
   joinTimeoutMs?: number;
+  /**
+   * True when this machine is opening the room rather than joining one that
+   * is already there.
+   *
+   * The machine that opens a room is alone in it for a moment, and that is
+   * right. A machine that joins a room that is already there must find
+   * somebody in it: a code that names a room nobody is in names no room, and
+   * the player is told so instead of being put in an empty room of their own
+   * and left waiting there.
+   *
+   * It is true unless the caller says otherwise, because a machine that
+   * opens a room is the one that named it.
+   */
+  opening?: boolean;
 }
 
 /**
@@ -116,6 +131,8 @@ export class WsTransport implements Transport {
   private droppedSelfId = '';
 
   private readonly opts: WsTransportOptions;
+  /** True when this machine is opening the room rather than joining one. */
+  private readonly opening: boolean;
   /** The room's order and its owner. The one place the answer comes from. */
   private ledger: RoomLedger;
   /** The socket in use. A socket that was replaced is ignored from then on. */
@@ -143,8 +160,25 @@ export class WsTransport implements Transport {
 
   constructor(opts: WsTransportOptions) {
     this.opts = opts;
-    this.roomId = opts.room;
+    // The room is named the way the room itself names it: one alphabet, one
+    // case. A code the host published upper-case names the same room when it
+    // is typed in lower-case.
+    this.roomId = normaliseRoomId(opts.room);
     this.ledger = new RoomLedger('');
+    this.opening = opts.opening ?? true;
+    if (namesNoRoom(this.roomId)) {
+      // A code that no host could have published names no room. The join is
+      // refused before a socket is opened, and the refusal is said out loud:
+      // the player is told the code is wrong instead of being put in an
+      // empty room of their own and left waiting there.
+      this.disposed = true;
+      queueMicrotask(() => {
+        const detail = t('menu.join.error.unreachable');
+        this.emit('status', { state: 'failed', detail });
+        this.failJoin(new Error(detail));
+      });
+      return;
+    }
     // The join is on a clock from the start: a relay that never answers is
     // said out loud rather than waited on for ever.
     this.startJoinTimer();
@@ -179,7 +213,7 @@ export class WsTransport implements Transport {
       ws.send(
         JSON.stringify({
           t: 'join',
-          room: this.opts.room,
+          room: this.roomId,
           // The id is the player's identity. A machine that comes back keeps
           // it, so the room's order, the roster and the payout split still mean
           // the same thing. The relay only names a machine that has no id.
@@ -283,6 +317,18 @@ export class WsTransport implements Transport {
         this.peers.clear();
         for (const p of this.ledger.roster) {
           if (p !== this.selfId) this.peers.set(p, { id: p });
+        }
+        // A machine that is joining a room that is already there, and that
+        // finds nobody in it, has a code that names no room. The join is
+        // refused and the player is told why, rather than the machine
+        // sitting in an empty room of its own for ever.
+        if (!this.opening && !previous && this.ledger.roster.length <= 1) {
+          const detail = t('menu.join.error.unreachable');
+          this.emit('status', { state: 'failed', detail });
+          this.disposed = true;
+          this.closeSocket();
+          this.failJoin(new Error(detail));
+          return;
         }
         const limit = this.opts.maxPeers ?? 0;
         if (limit > 0 && this.ledger.roster.length > limit) {

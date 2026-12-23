@@ -281,17 +281,79 @@ export interface Transport {
   onVoiceSignal?(cb: (peerId: string, signal: VoiceSignal) => void): () => void;
 }
 
+/**
+ * The alphabet a room code is written in.
+ *
+ * The letters I and O and the digits 0 and 1 are left out: those are the
+ * ones a player misreads on a screen, and a code that cannot be misread is a
+ * code that can be read out loud. Every code the game publishes is written
+ * in this alphabet, which is what makes a code that names no room tellable
+ * from one that does.
+ */
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** How long a room code is. */
+const ROOM_CODE_LENGTH = 6;
+
 /** 6-character human-friendly room code, e.g. 'K7QX4M'. */
 export function makeRoomCode(seed = Math.floor(Math.random() * 0xffffffff)): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let n = seed >>> 0;
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[n % alphabet.length];
-    n = Math.floor(n / alphabet.length) + (n % 7) * 1013904223;
+  for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+    out += ROOM_ALPHABET[n % ROOM_ALPHABET.length];
+    n = Math.floor(n / ROOM_ALPHABET.length) + (n % 7) * 1013904223;
     n >>>= 0;
   }
   return out;
+}
+
+/**
+ * The room id as the room itself names it.
+ *
+ * A code is written in one alphabet and one case: the host publishes it
+ * upper-case, and a player who types it in lower-case is naming the same
+ * room. The room id of a peer-to-peer room carries the host's own badge
+ * after a '~', and that part is left exactly as it is - it is the host's
+ * name, not the room's.
+ */
+export function normaliseRoomId(roomId: string): string {
+  const trimmed = roomId.trim();
+  const at = trimmed.indexOf('~');
+  if (at === -1) return trimmed.toUpperCase();
+  return trimmed.slice(0, at).toUpperCase() + trimmed.slice(at);
+}
+
+/**
+ * True when the string is a room code this game could have published.
+ *
+ * A room code is six characters from the game's alphabet, so a code that is
+ * not written that way names no room the game has ever opened.
+ */
+export function isRoomCode(roomId: string): boolean {
+  const code = normaliseRoomId(baseRoomId(roomId));
+  if (code.length !== ROOM_CODE_LENGTH) return false;
+  for (const ch of code) {
+    if (!ROOM_ALPHABET.includes(ch)) return false;
+  }
+  return true;
+}
+
+/**
+ * True when the room id was written like a room code but cannot be one.
+ *
+ * A code of the game's own length that carries a character the game's
+ * alphabet does not have is not a code this game could ever have published:
+ * no host has published one and no host will. It names no room, so the join
+ * is refused before a socket is opened and the player is told the code is
+ * wrong instead of being put in an empty room of their own.
+ *
+ * A room id of another length is not a code at all - it is a name - and is
+ * left to the room itself to refuse.
+ */
+export function namesNoRoom(roomId: string): boolean {
+  const code = normaliseRoomId(baseRoomId(roomId));
+  if (code.length !== ROOM_CODE_LENGTH) return false;
+  return !isRoomCode(code);
 }
 
 /** True when the identifier carries the Trystero host badge ('base~userId'). */
