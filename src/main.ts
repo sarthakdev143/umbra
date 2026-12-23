@@ -2840,9 +2840,13 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   spawnBots();
 
   G.entering = false;
-  // The ghost needs a body so the player can see it coming.
+  // The ghost needs a body so the player can see it coming — wearing THIS
+  // match's ghost: every roster entry has its own silhouette, so a body
+  // built for the wrong ghost is the wrong monster (CRITIQUE ship-blocker 1).
   if (!G.ghostAvatar && G.render) {
-    G.ghostAvatar = new GhostAvatar();
+    G.ghostAvatar = new GhostAvatar(
+      G.session?.match.ghostId ?? G.ghost?.state.id ?? G.ghostState?.id ?? 'spirit',
+    );
     G.render.scene.add(G.ghostAvatar.group);
   }
 
@@ -4089,6 +4093,8 @@ const botCtxScratch = {
   dt: 0,
   ghostPos: G.ghostState?.pos ?? null,
   ghostBlinded: G.ghostState?.mode === 'frozen',
+  ghostMode: G.ghostState?.mode,
+  ghostVisible: false,
   noMedication: G.profile?.noMedication ?? false,
   lastGhostPos: G.lastGhostPos,
   contractComplete: false,
@@ -4096,7 +4102,17 @@ const botCtxScratch = {
   findPath: (nav: unknown, from: Vec3, to: Vec3) =>
     G.levelGen?.findPath(nav as never, from, to) ?? null,
   random: () => G.session?.rng.next() ?? Math.random(),
-  useTool: (_toolId: string): boolean => false,
+  useTool: (
+    _toolId: string,
+  ):
+    | boolean
+    | {
+        evidence?: string;
+        tool?: string;
+        value?: number | string;
+        unreliable?: boolean;
+        recorded?: boolean;
+      } => false,
   say: (text: string): void => {
     if (currentBot) G.session?.chat(text, currentBot.id);
   },
@@ -4537,7 +4553,7 @@ function frame(now: number): void {
         // A bot uses a tool where it stands and records what it learns.
         // This closure is rebuilt per bot because it captures that bot's
         // own kit; everything else on the context is the shared scratch.
-        botCtxScratch.useTool = (toolId: string): boolean => {
+        botCtxScratch.useTool = (toolId: string) => {
           const eq = botEquipment;
           if (!eq) return false;
           // A pill puts the investigator who took it back on their feet.
@@ -4547,8 +4563,18 @@ function frame(now: number): void {
             equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
           );
           if (!reading || reading.negative) return false;
-          // Only a reading the journal knows about is evidence.
-          if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) return true;
+          // Only a reading the journal knows about is evidence. The bot is
+          // told WHICH reading was recorded (BotToolResult) so it can name
+          // the evidence and the room instead of filing a generic line.
+          if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) {
+            return {
+              evidence: reading.evidence,
+              tool: reading.tool,
+              value: reading.value,
+              unreliable: reading.unreliable,
+              recorded: false,
+            };
+          }
           G.session?.recordEvidence(
             reading.evidence,
             reading.tool,
@@ -4556,7 +4582,13 @@ function frame(now: number): void {
             bot.id,
             reading.unreliable,
           );
-          return true;
+          return {
+            evidence: reading.evidence,
+            tool: reading.tool,
+            value: reading.value,
+            unreliable: reading.unreliable,
+            recorded: true,
+          };
         };
         // Every field is overwritten before the update reads it; see the
         // scratch declaration above frame() for why reuse is sound.
@@ -4564,6 +4596,10 @@ function frame(now: number): void {
         botCtxScratch.dt = dt;
         botCtxScratch.ghostPos = G.ghostState?.pos ?? null;
         botCtxScratch.ghostBlinded = G.ghostState?.mode === 'frozen';
+        // Confirmed hunt/manifestation only: without these the bots cannot
+        // tell "it is hunting" from "something is close" and cry wolf.
+        botCtxScratch.ghostMode = G.ghostState?.mode;
+        botCtxScratch.ghostVisible = G.ghostState?.visible === true;
         botCtxScratch.noMedication = G.profile?.noMedication ?? false;
         botCtxScratch.lastGhostPos = G.lastGhostPos;
         botCtxScratch.contractComplete = G.contractComplete;
@@ -4588,7 +4624,20 @@ function frame(now: number): void {
 
     updateRemoteAvatars(dt);
 
-    // The ghost's body follows its simulation.
+    // The ghost's body follows its simulation. The silhouette is baked at
+    // construction, so when the match's ghost id differs from the body's —
+    // a later contract, or the id arriving after the body was built — the
+    // old body is disposed and rebuilt for the ghost that is actually here.
+    if (G.ghostAvatar && G.ghostState && G.render) {
+      const wantedGhostId =
+        G.session?.match.ghostId ?? G.ghost?.state.id ?? G.ghostState.id;
+      if (wantedGhostId && G.ghostAvatar.ghostId !== wantedGhostId) {
+        G.render.scene.remove(G.ghostAvatar.group);
+        G.ghostAvatar.dispose();
+        G.ghostAvatar = new GhostAvatar(wantedGhostId);
+        G.render.scene.add(G.ghostAvatar.group);
+      }
+    }
     if (G.ghostAvatar && G.ghostState) {
       G.ghostAvatar.update(
         G.ghostState.pos,

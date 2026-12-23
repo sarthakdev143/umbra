@@ -1,8 +1,37 @@
 /**
  * The ghost's body.
  *
- * The silhouette
+ * Thirty ghosts, thirty silhouettes
+ * ---------------------------------
+ * The roster had one hooded slug for every ghost: the same cowl, the same
+ * hem and a pair of pale dots that read as "^ ^" in the dark. A player who
+ * had learned the roster could not tell a Demon from a Spirit by looking at
+ * it, which is the first thing a ghost-hunting game has to let them do.
+ *
+ * Every roster entry now has its own row in GHOST_SILHOUETTES, and that row
+ * drives the geometry itself, not just a tint: height, build, hem flare,
+ * waist pinch, shoulder width, a lean and a hunch sheared into the whole
+ * figure, cowl width and drop, face opening, a trailing veil, a shoulder
+ * mantle, horns, arm length and hands, and a second cowl for The Twins.
+ * The eyes are built from an explicit shape per ghost too - round pits,
+ * horizontal slits, vertical needles, a single eye, hollow rings or a trio -
+ * and never a chevron. The body, hollow and eyes stay exactly three meshes
+ * (one draw call for the figure) because every extra piece is merged into
+ * the body geometry, and profile point counts stay low for weak GPUs.
+ *
+ * The default id is the Spirit, the classic hooded figure, so the original
+ * baseline silhouette is still the one a bare `new GhostAvatar()` draws.
+ *
+ * Manifestation
  * -------------
+ * A ghost is a presence, not a solid prop. The material's `opacity` still
+ * follows the resolve/distance contract the game and the perf inspector
+ * rely on, but the shader caps the rendered alpha at MANIFEST_ALPHA and
+ * adds a small per-ghost vertex wobble, so even a hunting ghost up close is
+ * translucent and slightly wrong instead of resolving into a solid body.
+ *
+ * The silhouette
+ * --------------
  * A shrouded, hooded figure, 1.99 m from the floorboards to the peak of the
  * cowl:
  *
@@ -16,41 +45,23 @@
  *     by a brow, so what is left between them is a hollow;
  *   - a dark ellipsoid filling that hollow, so the face is a void and never a
  *     pale ball on a stick;
- *   - two cold eyes floating in the void, the only bright things on it;
+ *   - eyes floating in the void, the only bright things on it;
  *   - two sleeves hanging at the sides, proud of the robe, so the shape reads
  *     as a person.
  *
- * Why the old body failed
- * -----------------------
- * It was a capsule for a torso, a pale sphere for a head and a ConeGeometry
- * for a skirt. A cone with a flat base is a traffic cone and a pale sphere on
- * a stick is a lollipop: together they read as a piece of road equipment
- * rather than a presence in the room. The cone's base also floated: it stopped
- * 0.10 m above the floor and the body drifted another 0.05 m up and down, so
- * the figure hung in the air over the floorboards with a hard edge under it.
- *
- * Why the silhouette was a scatter of shards
- * -------------------------------------
- * The figure was five meshes: the robe, the cowl, the brow and the two
- * sleeves, each with its own cold rim around it, all of them translucent and
- * all of them drawn over each other. What the player saw was therefore a set
- * of bright-edged pieces lying on top of one another rather than a person,
- * and a player photographed shards.
- *
- * The parts are one surface and one draw call now, so the rim belongs to the
+ * The parts are one surface and one draw call, so the rim belongs to the
  * figure and not to its pieces. The robe is dark grey rather than black as
  * well: the cold rim is an emissive edge, and on a body that is almost black
- * it was the only thing there was to see, while the torch's light had
- * nothing to land on and the robe was a hole in the picture. A body that
- * reflects a little of the light is cloth, and cloth in a torch beam reads.
+ * it was the only thing there was to see.
  *
  * How the hem dissolves
  * ---------------------
  * The robe reaches a little below the floor and the fragment shader fades the
- * alpha of everything below 0.22 m, so the bottom of the robe melts into the
- * floorboards instead of ending in a rim of geometry. The fade is keyed off
- * the mesh's own Y, which is why every piece of the figure is modelled at its
- * true height above the floor rather than positioned around a local origin.
+ * alpha of everything below HEM_HIGH (per ghost), so the bottom of the robe
+ * melts into the floorboards instead of ending in a rim of geometry. The fade
+ * is keyed off the mesh's own Y, which is why every piece of the figure is
+ * modelled at its true height above the floor rather than positioned around a
+ * local origin.
  *
  * Where the floor is
  * ------------------
@@ -62,33 +73,24 @@
  * How the body moves
  * -----------------
  * The ghost is simulated on the host and nowhere else, so a client never
- * decides where the ghost is: it is told. What the client was doing was
- * drawing that position as it arrived, so a position that came late or came
- * in one piece put the body in a new place in a single frame and the ghost
- * teleported across the room.
- *
- * The body is therefore given the last position it was told about and the
- * time it was seen, and it draws itself moving there: the gap between the
- * body and the position closes at a bounded pace, so the picture glides
- * whether the room speaks fifteen times a second or sixty. A gap too large
- * to be a correction is not walked at all - the body is simply there,
- * because a body that slid across the building for three seconds is worse
- * than one that blinks.
+ * decides where the ghost is: it is told. The body follows the last position
+ * it was told about at a bounded pace, so a late or late-arriving position
+ * is a glide and never a teleport; a gap too large to be a correction snaps
+ * in one frame.
  *
  * Why the rim is front-only
  * -------------------------
  * Every lathed part has an inside as well as an outside, and the rim glow
- * used to be added to both. The inside of the cowl and the far wall of the
- * robe therefore lit up pale blue as well, and what the player saw was a
- * washed-out glowing shell rather than a dark figure with a lit outline. The
- * rim is now added only where the surface faces the viewer and only with a
- * tight falloff, so the body stays dark and the outline is what catches the
- * light. Inside the cowl the hollow is filled by a larger void so no lit
- * inner cloth shows through around the eyes.
+ * used to be added to both. The rim is now added only where the surface faces
+ * the viewer and only with a tight falloff, so the body stays dark and the
+ * outline is what catches the light. The facing term also drives the alpha:
+ * the middle is thinner than the edge, so the room shows through the body
+ * and the outline carries the shape.
  */
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { GhostId } from '../data/ghosts';
 
 /** The robe: radius and height above the floor, hem first. */
 const ROBE_PROFILE: ReadonlyArray<readonly [number, number]> = [
@@ -125,13 +127,16 @@ const HOOD_PROFILE: ReadonlyArray<readonly [number, number]> = [
   [0.0, 1.99],
 ];
 
+/** Canonical height of the cowl's base and peak (before scaling). */
+const HOOD_BASE_Y = 1.4;
+const HOOD_PEAK_Y = 1.99;
+
 /**
  * The cowl leans forward a little over the face, like cloth with a weight on
  * the brow. The base of the cowl stays on the shoulders and the peak comes
  * forward, which breaks the symmetrical dome.
  */
 const HOOD_TILT = -0.06;
-const HOOD_PIVOT_Y = 1.4;
 
 /** Index of the cowl profile point that is the rim of the face opening. */
 const COWL_RIM = 3;
@@ -179,6 +184,17 @@ const FAR_OPACITY = 0.35;
 const SOLID_OPACITY = 0.75;
 
 /**
+ * Ceiling on the figure's rendered alpha.
+ *
+ * The material `opacity` is the contract callers read (near and hunting it is
+ * above SOLID_OPACITY), but a manifested ghost must never paint as opaque
+ * plastic: the shader multiplies its alpha by this, so even the edge of a
+ * hunting ghost is visibly see-through and the room shows through its middle
+ * far more again.
+ */
+export const MANIFEST_ALPHA = 0.62;
+
+/**
  * How long the body takes to close on the position it was told about.
  *
  * The gap between the body and the position decays like this, so the body
@@ -224,8 +240,616 @@ const STALE_MS = 1500;
 /** Height at which the robe has faded away completely. */
 const HEM_LOW = 0;
 
-/** Height at which the robe is solid again. */
-const HEM_HIGH = 0.22;
+/** Shape of the eyes in the hollow. Never chevrons. */
+export type EyeShape = 'pits' | 'slits' | 'needles' | 'single' | 'rings' | 'trio';
+
+/**
+ * One ghost's body. Every field is a measurement in metres or radians in the
+ * canonical figure (Spirit standing 1.99 m tall), transformed into geometry
+ * before the mesh is merged. Nothing here is a tint-only variation.
+ */
+export interface GhostSilhouette {
+  /** Peak height of the cowl above the floor, metres. */
+  height: number;
+  /** Overall radial scale of robe and cowl. */
+  bulk: number;
+  /** Extra hem radius multiplier (1 = base flare). */
+  hemFlare: number;
+  /** Waist radius multiplier around y = 0.94. */
+  waist: number;
+  /** Shoulder radius multiplier around y = 1.34. */
+  shoulder: number;
+  /** Sideways shear of the upper body, metres (negative leans left). */
+  lean: number;
+  /** Forward shear of the upper body, metres. */
+  hunch: number;
+  /** Cowl width multiplier. */
+  hoodWidth: number;
+  /** Cowl rise: <1 squashes the head into the shoulders, >1 stretches it. */
+  hoodRise: number;
+  /** Extra cowl forward tilt, radians. */
+  hoodTilt: number;
+  /** Opening cut into the front of the cowl, radians. */
+  faceGap: number;
+  /** Length of a trailing back veil, metres (0 = none). */
+  veil: number;
+  /** How much the veil flares outward at its hem, metres. */
+  veilFlare: number;
+  /** Shoulder mantle size, 0..1 (0 = none). */
+  collar: number;
+  /** Horn length, metres (0 = none). */
+  horns: number;
+  /** Sideways offset of the horn bases, metres. */
+  hornSpread: number;
+  /** Sleeve capsule length, metres (0 = no arms). */
+  armLength: number;
+  /** Sleeve centre height, metres. */
+  armY: number;
+  /** Sleeve sideways offset, metres. */
+  armSpread: number;
+  /** Whether a hand hangs at the end of each sleeve. */
+  hand: boolean;
+  /** Whether a second cowl grows beside the first (The Twins). */
+  twin: boolean;
+  /** Height at which the hem has fully dissolved, metres. */
+  hemHigh: number;
+  /** Vertex wobble amplitude multiplier (manifestation wrongness). */
+  distort: number;
+  /** Robe colour. */
+  tint: number;
+  /** Rim light colour. */
+  rim: number;
+  eyes: {
+    shape: EyeShape;
+    /** Canonical height of the eyes before hood scaling. */
+    y: number;
+    /** Half the distance between paired eyes, metres. */
+    spacing: number;
+    /** Eye size multiplier. */
+    scale: number;
+    /** Eye brightness multiplier. */
+    glow: number;
+    /** Eye colour. */
+    color: number;
+  };
+}
+
+/** The classic Spirit: the baseline silhouette the game shipped with. */
+const SPIRIT: GhostSilhouette = {
+  height: 1.99,
+  bulk: 1,
+  hemFlare: 1,
+  waist: 1,
+  shoulder: 1,
+  lean: 0,
+  hunch: 0,
+  hoodWidth: 1,
+  hoodRise: 1,
+  hoodTilt: 0,
+  faceGap: FACE_GAP,
+  veil: 0,
+  veilFlare: 0,
+  collar: 0,
+  horns: 0,
+  hornSpread: 0.15,
+  armLength: 0.42,
+  armY: 1.1,
+  armSpread: 0.262,
+  hand: false,
+  twin: false,
+  hemHigh: 0.22,
+  distort: 0.8,
+  tint: 0x121922,
+  rim: 0x9fc6f0,
+  eyes: {
+    shape: 'pits',
+    y: 1.56,
+    spacing: 0.05,
+    scale: 1,
+    glow: 1,
+    color: 0xd8e4f0,
+  },
+};
+
+/** Builds a full spec from the Spirit baseline plus a ghost's overrides. */
+function H(
+  over: Partial<Omit<GhostSilhouette, 'eyes'>> & {
+    eyes?: Partial<GhostSilhouette['eyes']>;
+  },
+): GhostSilhouette {
+  return {
+    ...SPIRIT,
+    ...over,
+    eyes: { ...SPIRIT.eyes, ...over.eyes },
+  };
+}
+
+/**
+ * The per-ghost silhouette table. Every roster id has a row, and every row
+ * differs from every other row in at least one measured dimension (height,
+ * build, hood, veil, limbs, horns, eyes) - not only in colour.
+ */
+export const GHOST_SILHOUETTES = {
+  aswang: H({
+    height: 1.88,
+    bulk: 0.94,
+    hemFlare: 0.86,
+    shoulder: 1.12,
+    lean: 0.1,
+    hunch: 0.14,
+    hoodWidth: 0.94,
+    hoodRise: 0.96,
+    veil: 0.35,
+    veilFlare: 0.18,
+    armLength: 0.62,
+    hand: true,
+    tint: 0x1c1614,
+    rim: 0xd8a878,
+    eyes: { shape: 'needles', spacing: 0.052, scale: 0.95, glow: 0.9, color: 0xffd8a0 },
+  }),
+  banshee: H({
+    height: 2.08,
+    bulk: 0.86,
+    hemFlare: 1.25,
+    shoulder: 0.9,
+    hunch: 0.08,
+    hoodWidth: 0.88,
+    hoodRise: 1.02,
+    veil: 0.95,
+    veilFlare: 0.35,
+    armLength: 0,
+    tint: 0x161b26,
+    rim: 0xb8c8ff,
+    eyes: { shape: 'slits', spacing: 0.05, scale: 1, glow: 0.85, color: 0xcfe0ff },
+  }),
+  dayan: H({
+    height: 1.82,
+    bulk: 0.92,
+    hemFlare: 0.78,
+    hoodWidth: 0.95,
+    hoodRise: 0.85,
+    lean: -0.06,
+    veil: 0.25,
+    veilFlare: 0.1,
+    armLength: 0.3,
+    armY: 1.12,
+    tint: 0x1f1a24,
+    rim: 0xc9a8e0,
+    eyes: { shape: 'pits', spacing: 0.045, scale: 0.85, glow: 0.8, color: 0xd8c8f0 },
+  }),
+  deildegast: H({
+    height: 2.18,
+    bulk: 0.88,
+    hemFlare: 0.9,
+    shoulder: 1.15,
+    hunch: 0.02,
+    hoodWidth: 0.86,
+    armLength: 0.66,
+    hand: true,
+    tint: 0x181e1a,
+    rim: 0xa8d0b0,
+    eyes: { shape: 'needles', spacing: 0.055, scale: 1.05, glow: 0.9, color: 0xd8ffe0 },
+  }),
+  demon: H({
+    height: 2.12,
+    bulk: 1.18,
+    hemFlare: 1.05,
+    shoulder: 1.28,
+    hunch: 0.05,
+    hoodWidth: 0.92,
+    collar: 0.8,
+    horns: 0.3,
+    armLength: 0.58,
+    hand: true,
+    tint: 0x231516,
+    rim: 0xff8a6a,
+    eyes: { shape: 'slits', spacing: 0.055, scale: 1.15, glow: 1.1, color: 0xffb090 },
+  }),
+  deogen: H({
+    height: 1.72,
+    bulk: 1.22,
+    hemFlare: 1.1,
+    shoulder: 1.18,
+    hunch: 0.24,
+    hoodWidth: 1.05,
+    hoodRise: 0.82,
+    armLength: 0.5,
+    armY: 1.02,
+    armSpread: 0.29,
+    hand: true,
+    tint: 0x1d211b,
+    rim: 0x9fbf9a,
+    eyes: {
+      shape: 'single',
+      y: 1.55,
+      spacing: 0,
+      scale: 1.1,
+      glow: 0.7,
+      color: 0xcfe0c0,
+    },
+  }),
+  gallu: H({
+    height: 2.02,
+    bulk: 1.08,
+    hemFlare: 1.15,
+    shoulder: 1.22,
+    hoodRise: 0.96,
+    collar: 0.5,
+    horns: 0.18,
+    hornSpread: 0.16,
+    armLength: 0.46,
+    hand: true,
+    tint: 0x1d1a1f,
+    rim: 0xbfa8c8,
+    eyes: { shape: 'slits', spacing: 0.055, scale: 1, glow: 0.95, color: 0xe0d0ff },
+  }),
+  goryo: H({
+    height: 1.95,
+    bulk: 0.9,
+    hemFlare: 1.02,
+    shoulder: 0.95,
+    lean: 0.05,
+    hoodWidth: 0.94,
+    hoodRise: 0.94,
+    veil: 0.4,
+    veilFlare: 0.14,
+    armLength: 0,
+    tint: 0x141b20,
+    rim: 0x8fd0d8,
+    eyes: { shape: 'rings', spacing: 0.05, scale: 1, glow: 0.8, color: 0x9fe0e8 },
+  }),
+  hantu: H({
+    height: 2.04,
+    bulk: 0.9,
+    hemFlare: 0.95,
+    shoulder: 1.05,
+    lean: 0.03,
+    hoodWidth: 1.1,
+    hoodRise: 0.9,
+    collar: 0.35,
+    armLength: 0.4,
+    armY: 1.12,
+    hand: true,
+    tint: 0x121c28,
+    rim: 0x9fd8ff,
+    eyes: { shape: 'pits', spacing: 0.06, scale: 0.8, glow: 0.95, color: 0xc0e8ff },
+  }),
+  jinn: H({
+    height: 2.22,
+    bulk: 0.84,
+    hemFlare: 0.72,
+    shoulder: 1.05,
+    lean: -0.04,
+    hoodWidth: 0.82,
+    hoodRise: 1.02,
+    armLength: 0.6,
+    hand: true,
+    tint: 0x221b11,
+    rim: 0xe0b060,
+    eyes: { shape: 'trio', spacing: 0.045, scale: 1, glow: 1.05, color: 0xffe0a0 },
+  }),
+  kormos: H({
+    height: 2.06,
+    bulk: 1.06,
+    shoulder: 1.15,
+    hunch: 0.16,
+    hoodWidth: 0.98,
+    hoodRise: 0.92,
+    collar: 0.45,
+    armLength: 0.64,
+    armY: 1.04,
+    hand: true,
+    tint: 0x1b1a16,
+    rim: 0xb0a890,
+    eyes: { shape: 'pits', spacing: 0.05, scale: 0.6, glow: 0.35, color: 0xd8d0b8 },
+  }),
+  mare: H({
+    height: 1.9,
+    hemFlare: 1.04,
+    shoulder: 1.1,
+    lean: -0.08,
+    hunch: 0.18,
+    hoodWidth: 1.06,
+    hoodRise: 0.9,
+    collar: 0.25,
+    armLength: 0.34,
+    hand: true,
+    tint: 0x1b1720,
+    rim: 0x8a78a8,
+    eyes: { shape: 'needles', spacing: 0.048, scale: 0.9, glow: 0.75, color: 0xc8b0ff },
+  }),
+  moroi: H({
+    height: 2.15,
+    bulk: 0.82,
+    hemFlare: 0.88,
+    shoulder: 0.98,
+    hoodWidth: 0.85,
+    hoodRise: 0.98,
+    veil: 0.7,
+    veilFlare: 0.2,
+    armLength: 0,
+    tint: 0x1f1a1b,
+    rim: 0xc0a0a8,
+    eyes: { shape: 'slits', spacing: 0.05, scale: 0.95, glow: 0.85, color: 0xffc8d0 },
+  }),
+  myling: H({
+    height: 1.62,
+    bulk: 0.86,
+    hemFlare: 0.9,
+    lean: 0.03,
+    hunch: 0.06,
+    hoodWidth: 1.04,
+    hoodRise: 1.05,
+    armLength: 0.26,
+    armY: 1.14,
+    tint: 0x181d22,
+    rim: 0xa8c0d8,
+    eyes: { shape: 'pits', spacing: 0.042, scale: 1, glow: 0.9, color: 0xd8ecff },
+  }),
+  obake: H({
+    height: 1.86,
+    bulk: 1.02,
+    hemFlare: 1.22,
+    shoulder: 1.1,
+    lean: 0.09,
+    hunch: 0.1,
+    hoodWidth: 0.96,
+    hoodRise: 0.94,
+    armLength: 0.52,
+    hand: true,
+    tint: 0x1a1c1a,
+    rim: 0xa0c8a8,
+    eyes: { shape: 'rings', spacing: 0.052, scale: 1.05, glow: 0.85, color: 0xb8f0c8 },
+  }),
+  obambo: H({
+    height: 1.98,
+    bulk: 1.12,
+    hemFlare: 1.28,
+    shoulder: 1.2,
+    hunch: 0.12,
+    hoodWidth: 1.1,
+    hoodRise: 0.88,
+    collar: 0.6,
+    armLength: 0.44,
+    hand: true,
+    tint: 0x1b1816,
+    rim: 0xc8b090,
+    eyes: { shape: 'pits', spacing: 0.07, scale: 1.1, glow: 0.9, color: 0xffe8c0 },
+  }),
+  oni: H({
+    height: 2.08,
+    bulk: 1.24,
+    hemFlare: 1.12,
+    shoulder: 1.32,
+    hunch: 0.06,
+    hoodRise: 0.94,
+    collar: 0.75,
+    horns: 0.26,
+    armLength: 0.6,
+    armY: 1.06,
+    hand: true,
+    tint: 0x241711,
+    rim: 0xff8060,
+    eyes: { shape: 'slits', spacing: 0.06, scale: 1.2, glow: 1.1, color: 0xffb080 },
+  }),
+  onryo: H({
+    height: 1.8,
+    bulk: 0.84,
+    hemFlare: 1.3,
+    shoulder: 0.88,
+    lean: 0.06,
+    hoodWidth: 0.9,
+    hoodRise: 0.9,
+    veil: 0.85,
+    veilFlare: 0.3,
+    armLength: 0,
+    hemHigh: 0.4,
+    tint: 0x15191f,
+    rim: 0x9aa8c8,
+    eyes: {
+      shape: 'single',
+      y: 1.55,
+      spacing: 0,
+      scale: 1,
+      glow: 0.65,
+      color: 0xc8d8f0,
+    },
+  }),
+  phantom: H({
+    height: 2.05,
+    bulk: 0.88,
+    hemFlare: 0.92,
+    shoulder: 0.96,
+    lean: -0.07,
+    hunch: 0.05,
+    hoodWidth: 0.9,
+    hoodRise: 0.95,
+    veil: 0.45,
+    veilFlare: 0.16,
+    armLength: 0.38,
+    tint: 0x151a20,
+    rim: 0x90b8d0,
+    eyes: {
+      shape: 'single',
+      y: 1.55,
+      spacing: 0,
+      scale: 0.9,
+      glow: 0.8,
+      color: 0xb8d8f0,
+    },
+  }),
+  poltergeist: H({
+    height: 1.84,
+    bulk: 1.04,
+    hemFlare: 1.02,
+    shoulder: 1.14,
+    hunch: 0.14,
+    hoodWidth: 1.02,
+    hoodRise: 0.92,
+    collar: 0.2,
+    armLength: 0.56,
+    armSpread: 0.32,
+    hand: true,
+    tint: 0x1c1a1d,
+    rim: 0xc0b0c8,
+    eyes: { shape: 'needles', spacing: 0.05, scale: 1, glow: 0.95, color: 0xe8d8ff },
+  }),
+  raiju: H({
+    height: 2,
+    bulk: 0.96,
+    hemFlare: 0.98,
+    shoulder: 1.14,
+    hoodWidth: 0.98,
+    hoodRise: 0.96,
+    collar: 0.3,
+    horns: 0.32,
+    hornSpread: 0.11,
+    armLength: 0.5,
+    armY: 1.08,
+    hand: true,
+    tint: 0x141a22,
+    rim: 0x90d0ff,
+    eyes: { shape: 'needles', spacing: 0.055, scale: 1.1, glow: 1.15, color: 0xd0f0ff },
+  }),
+  revenant: H({
+    height: 2.28,
+    bulk: 0.8,
+    hemFlare: 0.8,
+    shoulder: 1.1,
+    hunch: 0.12,
+    hoodWidth: 0.82,
+    armLength: 0.68,
+    armY: 1.02,
+    hand: true,
+    tint: 0x1f1d18,
+    rim: 0xb8b090,
+    eyes: { shape: 'needles', spacing: 0.046, scale: 1, glow: 0.9, color: 0xf0e8c0 },
+  }),
+  shade: H({
+    height: 1.68,
+    bulk: 1.06,
+    hemFlare: 1.18,
+    shoulder: 1.06,
+    hunch: 0.22,
+    hoodWidth: 1.08,
+    hoodRise: 0.78,
+    collar: 0.15,
+    armLength: 0.3,
+    tint: 0x161a1f,
+    rim: 0x7f90b0,
+    eyes: { shape: 'pits', spacing: 0.055, scale: 0.8, glow: 0.45, color: 0xb0c0e0 },
+  }),
+  spirit: H({}),
+  thaye: H({
+    height: 1.78,
+    bulk: 0.9,
+    hemFlare: 0.95,
+    shoulder: 0.98,
+    lean: 0.04,
+    hoodWidth: 0.94,
+    hoodRise: 0.9,
+    veil: 0.2,
+    veilFlare: 0.1,
+    armLength: 0.32,
+    armY: 1.12,
+    tint: 0x1b1f1c,
+    rim: 0xa8c0b8,
+    eyes: { shape: 'pits', spacing: 0.048, scale: 0.9, glow: 0.9, color: 0xd8f0e8 },
+  }),
+  the_mimic: H({
+    height: 2.06,
+    hemFlare: 1.08,
+    shoulder: 1.08,
+    lean: 0.12,
+    hunch: 0.08,
+    hoodWidth: 1.02,
+    hoodRise: 0.93,
+    faceGap: 1.45,
+    veil: 0.5,
+    veilFlare: 0.18,
+    armLength: 0.54,
+    hand: true,
+    tint: 0x1c1d21,
+    rim: 0xb0b8d0,
+    eyes: { shape: 'trio', spacing: 0.05, scale: 1.05, glow: 1, color: 0xd8d8ff },
+  }),
+  the_twins: H({
+    height: 1.92,
+    bulk: 0.88,
+    shoulder: 0.92,
+    hoodWidth: 0.82,
+    hoodRise: 0.96,
+    twin: true,
+    armLength: 0.4,
+    tint: 0x1a1c22,
+    rim: 0xa8b8d8,
+    eyes: { shape: 'pits', spacing: 0.05, scale: 0.95, glow: 0.9, color: 0xd0d8f0 },
+  }),
+  wraith: H({
+    height: 2.14,
+    bulk: 0.82,
+    hemFlare: 0.78,
+    shoulder: 1.02,
+    lean: 0.05,
+    hunch: 0.02,
+    hoodWidth: 0.86,
+    hoodRise: 0.98,
+    veil: 0.6,
+    veilFlare: 0.5,
+    armLength: 0,
+    hemHigh: 0.55,
+    tint: 0x161b22,
+    rim: 0xa0b8e0,
+    eyes: { shape: 'slits', spacing: 0.05, scale: 1, glow: 0.9, color: 0xc0d8ff },
+  }),
+  yokai: H({
+    height: 1.96,
+    bulk: 0.98,
+    hemFlare: 1.12,
+    shoulder: 1.08,
+    hunch: 0.1,
+    hoodWidth: 1.02,
+    hoodRise: 0.94,
+    collar: 0.25,
+    horns: 0.16,
+    hornSpread: 0.12,
+    armLength: 0.44,
+    hand: true,
+    tint: 0x1d1814,
+    rim: 0xd0a878,
+    eyes: { shape: 'slits', spacing: 0.054, scale: 1.05, glow: 0.95, color: 0xffd0a0 },
+  }),
+  yurei: H({
+    height: 1.74,
+    bulk: 0.86,
+    hemFlare: 0.88,
+    shoulder: 0.9,
+    lean: -0.04,
+    hunch: 0.13,
+    hoodWidth: 0.92,
+    hoodRise: 1.02,
+    veil: 1.05,
+    veilFlare: 0.15,
+    armLength: 0,
+    hemHigh: 0.32,
+    tint: 0x1b1820,
+    rim: 0xb8a0d0,
+    eyes: {
+      shape: 'single',
+      y: 1.55,
+      spacing: 0,
+      scale: 0.85,
+      glow: 0.8,
+      color: 0xd8c8f0,
+    },
+  }),
+} satisfies Record<GhostId, GhostSilhouette>;
+
+/** Resolves a roster id to its silhouette, falling back to the Spirit. */
+export function ghostAvatarSpec(id: string): GhostSilhouette {
+  const table = GHOST_SILHOUETTES as Record<string, GhostSilhouette>;
+  return table[id] ?? GHOST_SILHOUETTES.spirit;
+}
 
 /** Turns [radius, height] pairs into the points a lathe revolves. */
 function lathePoints(
@@ -242,6 +866,252 @@ function lathePoints(
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
+}
+
+/** A smooth bump centred on `c`, fading to zero `w` either side. */
+function band(y: number, c: number, w: number): number {
+  return smoothstep(c - w, c, y) * (1 - smoothstep(c, c + w, y));
+}
+
+/** How tall the canonical figure is scaled to make this ghost's peak height. */
+function yScale(spec: GhostSilhouette): number {
+  return spec.height / (HOOD_BASE_Y + (HOOD_PEAK_Y - HOOD_BASE_Y) * spec.hoodRise);
+}
+
+/** Maps a canonical hood height onto the scaled cowl. */
+function hoodY(y: number, spec: GhostSilhouette): number {
+  return yScale(spec) * (HOOD_BASE_Y + (y - HOOD_BASE_Y) * spec.hoodRise);
+}
+
+/** Robe profile reshaped by the ghost's build, hem, waist, shoulders and height. */
+function robeProfile(spec: GhostSilhouette): Array<[number, number]> {
+  const ys = yScale(spec);
+  return ROBE_PROFILE.map(([r, y]) => {
+    let radius = r * spec.bulk;
+    radius *= 1 + (spec.hemFlare - 1) * (1 - smoothstep(0.05, 0.75, y));
+    radius *= 1 + (spec.waist - 1) * band(y, 0.94, 0.34);
+    radius *= 1 + (spec.shoulder - 1) * band(y, 1.34, 0.16);
+    return [radius, y * ys] as [number, number];
+  });
+}
+
+/** Cowl profile reshaped by cowl width and rise. */
+function hoodProfile(spec: GhostSilhouette, radial = 1): Array<[number, number]> {
+  return HOOD_PROFILE.map(
+    ([r, y]) =>
+      [r * spec.bulk * spec.hoodWidth * radial, hoodY(y, spec)] as [number, number],
+  );
+}
+
+/**
+ * Shears the upper body forward and sideways so a ghost can hunch or lean.
+ * Applied to the body, the hollow and the eyes together, keyed off height, so
+ * the face stays in its cowl.
+ */
+function deform(geo: THREE.BufferGeometry, spec: GhostSilhouette): void {
+  if (spec.lean === 0 && spec.hunch === 0) return;
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const reference = Math.max(1, spec.height);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.min(1, Math.max(0, pos.getY(i) / reference));
+    pos.setX(i, pos.getX(i) + spec.lean * smoothstep(0.25, 1, t));
+    pos.setZ(i, pos.getZ(i) - spec.hunch * smoothstep(0.55, 1, t));
+  }
+  pos.needsUpdate = true;
+}
+
+/** Builds the one merged body geometry and any parts left if merging fails. */
+function buildBody(spec: GhostSilhouette): {
+  geometry: THREE.BufferGeometry;
+  extras: THREE.BufferGeometry[];
+} {
+  const ys = yScale(spec);
+  const faceScale = spec.bulk * spec.hoodWidth;
+  const parts: THREE.BufferGeometry[] = [];
+
+  // The robe.
+  parts.push(new THREE.LatheGeometry(lathePoints(robeProfile(spec)), 24));
+
+  // The cowl and its brow, leaned over the face together.
+  const makeHood = (
+    radial: number,
+    segments: number,
+  ): [THREE.BufferGeometry, THREE.BufferGeometry] => {
+    const profile = hoodProfile(spec, radial);
+    const hood = new THREE.LatheGeometry(
+      lathePoints(profile),
+      segments,
+      Math.PI + spec.faceGap / 2,
+      Math.PI * 2 - spec.faceGap,
+    );
+    const brow = new THREE.LatheGeometry(
+      lathePoints(profile.slice(COWL_RIM)),
+      Math.max(8, Math.floor(segments / 2)),
+      Math.PI - spec.faceGap / 2,
+      spec.faceGap,
+    );
+    const pivot = HOOD_BASE_Y * ys;
+    const tilt = HOOD_TILT + spec.hoodTilt;
+    for (const geo of [hood, brow]) {
+      geo.translate(0, -pivot, 0);
+      geo.rotateX(tilt);
+      geo.translate(0, pivot, 0);
+    }
+    return [hood, brow];
+  };
+  const [hood, brow] = makeHood(1, 24);
+  parts.push(hood, brow);
+
+  // The Twins carry a second, slightly smaller cowl beside the first.
+  if (spec.twin) {
+    const [hood2, brow2] = makeHood(0.86, 16);
+    for (const geo of [hood2, brow2]) {
+      geo.translate(0.24 * spec.bulk, -0.06 * ys, 0.05);
+    }
+    parts.push(hood2, brow2);
+  }
+
+  // A trailing veil behind the shoulders.
+  if (spec.veil > 0) {
+    const topY = 1.42;
+    const bottomY = 1.42 - spec.veil;
+    const topR = 0.24 * faceScale;
+    const bottomR = topR + spec.veilFlare * spec.bulk;
+    const veil = new THREE.CylinderGeometry(
+      topR,
+      bottomR,
+      (topY - bottomY) * ys,
+      20,
+      4,
+      true,
+      -Math.PI * 0.62,
+      Math.PI * 1.24,
+    );
+    veil.translate(0, ((topY + bottomY) / 2) * ys, 0.015);
+    parts.push(veil);
+  }
+
+  // A shoulder mantle, for the heavier ghosts.
+  if (spec.collar > 0) {
+    const topR = 0.21 * faceScale;
+    const bottomR = (0.36 + 0.14 * spec.collar) * spec.bulk * spec.shoulder;
+    const height = (0.14 + 0.14 * spec.collar) * ys;
+    const collar = new THREE.CylinderGeometry(topR, bottomR, height, 20, 2, true);
+    collar.translate(0, HOOD_BASE_Y * ys + 0.04 * ys - height / 2, 0);
+    parts.push(collar);
+  }
+
+  // Horns growing from either side of the cowl.
+  if (spec.horns > 0) {
+    const baseY = hoodY(1.74, spec);
+    const radius = 0.034 * spec.bulk * (spec.horns > 0.28 ? 0.72 : 1);
+    for (const side of [-1, 1]) {
+      const horn = new THREE.ConeGeometry(radius, spec.horns * ys, 6);
+      horn.translate(0, (spec.horns * ys) / 2, 0);
+      horn.rotateZ(-side * 0.36);
+      horn.rotateX(-0.12);
+      horn.translate(side * spec.hornSpread * spec.bulk, baseY, -0.01);
+      parts.push(horn);
+    }
+  }
+
+  // Sleeves, and the hands that hang from them.
+  if (spec.armLength > 0) {
+    const radius = 0.052 * spec.bulk;
+    const x = spec.armSpread * spec.bulk * spec.shoulder;
+    for (const side of [-1, 1]) {
+      const sleeve = new THREE.CapsuleGeometry(radius, spec.armLength * ys, 4, 10);
+      sleeve.translate(side * x, spec.armY * ys, 0);
+      parts.push(sleeve);
+      if (spec.hand) {
+        const hand = new THREE.SphereGeometry(0.052 * spec.bulk, 8, 6);
+        hand.scale(0.9, 1.35, 0.75);
+        hand.translate(side * x, (spec.armY - spec.armLength / 2 - 0.02) * ys, -0.01);
+        parts.push(hand);
+      }
+    }
+  }
+
+  for (const part of parts) deform(part, spec);
+  const merged = mergeGeometries(parts, false);
+  if (merged) {
+    for (const part of parts) part.dispose();
+    return { geometry: merged, extras: [] };
+  }
+  return { geometry: parts[0], extras: parts.slice(1) };
+}
+
+/** Builds the dark hollow that fills the cowl's face opening. */
+function buildVoidGeometry(spec: GhostSilhouette): THREE.BufferGeometry {
+  const faceScale = spec.bulk * spec.hoodWidth;
+  const geo = new THREE.SphereGeometry(1, 16, 12);
+  geo.scale(0.155 * faceScale, 0.14 * faceScale * spec.hoodRise, 0.13 * faceScale);
+  geo.translate(0, hoodY(1.55, spec), 0);
+  deform(geo, spec);
+  return geo;
+}
+
+/** Builds the merged eye geometry for the ghost's eye shape. */
+function buildEyesGeometry(spec: GhostSilhouette): THREE.BufferGeometry {
+  const faceScale = spec.bulk * spec.hoodWidth;
+  const s = spec.eyes.scale * faceScale;
+  const eyeY = hoodY(spec.eyes.y, spec);
+  const z = -0.13 * faceScale;
+  const spacing = spec.eyes.spacing * faceScale;
+  const parts: THREE.BufferGeometry[] = [];
+
+  const addPair = (make: () => THREE.BufferGeometry): void => {
+    const left = make();
+    left.translate(spacing, eyeY, z);
+    const right = make();
+    right.translate(-spacing, eyeY, z);
+    parts.push(left, right);
+  };
+
+  switch (spec.eyes.shape) {
+    case 'pits':
+      addPair(() => new THREE.SphereGeometry(0.022 * s, 10, 8));
+      break;
+    case 'slits':
+      addPair(() => {
+        const g = new THREE.SphereGeometry(1, 10, 6);
+        g.scale(0.052 * s, 0.011 * s, 0.014 * s);
+        return g;
+      });
+      break;
+    case 'needles':
+      addPair(() => {
+        const g = new THREE.SphereGeometry(1, 8, 8);
+        g.scale(0.012 * s, 0.055 * s, 0.014 * s);
+        return g;
+      });
+      break;
+    case 'rings':
+      addPair(() => new THREE.TorusGeometry(0.03 * s, 0.007 * s, 6, 12));
+      break;
+    case 'single': {
+      const g = new THREE.SphereGeometry(1, 12, 10);
+      g.scale(0.056 * s, 0.044 * s, 0.02 * s);
+      g.translate(0, eyeY, z);
+      parts.push(g);
+      break;
+    }
+    case 'trio': {
+      addPair(() => new THREE.SphereGeometry(0.018 * s, 8, 6));
+      const third = new THREE.SphereGeometry(0.018 * s, 8, 6);
+      third.translate(0, eyeY + 0.055 * s, z);
+      parts.push(third);
+      break;
+    }
+  }
+
+  for (const part of parts) deform(part, spec);
+  const merged = mergeGeometries(parts, false);
+  if (merged) {
+    for (const part of parts) part.dispose();
+    return merged;
+  }
+  return parts[0];
 }
 
 /**
@@ -307,6 +1177,10 @@ function noiseAlphaTexture(size = 256): THREE.DataTexture {
 
 export class GhostAvatar {
   readonly group = new THREE.Group();
+  /** The roster id this avatar wears, or `spirit` for an unknown id. */
+  readonly ghostId: string;
+  /** The silhouette table row this avatar was built from. */
+  readonly spec: GhostSilhouette;
   private body = new THREE.Group();
   /**
    * How resolved the ghost is right now, 0..1.
@@ -318,6 +1192,7 @@ export class GhostAvatar {
   private resolution = 0;
   private material: THREE.MeshStandardMaterial;
   private readonly alphaNoise: THREE.DataTexture;
+  private readonly timeUniform: { value: number };
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
   /**
@@ -334,17 +1209,23 @@ export class GhostAvatar {
   /** When the room last said where the ghost was, in milliseconds. */
   private seenAt = 0;
 
-  constructor(color = 0xd8e4f0) {
+  constructor(id: string = 'spirit', color?: number) {
+    const table = GHOST_SILHOUETTES as Record<string, GhostSilhouette>;
+    const spec = ghostAvatarSpec(id);
+    this.ghostId = Object.prototype.hasOwnProperty.call(table, id) ? id : 'spirit';
+    this.spec = spec;
+    this.timeUniform = { value: 0 };
     this.alphaNoise = noiseAlphaTexture();
-    // The body: dark, but not black, with a cold light in it so it is never
-    // a hole in the picture.
+    // The body: dark, but not black, tinted per ghost, with a cold light in
+    // it so it is never a hole in the picture.
     //
     // The colour matters: the torch's light has to land on something for the
     // robe to be cloth, and a body that is black in the middle of a beam is
     // a hole with a lit edge rather than a person standing in the light.
+    const bodyColor = new THREE.Color(spec.tint);
     this.material = new THREE.MeshStandardMaterial({
-      color: 0x121922,
-      emissive: 0x101b28,
+      color: bodyColor,
+      emissive: bodyColor.clone().lerp(new THREE.Color(spec.rim), 0.06),
       emissiveIntensity: 0.3,
       transparent: true,
       opacity: 0.9,
@@ -355,31 +1236,34 @@ export class GhostAvatar {
       // the face, and the player has to be able to look into it.
       side: THREE.DoubleSide,
     });
-    // A cold light along the edges of the shape. The middle stays dark and
-    // the outline catches the light, which is what makes a black figure read
-    // against a dark wall.
-    //
-    // A glow around the whole ghost was tried first and it was wrong: a
-    // sphere of light in front of a figure is a bubble, not a ghost.
-    //
-    // The same patch dissolves the hem. Everything below the hem band fades
-    // out, so the robe melts into the floorboards instead of ending on a rim
-    // of geometry. The fade is read off the mesh's own Y, which is why every
-    // piece of the figure is modelled at its true height above the floor.
+    // A cold light along the edges of the shape, tinted per ghost, plus the
+    // hem fade and the manifestation wobble. See the file header for why the
+    // rim is front-only and the middle is thinner than the edge.
     this.material.onBeforeCompile = (shader) => {
-      shader.uniforms.uRim = { value: new THREE.Color(0x9fc6f0) };
+      shader.uniforms.uRim = { value: new THREE.Color(spec.rim) };
       shader.uniforms.uHemLow = { value: HEM_LOW };
-      shader.uniforms.uHemHigh = { value: HEM_HIGH };
+      shader.uniforms.uHemHigh = { value: spec.hemHigh };
       shader.uniforms.uNoise = { value: this.alphaNoise };
       shader.uniforms.uCentreAlpha = { value: 0.5 };
+      shader.uniforms.uManifest = { value: MANIFEST_ALPHA };
+      shader.uniforms.uTime = this.timeUniform;
+      shader.uniforms.uDistort = { value: spec.distort };
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
-          '#include <common>\nvarying float vLocalY;\nvarying vec2 vGhostUv;',
+          '#include <common>\nvarying float vLocalY;\nvarying vec2 vGhostUv;\nuniform float uTime;\nuniform float uDistort;',
         )
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvLocalY = position.y;\nvGhostUv = uv;',
+          [
+            '#include <begin_vertex>',
+            'vLocalY = position.y;',
+            'vGhostUv = uv;',
+            // A manifested ghost is slightly wrong: the whole figure breathes
+            // sideways in a slow ripple, stronger on some ghosts than others.
+            'transformed.x += sin(position.y * 7.0 + uTime * 2.3) * 0.006 * uDistort;',
+            'transformed.z += cos(position.y * 5.0 + uTime * 1.7) * 0.004 * uDistort;',
+          ].join('\n'),
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -391,6 +1275,7 @@ export class GhostAvatar {
             'uniform float uHemHigh;',
             'uniform sampler2D uNoise;',
             'uniform float uCentreAlpha;',
+            'uniform float uManifest;',
             'varying float vLocalY;',
             'varying vec2 vGhostUv;',
           ].join('\n'),
@@ -406,12 +1291,8 @@ export class GhostAvatar {
             //
             // The same facing term drives the alpha, inverted: surfaces
             // looking at the player are the most transparent and the
-            // silhouette edge is the most solid, so the figure is defined
-            // by its outline with the room showing through its middle. The
-            // still from the CI run (a solid glossy pin at flat 0.9) is
-            // what a uniform alpha buys; a presence is an edge with a
-            // thinning middle. Back faces contribute less again, so folded
-            // cloth does not stack up opaque.
+            // silhouette edge is the most solid. Back faces contribute less
+            // again, so folded cloth does not stack up opaque.
             'float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
             'float rim = pow(1.0 - facing, 4.0);',
             'rim *= gl_FrontFacing ? 1.0 : 0.0;',
@@ -424,6 +1305,9 @@ export class GhostAvatar {
           '#include <alphatest_fragment>',
           [
             '#include <alphatest_fragment>',
+            // Never paint as a solid prop: the material opacity stays on the
+            // game's contract, the rendered alpha is capped as well.
+            'diffuseColor.a *= uManifest;',
             'diffuseColor.a *= smoothstep(uHemLow, uHemHigh, vLocalY);',
             // Erosion: seeded noise eats the alpha, hardest at the hem
             // where the lathe would otherwise end in a clean cut, and
@@ -439,8 +1323,8 @@ export class GhostAvatar {
     // The hollow under the hood. It does not rim and it barely glows: the
     // face is a hole in the figure, not a mask painted on it.
     this.voidMaterial = new THREE.MeshStandardMaterial({
-      color: 0x010309,
-      emissive: 0x02050c,
+      color: new THREE.Color(spec.tint).multiplyScalar(0.12),
+      emissive: new THREE.Color(spec.rim).multiplyScalar(0.025),
       emissiveIntensity: 0.12,
       transparent: true,
       opacity: 0.9,
@@ -449,98 +1333,29 @@ export class GhostAvatar {
       depthWrite: false,
     });
 
-    // Two cold eyes. They only burn when the ghost is hunting. They are not
-    // tone mapped, so the additive dots stay at full brightness against the
-    // black hollow instead of being compressed down with the room. The
-    // colour stays under the white clip (0.85x the pale blue, not 1.5x):
-    // at 1.5x they rendered as flat white discs, cartoon eyes on a shroud.
+    // The eyes in the hollow, shaped per ghost. They only burn when the ghost
+    // is hunting, are not tone mapped, and stay under the white clip. The
+    // colour stays under the white clip (0.85x the pale blue, not 1.5x).
+    const eyeColor = new THREE.Color(color ?? spec.eyes.color);
     this.eyeMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color).multiplyScalar(0.85),
+      color: eyeColor.multiplyScalar(0.85 * spec.eyes.glow),
       transparent: true,
       opacity: 0,
       depthWrite: false,
       toneMapped: false,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
     });
 
-    // The robe: one lathe, so the silhouette curves all the way from the
-    // shoulders to the floor instead of meeting it in a hard edge.
-    const robeGeo = new THREE.LatheGeometry(lathePoints(ROBE_PROFILE), 32);
-
-    // The cowl: a shell that wraps the head with a gap at the front, and a
-    // brow that closes that gap above the face. What is left between the two
-    // is the hollow the eyes float in.
-    const hoodGeo = new THREE.LatheGeometry(
-      lathePoints(HOOD_PROFILE),
-      32,
-      Math.PI + FACE_GAP / 2,
-      Math.PI * 2 - FACE_GAP,
-    );
-    const browGeo = new THREE.LatheGeometry(
-      lathePoints(HOOD_PROFILE.slice(COWL_RIM)),
-      16,
-      Math.PI - FACE_GAP / 2,
-      FACE_GAP,
-    );
-    // Lean the cowl and its brow forward over the face together, so the
-    // opening stays one piece and the hood stops reading as a round dome.
-    for (const geo of [hoodGeo, browGeo]) {
-      geo.translate(0, -HOOD_PIVOT_Y, 0);
-      geo.rotateX(HOOD_TILT);
-      geo.translate(0, HOOD_PIVOT_Y, 0);
-    }
-
-    // The void in the hollow, set back inside the cowl so the opening keeps
-    // its depth. It is big enough to fill the opening from side to side, so
-    // no lit inner cloth shows around the eyes.
-    const voidGeo = new THREE.SphereGeometry(1, 16, 12);
-    voidGeo.scale(0.155, 0.14, 0.13);
-    const faceVoid = new THREE.Mesh(voidGeo, this.voidMaterial);
-    faceVoid.position.set(0, 1.55, 0);
-
-    // The sleeves: the arms under the robe. They sit proud of the waist so
-    // they break the outline into shoulders, arms and robe rather than one
-    // smooth column. They are modelled at their true height so the hem fade
-    // can never reach them.
-    const sleeveLGeo = new THREE.CapsuleGeometry(0.052, 0.42, 4, 10);
-    sleeveLGeo.translate(0.262, 1.1, 0);
-    const sleeveRGeo = new THREE.CapsuleGeometry(0.052, 0.42, 4, 10);
-    sleeveRGeo.translate(-0.262, 1.1, 0);
-
     // The figure is one surface and one draw call.
-    //
-    // The parts used to be five meshes drawn over each other, and each of
-    // them carried its own cold rim, so what the player saw was a set of
-    // bright-edged pieces lying on top of one another rather than a person.
-    // Merged, the rim belongs to the figure and not to its pieces.
-    const parts = [robeGeo, hoodGeo, browGeo, sleeveLGeo, sleeveRGeo];
-    const merged = mergeGeometries(parts, false);
-    const figure = new THREE.Mesh(merged ?? robeGeo, this.material);
-    if (merged) {
-      // The merge copied the parts into the body, so the parts themselves are
-      // not kept and nothing would ever dispose of them.
-      for (const part of parts) part.dispose();
-    } else {
-      // The merge failed, so the figure is drawn from its parts after all,
-      // which is what it was before, and the game still runs.
-      for (const part of parts.slice(1)) {
-        figure.add(new THREE.Mesh(part, this.material));
-      }
+    const { geometry: figureGeo, extras } = buildBody(spec);
+    const figure = new THREE.Mesh(figureGeo, this.material);
+    for (const extra of extras) {
+      figure.add(new THREE.Mesh(extra, this.material));
     }
 
-    // Two cold eyes in the hollow, in one mesh. Small now (0.022 m): at
-    // 0.031 m they read as cartoon discs from across the room. They sit
-    // in front of the void so the dark hollow frames them.
-    const eyeLGeo = new THREE.SphereGeometry(0.022, 12, 8);
-    eyeLGeo.translate(0.05, 1.56, -0.13);
-    const eyeRGeo = new THREE.SphereGeometry(0.022, 12, 8);
-    eyeRGeo.translate(-0.05, 1.56, -0.13);
-    const mergedEyes = mergeGeometries([eyeLGeo, eyeRGeo], false);
-    if (mergedEyes) {
-      eyeLGeo.dispose();
-      eyeRGeo.dispose();
-    }
-    const eyes = new THREE.Mesh(mergedEyes ?? eyeLGeo, this.eyeMaterial);
+    const faceVoid = new THREE.Mesh(buildVoidGeometry(spec), this.voidMaterial);
+    const eyes = new THREE.Mesh(buildEyesGeometry(spec), this.eyeMaterial);
 
     this.body.add(figure, faceVoid, eyes);
 
@@ -575,6 +1390,7 @@ export class GhostAvatar {
     seenAt?: number,
   ): void {
     this.follow(pos, dt, performance.now(), seenAt);
+    this.timeUniform.value = performance.now() * 0.001;
     const hunting = mode === 'hunt';
 
     // The fade is continuous: the ghost resolves as the beam catches it and

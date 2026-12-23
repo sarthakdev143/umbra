@@ -218,6 +218,10 @@
     {
       "id": "AC-054",
       "statement": "The inspectors run on a build server: an inspector's bundle carries no game assets with it, and a failed inspector says what it found."
+    },
+    {
+      "id": "AC-055",
+      "statement": "Every roster ghost has a mechanically distinct silhouette, shaped eyes and a translucent manifestation: no two ghosts share measured geometry, and no eye geometry is a chevron."
     }
   ],
   "non_goals": [
@@ -729,6 +733,12 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-runner.ts"],
       "criterion_ids": ["AC-054"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-047",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-ghost-avatar.ts"],
+      "criterion_ids": ["AC-055"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -777,7 +787,8 @@
     "VAL-043",
     "VAL-044",
     "VAL-045",
-    "VAL-046"
+    "VAL-046",
+    "VAL-047"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

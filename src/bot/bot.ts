@@ -12,7 +12,7 @@ import type { PlayerId, PlayerState, ToolId, Vec3 } from '../core/types';
 import type { BotBehaviour, BotContext, BotMode } from './behaviour.js';
 import { createBotBehaviour } from './behaviour.js';
 
-export type { BotContext, BotMode } from './behaviour.js';
+export type { BotContext, BotMode, BotToolResult, BotVoice } from './behaviour.js';
 
 export interface BotController {
   readonly id: PlayerId;
@@ -72,7 +72,7 @@ class BotControllerImpl implements BotController {
     this.name = opts.name;
     this.color = opts.color;
     this.spendPill = opts.spendPill;
-    this.behaviour = createBotBehaviour(opts.spawn, opts.tool ?? null);
+    this.behaviour = createBotBehaviour(opts.spawn, opts.tool ?? null, opts.name);
     this.state = {
       id: opts.id,
       // The behaviour owns this vector and writes into it, so publishing a

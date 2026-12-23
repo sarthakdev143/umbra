@@ -17,6 +17,7 @@
  */
 
 import { COMMON } from './common.js';
+import { BOT } from './bot.js';
 import { LOADING } from './loading.js';
 import { MENU } from './menu.js';
 import { PAUSE } from './pause.js';
@@ -57,6 +58,7 @@ export const TEXT = {
   ...CAREER,
   ...REWARD,
   ...OBJECTIVES,
+  ...BOT,
 } as const;
 
 /** The key of a piece of text. A typo in one of these is a compile error. */
