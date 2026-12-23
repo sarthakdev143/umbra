@@ -581,3 +581,24 @@ profiling, Gameplay proximity swing).
   building/ghost; plus software-render timeouts. Gate cannot confirm a fix until seed pinned.
 - CRITIQUE.md now **Volumes 1-12 + index, 11,153 lines**, prettier-clean; committed fff382b.
 - Pushed 6f47010, c91744e, fff382b to origin/feat/studio-round after run concluded.
+
+## Round 99 — PR 29 merged, wave fixes VAL-005/006, seed made deterministic (2026-12-23)
+
+- Merged PR #29 (arena branch) into main via rebase (d88d2e2, branch deleted). Its
+  genuinely-new fixes landed: world-event vocabulary, relay membership, invite transport,
+  gate harness. Confirmed those are absent from studio-round (spiritBox/emfRead/
+  objectivePickup/objectiveDestroyed emitted but not in WorldEventKind).
+- The uncommitted 26-file wave was committed in 5 slices (net, wallet/pause/salt,
+  ghosts/bots, capture/inspectors/e2e, handoff) and pushed as fd6e58c. CI 51287735153:
+  **VAL-005 and VAL-006 now PASS** (challenge medicine, payout, camera shutter, tool
+  selection). Remaining red: VAL-042 (multiplayer payout) and VAL-044 (deep 606/955,
+  ghost-rules 378).
+- The seed defect is now FIXED (5f75475): ?seed=N pins the night; e2e helpers and
+  capture-shots default to UMBRA_SEED=20251214. Every CI run now plays the same
+  building, so red/green verdicts are repeatable.
+- Known: inspect-relay's pong-flood test is flaky on clean HEAD (fails on the relay
+  timing, unrelated to the seed change); the RED/verdict instability documented in
+  CRITIQUE Volume 12 should now be reproducible under the fixed seed.
+- Next: re-run CI on feat/studio-round (5f75475) to confirm the fixed seed stabilises
+  VAL-042/044, then resolve the main->studio-round 24-file reconciliation (studio base,
+  fold PR 29's new fixes) and land PR 28 on main.

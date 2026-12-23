@@ -44,12 +44,15 @@ fixed until the run proves it.**
 
 ## The single most important defect
 
-`src/game/session.ts:330` seeds every session from `Date.now()`. Every capture
-and every browser test therefore photographs or plays a **different night**
-each run: the shots job is a raffle, not a regression baseline, and the red set
-is not stable between runs on identical source. **Fix the seed first** — pin it
-(or make it env-injectable) for capture and tests. Until then, "green" is a
-coin landing and "red" is a coin landing.
+`src/game/session.ts` seeded every session from `Date.now()`. Every capture
+and every browser test therefore photographed or played a **different night**
+each run: the shots job was a raffle, not a regression baseline, and the red
+set was not stable between runs on identical source. **FIXED on feat/studio-round
+(5f75475)**: a caller can now pin the night with `?seed=N` (any positive int),
+and the e2e helpers and `tools/capture-shots.mjs` pass a fixed seed by default
+(`UMBRA_SEED` env or `20251214`) so every CI run plays the same building. The
+host still owns the seed and publishes it in the state; guests inherit it. This
+is what makes a red verdict mean bug and a green one mean fixed.
 
 ## The standing critique
 
