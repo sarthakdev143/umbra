@@ -396,8 +396,11 @@ test.describe('multiplayer', () => {
     const clientText = await b.locator('#results').innerText();
     expect(clientText.toUpperCase()).toContain('YOU WERE PAID');
     expect(clientText.toUpperCase()).toContain('BASE AWARD');
-    // Both machines were paid the same award, so both reports carry it.
-    expect(clientText).toContain('$' + payout!.total);
+    // HANDOFF.md: the award is per investigator, not a pot split. The host's
+    // payout.total is the sum across the party; each machine's report prints
+    // the per-investigator breakdown and its own share, so the figure on the
+    // client's screen is this machine's share, not that sum.
+    expect(clientText).toContain('$' + shares[1]);
 
     await ctxA.close();
     await ctxB.close();

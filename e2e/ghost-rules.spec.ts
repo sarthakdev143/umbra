@@ -193,7 +193,63 @@ const standAndRaise = async (page: Page, distance: number): Promise<void> => {
     { gap: distance, tool: 'crucifix' },
   );
   // Raise it: the reach of the crucifix starts where the investigator stands.
+  const readPrompt = (): Promise<string> =>
+    page.evaluate(() =>
+      (document.getElementById('prompt')?.innerHTML ?? '').trim().toLowerCase(),
+    );
+  // The prompt is written on the game's own frame, so wait for it to redraw
+  // for the teleport and the tool in hand before reading it: until then it
+  // still shows whatever the spawn did.
+  await page.waitForFunction(
+    () => {
+      const p = (document.getElementById('prompt')?.innerHTML ?? '').toLowerCase();
+      return p.includes('crucifix') || p.includes('door');
+    },
+    undefined,
+    { timeout: QUICK_TIMEOUT },
+  );
+  // The use key is contextual (main.ts usePrompt / handleActions): a door
+  // under the crosshair takes the press and the held tool is not used at
+  // all, and the fixed gap can put the investigator at a doorway. Turn until
+  // the game's own prompt says the key raises the crucifix (the same dance
+  // the camera test does), waiting two animation frames after every turn so
+  // the prompt read is the one redrawn for the new heading, then raise it
+  // and prove the raise landed before going on: a test that never raised
+  // proves nothing about the hold.
+  let shown = await readPrompt();
+  for (let turn = 0; turn < 8 && !shown.includes('crucifix'); turn++) {
+    await page.evaluate(() => {
+      const g = (
+        window as unknown as {
+          __umbra: { player: { yaw: number } | null };
+        }
+      ).__umbra;
+      if (g.player) g.player.yaw += Math.PI / 4;
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+    shown = await readPrompt();
+  }
+  expect(shown, 'the prompt must offer the crucifix, not a door').toContain('crucifix');
   await page.keyboard.press('KeyE');
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __umbra: { G: { equipment?: { holderPosition?: unknown } | null } };
+            }
+          ).__umbra;
+          return g.G.equipment?.holderPosition != null;
+        }),
+      { timeout: QUICK_TIMEOUT, intervals: [500] },
+    )
+    .toBe(true);
 };
 
 /** Send the ghost after this investigator. */
