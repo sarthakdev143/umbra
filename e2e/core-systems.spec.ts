@@ -151,6 +151,12 @@ test.describe('the core systems', () => {
 
     // And the wheel walks through everything that is left.
     const carried = (await read(page)).carrying;
+    // The scroll happens over the game, the way a player scrolls: with the
+    // cursor on the world. Where the browser holds the pointer the position
+    // makes no difference, and where it does not, this is what puts the
+    // scroll on the canvas instead of on a panel above it.
+    const size = page.viewportSize();
+    if (size) await page.mouse.move(size.width / 2, size.height / 2);
     await page.mouse.wheel(0, 120);
     await expect
       .poll(async () => readCarrying(page), {
@@ -164,6 +170,13 @@ test.describe('the core systems', () => {
     const wheeled = await readCarrying(page);
     expect(wheeled, 'the wheel must leave a tool in the hand').not.toBeNull();
     expect(before.inventory).toContain(wheeled as string);
+    // And it walked along the loadout: the tool in the hand is the one
+    // after the tool that was there. That is the candle, the eleventh tool
+    // in the belt, which no number key can reach - the whole reason the
+    // wheel exists.
+    const at = before.inventory.indexOf(carried as string);
+    expect(at, 'the tool in the hand must be one of the loadout').toBeGreaterThan(-1);
+    expect(before.inventory[(at + 1) % before.inventory.length]).toBe(wheeled);
   });
 
   test('what the shop sold survives a reload', async ({ page }) => {

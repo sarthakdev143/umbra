@@ -544,8 +544,10 @@ test.describe('the contract loop', () => {
               ghost: {
                 position: { x: number; y: number; z: number };
                 forceHunt(): void;
+                setTarget(id: string | null): void;
                 stunTimer: number;
               };
+              selfId: string;
             };
             player: {
               position: { x: number; y: number; z: number };
@@ -562,6 +564,15 @@ test.describe('the contract loop', () => {
       // even process. Clear the stun so this step measures the permadeath
       // rule, not the team's smudge defence (which is covered elsewhere).
       g.G.ghost.stunTimer = 0;
+      // Aim the hunt at this investigator before it is forced.
+      //
+      // A forced hunt is not "come for whoever is standing here": the ghost
+      // keeps the target it already had, and on the challenge tier it is
+      // always hunting somebody - so the investigator the test put the ghost
+      // next to was never going to be the one it came for, and no length of
+      // wait could have produced a death. The hunt is aimed first, and the
+      // death that follows is the game's own: the ghost runs it down.
+      g.G.ghost.setTarget(g.G.selfId);
       g.G.ghost.forceHunt();
       const ghost = g.G.ghost.position;
       const player = g.player.position;

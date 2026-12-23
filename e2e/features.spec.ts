@@ -15,6 +15,19 @@ import {
  * because both sides rebuild the level from the shared seed.
  */
 
+/**
+ * What the game says the use key will do, in its own words.
+ *
+ * The prompt under the crosshair is the game's statement of what the key
+ * does: "use the video camera" when a tool is in the hand, "open the door"
+ * when a doorway is under the crosshair. A test that presses the key has to
+ * read it first, because the key is contextual.
+ */
+const readPrompt = (page: Page): Promise<string> =>
+  page.evaluate(() =>
+    (document.getElementById('prompt')?.innerHTML ?? '').trim().toLowerCase(),
+  );
+
 interface ObjectiveProbe {
   id: string | null;
   kind: string | null;
@@ -186,8 +199,50 @@ test.describe("the investigator's tools", () => {
         intervals: [250],
       })
       .toBe('camera');
+    // The use key is contextual: a door under the crosshair takes the press
+    // and the tool in the hand is not used at all. The investigator starts
+    // the night in a doorway, so the camera has to be used from somewhere
+    // the door is not. The spec turns the investigator the way a player
+    // turns - with the mouse - and the game's own prompt says when the
+    // camera is what the key does.
+    for (let turn = 0; turn < 8; turn++) {
+      if ((await readPrompt(page)).includes('camera')) break;
+      await page.evaluate(() => {
+        const g = (
+          window as unknown as {
+            __umbra: { player: { yaw: number } | null };
+          }
+        ).__umbra;
+        if (g.player) g.player.yaw += Math.PI / 4;
+      });
+      // The prompt is written on the game's own frame, and the runner draws
+      // at about a frame a second, so the turn is waited for rather than
+      // assumed. A turn that finds no clear view is the loop's business.
+      await page
+        .waitForFunction(
+          () =>
+            !(document.getElementById('prompt')?.innerHTML ?? '')
+              .toLowerCase()
+              .includes('door'),
+          undefined,
+          { timeout: 5000 },
+        )
+        .catch(() => undefined);
+    }
+    // The camera has to be usable: a test that turned away and gave up
+    // would prove nothing about the shutter.
+    await expect
+      .poll(async () => await readPrompt(page), {
+        timeout: QUICK_TIMEOUT,
+        intervals: [500],
+      })
+      .toContain('camera');
+
     await page.keyboard.press('KeyE');
 
+    // The shutter is the sound of the camera in the investigator's own
+    // hands: the camera clicks whether or not anything is on the feed, and
+    // it clicks once.
     await expect
       .poll(
         async () =>

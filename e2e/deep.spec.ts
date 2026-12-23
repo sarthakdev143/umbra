@@ -98,7 +98,17 @@ interface Umbra {
       money: number;
       owned: Record<string, number>;
       upgrades: Record<string, number>;
+      /** How many uses of a consumable the team has left. */
+      usesLeft(toolId: string): number;
     } | null;
+    /**
+     * The AI investigators' own kits.
+     *
+     * They are teammates and they spend the team's consumables, so a test
+     * that burns the investigator's own sticks has to take the sticks out
+     * of their kits first.
+     */
+    botEquipment: Map<string, { drop(id: string): void }>;
     liveProps: { prop: { group: unknown } }[];
     render: { scene: { children: unknown[] } };
     ghostRoster: { id: string; name: string; evidence: string[] }[];
@@ -636,6 +646,33 @@ test.describe('upgrades change how a tool behaves', () => {
 
     await page.click('#btn-start');
     await expect(page.locator('#hud')).toHaveClass(/active/, { timeout: HUD_TIMEOUT });
+
+    // The team shares one wallet: the AI investigators burn the team's
+    // consumables as well, and they burn them as soon as the ghost is near
+    // them. The investigator's own two sticks were gone before the second
+    // burn, so the second pile was never laid and the test read an empty
+    // floor. The bots are not part of this test, so their copies of the
+    // consumables are taken away before they can spend them, and the
+    // investigator burns what the investigator bought.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Umbra }).__umbra;
+      for (const kit of g.G.botEquipment?.values() ?? []) {
+        kit.drop('smudge');
+        kit.drop('salt');
+      }
+    });
+    // The sticks are the investigator's own: two containers, one stick each,
+    // and the salt the truck handed out.
+    const sticks = await page.evaluate(() => {
+      const g = (window as unknown as { __umbra: Umbra }).__umbra;
+      return {
+        smudge: g.G.economy?.usesLeft('smudge') ?? 0,
+        salt: g.G.economy?.usesLeft('salt') ?? 0,
+      };
+    });
+    expect(sticks.smudge, 'the investigator must have sticks to burn').toBe(2);
+    expect(sticks.salt, 'the truck kit must leave salt to pour').toBeGreaterThan(0);
+
     await expect
       .poll(async () => (await readGhost(page))?.id ?? null, {
         timeout: QUICK_TIMEOUT,

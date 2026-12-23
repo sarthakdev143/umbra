@@ -3286,6 +3286,162 @@ console.log('\nThe rooms: which rooms the ghost prefers.');
   );
 }
 
+/* ------------------------------------------------- the ghost, the beam, the capture */
+
+console.log('\nThe ghost, the beam, and the capture that watches it.');
+
+/** How long the ghost took to be let go, in game time. */
+let releasedSeconds = 0;
+
+{
+  // The Onryo and the beam.
+  //
+  // The one promise that holds a ghost still is the one on the Onryo's card:
+  // the beam on it holds it still. The ghost stands still while the beam is
+  // on it and is let go when the beam moves, and how long that takes is the
+  // number the capture has to wait for.
+  const level = roomLevel('hallway', 12);
+  const player = makeSeeker('p1', { x: 0, y: 0, z: 3 }, { x: 0, y: 0, z: 0 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('onryo'), rig.ctx);
+
+  drive(ghost, rig, 1);
+  check(
+    'the beam holds a ghost that cannot move in light',
+    ghost.state.mode === 'frozen' && ghost.frozenBy === 'light',
+    'mode ' + ghost.state.mode + ', held by ' + String(ghost.frozenBy),
+  );
+
+  // A hunt asked for while the ghost is held is not taken: the ghost stands
+  // still first and hunts when it is let go. This is what a capture that
+  // keeps its torch on the ghost runs into, and it is why the capture asks
+  // the ghost's own card before it shines the beam at it.
+  ghost.forceHunt();
+  drive(ghost, rig, 2);
+  check(
+    'a ghost held by the beam does not hunt',
+    ghost.state.mode === 'frozen' && !hunted(rig),
+    'mode ' + ghost.state.mode + ', hunts: ' + (hunted(rig) ? 'yes' : 'none'),
+  );
+
+  // The beam moves, and the ghost is let go.
+  player.flashlightOn = false;
+  let released = 0;
+  let left = '';
+  while (released < 20) {
+    rig.ctx.time += rig.ctx.dt;
+    ghost.update(rig.ctx.dt, rig.ctx);
+    released += rig.ctx.dt;
+    if (ghost.state.mode !== 'frozen') {
+      left = ghost.state.mode;
+      break;
+    }
+  }
+  releasedSeconds = released;
+  check(
+    'the ghost is let go when the beam moves',
+    left !== '' && left !== 'frozen',
+    released.toFixed(2) + ' s of game time, and it went to ' + (left || 'nowhere'),
+  );
+  check(
+    'the hunt asked for while it was held is taken when it is let go',
+    left === 'hunt' && hunted(rig),
+    'mode ' + ghost.state.mode,
+  );
+  check(
+    'a hunting ghost is seen',
+    ghost.state.visible === true,
+    'visible: ' + String(ghost.state.visible),
+  );
+}
+
+{
+  // A ghost that is not held manifests on the frame it is told to hunt.
+  //
+  // This is the capture's guarantee: the hunt is forced, so the ghost has a
+  // body on the very next frame, and the capture's wait is only ever about
+  // the ghost being let go.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 0, y: 0, z: 4 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('onryo'), rig.ctx);
+  drive(ghost, rig, 1);
+  ghost.forceHunt();
+  rig.ctx.time += rig.ctx.dt;
+  ghost.update(rig.ctx.dt, rig.ctx);
+  check(
+    'a ghost that is not held manifests on the frame it is told to hunt',
+    ghost.state.mode === 'hunt' && ghost.state.visible === true,
+    'mode ' + ghost.state.mode + ', visible: ' + String(ghost.state.visible),
+  );
+}
+
+{
+  // The core loop: the ghost comes on its own.
+  //
+  // The ghost's patience is its own number: it waits about ninety seconds of
+  // game time and then it comes, whatever the team's nerve is doing. That is
+  // the night being playable, and it is measured in game time because that
+  // is the clock the ghost keeps.
+  const level = roomLevel('hallway', 12);
+  const player = makePlayer('p1', { x: 0, y: 0, z: 6 });
+  const rig = makeRig(level, [player]);
+  const ghost = createGhostController(def('onryo'), rig.ctx);
+  let seconds = 0;
+  while (seconds < 150 && !hunted(rig)) {
+    rig.ctx.time += rig.ctx.dt;
+    ghost.update(rig.ctx.dt, rig.ctx);
+    seconds += rig.ctx.dt;
+  }
+  check(
+    'the ghost comes on its own: the night is playable',
+    hunted(rig),
+    'it came after ' + seconds.toFixed(1) + ' s of game time',
+  );
+}
+
+{
+  // The capture's wait, and the number it has to beat.
+  //
+  // The capture waits in the game's own seconds, because on the runner the
+  // game clock runs far behind the wall clock: the frame loop clamps the
+  // step, so a second of game time is a fixed number of frames, and on a
+  // machine that draws one frame a second that is twenty seconds of
+  // waiting. The wait has to be longer than the time the ghost takes to be
+  // let go, and the wall-clock backstop has to cover the wait at the worst
+  // frame rate there is.
+  const capture = readFileSync('tools/capture-shots.mjs', 'utf8');
+  const gameSeconds = Number(/GHOST_GAME_SECONDS = ([\d.]+);/.exec(capture)?.[1]);
+  const wallFactor = Number(
+    /GHOST_WALL_MS = GHOST_GAME_SECONDS \* ([\d_]+);/
+      .exec(capture)?.[1]
+      ?.replace(/_/g, ''),
+  );
+  const main = readFileSync('src/main.ts', 'utf8');
+  const clamp = Number(/Math\.min\(([\d.]+),\s*raw\)/.exec(main)?.[1]) || 0.05;
+  const framesPerGameSecond = 1 / clamp;
+  check(
+    'the capture waits longer, in game time, than the ghost takes to be let go',
+    Number.isFinite(gameSeconds) && gameSeconds >= releasedSeconds,
+    gameSeconds +
+      ' s of game time against ' +
+      releasedSeconds.toFixed(2) +
+      ' s to be let go',
+  );
+  check(
+    "the capture's wall-clock backstop covers the wait at one frame a second",
+    Number.isFinite(wallFactor) && wallFactor >= framesPerGameSecond * 1000,
+    (wallFactor * gameSeconds) / 1000 +
+      ' s of wall clock for ' +
+      gameSeconds +
+      ' s of game time at ' +
+      framesPerGameSecond +
+      ' frames a game second (the frame loop clamps the step to ' +
+      clamp +
+      ' s)',
+  );
+}
+
 /* ------------------------------------------------------------------- the end */
 
 if (failures.length) {

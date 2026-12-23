@@ -180,11 +180,9 @@ test.describe('joining through the menu', () => {
   });
 
   test('a lowercase code joins the same room', async ({ browser }) => {
-    // Expected to fail today: nothing upper-cases the typed code (ui.ts
-    // trims only), and the relay treats room ids as case-sensitive, so a
-    // lowercase code opens a different, empty room. Remove test.fail()
-    // when the join normalises case.
-    test.fail();
+    // The net layer normalises the code: a room is named in one alphabet and
+    // one case, so a code typed in lower-case names the room the host
+    // published.
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
     try {
@@ -204,10 +202,9 @@ test.describe('joining through the menu', () => {
   test('a wrong code is refused with a join error, still on the menu', async ({
     browser,
   }) => {
-    // Expected to fail today: the relay creates any room it is asked for,
-    // so a wrong code is not an error - the guest lands alone in a fresh
-    // lobby. Remove test.fail() when a nonexistent room is refused.
-    test.fail();
+    // A code that no host could have published names no room: the join is
+    // refused before a socket is opened, the refusal is written on the join
+    // panel, and the guest is still on the menu.
     const ctx = await browser.newContext();
     try {
       const page = await ctx.newPage();

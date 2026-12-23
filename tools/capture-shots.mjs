@@ -19,6 +19,33 @@ const OUT = process.argv[2] ?? join(process.cwd(), 'e2e-artifacts', 'shots');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * How much game time the ghost shot waits for the ghost to manifest.
+ *
+ * The runner renders in software, so the game's clock runs far behind the
+ * wall clock: the frame loop clamps the step to 0.05 s, so a second of game
+ * time is twenty frames, and twenty frames on a machine that draws one frame
+ * a second is twenty seconds of waiting. A capture that waits in wall clock
+ * is therefore waiting for a fraction of the night it thinks it is waiting
+ * for, and the ghost's own patience - ninety seconds of game time - is never
+ * going to arrive inside a thirty second window.
+ *
+ * The budget is in game seconds because that is the clock the ghost's own
+ * patience runs on: a ghost that the beam is holding still is let go after a
+ * moment of game time, and the capture has to outlast that moment.
+ */
+const GHOST_GAME_SECONDS = 6;
+
+/**
+ * The wall-clock backstop for that wait.
+ *
+ * Twenty frames a game second is the worst case: a machine that draws one
+ * frame a second. The backstop is what stops a stalled renderer from waiting
+ * for ever, and it is only ever reached when the ghost is never going to
+ * manifest.
+ */
+const GHOST_WALL_MS = GHOST_GAME_SECONDS * 20_000;
+
 const browser = await chromium.launch({
   headless: true,
   args: [
@@ -121,6 +148,19 @@ const diagnose = async (label) => {
       money: g?.G?.economy?.money ?? null,
       tools: g?.G?.toolCatalogue?.length ?? -1,
       phase: g?.G?.phase ?? null,
+      // The in-game clock: the game's own seconds, not the wall clock. On the
+      // runner the two are nothing alike, so a picture of the game without
+      // this number on it cannot say what part of the night it is of.
+      clock: g?.G?.contractElapsed ?? null,
+      // The ghost, and what is holding it still if anything is.
+      ghost: g?.G?.ghost
+        ? {
+            id: g.G.ghost.ghostId,
+            mode: g.G.ghost.state?.mode ?? null,
+            visible: g.G.ghost.state?.visible ?? null,
+            frozenBy: g.G.ghost.frozenBy ?? null,
+          }
+        : null,
       problems: window.__problems ?? [],
     };
   });
@@ -387,6 +427,168 @@ const subject = async (label, what, fn, timeout = 30_000) => {
 };
 
 /**
+ * Is anything painted over the screen the capture is about to photograph?
+ *
+ * The studio's notes say a toast appears over the menu: it is the renderer's
+ * own adaptive-resolution notice, and it belongs to the interface lane. The
+ * capture cannot fix it, but it can say what it was and that it was there,
+ * so the next runner proves it instead of passing a picture with a notice
+ * nobody wrote down.
+ *
+ * @param {string} label the screen being photographed
+ * @returns {Promise<object>} what was over it
+ */
+const overlayToast = async (label) => {
+  const toast = await ask('the toast over ' + label, () => {
+    const el = document.getElementById('toast');
+    if (!el) return null;
+    if (!el.classList.contains('show')) return { shown: false };
+    return {
+      shown: true,
+      text: (el.textContent ?? '').trim().slice(0, 120),
+      top: Math.round(el.getBoundingClientRect().top),
+    };
+  });
+  if (toast?.shown) {
+    note(
+      label +
+        ': a toast is painted over the screen — "' +
+        toast.text +
+        '", ' +
+        toast.top +
+        ' px from the top',
+    );
+  }
+  return toast;
+};
+
+/**
+ * The investigator's torch, set rather than toggled.
+ *
+ * The key press needs the pointer lock and the game to be listening, and a
+ * capture that cannot be sure of the torch's state cannot photograph
+ * anything that depends on it: the beam on the ghost is what holds a ghost
+ * that cannot move in light, so the capture has to know which way it is
+ * pointing. So the state is written and then read back.
+ *
+ * @param {boolean} on whether the torch is on
+ * @returns {Promise<object>} what the page says the torch is doing
+ */
+const setTorch = async (on) => {
+  const state = await ask(
+    'the torch ' + (on ? 'on' : 'off'),
+    (on) => {
+      const player = window.__umbra?.player;
+      if (!player) return null;
+      player.flashlightOn = on;
+      return {
+        flashlightOn: player.flashlightOn === true,
+        // The battery is reported with it: a torch that the game says is
+        // empty is not the torch the picture shows.
+        battery: Math.round(player.battery ?? -1),
+      };
+    },
+    on,
+  );
+  console.log('torch ' + (on ? 'on' : 'off') + ' ' + JSON.stringify(state));
+  return state;
+};
+
+/**
+ * Wait for the ghost to manifest, and say what was in the way if it does not.
+ *
+ * The wait is in the game's own seconds and not in the wall clock: the
+ * runner renders in software, so the game clock runs far behind the wall
+ * clock, and a wall-clock wait waits for a fraction of the night it thinks
+ * it is waiting for. The wall clock is only the backstop that stops a
+ * stalled renderer from waiting for ever.
+ *
+ * When the ghost does not manifest, the message says what mode it was in,
+ * what was holding it still, and how much of the night was waited, so the
+ * next run proves the answer instead of guessing at it.
+ *
+ * @param {string} label the number and the name of the shot
+ * @param {number} gameBudget how much game time to wait for, in seconds
+ * @param {number} wallCeiling the wall-clock backstop, in milliseconds
+ * @returns {Promise<boolean>} whether the ghost manifested
+ */
+const waitForGhost = async (label, gameBudget, wallCeiling) => {
+  const started = Date.now();
+  const first = await ask('the ghost at the start of the wait', () => {
+    const g = window.__umbra;
+    return {
+      clock: g?.G?.contractElapsed ?? null,
+      mode: g?.G?.ghost?.state?.mode ?? null,
+    };
+  });
+  const from = first?.clock ?? 0;
+  let last = first;
+  let reason = 'it never appeared';
+  while (Date.now() - started < wallCeiling) {
+    const now = await ask('the ghost', () => {
+      const g = window.__umbra;
+      const ghost = g?.G?.ghost;
+      if (!ghost) return { why: 'there is no ghost' };
+      if (window.__ghostSpotError) return { why: window.__ghostSpotError };
+      const camera = g.G.render?.camera;
+      const body = g.G.ghostAvatar?.group;
+      if (!camera || !body) {
+        return { why: 'the ghost has no body in front of the camera' };
+      }
+      if (!body.visible) return { why: 'the ghost body is not being drawn' };
+      camera.updateMatrixWorld();
+      let inFrame = false;
+      body.traverse((o) => {
+        if (!o.isMesh) return;
+        const p = o.getWorldPosition(o.position.clone());
+        if (p.distanceTo(camera.position) > 4) return;
+        const v = p.clone().project(camera);
+        if (Math.abs(v.x) <= 0.35 && Math.abs(v.y) <= 0.35) inFrame = true;
+      });
+      return {
+        clock: g.G.contractElapsed ?? null,
+        mode: ghost.state?.mode ?? null,
+        visible: ghost.state?.visible === true,
+        frozenBy: ghost.frozenBy ?? null,
+        inFrame,
+        why: inFrame ? null : 'the ghost is not in the middle of the frame',
+      };
+    });
+    last = now;
+    if (now?.why) {
+      reason = now.why;
+    } else if (now?.visible && now?.inFrame) {
+      return true;
+    }
+    const played = (now?.clock ?? 0) - from;
+    if (played >= gameBudget) {
+      reason =
+        'the ghost was still ' +
+        (now?.mode ?? 'unknown') +
+        (now?.frozenBy ? ', held by the ' + now.frozenBy : '') +
+        ', after ' +
+        played.toFixed(1) +
+        ' s of game time';
+      break;
+    }
+    await wait(250);
+  }
+  const phase = await currentPhase();
+  const said =
+    label +
+    ': the ghost, manifested and in sight, was not there (' +
+    reason +
+    '); the game was in phase ' +
+    phase +
+    ', and the game clock stood at ' +
+    (last?.clock ?? 'unknown') +
+    ' s';
+  missingSubjects.push(said);
+  note(said);
+  return false;
+};
+
+/**
  * Get the pointer locked again before an in-world shot.
  *
  * Shot 04 locks for free: Start is a real button click, and the game answers
@@ -470,6 +672,7 @@ await subject(
   },
   30_000,
 );
+await overlayToast('01-menu');
 await shot('menu');
 
 await click('#btn-create');
@@ -491,7 +694,125 @@ await subject(
 );
 await wait(2500);
 await diagnoseScreen('lobby', 'lobby', 'btn-start');
+await overlayToast('02-lobby');
+
+/**
+ * The lobby's objective select, with its label whole.
+ *
+ * The studio's notes say the label is truncated, so the capture measures it
+ * and says how much of it is missing, and then widens the select for the
+ * picture: a shot of a label the player cannot read is a shot of the defect
+ * and not of the game. The panel is widened by as much as the select is, so
+ * the widened select still sits inside the panel, and both are put back
+ * afterwards so the rest of the lobby is the lobby the player gets.
+ */
+const lobbySelect = await ask('the lobby objective select', () => {
+  const el = document.getElementById('lobby-objective');
+  if (!el) return null;
+  const style = window.getComputedStyle(el);
+  const panel = el.closest('.panel');
+  const section = el.closest('section');
+  const grid = section ? section.parentElement : null;
+  // A select does not lay its options out, so the label is measured with a
+  // canvas in the select's own font.
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font =
+    (style.fontStyle || 'normal') +
+    ' ' +
+    (style.fontWeight || '400') +
+    ' ' +
+    (style.fontSize || '16px') +
+    ' ' +
+    (style.fontFamily || 'sans-serif');
+  const widthOf = (text) => {
+    if (!ctx || !text) return 0;
+    ctx.font = font;
+    return Math.ceil(ctx.measureText(text).width);
+  };
+  let widest = '';
+  let widestWidth = 0;
+  for (const option of el.options) {
+    const text = option.textContent.trim();
+    const w = widthOf(text);
+    if (w > widestWidth) {
+      widestWidth = w;
+      widest = text;
+    }
+  }
+  const selected = el.options[el.selectedIndex];
+  const text = selected ? selected.textContent.trim() : '';
+  const box = el.getBoundingClientRect();
+  // The room the arrow and the padding take in the select.
+  const chrome = 40;
+  const needed = Math.ceil(widestWidth + chrome);
+  const panelBox = panel ? panel.getBoundingClientRect() : null;
+  const gridStyle = grid ? window.getComputedStyle(grid) : null;
+  const column =
+    grid && gridStyle
+      ? (grid.clientWidth - parseFloat(gridStyle.columnGap || '0')) / 2
+      : box.width;
+  const overflow = Math.max(0, needed - column);
+  // The panel grows by twice the overflow, because the two columns of the
+  // lobby grow by half of it each.
+  const grown = panelBox
+    ? Math.min(
+        Math.round(panelBox.width + overflow * 2),
+        Math.round(window.innerWidth * 0.93),
+      )
+    : 0;
+  const inline = el.style.width;
+  const panelInline = panel ? panel.style.width : '';
+  const gridInline = grid ? grid.style.gridTemplateColumns : '';
+  if (el.style) el.style.width = needed + 'px';
+  if (panel && grown > panelBox.width) panel.style.width = grown + 'px';
+  return {
+    label: text,
+    widest,
+    width: Math.round(box.width),
+    column: Math.round(column),
+    needed: Math.round(needed),
+    truncated: needed > column + 1,
+    inline,
+    panelInline,
+    gridInline,
+    grown,
+  };
+});
+console.log('lobby select', JSON.stringify(lobbySelect));
+if (lobbySelect?.truncated) {
+  note(
+    'the lobby objective select truncates its label: ' +
+      lobbySelect.needed +
+      ' px of select is needed and the lobby gives it ' +
+      lobbySelect.column +
+      ' px ("' +
+      lobbySelect.label +
+      '")',
+  );
+}
 await shot('lobby');
+if (lobbySelect) {
+  // The lobby goes back to the shape the player gets.
+  await ask(
+    'put the lobby select back',
+    (back) => {
+      const el = document.getElementById('lobby-objective');
+      if (el) el.style.width = back.inline;
+      const panel = el ? el.closest('.panel') : null;
+      if (panel) panel.style.width = back.panelInline;
+      const section = el ? el.closest('section') : null;
+      const grid = section ? section.parentElement : null;
+      if (grid) grid.style.gridTemplateColumns = back.gridInline;
+      return true;
+    },
+    {
+      inline: lobbySelect.inline,
+      panelInline: lobbySelect.panelInline,
+      gridInline: lobbySelect.gridInline,
+    },
+  );
+}
 
 await diagnose('before the shop');
 await click('#btn-shop');
@@ -856,7 +1177,10 @@ await subject(
 );
 await wait(4000);
 await shot('torch-off');
-await press('KeyF');
+// The torch is set rather than toggled: the ghost shot depends on which way
+// the beam is pointing, and a key press that the game never saw would leave
+// the capture guessing.
+await setTorch(true);
 await wait(2000);
 
 /**
@@ -946,74 +1270,86 @@ const ghost = await ask('ghost placement', () => {
   // The ghost is held where it is, so it cannot wander out of the picture, and
   // on the floor the investigator is standing on, so the picture is of a ghost
   // and not of a ceiling.
+  //
+  // It is held relative to the investigator and not to a spot on the floor:
+  // the ghost stays the same distance in front of them wherever they go, so
+  // it cannot walk out of the picture and it cannot reach them either.
   const hold = () => {
     const live = window.__umbra;
     const gh = live.G.ghost;
-    if (!gh) return;
-    gh.position.x = gx;
-    gh.position.z = gz;
-    gh.position.y = gy;
+    const pl = live.player;
+    if (!gh || !pl) return;
+    // The camera looks down -Z, so forward = (-sin(yaw), 0, -cos(yaw)).
+    const fx = -Math.sin(pl.yaw);
+    const fz = -Math.cos(pl.yaw);
+    // Behind the investigator once it has been photographed: it is out of the
+    // picture and out of reach, and the rest of the night is played by an
+    // investigator who is still standing.
+    const sign = window.__ghostBehind ? -1 : 1;
+    gh.position.x = pl.position.x + fx * spot.r * sign;
+    gh.position.z = pl.position.z + fz * spot.r * sign;
+    gh.position.y = pl.position.y;
   };
   hold();
   window.__ghostHold = window.setInterval(hold, 16);
-
-  // The ghost is made to hunt.
-  //
-  // A ghost that walks the building has no body: it is only a silhouette
-  // the beam can find, so a photograph of one is a photograph of nothing.
-  // A hunting ghost manifests, and that is the thing the player is meant to
-  // see.
-  ghost.forceHunt?.();
 
   return {
     id: ghost.ghostId,
     mode: ghost.state.mode,
     visible: ghost.state.visible,
+    // Does the beam hold this ghost still? The ghost's own card says so, so
+    // the capture asks the card and does not guess at the mode.
+    heldInLight: ghost.def?.abilities?.cannotMoveInLight === true,
     // How far the ghost was held in front of the investigator.
     distance: Math.round(spot.r * 10) / 10,
     eyeY,
   };
 });
 console.log('ghost', JSON.stringify(ghost));
+
+// The beam comes off the ghost when the beam is what is holding it.
+//
+// A ghost that cannot move in light is held by the beam, and a held ghost is
+// not a hunting ghost: it does not manifest, so the picture is of an empty
+// room and the log would blame the ghost for a thing the capture did. So the
+// capture asks the ghost's own card, and takes the torch off when the answer
+// is yes.
+if (ghost?.heldInLight) {
+  await setTorch(false);
+}
+
+// The ghost is made to hunt.
+//
+// A ghost that walks the building has no body: it is only a silhouette the
+// beam can find, so a photograph of one is a photograph of nothing. A
+// hunting ghost manifests, and that is the thing the player is meant to see.
+//
+// The hunt is forced after the torch is settled, because a forced hunt is
+// not taken while the ghost is held: the ghost stands still first and hunts
+// when it is let go.
+await ask('force the hunt', () => {
+  const gh = window.__umbra?.G?.ghost;
+  gh?.forceHunt?.();
+  return true;
+});
+
 await ensurePointerLock('09-ghost');
-await subject(
-  '09-ghost',
-  'the ghost, manifested and in sight',
-  () => {
-    const g = window.__umbra;
-    const ghost = g?.G?.ghost;
-    if (!ghost) return 'there is no ghost';
-    if (window.__ghostSpotError) return window.__ghostSpotError;
-    if (!ghost.state?.visible) {
-      return (
-        'the ghost has not manifested (mode ' + (ghost.state?.mode ?? 'unknown') + ')'
-      );
-    }
-    const camera = g.G.render?.camera;
-    const body = g.G.ghostAvatar?.group;
-    if (!camera || !body) return 'the ghost has no body in front of the camera';
-    if (!body.visible) return 'the ghost body is not being drawn';
-    camera.updateMatrixWorld();
-    let inFrame = false;
-    body.traverse((o) => {
-      if (!o.isMesh) return;
-      const p = o.getWorldPosition(o.position.clone());
-      if (p.distanceTo(camera.position) > 4) return;
-      const v = p.clone().project(camera);
-      if (Math.abs(v.x) <= 0.35 && Math.abs(v.y) <= 0.35) inFrame = true;
-    });
-    if (!inFrame) return 'the ghost is not in the middle of the frame';
-    return true;
-  },
-  30_000,
-);
+// The wait is in the game's own seconds, and the log says what the ghost was
+// doing while it was waited for.
+await waitForGhost('09-ghost', GHOST_GAME_SECONDS, GHOST_WALL_MS);
 await wait(4000);
 await diagnose('at the ghost');
 await shot('ghost');
 if (ghost) {
-  // Let the ghost roam again, the way the objective hold is released.
-  await ask('release the ghost hold', () => {
-    if (window.__ghostHold) window.clearInterval(window.__ghostHold);
+  // The ghost goes behind the investigator and stays there.
+  //
+  // It was hunting, and a hunting ghost runs at three metres a second and
+  // kills at a metre and a bit: a capture that let its own ghost reach its
+  // own investigator would have a dead player for the rest of the night, and
+  // the board, the plan and the room would all be pictures of a corpse.
+  await ask('the ghost behind the investigator', () => {
+    window.__ghostBehind = true;
+    return true;
   });
 }
 
@@ -1078,6 +1414,132 @@ await press('KeyM');
 await wait(600);
 
 /**
+ * A room a player would recognise.
+ *
+ * The studio's notes say the in-world shot reads flat - bare beige rooms, a
+ * single plant prop, a muddy ceiling - and the rooms are the thing the
+ * atmosphere is judged on. So the capture goes into a room and photographs
+ * it from the inside: the floor, the far wall, the furniture and the light
+ * the room has of its own, with the investigator's torch on it, the way a
+ * player sees the room they are standing in.
+ *
+ * The room with the most furniture in it is the one worth looking at, and
+ * the investigator stands on their own floor, so the picture is of a room
+ * and not of a ceiling.
+ */
+await setTorch(true);
+const room = await ask('the room', () => {
+  const g = window.__umbra;
+  const level = g?.G?.level;
+  const player = g?.player;
+  const physics = g?.G?.physics;
+  const camera = g?.G?.render?.camera;
+  if (!level || !player || !physics || !camera) return null;
+  const rooms = level.rooms ?? [];
+  if (rooms.length === 0) return null;
+  const nav = level.nav;
+  const walkable = (x, z) => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return !!nav.walkable[cz * nav.width + cx];
+  };
+  // The investigator's own floor: a room on another storey would put the
+  // picture of a ceiling.
+  const floor = player.position.y;
+  let best = null;
+  for (const r of rooms) {
+    if (Math.abs(r.baseY - floor) > 0.8) continue;
+    let count = 0;
+    for (const prop of level.props ?? []) {
+      if (
+        prop.pos.x >= r.rect.minX &&
+        prop.pos.x <= r.rect.maxX &&
+        prop.pos.z >= r.rect.minZ &&
+        prop.pos.z <= r.rect.maxZ
+      ) {
+        count += 1;
+      }
+    }
+    if (!best || count > best.count) best = { room: r, count };
+  }
+  if (!best) return null;
+  const r = best.room;
+  const cx = (r.rect.minX + r.rect.maxX) * 0.5;
+  const cz = (r.rect.minZ + r.rect.maxZ) * 0.5;
+  const halfX = (r.rect.maxX - r.rect.minX) * 0.5;
+  const halfZ = (r.rect.maxZ - r.rect.minZ) * 0.5;
+  const eyeY = camera.position.y;
+  // The investigator stands at the near edge of the room and looks at the
+  // far side of it, so the picture is of the room and not of the wall they
+  // are standing against.
+  let spot = null;
+  for (const inset of [1.5, 2.1, 1.0, 2.6]) {
+    for (let i = 0; i < 16 && !spot; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const x = cx + Math.sin(a) * Math.max(0.6, halfX - inset);
+      const z = cz + Math.cos(a) * Math.max(0.6, halfZ - inset);
+      if (!walkable(x, z)) continue;
+      const gap = Math.hypot(cx - x, cz - z);
+      const reach = physics.firstHitDistance(
+        { x, y: eyeY, z },
+        { x: cx, y: eyeY, z: cz },
+      );
+      if (reach < gap - 0.4) continue;
+      spot = { x, z, gap };
+    }
+    if (spot) break;
+  }
+  if (!spot) return null;
+  player.placeAt({ x: spot.x, y: floor, z: spot.z });
+  // The nerve is put back, so the picture is of the room and not of the
+  // sanity effect.
+  player.sanity = 100;
+  player.yaw = Math.atan2(-(cx - spot.x), -(cz - spot.z));
+  // A little down, so the floor and the furniture are in the picture and not
+  // only the ceiling.
+  player.pitch = -0.16;
+  const lights = (level.lights ?? []).filter(
+    (l) =>
+      l.pos.x >= r.rect.minX &&
+      l.pos.x <= r.rect.maxX &&
+      l.pos.z >= r.rect.minZ &&
+      l.pos.z <= r.rect.maxZ,
+  );
+  return {
+    type: r.type,
+    props: best.count,
+    lights: lights.length,
+    size: [Math.round(halfX * 2), Math.round(halfZ * 2)],
+    across: Math.round(spot.gap * 10) / 10,
+  };
+});
+console.log('room', JSON.stringify(room));
+await ensurePointerLock('12-room');
+await subject(
+  '12-room',
+  'a room of the building',
+  () => {
+    const g = window.__umbra;
+    const level = g?.G?.level;
+    const player = g?.player;
+    if (!level || !player) return 'there is no building to look at';
+    const x = player.position.x;
+    const z = player.position.z;
+    const room = (level.rooms ?? []).find(
+      (r) =>
+        x >= r.rect.minX && x <= r.rect.maxX && z >= r.rect.minZ && z <= r.rect.maxZ,
+    );
+    if (!room) return 'the investigator is not in a room';
+    return true;
+  },
+  30_000,
+);
+await wait(4000);
+await diagnose('in the room');
+await shot('room');
+
+/**
  * The end of the contract.
  *
  * The objective is picked up and carried out to the truck, which is how a
@@ -1103,7 +1565,7 @@ await ask('carry it to the truck', () => {
 });
 // The contract ends when the objective reaches the truck.
 await subject(
-  '12-results',
+  '13-results',
   'the report on the screen',
   () => {
     const results = document.getElementById('results');

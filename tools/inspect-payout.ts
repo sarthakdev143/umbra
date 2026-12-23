@@ -10,9 +10,12 @@
  */
 
 import {
+  WALLET_STORAGE_KEY,
   createEconomy,
   publishPayout,
   payoutShare,
+  readStoredWallet,
+  writeStoredWallet,
 } from '../src/game/economy/index.js';
 import { contractOutcomeReward, contractReward } from '../src/game/rules/index.js';
 import { GHOST_ROSTER } from '../src/game/data/index.js';
@@ -26,6 +29,28 @@ function check(label: string, ok: boolean, detail = ''): void {
 
 function row(label: string, value: string): void {
   console.log('  ' + label.padEnd(38, '.') + ' ' + value);
+}
+
+/**
+ * A storage that keeps what it is given in memory.
+ *
+ * The wallet on disk is what the game reads at boot, so proving that a won
+ * night is paid means proving it against a storage that holds a record -
+ * or holds nothing at all.
+ */
+function memoryStorage(seed: Record<string, string> = {}): {
+  data: Record<string, string>;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+} {
+  const data: Record<string, string> = { ...seed };
+  return {
+    data,
+    getItem: (key: string) => data[key] ?? null,
+    setItem: (key: string, value: string) => {
+      data[key] = value;
+    },
+  };
 }
 
 /* ---------------------------------------------------------------- the split */
@@ -371,6 +396,239 @@ const shy = GHOST_ROSTER.find((g) => g.difficulty === 1);
 const nightmare = GHOST_ROSTER.find((g) => g.difficulty === 5);
 row('the shyest ghost', (shy?.name ?? '?') + ' pays ' + cheapest);
 row('the worst ghost', (nightmare?.name ?? '?') + ' pays ' + dearest);
+
+/* ------------------------------------- a won night, paid, from disk --- */
+
+console.log('\nTHE WALLET ON DISK');
+const emptyStore = memoryStorage();
+const fresh = readStoredWallet(emptyStore);
+check(
+  'a player with no saved wallet is a fresh wallet, not an unknown one',
+  Array.isArray(fresh.paidContracts) && fresh.paidContracts.length === 0,
+  'nights already paid: ' + JSON.stringify(fresh.paidContracts),
+);
+check(
+  'a fresh wallet starts with the starting purse',
+  fresh.money === 250,
+  fresh.money + ' dollars',
+);
+const legacyStore = memoryStorage({
+  [WALLET_STORAGE_KEY]: JSON.stringify({
+    money: 300,
+    owned: {},
+    uses: {},
+    upgrades: {},
+  }),
+});
+const legacySnapshot = readStoredWallet(legacyStore);
+check(
+  'a wallet stored before the game kept the list of paid nights cannot prove what it was paid for',
+  legacySnapshot.paidContracts === undefined,
+  'nights already paid: ' + String(legacySnapshot.paidContracts),
+);
+const knownStore = memoryStorage({
+  [WALLET_STORAGE_KEY]: JSON.stringify({
+    money: 300,
+    paidContracts: ['night-one'],
+    granted: ['crucifix'],
+  }),
+});
+const knownSnapshot = readStoredWallet(knownStore);
+check(
+  'a wallet that carries the list keeps the nights it was paid for',
+  knownSnapshot.paidContracts?.length === 1 && knownSnapshot.granted?.length === 1,
+  JSON.stringify(knownSnapshot.paidContracts) +
+    ' and ' +
+    JSON.stringify(knownSnapshot.granted),
+);
+
+/* ------------------------------------------------ the night that was won */
+
+console.log('\nA WON NIGHT IS PAID');
+// The host's own path, start to finish: the rules decide what the night was
+// worth, the host publishes the split, and the wallet takes its own share of
+// it. Every kind of contract goes the same way - the objective is a
+// multiplier on the award, not a second place that works the money out.
+const objectives = [
+  'identify',
+  'photo',
+  'smudge',
+  'bone',
+  'urn',
+  'relic',
+  'escape',
+] as const;
+let everyKindPaid = true;
+for (const objective of objectives) {
+  const reward = contractOutcomeReward('win', 'medium', objective, 3, 4);
+  const split = publishPayout(
+    reward.total,
+    [{ id: 'a', alive: true }],
+    'night-' + objective,
+    reward.breakdown.survival,
+  );
+  const wallet = createEconomy(readStoredWallet(memoryStorage()));
+  const before = wallet.money;
+  const took = wallet.applyPayout(split, 'a');
+  if (took !== reward.total || wallet.money - before !== reward.total) {
+    everyKindPaid = false;
+    console.log(
+      '   ' +
+        objective +
+        ': the rules say ' +
+        reward.total +
+        ', the wallet took ' +
+        took +
+        ' (the purse grew by ' +
+        (wallet.money - before) +
+        ')',
+    );
+  }
+}
+check(
+  'a won night pays exactly what the rules model says, for every kind of contract',
+  everyKindPaid,
+);
+
+// The numbers the report prints, so the report and the wallet can be read
+// against the model. A night won on Medium with a photo to take against a
+// three-rated ghost is the 353 the contract screen shows; the same night
+// with the bone, against a four-rated ghost, is the 454.
+console.log('\nTHE AWARD THE REPORT SHOWS');
+for (const objective of objectives) {
+  const row2 = contractOutcomeReward('win', 'medium', objective, 3, 1);
+  const row4 = contractOutcomeReward('win', 'medium', objective, 4, 1);
+  row(
+    'medium ' + objective,
+    '$' +
+      row2.total +
+      ' against a 3-rated ghost, $' +
+      row4.total +
+      ' against a 4-rated one',
+  );
+}
+const oneNight = contractOutcomeReward('win', 'medium', 'photo', 3, 1);
+const oneSplit = publishPayout(
+  oneNight.total,
+  [{ id: 'a', alive: true }],
+  'night-photo',
+  oneNight.breakdown.survival,
+);
+const freshWallet = createEconomy(readStoredWallet(memoryStorage()));
+const freshBefore = freshWallet.money;
+const freshTook = freshWallet.applyPayout(oneSplit, 'a');
+check(
+  'the first night a new player wins is paid',
+  freshTook === oneNight.total && freshWallet.money - freshBefore === oneNight.total,
+  'the purse grew by ' +
+    (freshWallet.money - freshBefore) +
+    ', the report says ' +
+    oneNight.total,
+);
+check(
+  'the share the report shows is the share the wallet takes',
+  oneSplit.shares.a === oneNight.total && payoutShare(oneSplit, 'a') === oneNight.total,
+  oneSplit.shares.a + ' on both sides',
+);
+
+// A night that was lost pays nothing: not to the wallet, and not in the
+// report.
+const lostNight = contractOutcomeReward('loss', 'medium', 'photo', 3, 1);
+const lostSplit = publishPayout(
+  lostNight.total,
+  [{ id: 'a', alive: true }],
+  'night-lost',
+  lostNight.breakdown.survival,
+);
+const lostWallet = createEconomy(readStoredWallet(memoryStorage()));
+const lostBefore = lostWallet.money;
+const lostTook = lostWallet.applyPayout(lostSplit, 'a');
+check(
+  'a lost night pays nothing',
+  lostNight.total === 0 &&
+    lostNight.paid === false &&
+    lostTook === 0 &&
+    lostWallet.money === lostBefore,
+  lostWallet.money + ' in the purse, the night was worth ' + lostNight.total,
+);
+
+/* ------------------------------------------------- the same night, twice */
+
+console.log('\nTHE SAME NIGHT IS PAID ONCE');
+const store = memoryStorage();
+const firstWallet = createEconomy(readStoredWallet(store));
+const firstTook = firstWallet.applyPayout(oneSplit, 'a');
+const firstMoney = firstWallet.money;
+check(
+  'the night is paid once',
+  firstTook === oneNight.total && firstMoney - 250 === oneNight.total,
+  'the purse grew by ' + (firstMoney - 250) + ', the report says ' + oneNight.total,
+);
+const secondTook = firstWallet.applyPayout(oneSplit, 'a');
+check(
+  'the same night is not paid twice',
+  secondTook === 0 && firstWallet.money === firstMoney,
+  firstWallet.money + ' after the second payout of the same night',
+);
+// The page is reloaded: the wallet comes back from the storage, and the
+// guard that stops the same night being paid twice comes back with it.
+writeStoredWallet(store, firstWallet);
+const reloadedWallet = createEconomy(readStoredWallet(store));
+const replayed = reloadedWallet.applyPayout(oneSplit, 'a');
+check(
+  'the same night is not paid twice after a reload',
+  replayed === 0 && reloadedWallet.money === firstMoney,
+  reloadedWallet.money + ' after the reload, against ' + firstMoney,
+);
+const nextNight = reloadedWallet.applyPayout(
+  publishPayout(
+    oneNight.total,
+    [{ id: 'a', alive: true }],
+    'night-the-next-one',
+    oneNight.breakdown.survival,
+  ),
+  'a',
+);
+check(
+  'the next night is paid after the reload',
+  nextNight === oneNight.total && reloadedWallet.money === firstMoney + oneNight.total,
+  reloadedWallet.money + ' after the next night',
+);
+
+/* ------------------------------------- the wallet that cannot prove it --- */
+
+console.log('\nTHE WALLET THAT CANNOT PROVE');
+const unsure = createEconomy(readStoredWallet(legacyStore));
+const unsureTook = unsure.applyPayout(oneSplit, 'a');
+check(
+  'a wallet that cannot prove what it was paid for is not paid for the same night again',
+  unsureTook === 0 && unsure.money === 300,
+  unsure.money + ' in the purse, the night was worth ' + oneNight.total,
+);
+// The refusal is written down, so paying starts from the next night even
+// after the page comes back.
+writeStoredWallet(legacyStore, unsure);
+const unsureReloaded = createEconomy(readStoredWallet(legacyStore));
+const unsureNext = unsureReloaded.applyPayout(
+  publishPayout(
+    oneNight.total,
+    [{ id: 'a', alive: true }],
+    'night-after-the-unsure-one',
+    oneNight.breakdown.survival,
+  ),
+  'a',
+);
+check(
+  'paying resumes from the next night, across a reload',
+  unsureNext === oneNight.total,
+  unsureReloaded.money + ' in the purse',
+);
+const unsureAgain = unsureReloaded.applyPayout(oneSplit, 'a');
+check(
+  'the refused night is not paid later either',
+  unsureAgain === 0,
+  unsureReloaded.money + ' after the refused night was offered again',
+);
 
 console.log('');
 if (failures > 0) {

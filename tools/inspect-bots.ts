@@ -665,11 +665,37 @@ section("The bot kit, wired like a player's.");
   // Wallet load: an absent paidContracts stays undefined (the restore
   // then marks the first payout recorded-not-credited), never collapsed
   // to an empty guard a reload could replay.
-  const paidAt = mainSource.indexOf('paidContracts: Array.isArray');
-  const paidRegion = paidAt >= 0 ? mainSource.slice(paidAt, paidAt + 400) : '';
+  //
+  // The rule moved with the wallet's stored form into
+  // src/game/economy/wallet-storage.ts, so the check follows the rule
+  // there. A check left behind in main.ts would watch a file that no
+  // longer holds the thing it protects.
+  const walletSource = readFileSync('src/game/economy/wallet-storage.ts', 'utf8');
+  const paidAt = walletSource.indexOf('paidContracts: Array.isArray');
+  const paidRegion = paidAt >= 0 ? walletSource.slice(paidAt, paidAt + 400) : '';
   check(
     'wallet load passes undefined for absent paidContracts',
     paidRegion.includes(': undefined'),
+    'readStoredWallet in src/game/economy/wallet-storage.ts',
+  );
+  // The other half of the same rule: a wallet that was never stored at all
+  // is not a wallet that cannot prove what it was paid for. It is a player
+  // who has never been paid, and it is paid from the first night, so the
+  // fresh wallet carries an empty list and not an absent one.
+  const freshAt = walletSource.indexOf('export function freshWalletSnapshot');
+  const freshRegion = freshAt >= 0 ? walletSource.slice(freshAt, freshAt + 700) : '';
+  check(
+    'a wallet that was never stored is a new wallet and is paid at once',
+    freshRegion.includes('paidContracts: []'),
+    'freshWalletSnapshot in src/game/economy/wallet-storage.ts',
+  );
+  // And the boot path still restores the wallet through that module: a
+  // rule in a file nobody calls is a rule that does not run.
+  const loadAt = mainSource.indexOf('function loadWallet(');
+  const loadRegion = loadAt >= 0 ? mainSource.slice(loadAt, loadAt + 900) : '';
+  check(
+    'the boot path restores the wallet through the stored-form module',
+    loadRegion.includes('readStoredWallet'),
     'loadWallet in main.ts',
   );
   // Shop tier pass + refusal derivation: buy/upgrade receive the tier

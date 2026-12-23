@@ -23,7 +23,7 @@ import { WsTransport } from '../src/net/ws-transport.js';
 import { authChannel, TrysteroTransport } from '../src/net/trystero-transport.js';
 import type { TrysteroDeps } from '../src/net/trystero-transport.js';
 import { GameSession } from '../src/game/session.js';
-import type { NetMessage } from '../src/net/protocol.js';
+import type { NetMessage, Transport } from '../src/net/protocol.js';
 import type { GhostSnapshot, JournalEntry } from '../src/core/types.js';
 import type { MessageAction, UserState } from 'trystero';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
@@ -524,11 +524,11 @@ console.log('\nTHE OWNER');
 
 {
   const relay = newRelay('owner-room');
-  const first = new WsTransport({ url: relay.url, room: 'lobby', name: 'First' });
+  const first = new WsTransport({ url: relay.url, room: 'LOBBY', name: 'First' });
   await inRoom(first);
-  const second = new WsTransport({ url: relay.url, room: 'lobby', name: 'Second' });
+  const second = new WsTransport({ url: relay.url, room: 'LOBBY', name: 'Second' });
   await inRoom(second);
-  const third = new WsTransport({ url: relay.url, room: 'lobby', name: 'Third' });
+  const third = new WsTransport({ url: relay.url, room: 'LOBBY', name: 'Third' });
   await inRoom(third);
 
   const owners = [first, second, third].filter((t) => t.isHost);
@@ -572,9 +572,9 @@ console.log('\nTHE OWNER');
 console.log('\nTHE CONTRACT');
 
 const relay = newRelay('contract-room');
-const owner = new WsTransport({ url: relay.url, room: 'lobby', name: 'Owner' });
+const owner = new WsTransport({ url: relay.url, room: 'LOBBY', name: 'Owner' });
 await inRoom(owner);
-const guest = new WsTransport({ url: relay.url, room: 'lobby', name: 'Guest' });
+const guest = new WsTransport({ url: relay.url, room: 'LOBBY', name: 'Guest' });
 await inRoom(guest);
 
 const payouts: unknown[] = [];
@@ -1373,7 +1373,7 @@ guest.send = (target, msg) => {
 };
 const actsBeforeEcho = guestActs.length;
 guestSession.act('identify', { ghostId: 'revenant' });
-const actEchoFrom = relay.connOf('lobby', owner.selfId);
+const actEchoFrom = relay.connOf('LOBBY', owner.selfId);
 if (actEchoFrom && lastAct) {
   relay.forward(actEchoFrom, { kind: 'msg', msg: lastAct });
 }
@@ -1779,7 +1779,7 @@ console.log('\nTHE RELAY SELF-CHANGE');
 const wsScRelay = newRelay('selfchange-room');
 const wsScT = new WsTransport({
   url: wsScRelay.url,
-  room: 'lobby',
+  room: 'LOBBY',
   name: 'RelayGuest',
 });
 const wsScEvents: string[] = [];
@@ -1793,7 +1793,7 @@ wsSc.match.payout = {
   shares: { [wsScOldId]: 400 },
   contractId: 'ws-self-1',
 };
-const wsScConn = wsScRelay.connOf('lobby', wsScOldId);
+const wsScConn = wsScRelay.connOf('LOBBY', wsScOldId);
 check(
   'wire: relay holds the guest connection to drop',
   wsScConn !== null,
@@ -1833,7 +1833,7 @@ console.log('\nTHE VOICE QUEUE');
 // offers/answers/state, up to a hard ceiling. A queues 40 signals
 // before its joined lands; B records what the flush delivers.
 const vqRelay = newRelay('voicequeue-room');
-const vqB = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-B' });
+const vqB = new WsTransport({ url: vqRelay.url, room: 'LOBBY', name: 'VQ-B' });
 const vqGot: Array<{ from: string; label: string }> = [];
 vqB.onVoiceSignal((peerId, signal) => {
   const label =
@@ -1845,7 +1845,7 @@ vqB.onVoiceSignal((peerId, signal) => {
   vqGot.push({ from: peerId, label });
 });
 await inRoom(vqB);
-const vqA = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-A' });
+const vqA = new WsTransport({ url: vqRelay.url, room: 'LOBBY', name: 'VQ-A' });
 // Synchronous pushes land before A's socket opens, so all 40 queue.
 const vqPushed: string[] = [];
 for (let i = 0; i < 40; i++) {
@@ -1887,7 +1887,7 @@ check(
   vqFromA.join(' ') + ' ||| ' + vqExpected.join(' '),
 );
 // All-non-ICE overflow grows to the hard ceiling, then sheds oldest.
-const vqC = new WsTransport({ url: vqRelay.url, room: 'lobby', name: 'VQ-C' });
+const vqC = new WsTransport({ url: vqRelay.url, room: 'LOBBY', name: 'VQ-C' });
 for (let i = 0; i < 300; i++) {
   vqC.sendVoiceSignal('all', {
     kind: 'offer',
@@ -2054,7 +2054,7 @@ check(
 
 // A peer that answers a peer's write must not be able to take the contract
 // away from the owner. The forged envelope is put on the wire by hand.
-const guestConn = relay.connOf('lobby', guest.selfId);
+const guestConn = relay.connOf('LOBBY', guest.selfId);
 if (guestConn) {
   relay.forward(guestConn, {
     kind: 'auth',
@@ -2119,7 +2119,7 @@ check(
 console.log('\nTHE REJOIN');
 
 const guestId = guest.selfId;
-const guestConnForBreak = relay.connOf('lobby', guestId);
+const guestConnForBreak = relay.connOf('LOBBY', guestId);
 check('the guest is in the room before it drops', guestConnForBreak !== null, guestId);
 guestConnForBreak?.socket.close();
 await waitFor(() => guest.ownerId !== guestId, 'the guest to notice the drop');
@@ -2171,7 +2171,7 @@ const unwatch = guest.onAuthoritative('snapshot', () => {
 guest.on('message', ({ msg }) => {
   if (msg.t === 'chat') chats.push(msg.text);
 });
-const ownerConn = relay.connOf('lobby', owner.selfId);
+const ownerConn = relay.connOf('LOBBY', owner.selfId);
 if (ownerConn) ownerConn.socket.backlog = 512 * 1024;
 check(
   'the pipe counts as backed up',
@@ -2508,19 +2508,19 @@ console.log('\nTHE RELAY HANDOVER');
 const handRelay = newRelay('handover-room');
 const relayHandOwner = new WsTransport({
   url: handRelay.url,
-  room: 'lobby',
+  room: 'LOBBY',
   name: 'Owner',
 });
 await inRoom(relayHandOwner);
 const relayHandSecond = new WsTransport({
   url: handRelay.url,
-  room: 'lobby',
+  room: 'LOBBY',
   name: 'Second',
 });
 await inRoom(relayHandSecond);
 const relayHandThird = new WsTransport({
   url: handRelay.url,
-  room: 'lobby',
+  room: 'LOBBY',
   name: 'Third',
 });
 await inRoom(relayHandThird);
@@ -2662,7 +2662,7 @@ console.log('\nTHE STALE CONNECTION');
   const wandererId = wanderer.selfId;
 
   // The machine sleeps: the socket dies and the relay does not notice.
-  const staleConn = staleRelay.connOf('lobby', wandererId);
+  const staleConn = staleRelay.connOf('LOBBY', wandererId);
   staleConn?.socket.kill();
   await waitFor(() => wanderer.ownerId !== wandererId, 'the machine to notice');
 
@@ -2726,7 +2726,7 @@ console.log('\nTHE FAILURE MODES');
   const slow: string[] = [];
   const late = new WsTransport({
     url: slowRelay.url,
-    room: 'lobby',
+    room: 'LOBBY',
     joinTimeoutMs: 120,
   });
   late.on('status', (s) => slow.push(s.state + ': ' + (s.detail ?? '')));
@@ -2745,7 +2745,7 @@ console.log('\nTHE FAILURE MODES');
   const full: string[] = [];
   const latecomer = new WsTransport({
     url: fullRelay.url,
-    room: 'lobby',
+    room: 'LOBBY',
     maxPeers: 1,
   });
   latecomer.on('status', (s) => full.push(s.state + ': ' + (s.detail ?? '')));
@@ -2783,8 +2783,8 @@ console.log('\nTHE FAILURE MODES');
   );
   check(
     'the machine that was refused never took a place in the room',
-    (refuseRelay.rooms.get('lobby') ?? []).length === 1 && seatHeld.peers.size === 0,
-    (refuseRelay.rooms.get('lobby') ?? []).length + ' places held',
+    (refuseRelay.rooms.get('LOBBY') ?? []).length === 1 && seatHeld.peers.size === 0,
+    (refuseRelay.rooms.get('LOBBY') ?? []).length + ' places held',
   );
   const socketsBefore = FakeSocket.opened.filter((u) => u === refuseRelay.url).length;
   let refusedReconnect = '';
@@ -3055,6 +3055,213 @@ console.log('\nTHE DESPAWN');
   despawnOwnerSession.dispose();
   despawnGuest.close();
   despawnOwner.close();
+}
+
+/* ----------------------------------------------------------------- the lobby */
+
+console.log('\nTHE LOBBY');
+
+/**
+ * A machine in a room, the way the game puts it together.
+ *
+ * The transport, the session, and the roster the owner keeps: this is the
+ * wiring main.ts does, and the lobby is drawn from the roster, so a room
+ * that cannot see its own investigators is a room whose lobby stays empty.
+ */
+async function openLobby(
+  transport: Transport,
+  name: string,
+  color: string,
+): Promise<{ session: GameSession; roster: () => string[] }> {
+  const session = new GameSession(transport, {}, { name, color });
+  // main.ts: the machine that owns the room is an investigator too, and it
+  // registers itself in the room straight away.
+  if (transport.isHost) {
+    session.match.players[transport.selfId] = {
+      id: transport.selfId,
+      name,
+      color,
+      isHost: true,
+      isBot: false,
+      ready: true,
+    };
+    session.publishState();
+  }
+  // main.ts: a peer that joins the room is put in the roster, and the room
+  // is told who it is.
+  transport.on('peer-join', ({ id }) => {
+    transport.send(id, { t: 'hello', name, color });
+    if (!transport.isHost) return;
+    session.match.players[id] = {
+      id,
+      name: 'Investigator',
+      color: '#8fa3b8',
+      isHost: false,
+      isBot: false,
+      ready: false,
+    };
+    session.publishState();
+  });
+  return { session, roster: () => Object.keys(session.match.players) };
+}
+
+{
+  const relay = newRelay('lobby-room');
+  const host = new WsTransport({ url: relay.url, room: 'K7QX4M', name: 'Host' });
+  await inRoom(host);
+  const hostLobby = await openLobby(host, 'Host', '#ffb454');
+
+  const guest = new WsTransport({ url: relay.url, room: 'K7QX4M', name: 'Guest' });
+  await inRoom(guest);
+  const guestLobby = await openLobby(guest, 'Guest', '#8fa3b8');
+
+  const hostSees = await waitFor(
+    () => hostLobby.roster().length === 2,
+    'the host to see the guest',
+  );
+  const guestSees = await waitFor(
+    () => guestLobby.roster().length === 2,
+    'the guest to see the host',
+  );
+  check(
+    'a peer that joins appears in the room roster',
+    hostSees,
+    hostLobby.roster().join(','),
+  );
+  check(
+    'the guest sees the host in the room roster',
+    guestSees,
+    guestLobby.roster().join(','),
+  );
+  check(
+    'the room has one owner and one guest',
+    host.isHost && !guest.isHost && host.ownerId === guest.ownerId,
+    String(host.ownerId),
+  );
+  hostLobby.session.dispose();
+  guestLobby.session.dispose();
+  host.close();
+  guest.close();
+}
+
+{
+  // The same room over the peer-to-peer transport: a player on that path
+  // must not be left out of the lobby the relay path fills.
+  const hub = new FakeHub();
+  const host = await TrysteroTransport.create(
+    { baseRoomId: 'K7QX4M', host: true },
+    fakeDeps(hub, 'lobby-host'),
+  );
+  const hostLobby = await openLobby(host, 'Host', '#ffb454');
+  const guest = await TrysteroTransport.create(
+    { baseRoomId: 'K7QX4M', host: false, joinRoomId: host.roomId },
+    fakeDeps(hub, 'lobby-guest'),
+  );
+  const guestLobby = await openLobby(guest, 'Guest', '#8fa3b8');
+
+  const hostSees = await waitFor(
+    () => hostLobby.roster().length === 2,
+    'the peer-to-peer host to see the guest',
+  );
+  const guestSees = await waitFor(
+    () => guestLobby.roster().length === 2,
+    'the peer-to-peer guest to see the host',
+  );
+  check(
+    'a peer that joins appears in the peer-to-peer roster',
+    hostSees,
+    hostLobby.roster().join(','),
+  );
+  check(
+    'the peer-to-peer guest sees the host in the roster',
+    guestSees,
+    guestLobby.roster().join(','),
+  );
+  hostLobby.session.dispose();
+  guestLobby.session.dispose();
+  host.close();
+  guest.close();
+}
+
+/* -------------------------------------------------------------- the room code */
+
+console.log('\nTHE ROOM CODE');
+
+{
+  // A player who types the code in lower case is naming the same room: the
+  // relay treats room ids as they are written, so the code is made to read
+  // the way the room itself names it.
+  const relay = newRelay('case-room');
+  const host = new WsTransport({ url: relay.url, room: 'K7QX4M', name: 'Host' });
+  await inRoom(host);
+  const hostLobby = await openLobby(host, 'Host', '#ffb454');
+
+  const guest = new WsTransport({ url: relay.url, room: 'k7qx4m', name: 'Guest' });
+  await inRoom(guest);
+  const guestLobby = await openLobby(guest, 'Guest', '#8fa3b8');
+
+  const sameRoom = await waitFor(
+    () => hostLobby.roster().length === 2 && guestLobby.roster().length === 2,
+    'the lower-case code to name the same room',
+  );
+  check(
+    'a code in lower case names the same room',
+    sameRoom,
+    hostLobby.roster().join(','),
+  );
+  check(
+    'the room is named in one case',
+    guest.roomId === 'K7QX4M' && host.roomId === 'K7QX4M',
+    guest.roomId + ' and ' + host.roomId,
+  );
+  hostLobby.session.dispose();
+  guestLobby.session.dispose();
+  host.close();
+  guest.close();
+}
+
+{
+  // A code that names no room is refused, and the refusal says why. The
+  // player is told the code is wrong instead of being put in an empty room
+  // of their own and left waiting there.
+  const relay = newRelay('refuse-room');
+  const socketsBefore = FakeSocket.opened.length;
+  const seen: { state: string; detail?: string }[] = [];
+  const wrong = new WsTransport({ url: relay.url, room: 'OOOO99', name: 'Wrong' });
+  wrong.on('status', (s) => seen.push(s));
+  await sleep(80);
+  const status = seen[seen.length - 1];
+  check(
+    'a code that names no room is refused',
+    status?.state === 'failed',
+    status?.state ?? 'nothing was said',
+  );
+  check(
+    'the refusal says why',
+    typeof status?.detail === 'string' && status.detail.trim().length > 0,
+    status?.detail ?? '',
+  );
+  check(
+    'a refused join opens no socket',
+    FakeSocket.opened.length === socketsBefore,
+    FakeSocket.opened.length - socketsBefore + ' sockets opened',
+  );
+  check('a refused join names no room', wrong.selfId === '', wrong.selfId);
+  wrong.close();
+}
+
+{
+  // The peer-to-peer path refuses the same code, with the same reason.
+  let reason = '';
+  try {
+    await TrysteroTransport.create(
+      { baseRoomId: 'OOOO99', host: false, joinRoomId: 'OOOO99' },
+      fakeDeps(new FakeHub(), 'wrong'),
+    );
+  } catch (err) {
+    reason = err instanceof Error ? err.message : String(err);
+  }
+  check('the peer-to-peer path refuses it too', reason.trim().length > 0, reason);
 }
 
 /* ---------------------------------------------------------------------- the end */

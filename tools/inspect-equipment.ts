@@ -14,6 +14,10 @@ import { readFileSync } from 'node:fs';
 
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
+import {
+  resolveEventSounds,
+  resolveLocalSounds,
+} from '../src/game/audio-director/events.js';
 import { getDifficultyProfile } from '../src/game/rules/index.js';
 
 const failures: string[] = [];
@@ -263,6 +267,61 @@ console.log('\nTHE SALT');
     'noteSaltDisturbed with the signal live',
   );
 
+  // The upgrade widens the pile: more salt covers more floor.
+  const pouredRadius = (levels: Record<string, number>): number => {
+    const fresh = kit('salt');
+    fresh.setUpgrades(levels);
+    let radius = 0;
+    fresh.use(
+      'salt',
+      makeContext({
+        deploySalt: (_pos: unknown, r: number) => {
+          radius = r;
+          return true;
+        },
+      }),
+    );
+    return radius;
+  };
+  const plainRadius = pouredRadius({ salt: 0 });
+  const betterRadius = pouredRadius({ salt: 1 });
+  row('the floor a plain pile covers', plainRadius.toFixed(2) + ' m');
+  row('the floor an upgraded pile covers', betterRadius.toFixed(2) + ' m');
+  check(
+    'the upgrade widens the salt pile',
+    betterRadius > plainRadius,
+    plainRadius.toFixed(2) + ' m against ' + betterRadius.toFixed(2) + ' m',
+  );
+
+  // A heavier pile wears down more slowly: it survives more passes of the
+  // ghost before it is scattered.
+  const light = poured();
+  const heavy = kit('salt');
+  heavy.setUpgrades({ salt: 5 });
+  heavy.use('salt', makeContext({ deploySalt: () => true }));
+  const lightResistance = light.saltPileStates[0]?.resistance ?? 0;
+  const heavyResistance = heavy.saltPileStates[0]?.resistance ?? 0;
+  check(
+    'a heavier pile survives more passes of the ghost',
+    heavyResistance > lightResistance,
+    lightResistance + ' passes against ' + heavyResistance,
+  );
+  const over = makeContext({
+    ghostPos: { x: 0, y: 0, z: 0 },
+    signals: new Map([['salt', 1]]),
+  });
+  for (let i = 0; i < heavyResistance - 1; i++) heavy.tick(1 / 30, over);
+  check(
+    'and it is still whole before the last pass',
+    heavy.saltPileStates[0]?.broken === false,
+    heavyResistance + ' passes to scatter it',
+  );
+  heavy.tick(1 / 30, over);
+  check(
+    'and it is scattered on the last one',
+    heavy.saltPileStates[0]?.broken === true,
+  );
+
   // Cwd-relative, like inspect-ghosts' sourceFiles('src'): the inspector
   // runner bundles this file into a temp dir, so import.meta.url lies.
   const mainSource = readFileSync('src/main.ts', 'utf8');
@@ -273,6 +332,91 @@ console.log('\nTHE SALT');
     'the host records the salt reading when it scatters a remote pile',
     wrapperRegion.includes('noteSaltDisturbed'),
     'main.ts scatterSalt wrapper',
+  );
+}
+
+/* --------------------------------------------------------------- the loadout */
+
+console.log('\nTHE LOADOUT');
+{
+  // The number keys reach ten slots and the loadout holds more than ten
+  // tools, so the wheel is the only way to reach the eleventh. The wheel
+  // walks the loadout along and wraps at the ends.
+  const eq = kit('flashlight', 'emf', 'spiritbox');
+  eq.equip('flashlight');
+  eq.cycleSelection(1);
+  check(
+    'the wheel walks to the next tool',
+    eq.carrying === 'emf',
+    eq.carrying ?? 'nothing in hand',
+  );
+  eq.cycleSelection(1);
+  check(
+    'the wheel keeps walking',
+    eq.carrying === 'spiritbox',
+    eq.carrying ?? 'nothing in hand',
+  );
+  eq.cycleSelection(1);
+  check(
+    'the wheel wraps at the end of the loadout',
+    eq.carrying === 'flashlight',
+    eq.carrying ?? 'nothing in hand',
+  );
+  eq.cycleSelection(-1);
+  check(
+    'the wheel walks back the other way',
+    eq.carrying === 'spiritbox',
+    eq.carrying ?? 'nothing in hand',
+  );
+  eq.cycleSelection(0);
+  check(
+    'a wheel that does not turn changes nothing',
+    eq.carrying === 'spiritbox',
+    eq.carrying ?? 'nothing in hand',
+  );
+}
+
+/* ---------------------------------------------------------------- the camera */
+
+console.log('\nTHE CAMERA');
+{
+  // The camera photographs the ghost, and the shutter is the sound of the
+  // camera in the investigator's own hands: it clicks whether or not
+  // anything is on the feed. A ghost that cannot be filmed is not on the
+  // feed - the feed is empty, the shutter still clicks.
+  const inHand = resolveLocalSounds('tool:camera').map((sound) => sound.id);
+  check(
+    'the camera in the hand is heard',
+    inHand.includes('cameraShutter'),
+    inHand.join(', ') || 'nothing',
+  );
+  const photographed = resolveEventSounds('photograph').map((sound) => sound.id);
+  check(
+    'the picture names the same shutter',
+    photographed.every((id) => inHand.includes(id)),
+    photographed.join(', ') || 'nothing',
+  );
+
+  // An empty room: the feed is empty, so there is no picture.
+  const eq = kit('camera');
+  const raised: string[] = [];
+  const reading = eq.use(
+    'camera',
+    makeContext({
+      emit: (event: { kind: string }) => {
+        raised.push(event.kind);
+      },
+    }),
+  );
+  check(
+    'photographing an empty room takes no picture',
+    !raised.includes('photograph'),
+    raised.join(', ') || 'nothing',
+  );
+  check(
+    'an empty room reads as nothing in frame',
+    reading?.negative === true && reading?.evidence === 'ball',
+    reading?.label ?? 'nothing',
   );
 }
 
