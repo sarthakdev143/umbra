@@ -1,13 +1,15 @@
 # UMBRA — CRITIQUE
 
-**Volumes 1–11 + index.** Eleven volumes of criticism, each grounded in a CI run,
+**Volumes 1–12 + index.** Twelve volumes of criticism, each grounded in a CI run,
 a screenshot set, an artifact or a parsed file — no claim without an observation.
 Volume 1 judges the 2026-12-19 gallery; Volume 2 judges the completed 2026-12-21
 CI run (50683559856, **FAIL**) and its twelve pictures; Volumes 3–10 audit the code,
 the sounds, the words, the rooms, the spec, the reference, the assets, the exports,
 the 52 browser tests and the missing pictures; Volume 11 judges the 2026-12-23
 re-run (51222979075) — **same code, different night**, because the capture seed is
-Date.now(), and the ghost now appears in its own photograph.
+Date.now(), and the ghost now appears in its own photograph; Volume 12 reads that
+run's concluded verdict (**FAIL**, 4 validators) and finds the failing set has
+changed without a source line moving.
 It is the work queue, not a report: every finding is a defect to close or a gap
 with a reason written next to it. It grows by volume; the anti-pattern is to stop.
 
@@ -9944,7 +9946,7 @@ is about that.
 
 ## The run
 
-- CI 51222979075, head e379bad (27473ff + CRITIQUE.md + STATE.md only). assets ✓, lint ✓, build ✓, shots ✓ (passes this time), verify in flight at writing.
+- CI 51222979075, head e379bad (27473ff + CRITIQUE.md + STATE.md only). assets ✓, lint ✓, build ✓, shots ✓ (passes this time), verify ✗ — judged in Volume 12.
 - Same source as run 50683559856, whose shots job failed on 09-ghost with "the ghost, manifested and in sight was not there (mode frozen)". This run's shots job passed with no missing subject.
 - Different room: the floor plan shows HALLWAY top-left, BASEMENT top-centre with the BONE arrow and the red GHOST dot, FOYER right, LIVING ROOM bottom-left, GARAGE and KITCHEN bottom — a different layout, a different ghost room, a different ghost.
 - Where the ghost comes from: src/game/session.ts:330 — this.rng = new Rng(Date.now() & 0xffffffff); this.match.seed = this.rng.int(1, 0x7fffffff). Every capture script run is a fresh night. The 12 shots are a random sample, not a fixed regression baseline.
@@ -10011,7 +10013,7 @@ GHOST Jinn, objective the bone, Medium, TIME 0m 15s, SURVIVORS 4 of 4, WALLET $2
 - Credit: the ghost in shot 09 is visibly better than the chevron-eyed slug; the objective bone in shot 06 is a recognisable object; shots job passed.
 - The randomness finding outranks both: the evidence pipeline has no fixed seed, so every run photographs a different night (session.ts:330, Date.now() seed). The screenshot set is not a regression test — it is a raffle. A run that fails its shots and a run that passes cannot be compared.
 - Still no: a dark torch-off frame (08), a second human in frame, a held tool, a van interior, a ghost distinguishable per roster entry, a resolved darkness/hunt free of the torch disc, a payout that reaches the wallet (12).
-- Verify was still in flight at writing; Volume 12 will judge its verdict and whatever the next run photographs.
+- Verify concluded FAIL: 4 validators, 7 red tests — and the failing set differs from run 50683559856 on the same source. Full verdict in Volume 12.
 
 Same code. Different night. The volume of this critique that matters most is
 now the one about how the project looks at itself: a screenshots job whose
@@ -10020,6 +10022,118 @@ twelve pictures mean something; then the next volume can say whether they are
 still ugly.
 
 — End of Volume 11.
+
+# VOLUME 12 — THE VERDICT OF 51222979075 (THE SAME CODE, DIFFERENT FAILURES)
+
+Volume 11 was written while CI 51222979075 was still in flight and left its
+verify verdict open, promising a Volume 12. The run has concluded: **FAIL**.
+This volume closes the loop with the run's own artifacts — e2e-artifacts JSON
+reports and the gate log — and the most important thing in it is not the count
+of reds. It is that the reds are a _different set_ from the run before, on the
+exact same source.
+
+## What the run said, exactly
+
+- CI 51222979075, head e379bad (27473ff + CRITIQUE.md + STATE.md only — zero source lines). assets ✓, lint ✓, build ✓, shots ✓, verify ✗, deploy skipped.
+- Gate: "VERDICT: FAIL -- 4 validator(s) failed" — VAL-005, VAL-006, VAL-042, VAL-044.
+- Per-validator test counts (e2e-artifacts JSON): VAL-005 20 tests / 2 failed; VAL-006 5 / 1; VAL-042 5 / 1; VAL-044 12 / 2; VAL-007 5 / 0; VAL-008 1 / 0; VAL-011 2 / 0; VAL-012 2 / 0. Seven red tests in total.
+- Timings: VAL-006 274 s, VAL-042 457 s, VAL-044 517 s, VAL-005 1022 s. Total verify ~45 minutes — roughly half the 50683559856 run.
+
+## The seven red tests of 51222979075, one by one
+
+### contract.spec.ts:439 — "on the challenge tier the medicine does nothing and the dead stay dead"
+
+**What the log says:** Expected: true. Received: false. Poll timed out at 90 s.
+
+The same test that was red at 50683559856, still red at e379bad. The Challenge tier promise (no medication, permadeath) is the project's boldest sentence in HANDOFF and fails its own acceptance test in two consecutive runs. This is no longer a regression; it is a standing lie the docs tell.
+
+### contract.spec.ts:593 — "a won contract pays exactly what the report says, and the night is not paid twice"
+
+**What the log says:** Expected: 353. Received: 0.
+
+The same zero-payout red as 50683559856, still red. The wallet does not take the money the report says was paid. The untracked wallet-storage.ts in the shared dark tree was written for exactly this; it is not in e379bad. The fresh results shot (Volume 11, shot 12) shows the same contradiction in the product: YOU WERE PAID $454 above WALLET $250.
+
+### core-systems.spec.ts:232 — "the challenge tier hands the team the whole kit"
+
+**What the log says:** expect(locator).toHaveClass(/active/) on locator("#hud") failed: received string "" after 150000 ms.
+
+NEW red, not in 50683559856. The test that passed at 27473ff now fails at e379bad: after reload on the challenge kit path, #hud never becomes active within 150 s. Either the boot/reload flow became slower under the runner's load (the whole verify job ran in 45 min, half the previous run — more contention per leg) or the block is a real regression in the reload path. Triage rule from STATE.md applies: package it as tool-timing vs product, do not assume.
+
+### multiplayer.spec.ts:221 — "the contract pays out once, and each machine takes only its own share"
+
+**What the log says:** Expected: 353. Received: 0. Poll timeout 90 s.
+
+The same guest-payout red as 50683559856. Two players, one machine paid nothing. The co-op product's money path is red two runs in a row.
+
+### deep.spec.ts:955 — "a photograph puts the ghost orb on the board, and the camera puts nothing else there"
+
+**What the log says:** Expected: false. Received: true.
+
+NEW red, not in 50683559856. The camera put something on the board that it should not have — the orb-photography proof fails the negative half (camera puts nothing else there). HANDOFF.md boasts that the D.O.T.S. projector used to fabricate evidence and was fixed; the camera now fails its own "nothing else" pin.
+
+### ghost-rules.spec.ts:378 — "the Demon's crucifix reaches further than the indicator"
+
+**What the log says:** expect(received).toBeGreaterThan(4.8): received 0.11135276755527804.
+
+NEW red, not in 50683559856. The Demon's rule says its crucifix reaches half again the indicator (4.8 m). Measured 0.111 — the ghost was nowhere near the crucifix radius, or the crucifix was not where the rule reads. Either the Demon rule is broken or the test scene went wrong under this seed. A 0.11 m reading against a 4.8 m expectation is not a margin miss; it is the feature not being there.
+
+## The finding that outranks the seven reds: the failing set is not stable
+
+Run 50683559856 failed: contract.spec:439, contract.spec:593, features.spec:128
+(camera shutter), core-systems.spec:89 (tool selection stuck on crucifix),
+multiplayer.spec:221, deep.spec:606 (upgraded tool null), plus shots (empty
+ghost frame). Run 51222979075 fails: contract.spec:439, contract.spec:593,
+core-systems.spec:232 (challenge kit hud), multiplayer.spec:221, deep.spec:955
+(camera puts nothing else), ghost-rules.spec:378 (Demon crucifix 0.11 vs 4.8)
+— and shots passed.
+
+Exactly three of the reds are shared — contract.spec:439 (Challenge medicine),
+contract.spec:593 (payout 0) and multiplayer.spec:221 (guest payout 0). Three
+reds from the first run are green in the second without any source change —
+features.spec:128 (camera shutter), core-systems.spec:89 (tool selection stuck
+on crucifix) and deep.spec:606 (upgraded tool null) — and the empty ghost
+portrait in shots is gone. Three tests that were green in the first run are
+red in the second — core-systems.spec:232 (challenge kit hud), deep.spec:955
+(camera puts nothing else on the board) and ghost-rules.spec:378 (the Demon's
+crucifix measured 0.11 m against a 4.8 m rule). The source is identical
+between the runs.
+
+Two mechanisms explain the churn, and both are in the code already cited:
+
+- **The seed.** session.ts:330 seeds every session from Date.now(). Every browser
+  test that opens a contract gets a different building, ghost room, ghost and
+  item placement. The Demon crucifix test measures a distance in a room the
+  seed built; the camera test photographs a ghost the seed chose; "hud active"
+  waits on a boot path whose load varies with the map it generated.
+- **The runner.** Software rendering at ~1 fps with a 90–150 s poll ceiling; the
+  same test can time out on one run and pass the next. The repo already has
+  retries: 0 and a flake history (STATE.md).
+
+This is the same disease as Volume 11's "same code, different night",
+now confirmed at the gate level. The project's red/green signal is not a
+function of the commit; it is a function of the run. A green verify on the
+next push would prove only that the dice fell well, and a red would prove only
+that they did not. The gate can report that _something_ is wrong; it cannot
+report what, cannot confirm a fix, and cannot serve as a release condition for
+a 60-minute loop. Before any claim about AAA, the proof machine needs a fixed
+seed and a deterministic baseline: then red means bug and green means fixed.
+
+## What Volume 12 changes in the standing assessment
+
+- Run 51222979075: FAIL, 4 validators, 7 red tests — and the same two payout/medicine reds as 50683559856, plus three brand-new reds, with six previous reds turning green without a code change.
+- The fresh shots job passed and the ghost appears in shot 09 (Volume 11) — but shots pass/fail is a raffle of the same seed; it is not evidence the ghost is fixed.
+- The payout contradiction is now four-for-four across artifacts: e2e 50683559856, e2e 51222979075, results shot 50683559856, results shot 51222979075 ("paid $454" vs wallet $250). It is the single most reproduced defect in the repository.
+- The Challenge-tier medicine red is three-for-three (49894438081, 50683559856, 51222979075).
+- No source line has changed between the two most recent runs. Everything that moved between them moved because of Date.now() and the runner.
+- Standing recommendation, sharpened by this run: fix the seed (session.ts:330) for capture and test boots; then stabilise the gate; then believe its verdicts. Until then every "green" is a coin landing.
+
+The critique now has twelve volumes and three CI runs read end to end. They
+tell one story: a machine that can prove its own consistency and cannot yet
+prove its own product, losing its own verdicts to a clock seed. The next
+volume writes itself when the seed is pinned and a run is green for the right
+reason.
+
+— End of Volume 12.
 
 # APPENDIX — THE WHOLE DOCUMENT, HEADING BY HEADING
 
@@ -11022,6 +11136,17 @@ to a system. Generated from the document itself.
   - Shot 11 — floor plan
   - Shot 12 — results
 - **What Volume 11 changes in the standing assessment**
+- **VOLUME 12 — THE VERDICT OF 51222979075 (THE SAME CODE, DIFFERENT FAILURES)**
+- **What the run said, exactly**
+- **The seven red tests of 51222979075, one by one**
+  - contract.spec.ts:439 — "on the challenge tier the medicine does nothing and the dead stay dead"
+  - contract.spec.ts:593 — "a won contract pays exactly what the report says, and the night is not paid twice"
+  - core-systems.spec.ts:232 — "the challenge tier hands the team the whole kit"
+  - multiplayer.spec.ts:221 — "the contract pays out once, and each machine takes only its own share"
+  - deep.spec.ts:955 — "a photograph puts the ghost orb on the board, and the camera puts nothing else there"
+  - ghost-rules.spec.ts:378 — "the Demon's crucifix reaches further than the indicator"
+- **The finding that outranks the seven reds: the failing set is not stable**
+- **What Volume 12 changes in the standing assessment**
 - **APPENDIX — THE WHOLE DOCUMENT, HEADING BY HEADING**
 
-Headings indexed: 997. Volumes: 10 plus the opening assessment.
+Headings indexed: 1008. Volumes: 12 (Volume 1 + Volumes 2–12) plus the opening assessment.
