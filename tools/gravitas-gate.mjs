@@ -16,6 +16,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { resolveRuntime } from './gravitas-runtime.mjs';
 
 const argv = process.argv.slice(2);
 const contractArg = argv.find((a) => !a.startsWith('--'));
@@ -32,32 +33,41 @@ const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
 
 /** The python that runs Gravitas. */
 const python = process.env.UMBRA_PYTHON ?? 'python';
-const probe = spawnSync(
-  python,
-  [
-    '-c',
-    'import gravitas_cli; print(gravitas_cli.__file__); print(gravitas_cli.SCRIPTS)',
-  ],
-  {
-    cwd: repo,
-    encoding: 'utf8',
-  },
-);
-if (probe.status !== 0) {
-  console.error('Gravitas is not installed for this Python. Install it with:');
+
+/**
+ * The runtime: the validator runner, the console script, and the path the
+ * runtime's modules are imported from.
+ */
+const runtime = resolveRuntime(python, repo);
+
+if (!runtime.found) {
+  console.error('The Gravitas runtime was not found. Looked in:');
+  for (const dir of runtime.candidates) console.error('  ' + dir);
+  console.error('');
+  console.error('Install it with:');
   console.error(
     '  python -m pip install git+https://github.com/udaysharmadev/Gravitas.git',
   );
-  console.error(probe.stderr ?? '');
   process.exit(2);
 }
-const [gravitasCli, scriptsDir] = probe.stdout.trim().split(/\r?\n/);
+
+console.log('gravitas runtime: ' + runtime.scripts);
+
 /**
  * The validator runner owns the execution and the evidence record. The console
  * script wraps it without a way to set the wall-clock bound, and the browser
  * suite needs longer than the default, so the runner is called directly.
  */
-const validatorRunner = join(scriptsDir, 'validator_runner.py');
+const validatorRunner = join(runtime.scripts, 'validator_runner.py');
+
+/** The console script, which verifies the ledger and writes the receipt. */
+const gravitasCli = runtime.cli;
+
+/**
+ * The runtime's modules are imported by name, so the directory that holds
+ * them has to be on the path of every python the gate runs.
+ */
+const pythonEnv = { ...process.env, ...runtime.env };
 
 const sessionDir = join(repo, '.gravitas', 'sessions', contract.task_id);
 rmSync(sessionDir, { recursive: true, force: true });
@@ -79,7 +89,7 @@ const reset = spawnSync(
       ' print(p)',
     sessionDir,
   ],
-  { cwd: repo, encoding: 'utf8' },
+  { cwd: repo, encoding: 'utf8', env: pythonEnv },
 );
 if (reset.status !== 0) {
   console.warn('could not clear the anchor store: ' + (reset.stderr ?? '').trim());
@@ -133,7 +143,12 @@ for (const validator of declared) {
   run.push('--', ...validator.command);
 
   console.log('\n=== ' + validator.id + ': ' + validator.command.join(' '));
-  const result = spawnSync(python, run, { cwd: repo, stdio: 'inherit', shell: false });
+  const result = spawnSync(python, run, {
+    cwd: repo,
+    stdio: 'inherit',
+    shell: false,
+    env: pythonEnv,
+  });
   if (result.status !== 0) {
     failed += 1;
     console.log('--- ' + validator.id + ' FAILED (exit ' + result.status + ')');
@@ -144,7 +159,7 @@ console.log('\n=== gravitas verify');
 const verify = spawnSync(
   python,
   [gravitasCli, 'verify', '--backfill-anchors', '--session-dir', sessionDir],
-  { cwd: repo, encoding: 'utf8' },
+  { cwd: repo, encoding: 'utf8', env: pythonEnv },
 );
 console.log((verify.stdout ?? '').trim());
 if (verify.stderr) console.log((verify.stderr ?? '').trim());
@@ -159,7 +174,7 @@ const proofPath = join(repo, '.gravitas', 'proof-' + contract.task_id + '.json')
 spawnSync(
   python,
   [gravitasCli, 'proof', '--session-dir', sessionDir, '--json', '--output', proofPath],
-  { cwd: repo, encoding: 'utf8' },
+  { cwd: repo, encoding: 'utf8', env: pythonEnv },
 );
 
 let proof = null;

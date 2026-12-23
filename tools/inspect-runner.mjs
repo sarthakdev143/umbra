@@ -65,9 +65,22 @@ export async function runInspector(entry) {
   );
   // A bare path is not a URL: on Windows node rejects it outright, so the
   // path is turned into a file URL first.
+  //
+  // The exit code is the inspector's own and nothing else's: the process
+  // keeps the code of the inspector that failed, so the next inspector would
+  // be reported as failed too. It is cleared before the inspector runs and
+  // put back afterwards.
   const before = process.exitCode ?? 0;
-  const output = await capture(() => import(pathToFileURL(built).href));
-  return { code: process.exitCode ?? before, output };
+  process.exitCode = 0;
+  let code = 0;
+  let output = '';
+  try {
+    output = await capture(() => import(pathToFileURL(built).href));
+    code = process.exitCode ?? 0;
+  } finally {
+    process.exitCode = before;
+  }
+  return { code, output };
 }
 
 /**
