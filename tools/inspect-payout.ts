@@ -206,6 +206,30 @@ console.log('\nTHE ONE AWARD');
 // The base award was written down in three places: the config, the rules
 // layer, and the fallback the game uses when the rules module is missing.
 // They agreed by hand, and a hand is not a guarantee.
+const configSource = readFileSync(new URL('src/core/config.ts', REPO_ROOT), 'utf8');
+const rewardSource = readFileSync(
+  new URL('src/game/rules/reward.ts', REPO_ROOT),
+  'utf8',
+);
+const awardLiteral = new RegExp(
+  '(?<![\\w.])' + CONFIG.economy.baseReward + '(?![\\w.])',
+  'g',
+);
+const configHits = (configSource.match(awardLiteral) ?? []).length;
+const rewardHits = (rewardSource.match(awardLiteral) ?? []).length;
+check(
+  'the base award is written down once',
+  configHits === 1 && rewardHits === 0,
+  configHits +
+    ' time(s) in the config and ' +
+    rewardHits +
+    ' in the rules layer, which reads it from the config',
+);
+check(
+  'the rules layer reads the award from the config',
+  /CONFIG\.economy\.baseReward/.test(rewardSource),
+  'the rules layer has no number of its own',
+);
 check(
   'the rules layer and the config agree on the base award',
   BASE_REWARD === CONFIG.economy.baseReward,
