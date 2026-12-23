@@ -184,4 +184,20 @@ export interface GhostController {
    * after the third death, and the Thaye lowers it as it ages.
    */
   readonly huntThreshold: number;
+
+  /**
+   * Why the ghost is held still right now, or null when it is free.
+   *
+   * 'light' - the beam on it holds it still. That is the promise the Onryo's
+   *   own card makes. The hold is a change of speed and not of state: a
+   *   ghost that is hunting when the beam catches it keeps the body it had,
+   *   and it goes on hunting with it.
+   * 'smudge' - the smoke blinds it: it cannot see, and it cannot stay there.
+   *
+   * The reason is published so that whatever is watching the game can say
+   * *why* a ghost is standing still instead of guessing at it. The capture
+   * script is one such watcher: a picture of an empty room is worth nothing
+   * unless the log says the beam was holding the ghost still.
+   */
+  readonly frozenBy: 'light' | 'smudge' | null;
 }

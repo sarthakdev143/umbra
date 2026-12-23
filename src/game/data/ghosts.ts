@@ -339,7 +339,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { cannotMoveInLight: true },
     description:
-      'It cannot move while your torch is on it: the beam holds it still. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, or sooner when its patience runs out, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
+      'It cannot move while your torch is on it: the beam holds it still. It has no D.O.T.S. silhouette, so while it walks the building there is nothing to see. It is seen when it hunts, and the beam that holds it does not hide it. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, or sooner when its patience runs out, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'ghost_onryo_idle',
       hunt: 'ghost_onryo_hunt',

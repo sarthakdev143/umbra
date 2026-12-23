@@ -242,6 +242,14 @@ class GhostBrain implements GhostController {
   private teleportTimer = 0;
   private stunTimer = 0;
   private freezeHold = 0;
+  /**
+   * Why the ghost was held still, or null when it is free.
+   *
+   * The mode says that the ghost is standing still; this says what is
+   * standing it still, which is the difference between a ghost waiting for
+   * the beam to move and a ghost waiting for the smoke to clear.
+   */
+  private freezeReason: 'light' | 'smudge' | null = null;
   /** How much the salt on the floor is holding the ghost down, 1 is free. */
   private slow = 1;
   /** True while the ghost is in its calm state, for the ghosts that keep two. */
@@ -431,17 +439,20 @@ class GhostBrain implements GhostController {
     else this.freezeHold -= dt;
     if (this.stunTimer > 0) {
       this.stunTimer -= dt;
+      this.freezeReason = 'smudge';
       if (this.mode !== 'frozen') {
         this.resumeMode = this.mode;
         this.mode = 'frozen';
       }
     } else if (block !== null) {
+      this.freezeReason = 'light';
       if (this.mode !== 'frozen') {
         this.resumeMode = this.mode;
         this.mode = 'frozen';
       }
     } else if (this.mode === 'frozen' && this.freezeHold <= 0) {
       this.mode = this.resumeMode;
+      this.freezeReason = null;
     }
 
     // The hunt trigger: the team's average sanity drops below the ghost's
@@ -696,6 +707,18 @@ class GhostBrain implements GhostController {
     return this.huntThresholdFor(this.betweenFramesCtx());
   }
 
+  /**
+   * Why the ghost is held still right now, or null when it is free.
+   *
+   * The smoke wins over the beam: a ghost in the smoke is blind first and
+   * held second, and the smoke is the reason it cannot see.
+   */
+  get frozenBy(): 'light' | 'smudge' | null {
+    if (this.mode !== 'frozen') return null;
+    if (this.stunTimer > 0) return 'smudge';
+    return this.freezeReason;
+  }
+
   get visibility(): number {
     return this.visibilityValue;
   }
@@ -745,6 +768,7 @@ class GhostBrain implements GhostController {
     pulseEvidence(this.evidence, 'smudge', 4);
     this.stunTimer = smudgeStunSeconds(seconds, this.rule);
     this.mode = 'frozen';
+    this.freezeReason = 'smudge';
     this.resumeMode = 'roam';
     this.path = EMPTY_PATH;
     this.pathIndex = 0;
@@ -1020,6 +1044,7 @@ class GhostBrain implements GhostController {
       const block = movementBlock(this.def, this.env);
       if (block === null && this.freezeHold <= 0) {
         this.mode = this.resumeMode;
+        this.freezeReason = null;
         return;
       }
     }
@@ -2319,6 +2344,8 @@ class GhostBrain implements GhostController {
    *
    *   - a ghost that has just been filmed is gone,
    *   - a hunting ghost and a ghost performing an event manifest,
+   *   - a ghost that is held still keeps the mode it was held in, so a
+   *     pinned hunter still has a body,
    *   - the Goryo is found by a camera and by nothing else,
    *   - a ghost that walks the building has no body: only the D.O.T.S.
    *     silhouette in the torch beam finds it.
@@ -2326,6 +2353,11 @@ class GhostBrain implements GhostController {
   private computeResolution(ctx: GhostContext): number {
     return resolveVisibility({
       mode: this.mode,
+      // The mode underneath the hold. A ghost pinned by the beam keeps the
+      // hunt it was in, and the hunt is what says whether it has a body:
+      // without this the Onryo went from a hunter on the screen to nothing
+      // the moment the beam touched it.
+      heldMode: this.mode === 'frozen' ? this.resumeMode : null,
       beam: this.beamOnGhost(ctx),
       distance: this.distanceToPlayer(ctx),
       areaLit: this.env.areaLit,

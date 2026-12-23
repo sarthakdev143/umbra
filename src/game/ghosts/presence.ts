@@ -8,6 +8,17 @@
  * silhouette in the beam, and the Goryo's silhouette is only ever found
  * through a Video Camera.
  *
+ * Being held still does not un-manifest a ghost.
+ *
+ * The beam holds a ghost that cannot move in light and the smoke blinds
+ * one, and while it is held the engine keeps it in the mode it was in: a
+ * pinned hunter keeps hunting, it just cannot close the distance. The hold
+ * is a change of speed and not a change of state, so the ghost under it has
+ * the body it had. Without this a ghost with no D.O.T.S. silhouette - the
+ * Onryo - went from a hunter on the screen to nothing at all the moment
+ * the beam touched it, and a player could be killed by a ghost that was
+ * not on the screen.
+ *
  * This module is that rule, written once and used by the ghost controller and
  * by the inspector. It answers one question: how strongly is the ghost
  * resolved right now, on a scale from 0 (nothing there) to 1 (standing in
@@ -83,6 +94,16 @@ export function beamStrength(player: PlayerState, ghostPos: Vec3): number {
 export interface VisibilityInput {
   /** What the ghost is doing. */
   mode: GhostMode;
+  /**
+   * What the ghost was doing before it was held still, or null when it is
+   * not held.
+   *
+   * A ghost that the beam holds is not a different ghost: it keeps the hunt
+   * it was in, and the engine keeps ticking that hunt while the ghost is
+   * pinned. The mode underneath the hold is therefore the one that says
+   * whether the ghost has a body.
+   */
+  heldMode?: GhostMode | null;
   /** How well the torch is on the ghost, 0..1. */
   beam: number;
   /** How far the player the view follows is from the ghost. */
@@ -106,14 +127,21 @@ export interface VisibilityInput {
  *
  *  1. A ghost that has just been filmed is gone. There is nothing there.
  *  2. A hunting ghost and a ghost that is performing an event manifest.
+ *     A ghost that is held still is the ghost it was, so a pinned hunter
+ *     manifests too.
  *  3. A ghost that only ever has a silhouette is found by the camera, and by
  *     nothing else.
  *  4. A ghost that walks the building is invisible unless it has a
  *     silhouette and the beam finds it.
  */
 export function resolveVisibility(input: VisibilityInput): number {
-  const { mode, rule } = input;
+  const { rule } = input;
   if (input.vanished) return 0;
+
+  // A ghost that is held still is still the ghost it was: the beam holds
+  // it, it does not un-manifest it. The mode underneath the hold is the one
+  // that says whether it has a body.
+  const mode = input.heldMode ?? input.mode;
 
   const manifesting = mode === 'hunt' || mode === 'event';
   if (manifesting) {

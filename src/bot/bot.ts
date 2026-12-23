@@ -84,7 +84,13 @@ class BotControllerImpl implements BotController {
       sprint: false,
       sanity: 100,
       stamina: 100,
-      flashlightOn: true,
+      // The bot's torch is the player's business. The host sets it to the
+      // state the player's own torch is in every tick, so the bots carry a
+      // torch the way the player does - lit when the player is lighting
+      // theirs, dark when the player is not - and not a beam that is always
+      // on, which held any ghost that cannot move in light wherever the
+      // bot happened to be looking.
+      flashlightOn: false,
       dead: false,
       carrying: opts.tool ?? null,
     };
