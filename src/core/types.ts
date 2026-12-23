@@ -148,7 +148,10 @@ export type WorldEventKind =
   | 'ghostDeath'
   | 'freeze'
   | 'smudge'
+  /** A salt pile the ghost walked over, and broke. */
   | 'saltBreak'
+  /** A pile of salt poured out on the floor. */
+  | 'saltScatter'
   /** An investigator raised a crucifix. */
   | 'crucifix'
   | 'photograph'

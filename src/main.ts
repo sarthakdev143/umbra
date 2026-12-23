@@ -612,10 +612,27 @@ interface CareerStorageLike {
   setItem(key: string, value: string): void;
 }
 
+/** The storage the wallet is kept in; localStorage has this shape. */
+interface WalletStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
 interface EconomyModuleApi {
   createEconomy(initial?: number | EconomySnapshot): EconomyLike;
   /** The kit the truck hands out at the start of a contract. */
   TRUCK_KIT: readonly string[];
+  /**
+   * The wallet as it is read back from storage.
+   *
+   * The economy layer owns the stored form of the wallet, so the rule that
+   * separates a wallet that has never been paid from a wallet that cannot
+   * prove what it was paid for lives in one place and not in the boot
+   * script.
+   */
+  readStoredWallet(storage: WalletStorageLike, startingMoney?: number): EconomySnapshot;
+  /** Write the wallet down, with the nights it has been paid for. */
+  writeStoredWallet(storage: WalletStorageLike, economy: EconomyLike): void;
   /** Split a payout between the investigators and publish it. */
   publishPayout(
     total: number,
@@ -932,6 +949,13 @@ async function boot(): Promise<void> {
       G.ui?.setMapOpen(false);
       if (G.phase === 'in_game') G.input.requestLock();
     },
+    onResume: () => {
+      // The pause screen took the mouse, so the game asks for it back. The
+      // look and the loadout wheel follow the game's intent and not the
+      // browser's permission, so they must not stay dead until the player
+      // clicks the world.
+      if (G.phase === 'in_game') G.input.requestLock();
+    },
     onChatInput: (text) => {
       // The line goes to the room.
       G.session?.chat(text, G.selfId);
@@ -1097,6 +1121,13 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
       room: code,
       name: G.name,
       color: G.color,
+      // The machine that opens a room is alone in it for a moment, and that
+      // is right. The machine that joins one has to find it already there:
+      // a code that names a room nobody is in names no room, and the relay
+      // makes one on request, so a joiner would sit in a room of their own
+      // for ever. The transport refuses that, and it can only refuse it if
+      // it is told which of the two it is doing.
+      opening: host,
     });
     // A relay that cannot be reached used to resolve exactly like one that
     // had been reached, so the player sat in a room that was never going to
@@ -1271,63 +1302,35 @@ async function loadOptionalModules(): Promise<void> {
  * have to come back when the page is reloaded.
  */
 function loadWallet(): EconomySnapshot {
-  try {
-    const raw = localStorage.getItem('umbra.wallet');
-    const parsed = raw ? (JSON.parse(raw) as Partial<EconomySnapshot>) : null;
-    const record = (value: unknown): Record<string, number> => {
-      if (!value || typeof value !== 'object') return {};
-      const out: Record<string, number> = {};
-      for (const [key, count] of Object.entries(value as Record<string, unknown>)) {
-        if (typeof count === 'number' && Number.isFinite(count)) out[key] = count;
-      }
-      return out;
-    };
-    return {
-      money: typeof parsed?.money === 'number' ? parsed.money : 250,
-      owned: record(parsed?.owned),
-      uses: record(parsed?.uses),
-      upgrades: record(parsed?.upgrades),
-      // Absent in wallets stored before paidContracts existed: left
-      // undefined so the wallet's restore marks the first payout
-      // as recorded-not-credited (paidUnknown) instead of trusting an
-      // empty guard that a reload could replay.
-      paidContracts: Array.isArray(parsed?.paidContracts)
-        ? parsed.paidContracts.filter((id): id is string => typeof id === 'string')
-        : undefined,
-      // Absent in wallets stored before grant-once existed: left undefined
-      // so the wallet's restore applies its owned->granted default.
-      granted: Array.isArray(parsed?.granted)
-        ? parsed.granted.filter((id): id is string => typeof id === 'string')
-        : undefined,
-    };
-  } catch {
-    return { money: 250, owned: {}, uses: {}, upgrades: {}, paidContracts: [] };
-  }
+  const module = G.economyModule;
+  // The economy layer owns the stored form of the wallet, and with it the
+  // one rule this call used to get wrong: a player with NO saved wallet is
+  // a new player and is paid from their first night, while a wallet that
+  // was saved before the game kept a list of paid nights cannot prove what
+  // it was paid for. The two used to be the same thing here, and the first
+  // night every new player ever won paid nothing: the host awarded it, the
+  // report showed it, and the wallet refused it as a replay.
+  if (module?.readStoredWallet) return module.readStoredWallet(localStorage, 250);
+  // No economy module: the wallet cannot be restored, so it starts fresh.
+  return {
+    money: 250,
+    owned: {},
+    uses: {},
+    upgrades: {},
+    paidContracts: [],
+    granted: [],
+  };
 }
 
 function saveWallet(): void {
-  try {
-    localStorage.setItem(
-      'umbra.wallet',
-      JSON.stringify({
-        money: G.economy?.money ?? 0,
-        owned: G.economy?.owned ?? {},
-        // The uses of the consumables are part of the wallet: a bag of salt
-        // that was paid for is still a bag of salt after the reload.
-        uses: G.economy?.uses ?? {},
-        upgrades: G.economy?.upgrades ?? {},
-        // The nights already paid for come back with the rest of the wallet,
-        // so a reload in the middle of a night cannot pay it twice. The
-        // wallet is the one that knows which nights it has paid for.
-        paidContracts: G.economy?.paidContractList() ?? [],
-        // The grant-once set comes back with the rest of the wallet, so a
-        // reload cannot resurrect a granted tool that was sold.
-        granted: G.economy?.snapshot().granted ?? [],
-      }),
-    );
-  } catch {
-    /* storage may be unavailable */
-  }
+  const module = G.economyModule;
+  if (!module?.writeStoredWallet || !G.economy) return;
+  // The record carries the nights already paid for, so a reload in the
+  // middle of a night cannot pay it twice, and the grant-once set, so a
+  // reload cannot resurrect a granted tool that was sold. The economy layer
+  // writes the record, so what is stored and what is read back cannot drift
+  // apart.
+  module.writeStoredWallet(localStorage, G.economy);
 }
 
 /**
@@ -3773,7 +3776,10 @@ function collectPlayerStates(): PlayerState[] {
       sprint: bot.state.sprint,
       sanity: bot.state.sanity,
       stamina: bot.state.stamina,
-      flashlightOn: true,
+      // The bot's own torch, as the host set it. It used to be a constant
+      // true here, which put a permanent beam in the room and held any
+      // ghost that cannot move in light wherever the bot was looking.
+      flashlightOn: bot.state.flashlightOn,
       dead: bot.state.dead,
       carrying: bot.state.carrying,
     });
@@ -3792,7 +3798,9 @@ function collectPlayerStates(): PlayerState[] {
       sprint: p.sprint,
       sanity: p.sanity,
       stamina: p.stamina,
-      flashlightOn: true,
+      // Their own torch, as their pose says it is: a remote investigator
+      // with the torch off is not lighting the room.
+      flashlightOn: p.flashlightOn,
       dead: p.dead,
       carrying: null,
     });
@@ -4471,6 +4479,13 @@ function frame(now: number): void {
       for (const bot of G.bots) {
         const botEquipment = G.botEquipment.get(bot.id) ?? G.equipment;
         currentBot = bot;
+        // The bots carry the torch the way the player does: whether it is
+        // lit is the player's business, so the beam that can hold a ghost
+        // is the player's beam and not a beam the team cannot switch off.
+        // A player who turns their torch off (F) releases every ghost the
+        // bots were holding, which is also what the capture script does
+        // when it needs the ghost to come.
+        bot.state.flashlightOn = G.player?.flashlightOn === true;
         botEquipment?.tick(
           dt,
           equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
@@ -5007,8 +5022,13 @@ function applyPayout(payout: PayoutPayload): void {
   if (G.paidContractId === payout.contractId) return;
   G.paidContractId = payout.contractId;
   const share = G.economy.applyPayout(payout, G.selfId);
-  if (share <= 0) return;
+  // The wallet is written down whether the night was paid or refused. A
+  // refusal is still a night the wallet has been shown, and the guard that
+  // stops the same night being paid a second time has to survive a reload:
+  // a wallet that recorded the night and did not persist it would pay it
+  // again after the page came back.
   saveWallet();
+  if (share <= 0) return;
   G.ui?.toast(t('toast.contractPaid', { amount: share }));
 }
 
@@ -5520,7 +5540,10 @@ const equipmentCtxAtScratch = {
     // The team shares one wallet: a bot's pour spends from it like any
     // investigator's, and the pile lands in the bot's own registry.
     if (!G.economy?.spend('salt')) return false;
-    G.session?.emit({ kind: 'saltBreak', pos });
+    // A pile is poured, not broken: salt hitting the floor is the pour.
+    // The shatter is a pile the ghost walked over, which is a different
+    // thing and says so where it happens.
+    G.session?.emit({ kind: 'saltScatter', pos });
     return true;
   },
   burnSmudge: (pos: Vec3, seconds: number) => {
@@ -5642,7 +5665,10 @@ const equipmentCtxScratch = {
     // The wallet owns the consumables: what the player has is what they
     // can throw, and a pour takes one use of the salt.
     if (!G.economy?.spend('salt')) return false;
-    G.session?.emit({ kind: 'saltBreak', pos });
+    // A pile is poured, not broken: salt hitting the floor is the pour.
+    // The shatter is a pile the ghost walked over, which is a different
+    // thing and says so where it happens.
+    G.session?.emit({ kind: 'saltScatter', pos });
     // The ghost lives on the host, so the pile has to travel there.
     if (!G.transport?.isHost) {
       G.transport?.send('all', {

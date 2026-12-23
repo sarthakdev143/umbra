@@ -120,6 +120,14 @@ export interface UiHandlers {
   onCloseJournal?: () => void;
   onIdentify?: (ghostId: string) => void;
   onCloseMap?: () => void;
+  /**
+   * The pause screen was closed and the game is live again.
+   *
+   * The pause screen took the mouse, so the game asks for it back: the look
+   * and the loadout wheel are the player's again without a click on the
+   * world first.
+   */
+  onResume?: () => void;
   onOpenShop?: () => void;
   onLeaveContract?: () => void;
   /**
@@ -634,7 +642,13 @@ export class UIController {
       this.h.onCloseMap?.();
     });
     on('btn-shop-close', () => this.hide('shop'));
-    on('btn-resume', () => this.hide('pause'));
+    on('btn-resume', () => {
+      this.hide('pause');
+      // The game takes the mouse back. The pause screen took it, and the
+      // player is looking at the game again, so the look and the wheel
+      // belong to the game and not to the pause screen.
+      this.h.onResume?.();
+    });
     on('btn-pause-settings', () => this.openSettings('pause'));
     on('btn-leave-contract', () => {
       this.hide('pause');

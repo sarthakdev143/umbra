@@ -22,6 +22,23 @@ export class InputManager {
   private locked = false;
   private canvas: HTMLCanvasElement | null = null;
   private enabled = true;
+  /**
+   * True when the game is in control of the mouse.
+   *
+   * The pointer lock is the browser's permission, not the game's intent: a
+   * runner has no pointer lock at all, and a browser may refuse one (and
+   * refuses it for a while after the player leaves it with Escape). The
+   * loadout wheel cannot depend on that permission: the number keys reach
+   * ten slots and the loadout holds more than ten tools, so a player whose
+   * browser says no would have no way to reach the eleventh tool.
+   *
+   * So the wheel follows the intent instead: the game asks for the mouse
+   * when it starts a contract and gives it up when a menu takes it, and the
+   * wheel walks the loadout whenever the game holds the mouse - locked or
+   * not. The menu still wins: the journal, the floor plan and the pause
+   * screen all give the mouse up, and a scroll there is the menu's.
+   */
+  private wantsMouse = false;
 
   readonly pressed = new Set<string>();
   /** Set when Escape is pressed; the game consumes it. */
@@ -71,9 +88,11 @@ export class InputManager {
     window.addEventListener(
       'wheel',
       (e) => {
-        // The wheel walks the loadout, and only while the mouse is held:
-        // menus scroll natively and must not queue loadout steps behind them.
-        if (!this.enabled || !this.locked) return;
+        // The wheel walks the loadout, and only while the game holds the
+        // mouse: menus scroll natively and must not queue loadout steps
+        // behind them. The game holds the mouse when it has asked for it,
+        // whether or not the browser granted the lock.
+        if (!this.enabled || (!this.locked && !this.wantsMouse)) return;
         // The scroll walks the loadout, so only the direction matters.
         this.wheelDelta += e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
       },
@@ -104,11 +123,16 @@ export class InputManager {
   onLockChange: ((locked: boolean) => void) | null = null;
 
   requestLock(): void {
+    // The game is in control of the mouse from here on, so the loadout
+    // wheel belongs to the game even if the browser never grants the lock.
+    this.wantsMouse = true;
     if (!this.canvas || this.locked) return;
     void this.canvas.requestPointerLock?.();
   }
 
   releaseLock(): void {
+    // A menu has the mouse now, so the wheel belongs to the menu.
+    this.wantsMouse = false;
     if (document.pointerLockElement) document.exitPointerLock();
   }
 

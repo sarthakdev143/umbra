@@ -31,10 +31,14 @@
 import type { AudioEngine, AudioHandle, AudioSubBus } from '../../audio/index.js';
 import type { GhostAudioCue, GhostAudioView, Vec3 } from '../../core/types.js';
 import { ruleFor } from '../ghosts/rules.js';
+import type { EventSound } from './events.js';
 import { eventPosition, resolveEventSounds, resolveLocalSounds } from './events.js';
 import { LoopManager } from './loops.js';
 import { LAYER_CEILINGS, StateBed } from './mix.js';
 import { voiceFor } from './voices.js';
+
+/** The sound of nothing: the frame in which the investigator used no tool. */
+const NO_LOCAL_SOUNDS: readonly EventSound[] = [];
 
 /** World events raised this frame. */
 export interface DirectorEvents {
@@ -376,6 +380,19 @@ class AudioDirectorImpl implements AudioDirector {
 
   /** Turn this frame's world events and local actions into sound. */
   private playEvents(ctx: DirectorContext): void {
+    // The tool in the investigator's own hands makes a sound, and the world
+    // event it raised names the same sound: the thermometer clicks and raises
+    // a temperature event, the camera shutters and raises a photograph, the
+    // crucifix burns and raises a crucifix event. Playing both made every
+    // tool click twice, so the sound the tool in the hand makes is resolved
+    // first and the world event that repeats it is left out.
+    //
+    // The world event still speaks for the team: a teammate's camera is
+    // heard by everyone else, because nobody else has a local sound for it.
+    const local = ctx.events?.local;
+    const localSounds = local ? resolveLocalSounds(local.kind) : NO_LOCAL_SOUNDS;
+    const madeInHand = new Set(localSounds.map((sound) => sound.id));
+
     const events = ctx.events?.events;
     if (events && events.length > 0) {
       for (const ev of events) {
@@ -387,6 +404,8 @@ class AudioDirectorImpl implements AudioDirector {
         const maxDistance = voiceRangeFor(ev);
         for (const sound of sounds) {
           const soundId = sound.id;
+          // The tool in the hand already made this sound this frame.
+          if (madeInHand.has(soundId)) continue;
           if (sound.space === 'spatial') {
             this.playSpatial(
               soundId,
@@ -411,15 +430,12 @@ class AudioDirectorImpl implements AudioDirector {
       }
     }
 
-    const local = ctx.events?.local;
-    if (local) {
-      for (const sound of resolveLocalSounds(local.kind)) {
-        this.playOneShot(sound.id, {
-          gain: sound.gain,
-          rate: sound.rate,
-          bus: sound.bus,
-        });
-      }
+    for (const sound of localSounds) {
+      this.playOneShot(sound.id, {
+        gain: sound.gain,
+        rate: sound.rate,
+        bus: sound.bus,
+      });
     }
   }
 

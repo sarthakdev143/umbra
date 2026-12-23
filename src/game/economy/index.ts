@@ -13,6 +13,14 @@ export {
 } from './economy.js';
 export { UPGRADE_CATALOGUE } from './upgrades.js';
 export {
+  STARTING_MONEY,
+  WALLET_STORAGE_KEY,
+  freshWalletSnapshot,
+  readStoredWallet,
+  walletRecordFrom,
+  writeStoredWallet,
+} from './wallet-storage.js';
+export {
   CAREER_MAX_ENTRIES,
   CAREER_STORAGE_KEY,
   CAREER_VERSION,
@@ -43,3 +51,4 @@ export type {
   ShopItem,
   UpgradeDef,
 } from './economy.js';
+export type { WalletRecord, WalletStorage } from './wallet-storage.js';
