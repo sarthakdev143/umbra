@@ -565,3 +565,19 @@ profiling, Gameplay proximity swing).
   Date.now() - every capture script run photographs a new random night, so the shots
   job is a raffle, not a regression baseline. Finding recorded in CRITIQUE Volume 11.
 - Still red in the fresh results shot: YOU
+
+## Round 98 — CI 51222979075 verdict + CRITIQUE Volume 12 (2026-12-23)
+
+- CI 51222979075 on e379bad (same source as 27473ff; docs only) **FAIL**: VAL-005/006/042/044,
+  7 red tests. Gate ~45 min. FAILING SET IS NOT STABLE across identical source:
+  shared reds = contract.spec:439 (Challenge medicine), contract.spec:593 (payout exp 353 got 0),
+  multiplayer.spec:221 (guest payout 353/0).
+  NEW reds (green at 27473ff): core-systems.spec:232 (#hud active timeout 150s), deep.spec:955
+  (camera puts something else on board: expected false got true), ghost-rules.spec:378
+  (Demon crucifix >4.8 expected, got 0.111).
+  Now green (red at 27473ff): features.spec:128 camera shutter, core-systems.spec:89 tool
+  selection on crucifix, deep.spec:606 upgraded tool null; and shots PASSED.
+  Root cause of churn: session.ts:330 seeds from Date.now() — every boot is a different
+  building/ghost; plus software-render timeouts. Gate cannot confirm a fix until seed pinned.
+- CRITIQUE.md now **Volumes 1-12 + index, 11,153 lines**, prettier-clean; committed fff382b.
+- Pushed 6f47010, c91744e, fff382b to origin/feat/studio-round after run concluded.
