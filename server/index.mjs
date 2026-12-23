@@ -446,7 +446,12 @@ function leave(conn) {
 /**
  * How often the relay asks the room whether it is still there.
  */
-const PING_MS = 20000;
+function envMs(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const PING_MS = envMs('RELAY_PING_MS', 20000);
 
 /**
  * How long a machine has to answer before the relay drops it.
@@ -455,7 +460,7 @@ const PING_MS = 20000;
  * throttled, and a player who switches tabs must not be thrown out of a
  * contract they are part of.
  */
-const PONG_TIMEOUT_MS = 90000;
+const PONG_TIMEOUT_MS = envMs('RELAY_PONG_TIMEOUT_MS', 90000);
 
 /**
  * The keep-alive.

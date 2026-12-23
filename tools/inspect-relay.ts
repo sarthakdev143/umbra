@@ -1188,6 +1188,7 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
     );
 
     const a2 = await connect();
+    const rejoinStarted = Date.now();
     const back = await join(a2, {
       t: 'join',
       room: 'auth',
@@ -1210,12 +1211,43 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
       JSON.stringify(b.inbox.map((m) => m.t)),
     );
     check(
-      'the socket it replaced is closed',
-      await waitFor(
+      'the socket it replaced is closed promptly, leaving no ghost in the room',
+      (await waitFor(
         () => a.ws.readyState === RealWebSocket.CLOSED,
         'the old socket to close',
-      ),
-      'readyState ' + a.ws.readyState,
+        1500,
+      )) && Date.now() - rejoinStarted < 1500,
+      'readyState ' +
+        a.ws.readyState +
+        ' after ' +
+        (Date.now() - rejoinStarted) +
+        ' ms',
+    );
+
+    // Targeted traffic for the restored place reaches the new socket, not the
+    // closed one, and the room holds the place once.
+    b.send({
+      t: 'to',
+      to: first.id,
+      payload: { kind: 'msg', msg: { t: 'direct', pad: 'to-rejoined' } },
+    });
+    const directLanded = await waitFor(
+      () =>
+        a2.inbox.some(
+          (m) =>
+            m.t === 'relay' &&
+            m.from === second.id &&
+            (m.payload as { msg?: { pad?: unknown } } | undefined)?.msg?.pad ===
+              'to-rejoined',
+        ),
+      'the direct frame to reach the rejoined socket',
+    );
+    check(
+      'the rejoined socket takes the old place and its traffic',
+      directLanded &&
+        back.peers.filter((id) => id === first.id).length === 1 &&
+        back.peers.length === 2,
+      'peers=' + JSON.stringify(back.peers),
     );
 
     // Same socket, same place: a re-join from the very socket that holds
@@ -1341,6 +1373,37 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
       'a signature is for one room and not another',
       crossed.id !== first.id,
       String(crossed.id),
+    );
+    // A machine that claimed another's id without the signature gets an id of
+    // the relay's making, and everything it sends is stamped with that id, not
+    // the claimed owner's.
+    const spoofPad = 'spoof-' + String(claimed.id);
+    thief.send({
+      t: 'to',
+      payload: {
+        kind: 'msg',
+        msg: { t: 'spoof', id: first.id, pad: spoofPad },
+      },
+    });
+    const spoofHeard = await waitFor(
+      () =>
+        a2.inbox.some(
+          (m) =>
+            m.t === 'relay' &&
+            (m.payload as { msg?: { pad?: unknown } } | undefined)?.msg?.pad ===
+              spoofPad,
+        ),
+      'the spoofed frame to reach the room',
+    );
+    const spoofFrom = a2.inbox.find(
+      (m) =>
+        m.t === 'relay' &&
+        (m.payload as { msg?: { pad?: unknown } } | undefined)?.msg?.pad === spoofPad,
+    )?.from;
+    check(
+      'a spoofed id is never routed as the owner',
+      spoofHeard && spoofFrom === claimed.id && spoofFrom !== first.id,
+      'from=' + String(spoofFrom) + ' claimedOwner=' + first.id,
     );
     a2.close();
     check(
@@ -1521,6 +1584,108 @@ console.log('\nTHE REAL RELAY SIGNS THE PLACES IT HANDS OUT');
   } finally {
     for (const sock of rawSockets) sock.destroy();
     relayChild?.kill();
+  }
+}
+
+/* ------------------------------------------ a socket that never joins is reaped */
+
+console.log('');
+console.log('THE REAL RELAY REAPS A SOCKET THAT NEVER JOINS');
+
+// The sweep walks every open socket, joined or not. The test shortens the
+// relay's heartbeat timings through env so the real timeout path runs fast.
+{
+  const { spawn } = await import('node:child_process');
+  const { createServer: rpProbeServer, connect: rpConnect } = await import('node:net');
+  const { existsSync } = await import('node:fs');
+  const { join: rpJoin } = await import('node:path');
+  const { repoPath: rpRepoPath } = await import('./repo-root.js');
+  const rpServerPath = existsSync(rpJoin(process.cwd(), 'server', 'index.mjs'))
+    ? rpJoin(process.cwd(), 'server', 'index.mjs')
+    : rpRepoPath('server/index.mjs');
+  const rpPort = await new Promise<number>((resolve, reject) => {
+    const probe = rpProbeServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+  let rpChild: ReturnType<typeof spawn> | null = null;
+  let rpLog = '';
+  let rpRaw: ReturnType<typeof rpConnect> | null = null;
+  try {
+    rpChild = spawn(process.execPath, [rpServerPath], {
+      env: {
+        ...process.env,
+        PORT: String(rpPort),
+        WS_PATH: '/relay',
+        RELAY_PING_MS: '100',
+        RELAY_PONG_TIMEOUT_MS: '200',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    rpChild.stdout?.on('data', (d: Buffer) => {
+      rpLog += String(d);
+    });
+    rpChild.stderr?.on('data', (d: Buffer) => {
+      rpLog += String(d);
+    });
+    await waitFor(() => rpLog.includes('listening'), 'the reap relay to listen', 3000);
+    const raw = rpConnect({ host: '127.0.0.1', port: rpPort });
+    rpRaw = raw;
+    let rawText = '';
+    raw.on('error', () => {});
+    const rawClosed = new Promise<boolean>((resolveClose) => {
+      raw.on('close', () => resolveClose(true));
+    });
+    raw.on('data', (chunk: Buffer) => {
+      rawText += chunk.toString('latin1');
+    });
+    await new Promise<void>((resolveUp) => {
+      raw.on('connect', () => {
+        raw.write(
+          'GET /relay HTTP/1.1\r\nHost: 127.0.0.1:' +
+            rpPort +
+            '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+        );
+        resolveUp();
+      });
+    });
+    const upgraded = await waitFor(
+      () => rawText.includes('\r\n\r\n'),
+      'the reap socket upgrade',
+      3000,
+    );
+    const reapAt = Date.now();
+    const reaped = await Promise.race([rawClosed, sleep(3000).then(() => false)]);
+    const reapMs = Date.now() - reapAt;
+    check(
+      'a socket that never joins is reaped after the heartbeat timeout',
+      upgraded && reaped === true && reapMs < 3000,
+      'closed=' + String(reaped) + ' after ' + reapMs + ' ms',
+    );
+    check(
+      'the pre-join reap drops the quiet socket and logs it',
+      await waitFor(
+        () =>
+          rpLog.includes('a socket that never joined') && rpLog.includes('went quiet'),
+        'the pre-join reap log line',
+        1000,
+      ),
+      rpLog.trim().split('\n').slice(-1).join(' | '),
+    );
+  } catch (e) {
+    check(
+      'the real relay boots for the pre-join reap drive',
+      false,
+      String(e) + ' | ' + rpLog.trim(),
+    );
+  } finally {
+    rpRaw?.destroy();
+    rpChild?.kill();
   }
 }
 
