@@ -230,6 +230,10 @@
     {
       "id": "AC-057",
       "statement": "Witnessed evidence props read as themselves: the candle has a flickering teardrop flame over wax and saucer, the doll is an articulated stitched figure, the ball is a two-tone sphere - all finite, grounded and within draw/triangle budgets."
+    },
+    {
+      "id": "AC-058",
+      "statement": "A remote investigator is a person, not a capsule: jointed limbs, jacket, kit, head with hair, and a torch whose lens follows the flashlight state - same API, within triangle budget."
     }
   ],
   "non_goals": [
@@ -763,6 +767,12 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-props.ts"],
       "criterion_ids": ["AC-057"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-050",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-avatar.ts"],
+      "criterion_ids": ["AC-058"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -814,7 +824,8 @@
     "VAL-046",
     "VAL-047",
     "VAL-048",
-    "VAL-049"
+    "VAL-049",
+    "VAL-050"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

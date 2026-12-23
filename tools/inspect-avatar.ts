@@ -1,0 +1,593 @@
+/**
+ * The remote investigator's avatar, measured headlessly.
+ *
+ * The old remote player was a blue capsule with a ball head. This inspector
+ * measures the actual geometry of RemoteAvatar and proves the figure is a
+ * person-sized investigator built from real parts, still cheap enough for
+ * integrated graphics, and still obeys the pose contract the net and player
+ * inspectors rely on.
+ *
+ *   - about 1.75 m tall, standing on the group origin (floor at y = 0);
+ *   - two separate legs and dark boots, a tapered jacket with a collar and
+ *     shoulders, two arms reaching hands at the sides, a skin head with a
+ *     hair cap and face, a backpack and belt, a reflective band and a torch;
+ *   - three meshes and at most five material slots/draw calls, under the
+ *     ~2500 triangle budget, only the existing shadow flag;
+ *   - per-investigator colour on the suit, fixed skin/gear/torch tones;
+ *   - walk swing, crouch, pitch, torch lens, dead visibility and identity.
+ *
+ * Run: node tools/run-inspect.mjs tools/inspect-avatar.ts
+ */
+
+import * as THREE from 'three';
+
+import { RemoteAvatar } from '../src/game/player/avatar.js';
+
+const failures: string[] = [];
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) failures.push(label);
+}
+
+/** A vertex in avatar space, with its vertex colour when the geometry has one. */
+interface Sample {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface Bounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+interface Part {
+  mesh: THREE.Mesh;
+  material: THREE.Material;
+  samples: Sample[];
+}
+
+function emptyBounds(): Bounds {
+  return {
+    minX: Infinity,
+    maxX: -Infinity,
+    minY: Infinity,
+    maxY: -Infinity,
+    minZ: Infinity,
+    maxZ: -Infinity,
+  };
+}
+
+function extend(bounds: Bounds, x: number, y: number, z: number): void {
+  bounds.minX = Math.min(bounds.minX, x);
+  bounds.maxX = Math.max(bounds.maxX, x);
+  bounds.minY = Math.min(bounds.minY, y);
+  bounds.maxY = Math.max(bounds.maxY, y);
+  bounds.minZ = Math.min(bounds.minZ, z);
+  bounds.maxZ = Math.max(bounds.maxZ, z);
+}
+
+/** Collects vertices per material group inside a mesh, in avatar space. */
+function sampleMesh(mesh: THREE.Mesh): Part[] {
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const geometry = mesh.geometry;
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const color = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+  const index = geometry.getIndex();
+  // Split vertices into material groups when the mesh has several slots.
+  const groups =
+    geometry.groups.length && Array.isArray(mesh.material)
+      ? geometry.groups.map((g) => ({
+          material: materials[g.materialIndex ?? 0],
+          start: g.start,
+          count: g.count,
+        }))
+      : [{ material: materials[0], start: 0, count: Infinity }];
+
+  const v = new THREE.Vector3();
+  return groups.map(({ material, start, count }) => {
+    const samples: Sample[] = [];
+    const end = Math.min(start + count, index ? index.count : position.count);
+    const seen = new Set<number>();
+    for (let i = start; i < end; i++) {
+      const vertex = index ? index.getX(i) : i;
+      if (seen.has(vertex)) continue;
+      seen.add(vertex);
+      v.fromBufferAttribute(position, vertex).applyMatrix4(mesh.matrixWorld);
+      samples.push({
+        x: v.x,
+        y: v.y,
+        z: v.z,
+        r: color ? color.getX(vertex) : 1,
+        g: color ? color.getY(vertex) : 1,
+        b: color ? color.getZ(vertex) : 1,
+      });
+    }
+    return { mesh, material, samples };
+  });
+}
+
+function boundsOf(samples: readonly Sample[]): Bounds {
+  const bounds = emptyBounds();
+  for (const s of samples) extend(bounds, s.x, s.y, s.z);
+  return bounds;
+}
+
+/** Vertices inside a box, optionally matching a colour predicate. */
+function inBox(
+  samples: readonly Sample[],
+  box: Bounds,
+  colour?: (s: Sample) => boolean,
+): Sample[] {
+  return samples.filter(
+    (s) =>
+      s.x >= box.minX &&
+      s.x <= box.maxX &&
+      s.y >= box.minY &&
+      s.y <= box.maxY &&
+      s.z >= box.minZ &&
+      s.z <= box.maxZ &&
+      (!colour || colour(s)),
+  );
+}
+
+/** Linear skin-tone test (warm, light, not suit-grey and not dark gear). */
+const isSkin = (s: Sample): boolean =>
+  s.r > 0.3 && s.r > s.g * 1.12 && s.g > s.b * 1.15;
+
+/** Linear hi-vis amber test. */
+const isHiVis = (s: Sample): boolean =>
+  s.r > 0.8 && s.g > 0.3 && s.g < 0.7 && s.b < 0.15;
+
+const avatar = new RemoteAvatar(0x8fa3b8, 'Tester');
+avatar.group.updateMatrixWorld(true);
+
+const meshes: THREE.Mesh[] = [];
+let sprites = 0;
+let drawSlots = 0;
+let triangles = 0;
+avatar.group.traverse((object) => {
+  if ((object as THREE.Mesh).isMesh) {
+    const mesh = object as THREE.Mesh;
+    meshes.push(mesh);
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    drawSlots += materials.length;
+    const index = mesh.geometry.getIndex();
+    const count = index ? index.count : mesh.geometry.getAttribute('position').count;
+    triangles += Math.floor(count / 3);
+  } else if ((object as THREE.Sprite).isSprite) {
+    sprites++;
+  }
+});
+
+const parts: Part[] = meshes.flatMap(sampleMesh);
+const allSamples: Sample[] = parts.flatMap((p) => p.samples);
+const allBounds = boundsOf(allSamples);
+
+console.log('\nThe figure: a person-sized investigator, not a capsule.');
+
+check(
+  'the avatar is three meshes plus the nameplate sprite, four material slots',
+  meshes.length === 3 && sprites === 1 && drawSlots === 4,
+  `${meshes.length} meshes, ${sprites} sprite, ${drawSlots} draw slots`,
+);
+check(
+  'geometry is finite and cheap enough for integrated graphics',
+  Number.isFinite(allBounds.minY) &&
+    Number.isFinite(allBounds.maxY) &&
+    triangles > 0 &&
+    triangles <= 2500,
+  `${triangles} triangles, ${allSamples.length} sampled vertices`,
+);
+check(
+  'every body mesh casts shadows and only the existing flag is set',
+  meshes.every(
+    (mesh) =>
+      mesh.castShadow === true &&
+      mesh.receiveShadow === false &&
+      mesh.frustumCulled === true,
+  ),
+  meshes.map((m) => `cast=${m.castShadow}`).join(' '),
+);
+
+const height = allBounds.maxY - allBounds.minY;
+check(
+  'the figure stands on the floor and measures about 1.75 m tall',
+  Math.abs(allBounds.minY) < 0.04 && height > 1.68 && height < 1.82,
+  `sole y=${allBounds.minY.toFixed(3)}, crown y=${allBounds.maxY.toFixed(3)}, height ${height.toFixed(3)} m`,
+);
+check(
+  'the figure has human width and depth, not a 2 m cylinder',
+  allBounds.maxX - allBounds.minX > 0.45 &&
+    allBounds.maxX - allBounds.minX < 0.7 &&
+    allBounds.maxZ - allBounds.minZ > 0.3 &&
+    allBounds.maxZ - allBounds.minZ < 0.55,
+  `width ${(allBounds.maxX - allBounds.minX).toFixed(3)} m, depth ${(allBounds.maxZ - allBounds.minZ).toFixed(3)} m`,
+);
+
+// Identify the meshes by their material slots rather than by field names.
+const suitMesh = meshes.find(
+  (m) =>
+    !Array.isArray(m.material) &&
+    m.material.vertexColors &&
+    (m.material as THREE.MeshStandardMaterial).color.getHexString() === '8fa3b8',
+);
+const kitMesh = meshes.find((m) => Array.isArray(m.material));
+const headMesh = meshes.find(
+  (m) => m === (avatar as unknown as { headMesh: THREE.Mesh }).headMesh,
+);
+if (!suitMesh || !kitMesh || !headMesh) {
+  check('the suit, kit and head meshes are identifiable', false);
+  console.error('cannot identify avatar meshes');
+  process.exit(1);
+}
+
+const suitParts = parts.filter((p) => p.mesh === suitMesh);
+const kitParts = parts.filter((p) => p.mesh === kitMesh);
+const headParts = parts.filter((p) => p.mesh === headMesh);
+const suitSamples = suitParts.flatMap((p) => p.samples);
+const kitSamples = kitParts.flatMap((p) => p.samples);
+const headSamples = headParts.flatMap((p) => p.samples);
+
+/* ---------------------------------------------------------------- limbs */
+
+const legSamples = inBox(suitSamples, {
+  minX: -Infinity,
+  maxX: Infinity,
+  minY: 0.2,
+  maxY: 0.82,
+  minZ: -Infinity,
+  maxZ: Infinity,
+});
+const legLeft = legSamples.filter((s) => s.x > 0.02);
+const legRight = legSamples.filter((s) => s.x < -0.02);
+const legCentre = legSamples.filter((s) => Math.abs(s.x) <= 0.008);
+check(
+  'two separate trouser legs run from the hips to the boots',
+  legLeft.length > 40 &&
+    legRight.length > 40 &&
+    legCentre.length === 0 &&
+    boundsOf(legLeft).minY < 0.5 &&
+    boundsOf(legRight).minY < 0.5,
+  `${legLeft.length} left / ${legRight.length} right leg vertices, ${legCentre.length} in the gap`,
+);
+
+const bootSamples = suitSamples.filter(
+  (s) => s.y < 0.2 && s.r < 0.2 && s.g < 0.2 && s.b < 0.2,
+);
+const bootLeft = bootSamples.filter((s) => s.x > 0.02);
+const bootRight = bootSamples.filter((s) => s.x < -0.02);
+const bootBoundsL = boundsOf(bootLeft);
+const bootBoundsR = boundsOf(bootRight);
+check(
+  'both legs end in dark boots with a toe projecting forward',
+  bootLeft.length > 20 &&
+    bootRight.length > 20 &&
+    bootBoundsL.maxZ > 0.04 &&
+    bootBoundsR.maxZ > 0.04 &&
+    bootBoundsL.maxX - bootBoundsL.minX > 0.1 &&
+    bootBoundsR.maxX - bootBoundsR.minX > 0.1,
+  `${bootLeft.length}/${bootRight.length} boot vertices, toe z=${bootBoundsL.maxZ.toFixed(3)}`,
+);
+
+/* --------------------------------------------------------------- jacket */
+
+const torso = inBox(suitSamples, {
+  minX: -Infinity,
+  maxX: Infinity,
+  minY: 0.88,
+  maxY: 1.48,
+  minZ: -Infinity,
+  maxZ: Infinity,
+});
+const torsoBounds = boundsOf(torso);
+const shoulderZone = suitSamples.filter((s) => s.y >= 1.33 && s.y <= 1.42);
+const waistZone = suitSamples.filter((s) => s.y >= 1.05 && s.y <= 1.12);
+const shoulderDepth = boundsOf(shoulderZone).maxZ - boundsOf(shoulderZone).minZ;
+const waistDepth = boundsOf(waistZone).maxZ - boundsOf(waistZone).minZ;
+check(
+  'the jacket has a tapered waist and broad shoulders, flattened front-to-back',
+  torso.length > 120 &&
+    torsoBounds.maxY - torsoBounds.minY > 0.5 &&
+    torsoBounds.maxX - torsoBounds.minX > 0.36 &&
+    torsoBounds.maxZ - torsoBounds.minZ < torsoBounds.maxX - torsoBounds.minX &&
+    shoulderDepth > waistDepth + 0.02 &&
+    shoulderZone.length > 20 &&
+    waistZone.length > 20 &&
+    `body width ${(torsoBounds.maxX - torsoBounds.minX).toFixed(2)} m, depth ${(torsoBounds.maxZ - torsoBounds.minZ).toFixed(2)} m, ` +
+      `waist depth ${waistDepth.toFixed(3)} vs shoulder depth ${shoulderDepth.toFixed(3)}`,
+);
+
+const collar = inBox(suitSamples, {
+  minX: -0.14,
+  maxX: 0.14,
+  minY: 1.44,
+  maxY: 1.53,
+  minZ: -0.12,
+  maxZ: 0.12,
+});
+check(
+  'a raised collar wraps the neck above the shoulders',
+  collar.length > 12 && boundsOf(collar).maxY > 1.48,
+  `${collar.length} collar vertices, top y=${boundsOf(collar).maxY.toFixed(3)}`,
+);
+
+/* ----------------------------------------------------------------- arms */
+
+const leftShoulder = suitSamples.filter((s) => s.x > 0.21 && s.y > 1.31 && s.y < 1.48);
+const rightShoulder = suitSamples.filter(
+  (s) => s.x < -0.21 && s.y > 1.31 && s.y < 1.48,
+);
+const sleevesMid = suitSamples.filter(
+  (s) => s.y > 0.98 && s.y < 1.15 && Math.abs(s.x) > 0.16,
+);
+const leftHand = kitSamples.filter(
+  (s) => isSkin(s) && s.x > 0.12 && s.y > 0.72 && s.y < 0.97,
+);
+const rightHand = kitSamples.filter(
+  (s) => isSkin(s) && s.x < -0.12 && s.y > 0.72 && s.y < 0.97,
+);
+check(
+  'two arms hang from the shoulders with sleeves and skin-toned hands',
+  leftShoulder.length > 10 &&
+    rightShoulder.length > 10 &&
+    sleevesMid.length > 20 &&
+    leftHand.length > 15 &&
+    rightHand.length > 15 &&
+    boundsOf(leftHand).minY < boundsOf(leftShoulder).minY - 0.45,
+  `shoulders ${leftShoulder.length}/${rightShoulder.length}, sleeves ${sleevesMid.length}, ` +
+    `hands ${leftHand.length}/${rightHand.length} at y ${boundsOf(leftHand).minY.toFixed(2)}..${boundsOf(leftHand).maxY.toFixed(2)}`,
+);
+
+/* ----------------------------------------------------------------- head */
+
+const headBounds = boundsOf(headSamples);
+const hair = headSamples.filter((s) => s.y > 1.69 && s.r < 0.15 && s.g < 0.12);
+const eyes = headSamples.filter(
+  (s) => s.y > 1.61 && s.y < 1.68 && s.z < -0.088 && s.r < 0.06 && s.g < 0.06,
+);
+const nose = headSamples.filter((s) => s.y > 1.58 && s.y < 1.67 && s.z < -0.115);
+const neck = headSamples.filter((s) => s.y < 1.5);
+check(
+  'a skin-toned head sits above the collar with hair, eyes and a projecting nose',
+  headBounds.minY > 1.43 &&
+    headBounds.maxY > 1.72 &&
+    headBounds.maxY < 1.8 &&
+    neck.length > 10 &&
+    hair.length > 20 &&
+    eyes.length > 8 &&
+    nose.length > 4 &&
+    headBounds.maxX - headBounds.minX > 0.18 &&
+    headBounds.maxX - headBounds.minX < 0.28,
+  `y ${headBounds.minY.toFixed(2)}..${headBounds.maxY.toFixed(2)}, width ${(headBounds.maxX - headBounds.minX).toFixed(3)}, ` +
+    `neck ${neck.length}, hair ${hair.length}, eyes ${eyes.length}, nose ${nose.length}`,
+);
+const skinMaterial = headMesh.material as THREE.MeshStandardMaterial;
+check(
+  'the head material is the fixed skin tone, never the suit tint',
+  skinMaterial.color.getHexString() === 'b9a48c',
+  skinMaterial.color.getHexString(),
+);
+
+/* ----------------------------------------------------------- gear, band */
+
+const pack = inBox(kitSamples, {
+  minX: -0.2,
+  maxX: 0.2,
+  minY: 0.98,
+  maxY: 1.4,
+  minZ: 0.16,
+  maxZ: 0.4,
+});
+const packBounds = boundsOf(pack);
+const straps = kitSamples.filter(
+  (s) =>
+    s.y > 1.12 &&
+    s.y < 1.45 &&
+    s.z < -0.08 &&
+    Math.abs(s.x) > 0.06 &&
+    Math.abs(s.x) < 0.16,
+);
+const belt = kitSamples.filter(
+  (s) =>
+    s.y > 0.93 &&
+    s.y < 1.01 &&
+    (s.r < 0.2 || s.r > 0.5) &&
+    Math.hypot(s.x, s.z / 0.63) > 0.1,
+);
+const band = kitSamples.filter(
+  (s) => isHiVis(s) && s.y > 1.24 && s.y < 1.36 && Math.hypot(s.x, s.z / 0.63) > 0.14,
+);
+check(
+  'a haversack sits on the back with shoulder straps and a belt',
+  pack.length > 25 &&
+    packBounds.maxZ > 0.24 &&
+    packBounds.minZ > 0.1 &&
+    straps.length > 10 &&
+    belt.length > 20,
+  `pack ${pack.length} verts z ${packBounds.minZ.toFixed(2)}..${packBounds.maxZ.toFixed(2)}, ` +
+    `straps ${straps.length}, belt ${belt.length}`,
+);
+check(
+  'an amber hi-vis band wraps the chest as vertex-coloured kit geometry',
+  band.length > 20 &&
+    kitSamples.some((s) => isHiVis(s)) &&
+    !suitSamples.some((s) => isHiVis(s)),
+  `${band.length} hi-vis vertices, radius ${Math.max(...band.map((s) => Math.hypot(s.x, s.z / 0.63))).toFixed(2)}`,
+);
+
+/* ---------------------------------------------------------------- torch */
+
+const lensPart = kitParts.find(
+  (p) => (p.material as THREE.MeshStandardMaterial).emissiveIntensity === 2.4,
+);
+const lensSamples = lensPart?.samples ?? [];
+const lensBounds = boundsOf(lensSamples);
+const barrel = kitSamples.filter(
+  (s) =>
+    s.x < -0.16 &&
+    s.x > -0.25 &&
+    s.y > 0.78 &&
+    s.y < 0.94 &&
+    s.z < -0.09 &&
+    s.z > -0.22 &&
+    !isSkin(s),
+);
+check(
+  'the torch is a real barrel and lens carried in the right hand, not a floating light',
+  lensPart !== undefined &&
+    lensSamples.length > 6 &&
+    lensBounds.minZ < -0.2 &&
+    lensBounds.maxX < -0.16 &&
+    barrel.length > 30 &&
+    barrel.some((s) => s.z > -0.205),
+  `lens ${lensSamples.length} verts at x ${lensBounds.minX.toFixed(2)}..${lensBounds.maxX.toFixed(2)}, z ${lensBounds.minZ.toFixed(2)}, barrel ${barrel.length}`,
+);
+
+/* ------------------------------------------------------------ rig + pose */
+
+const av = avatar as unknown as {
+  armL: THREE.Mesh;
+  armR: THREE.Mesh;
+  legL: THREE.Mesh;
+  legR: THREE.Mesh;
+  body: THREE.Group;
+  bodyMat: THREE.MeshStandardMaterial;
+  torchLens: THREE.MeshStandardMaterial;
+  torchGroup: THREE.Group;
+  armLBone: THREE.Bone;
+  armRBone: THREE.Bone;
+  legLBone: THREE.Bone;
+  legRBone: THREE.Bone;
+};
+
+check(
+  'the skeleton shares one suit mesh across both arms and both legs',
+  suitMesh instanceof THREE.SkinnedMesh &&
+    (suitMesh as THREE.SkinnedMesh).skeleton.bones.length === 6 &&
+    av.armL === suitMesh &&
+    av.armR === suitMesh &&
+    av.legL === suitMesh &&
+    av.legR === suitMesh &&
+    suitMesh.material === av.bodyMat,
+  `${(suitMesh as THREE.SkinnedMesh).skeleton.bones.length} bones, one suit material`,
+);
+
+// Walk: arms and legs swing opposite around shoulders and hips.
+avatar.setTarget(3, 0, 0, 0);
+avatar.update(1 / 60);
+let armX = 0;
+let legX = 0;
+let bootShift = 0;
+const bootIndex = inBox(suitSamples, {
+  minX: 0.02,
+  maxX: 0.2,
+  minY: -Infinity,
+  maxY: 0.2,
+  minZ: -Infinity,
+  maxZ: Infinity,
+}).length;
+for (let i = 0; i < 12; i++) {
+  avatar.setTarget(3, 0, 0, 0);
+  avatar.update(1 / 60);
+  armX = av.armLBone.rotation.x;
+  legX = av.legLBone.rotation.x;
+}
+avatar.group.updateMatrixWorld(true);
+// Apply the real bone transforms to find where a left boot vertex ends up.
+const skinned = suitMesh as THREE.SkinnedMesh;
+const pos = skinned.geometry.getAttribute('position') as THREE.BufferAttribute;
+let bootVertex = -1;
+for (let i = 0; i < pos.count; i++) {
+  const v = new THREE.Vector3().fromBufferAttribute(pos, i);
+  if (v.x > 0.1 && v.y < 0.15) {
+    bootVertex = i;
+    break;
+  }
+}
+const baked = new THREE.Vector3();
+if (bootVertex >= 0) {
+  const bind = new THREE.Vector3().fromBufferAttribute(pos, bootVertex);
+  skinned.applyBoneTransform(bootVertex, baked);
+  bootShift = Math.hypot(baked.x - bind.x, baked.y - bind.y, baked.z - bind.z);
+}
+check(
+  'walking swings the arm bones and legs in opposite directions and moves the mesh',
+  Math.abs(armX) > 0.05 &&
+    Math.abs(legX) > 0.05 &&
+    Math.sign(armX) === -Math.sign(legX) &&
+    bootIndex > 0 &&
+    bootShift > 0.01,
+  `arm swing ${armX.toFixed(3)}, leg swing ${legX.toFixed(3)}, boot moved ${bootShift.toFixed(3)} m`,
+);
+
+// Crouch and dead semantics stay as the net and player contract expects.
+avatar.setTarget(0, 0, 0, 0);
+avatar.setCrouch(true);
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+check(
+  'crouch sinks and compresses the body',
+  av.body.position.y < -0.3 && av.body.scale.y < 0.8,
+  `y=${av.body.position.y.toFixed(2)}, scaleY=${av.body.scale.y.toFixed(2)}`,
+);
+avatar.setCrouch(false);
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+avatar.setDead(true);
+avatar.setVisible(true);
+avatar.update(1 / 60);
+check('a dead investigator is hidden', avatar.group.visible === false);
+avatar.setDead(false);
+avatar.update(1 / 60);
+check('a revived investigator is visible again', avatar.group.visible === true);
+
+// Pitch moves the head mesh and the torch pivots up together.
+avatar.setPitch(0.5);
+for (let i = 0; i < 120; i++) avatar.update(1 / 60);
+check(
+  'aim pitch pitches the head and lifts the torch from its carry angle',
+  Math.abs(headMesh.rotation.x - 0.5) < 0.02 &&
+    Math.abs(av.torchGroup.rotation.x - 0.38) < 0.02,
+  `head=${headMesh.rotation.x.toFixed(2)}, torch=${av.torchGroup.rotation.x.toFixed(2)}`,
+);
+
+// Torch lens follows the flashlight flag.
+avatar.setFlashlight(false);
+avatar.update(1 / 60);
+const darkLens = av.torchLens.emissiveIntensity;
+avatar.setFlashlight(true);
+avatar.update(1 / 60);
+check(
+  'the torch lens switches between lit and dark',
+  darkLens === 0.05 && av.torchLens.emissiveIntensity === 2.4,
+  `off=${darkLens}, on=${av.torchLens.emissiveIntensity}`,
+);
+
+// Identity recolours the suit while skin and gear stay fixed.
+avatar.setIdentity('Riley', 0x6ea8fe);
+const expected = new THREE.Color(0x6ea8fe);
+const handColour = rightHand[0];
+check(
+  'identity recolours the suit material, not the skin or gear',
+  av.bodyMat.color.equals(expected) &&
+    skinMaterial.color.getHexString() === 'b9a48c' &&
+    handColour !== undefined &&
+    isSkin(handColour),
+  `suit=${av.bodyMat.color.getHexString()}, skin=${skinMaterial.color.getHexString()}`,
+);
+
+avatar.dispose();
+
+if (failures.length) {
+  console.error(`\n${failures.length} check(s) failed:`);
+  for (const failure of failures) console.error('  - ' + failure);
+  process.exit(1);
+}
+console.log('\nEvery remote avatar check passed.');
