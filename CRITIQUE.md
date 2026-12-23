@@ -1,19 +1,21 @@
 # UMBRA — CRITIQUE
 
-**Volumes 1–10 + index.** Ten volumes of criticism, each grounded in a CI run,
-a screenshot set, an artifact or a parsed file — 10,900+ lines, no claim without
-an observation. Volume 1 judges the 2026-12-19 gallery; Volume 2 judges the
-completed 2026-12-21 CI run (50683559856, **FAIL**) and its twelve pictures;
-Volumes 3–10 audit the code, the sounds, the words, the rooms, the spec, the
-reference, the assets, the exports, the 52 browser tests and the missing pictures.
+**Volumes 1–11 + index.** Eleven volumes of criticism, each grounded in a CI run,
+a screenshot set, an artifact or a parsed file — no claim without an observation.
+Volume 1 judges the 2026-12-19 gallery; Volume 2 judges the completed 2026-12-21
+CI run (50683559856, **FAIL**) and its twelve pictures; Volumes 3–10 audit the code,
+the sounds, the words, the rooms, the spec, the reference, the assets, the exports,
+the 52 browser tests and the missing pictures; Volume 11 judges the 2026-12-23
+re-run (51222979075) — **same code, different night**, because the capture seed is
+Date.now(), and the ghost now appears in its own photograph.
 It is the work queue, not a report: every finding is a defect to close or a gap
 with a reason written next to it. It grows by volume; the anti-pattern is to stop.
 
 **Evidence base (what was actually looked at, 2026-12-21 → 2026-12-23):**
 
-- The 12 CI screenshots from GitHub Actions run 50506603562 (the `shots` job artifact),
-- read one by one as a player would: menu, lobby, shop, HUD, pause, objective,
-- across-the-building, torch-off, ghost, journal, floor plan, results.
+- Three CI screenshot sets, all read: run 50506603562 (Volume 1), run 50683559856
+- (Volume 2 — shots FAILED on an empty ghost frame), run 51222979075 (Volume 11 —
+- shots PASSED with a visible ghost: same code, different seed).
 - The last concluded verification run before them: run 49894438081 (VAL-005, VAL-006,
 - VAL-008 red at HEAD 3829ed6) and run 50506603562 (VAL-044 red on the Myling voice
 - range; VAL-005 and VAL-042 green).
@@ -9931,6 +9933,94 @@ here.
 
 — End of Volume 10.
 
+# VOLUME 11 — THE SAME CODE, A DIFFERENT NIGHT (CI 51222979075)
+
+The critique was committed at e379bad and pushed. The only difference between
+27473ff and e379bad is CRITIQUE.md and five lines of STATE.md — documentation,
+zero source lines. CI run 51222979075 on e379bad produced the third set of
+twelve pictures this critique has been able to read. If the code did not
+change, the pictures should not have changed. They did, entirely. This volume
+is about that.
+
+## The run
+
+- CI 51222979075, head e379bad (27473ff + CRITIQUE.md + STATE.md only). assets ✓, lint ✓, build ✓, shots ✓ (passes this time), verify in flight at writing.
+- Same source as run 50683559856, whose shots job failed on 09-ghost with "the ghost, manifested and in sight was not there (mode frozen)". This run's shots job passed with no missing subject.
+- Different room: the floor plan shows HALLWAY top-left, BASEMENT top-centre with the BONE arrow and the red GHOST dot, FOYER right, LIVING ROOM bottom-left, GARAGE and KITCHEN bottom — a different layout, a different ghost room, a different ghost.
+- Where the ghost comes from: src/game/session.ts:330 — this.rng = new Rng(Date.now() & 0xffffffff); this.match.seed = this.rng.int(1, 0x7fffffff). Every capture script run is a fresh night. The 12 shots are a random sample, not a fixed regression baseline.
+
+That is the finding, and it is bigger than a flaky screenshot. The project's
+only evidence pipeline photographs a different game each time it runs. A
+passing shots job means "this seed looked fine", not "the pictures are right".
+The same code that produced an empty room at 50683559856 produced a visible
+ghost at 51222979075. Neither result says anything about the other; the gate
+has no regression floor for the thing the game looks like.
+
+## The twelve fresh pictures (run 51222979075) — judged, credit paid where earned
+
+### Shot 01 — menu
+
+Unchanged: UMBRA, six buttons, the resolution toast apologising first. Still an admin panel for a game that has not been art-directed.
+
+### Shot 02 — lobby
+
+Unchanged: invite code DUSWGH, three native dropdowns, one investigator row, rules prose. A form, as before.
+
+### Shot 03 — shop
+
+Unchanged: $250, nine cards (three cut off at the panel edge), paragraphs instead of object images.
+
+### Shot 04 — HUD, first room
+
+A bare beige corner with one door, a hard pale torch disc on the door, the ten-tile toolbelt with "F put the torch away" across it, the fourteen-item evidence audit. The walls are less textural than the previous run — a different seed, a different wall. Nothing in the frame says horror.
+
+### Shot 05 — pause
+
+Unchanged: breathing title, keybinding table, nerve prose.
+
+### Shot 06 — objective: THE BONE
+
+Real improvement: the bone is now a bone-shaped white object (a long shaft with two knobs) lying on a dark rug under the torch disc, and the ball sits top-left. The toast "Something is close" sits over the objective subtitle. The quest object finally reads as an object — at primitive fidelity, still a pale shape on a black rectangle. Credit: this is the first shot in three runs where an objective item is recognisable without a caption.
+
+### Shot 07 — across the building
+
+A bare room with a ceiling pendant that blows out a large white lamp-shape and scorches the ceiling around it — a highlight so over-exposed it reads as a bug, not as light. A large empty shelf-left frame and a doorway. Bots: Casey and Riley chat only ("It is here. Run!"). The room is emptier than the previous run's living room: a different seed.
+
+### Shot 08 — torch off
+
+The pendant is even brighter relative to the room: the ceiling is white-gold around the bulb, and the rest of the room remains readable with the torch off (prompt: "turn on the torch"). The darkness defect persists, unchanged, on new geometry.
+
+### Shot 09 — the ghost (THE SHOT PASSES NOW)
+
+The ghost is in frame: a translucent blue-grey hooded figure with a peak/cowl, a dark brow, two small round white eyes burning in a black hollow, a robe that thins at the centre and whitens at the hem (the fresnel), arms hanging as narrow tubes, standing in a dark doorway next to an empty shelf, lit by the torch disc. Three bots chat "It is here. Run!" over the bottom-left. This is a real improvement over the "^ ^" chevron slug of run 50506603562: it now reads as a hooded robe with eyes. It is still: one shared model for all thirty ghosts, a lathe-and-sphere figure with no hands, feet or cloth, a glow edge (fresnel) instead of shading, and the ghost stands in a plain doorway beside a bare shelf. The reference bar is a monster that makes you stop breathing. This makes you note that the eyes are round now.
+
+### Shot 10 — journal
+
+Six readings: ULTRAVIOLET found by investigator; GHOST WRITING found by investigator; SPIRIT BOX unreliable found by Casey; D.O.T.S. PROJECTOR unreliable found by Casey and Riley; FINGERPRINTS unreliable found by Casey. The header says "Look for: D.O.T.S. Projector · EMF Level 5 · Freezing Temperatures" — the board tells the player to look for an already-found-unreliable reading, and the bar is ~75% full. No IDENTIFY button this time (the run ended before naming). Still a spreadsheet; the unreliable markers are at least honest.
+
+### Shot 11 — floor plan
+
+A different building: HALLWAY, BASEMENT, FOYER, LIVING ROOM, GARAGE, KITCHEN; ladder glyph; gold TRUCK sticky note; purple BONE arrow in the basement; the red GHOST dot is in the basement with the bone. The plan again tells the player where the ghost is (omniscient leak), and the rectangles still float. The ghost dot makes the plan a cheat sheet.
+
+### Shot 12 — results
+
+GHOST Jinn, objective the bone, Medium, TIME 0m 15s, SURVIVORS 4 of 4, WALLET $250. Payout table: $240 + $0 + $108 + $70 + $36 = $454, "YOU WERE PAID $454". The wallet tile still says $250. The same self-contradiction as run 50683559856 — the screen says paid, the wallet did not take it (and the e2e test "expected 353 received 0" at the previous tip says the same). This is the single most reproduced defect in the evidence: three runs, three captures, the number the player checks disagrees with the number the game promised.
+
+## What Volume 11 changes in the standing assessment
+
+- Credit: the ghost in shot 09 is visibly better than the chevron-eyed slug; the objective bone in shot 06 is a recognisable object; shots job passed.
+- The randomness finding outranks both: the evidence pipeline has no fixed seed, so every run photographs a different night (session.ts:330, Date.now() seed). The screenshot set is not a regression test — it is a raffle. A run that fails its shots and a run that passes cannot be compared.
+- Still no: a dark torch-off frame (08), a second human in frame, a held tool, a van interior, a ghost distinguishable per roster entry, a resolved darkness/hunt free of the torch disc, a payout that reaches the wallet (12).
+- Verify was still in flight at writing; Volume 12 will judge its verdict and whatever the next run photographs.
+
+Same code. Different night. The volume of this critique that matters most is
+now the one about how the project looks at itself: a screenshots job whose
+subject changes every run cannot be the bar. Fix the seed first; then the
+twelve pictures mean something; then the next volume can say whether they are
+still ugly.
+
+— End of Volume 11.
+
 # APPENDIX — THE WHOLE DOCUMENT, HEADING BY HEADING
 
 Every heading in this file, for the next reader who wants to jump straight
@@ -10916,6 +11006,22 @@ to a system. Generated from the document itself.
 - **perf.spec.ts**
   - 52. it reports what the frame costs on this machine
 - **The coverage that is not there**
+- **VOLUME 11 — THE SAME CODE, A DIFFERENT NIGHT (CI 51222979075)**
+- **The run**
+- **The twelve fresh pictures (run 51222979075) — judged, credit paid where earned**
+  - Shot 01 — menu
+  - Shot 02 — lobby
+  - Shot 03 — shop
+  - Shot 04 — HUD, first room
+  - Shot 05 — pause
+  - Shot 06 — objective: THE BONE
+  - Shot 07 — across the building
+  - Shot 08 — torch off
+  - Shot 09 — the ghost (THE SHOT PASSES NOW)
+  - Shot 10 — journal
+  - Shot 11 — floor plan
+  - Shot 12 — results
+- **What Volume 11 changes in the standing assessment**
 - **APPENDIX — THE WHOLE DOCUMENT, HEADING BY HEADING**
 
-Headings indexed: 981. Volumes: 10 plus the opening assessment.
+Headings indexed: 997. Volumes: 10 plus the opening assessment.
