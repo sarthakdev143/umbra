@@ -148,6 +148,10 @@ These are open, and each one is written down rather than glossed over:
   which was actually finished by a photograph, and 'escape', which put nothing in the building
   and could not be finished in any way. A player who picked one was in a contract that could
   never be won.
+- The award is one number. The base award is written down once, in the config, and the rules
+  layer's copy of it is checked against it; the multipliers follow the objective's rule, so
+  every objective that is finished the same way is paid the same. The relic used to pay less
+  than the bone and the urn while all three are carried out of the building.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.

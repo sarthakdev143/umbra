@@ -2,9 +2,8 @@
  * Contract payout.
  *
  * The breakdown is the same contract the match layer already pays out, split
- * into readable parts. The total is identical to payout() in src/game/match.ts:
- * the base is scaled by the difficulty, then by the objective, then by the
- * ghost's own difficulty rating.
+ * into readable parts: the base is scaled by the difficulty, then by the
+ * objective, then by the ghost's own difficulty rating.
  *
  * The difficulty multiplier is read from the tier profile (./difficulty.ts),
  * which is also what the lobby shows, so the two cannot drift apart.
@@ -22,16 +21,19 @@
  */
 
 import type { Difficulty } from '../../core/types.js';
+import { OBJECTIVE_RULES } from '../objectives/rules.js';
+import type { ObjectiveKind } from '../match.js';
 import { CHALLENGE_RULES } from './challenge.js';
 import { getDifficultyProfile } from './difficulty.js';
 
 /**
- * The objective kinds a contract can have. Mirrors ObjectiveKind in
- * src/game/match.ts; it is redeclared here because the rules layer only depends
- * on src/core and src/game/data.
+ * The objective kinds a contract can have.
+ *
+ * They are read from the objectives module rather than written out again
+ * here: an objective the game does not know cannot be paid for either, and
+ * the rules that finish it are the rules that price it.
  */
-export type RewardObjective =
-  'identify' | 'photo' | 'smudge' | 'bone' | 'urn' | 'relic';
+export type RewardObjective = ObjectiveKind;
 
 export interface RewardBreakdown {
   /** The base award of the contract. */
@@ -70,11 +72,23 @@ const SURVIVAL_RATE: Record<Difficulty, number> = {
   challenge: CHALLENGE_RULES.survivalBonus,
 };
 
-/** The objective multiplier, matching payout() in src/game/match.ts. */
+/**
+ * The objective multiplier.
+ *
+ * It follows the objective's rule, so every objective that is finished the
+ * same way is paid the same. The relic used to pay less than the bone and the
+ * urn while all three are the same contract with a different name: it is
+ * carried out of the building, so it is paid like the ones that are.
+ */
 function objectiveMultiplier(objective: RewardObjective): number {
-  if (objective === 'identify') return 1;
-  if (objective === 'bone' || objective === 'urn') return 1.45;
-  return 1.2;
+  switch (OBJECTIVE_RULES[objective]) {
+    case 'board':
+      return 1;
+    case 'carry':
+      return 1.45;
+    default:
+      return 1.2;
+  }
 }
 
 /** The ghost term: the harder the ghost, the bigger the contract. */

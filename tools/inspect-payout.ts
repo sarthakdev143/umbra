@@ -10,12 +10,16 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { CONFIG } from '../src/core/config.js';
 import {
   createEconomy,
   publishPayout,
   payoutShare,
 } from '../src/game/economy/index.js';
 import { contractReward } from '../src/game/rules/index.js';
+import { BASE_REWARD } from '../src/game/rules/reward.js';
+import { OBJECTIVE_RULES } from '../src/game/objectives/rules.js';
+import type { ObjectiveKind } from '../src/game/match.js';
 import { GHOST_ROSTER } from '../src/game/data/index.js';
 
 let failures = 0;
@@ -193,6 +197,53 @@ check(
   'a contract that was lost pays nothing',
   contractReward('medium', 'identify', 3, false, 0).total ===
     contractReward('medium', 'identify', 3, false, 0).base,
+);
+
+/* ------------------------------------------------------- the one award */
+
+console.log('\nTHE ONE AWARD');
+// The base award was written down in three places: the config, the rules
+// layer, and the fallback the game uses when the rules module is missing.
+// They agreed by hand, and a hand is not a guarantee.
+check(
+  'the rules layer and the config agree on the base award',
+  BASE_REWARD === CONFIG.economy.baseReward,
+  BASE_REWARD + ' against ' + CONFIG.economy.baseReward,
+);
+const mainSource = readFileSync(new URL('src/main.ts', REPO_ROOT), 'utf8');
+check(
+  "the game's fallback payout does not write the award down again",
+  !/base:\s*\d+/.test(mainSource),
+  'the fallback reads the configured award',
+);
+
+/* ----------------------------------------------------- the multipliers */
+
+console.log('\nTHE MULTIPLIERS');
+// An objective is priced by the rule that finishes it, so the two cannot
+// drift apart: the relic used to pay less than the bone and the urn while
+// all three are carried out of the building.
+const paidByRule = new Map<string, Set<number>>();
+for (const kind of Object.keys(OBJECTIVE_RULES) as ObjectiveKind[]) {
+  const rule = OBJECTIVE_RULES[kind];
+  const total = contractReward('medium', kind, 3, true, 4).total;
+  if (!paidByRule.has(rule)) paidByRule.set(rule, new Set());
+  paidByRule.get(rule)!.add(total);
+}
+for (const [rule, totals] of paidByRule) {
+  check(
+    'every ' + rule + ' objective pays the same',
+    totals.size === 1,
+    [...totals].join(', '),
+  );
+}
+const carried = (['bone', 'urn', 'relic'] as const).map(
+  (kind) => contractReward('medium', kind, 3, true, 4).total,
+);
+check(
+  'the relic is paid like the bone and the urn',
+  new Set(carried).size === 1,
+  carried.join(', '),
 );
 
 console.log('\nTHE AWARD, TIER BY TIER');

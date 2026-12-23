@@ -194,6 +194,10 @@
     {
       "id": "AC-048",
       "statement": "The completion gate finds the reliability runtime wherever the installer put it, and says so plainly when it cannot: a harness that was never found is not a repository that is broken."
+    },
+    {
+      "id": "AC-049",
+      "statement": "The award is one number and the multipliers follow the rules: the base award is written down once, and every objective that is finished the same way is paid the same."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -440,7 +444,7 @@
     {
       "id": "VAL-013",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-payout.ts"],
-      "criterion_ids": ["AC-025", "AC-033", "AC-038"],
+      "criterion_ids": ["AC-025", "AC-033", "AC-038", "AC-049"],
       "timeout": 600
     },
     {
