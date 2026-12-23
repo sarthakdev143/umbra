@@ -535,31 +535,61 @@ function bookshelfModel(): PropModel {
   for (const y of shelfYs) {
     p.push(rboxPart('trim', w - 0.06, 0.035, d - 0.02, 0.006, 0, y, 0, 0, C.wood));
   }
-  // Books — small blocks with a bit of colour variation so the shelf does not read as a slab.
-  const palette = [0x7a3b32, 0x3d5568, 0x5b5a3a, 0x6b4a6e, 0x8a6a34, 0x3f6350];
-  let seed = 1;
+  // Books with spines, not coloured slabs: each book gets a paler label and
+  // rule on its spine, a different depth on the shelf, and the odd gap where
+  // a book has been taken out, so the shelf has visible joins between books.
+  const palette = [
+    0x6a352c, 0x324b5c, 0x4d5034, 0x5a3d5c, 0x7a5b2e, 0x37584a, 0x2e2925, 0x7d6a48,
+  ];
+  const labelPalette = [0xcbb98d, 0xb39a63, 0xbfb4a0, 0x9c8862];
+  let seed = 17;
   for (const shelfY of shelfYs.slice(0, 4)) {
     let bx = -w / 2 + 0.07;
     let i = 0;
     while (bx < w / 2 - 0.12) {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      const bw = 0.028 + (seed % 17) * 0.0026;
-      const bh = 0.24 + ((seed >> 5) % 9) * 0.014;
+      if ((seed & 7) === 0) {
+        bx += 0.035;
+        continue;
+      }
+      const bw = 0.026 + (seed % 15) * 0.003;
+      const bh = 0.235 + ((seed >> 5) % 9) * 0.013;
       const col = new THREE.Color(palette[(seed >> 9) % palette.length]);
+      const bd = d - 0.085 - ((seed >> 13) & 3) * 0.011;
+      const bz = 0.008 + (((seed >> 17) & 3) - 1) * 0.006;
+      const cx = bx + bw / 2;
+      const base = shelfY + 0.018;
+      p.push(boxPart('paper', bw, bh, bd, cx, base + bh / 2, bz, 0, col));
+      // Spine label and a thin rule below it, a hair proud of the spine.
+      const spineZ = bz + bd / 2 + 0.0025;
+      const label = new THREE.Color(labelPalette[(seed >> 20) % labelPalette.length]);
       p.push(
         boxPart(
           'paper',
-          bw,
-          bh,
-          d - 0.09,
-          bx + bw / 2,
-          shelfY + bh / 2 + 0.018,
-          0.01,
+          bw * 0.72,
+          0.03,
+          0.005,
+          cx,
+          base + bh * 0.72,
+          spineZ,
           0,
-          col,
+          label,
         ),
       );
-      bx += bw + 0.004;
+      p.push(
+        boxPart(
+          'paper',
+          bw * 0.86,
+          0.008,
+          0.004,
+          cx,
+          base + bh * 0.24,
+          spineZ + 0.001,
+          0,
+          label,
+        ),
+      );
+      bx += bw + 0.004 + ((seed >> 23) & 1) * 0.003;
       i++;
       if (i > 24) break;
     }
@@ -1619,25 +1649,41 @@ function pictureModel(): PropModel {
   const p: PropPart[] = [];
   const w = 0.58;
   const h = 0.44;
-  // A painting, not a white card. The canvas vertex colour is near-white
-  // warm: the paper slot colour and map multiply it to just under the
-  // wall plaster's brightness, so it reads as a picture in torchlight
-  // without blowing out or sinking to a dark rectangle (the old dim
-  // 0x6a6152 stacked all three multipliers to near-black).
-  p.push(
-    rboxPart(
-      'paper',
-      w - 0.07,
-      h - 0.07,
-      0.02,
-      0.004,
-      0,
-      0,
-      0.012,
-      0,
-      new THREE.Color(0xbeb9b7),
-    ),
-  );
+  // A dark oil portrait in a wooden frame, not an empty white card. The
+  // ground is a warm umber, the sitter a pale oval with dark hair and coat:
+  // under the paper slot and its map the ground stays a dark painting while
+  // the face and collar catch the torchlight.
+  const ground = new THREE.Color(0x4a4032);
+  const coat = new THREE.Color(0x2a2521);
+  const hair = new THREE.Color(0x221b16);
+  const skin = new THREE.Color(0xc2ab8e);
+  const collar = new THREE.Color(0xcfc4ad);
+  const neck = new THREE.Color(0xa48c71);
+  const feature = new THREE.Color(0x171310);
+  const brow = new THREE.Color(0x3a2c22);
+  const nose = new THREE.Color(0x9c8267);
+  const mouth = new THREE.Color(0x5a342c);
+  p.push(rboxPart('paper', w - 0.07, h - 0.07, 0.02, 0.004, 0, 0, 0.012, 0, ground));
+  // Sitter: narrower shoulders, neck, collar, an oval face with a hair mass
+  // behind it. All lie in front of the canvas (z 0.022) and behind the
+  // frame's front face (z 0.0315), in the paper slot so no draw call is added.
+  p.push(taperPart('paper', 0.3, 0.15, 0.006, 0.55, 0, -0.115, 0.023, 0, coat));
+  p.push(boxPart('paper', 0.085, 0.028, 0.004, 0, -0.048, 0.027, 0, collar));
+  p.push(boxPart('paper', 0.044, 0.042, 0.004, 0, -0.03, 0.0245, 0, neck));
+  const hairGeo = new THREE.SphereGeometry(1, 10, 7);
+  hairGeo.scale(0.066, 0.084, 0.005);
+  p.push(part('paper', hairGeo, 0, 0.038, 0.021, 0, 0, 0, hair));
+  const faceGeo = new THREE.SphereGeometry(1, 10, 7);
+  faceGeo.scale(0.05, 0.062, 0.004);
+  p.push(part('paper', faceGeo, 0, 0.02, 0.0225, 0, 0, 0, skin));
+  for (const side of [-1, 1]) {
+    p.push(
+      boxPart('paper', 0.017, 0.007, 0.003, side * 0.019, 0.032, 0.029, 0, feature),
+    );
+    p.push(boxPart('paper', 0.024, 0.004, 0.003, side * 0.019, 0.047, 0.029, 0, brow));
+  }
+  p.push(boxPart('paper', 0.009, 0.03, 0.003, 0, 0.016, 0.029, 0, nose));
+  p.push(boxPart('paper', 0.026, 0.005, 0.003, 0, -0.011, 0.029, 0, mouth));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, h / 2 - 0.025, 0.014, 0, C.woodDark));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, -h / 2 + 0.025, 0.014, 0, C.woodDark));
   p.push(

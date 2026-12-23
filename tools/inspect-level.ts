@@ -298,6 +298,32 @@ if (!spawnRoom) {
       `${level.rooms.length} rooms stocked`,
   );
 
+  // A1: every room is dressed as a place, not left as an empty box: besides
+  // its ceiling lamp and any wall picture it holds at least two kinds of
+  // furniture (bed, sofa, cooker, shelves, ...).
+  const bareRooms = level.rooms.filter((room) => {
+    const kinds = new Set(
+      level.props
+        .filter(
+          (prop) =>
+            prop.pos.x >= room.rect.minX &&
+            prop.pos.x <= room.rect.maxX &&
+            prop.pos.z >= room.rect.minZ &&
+            prop.pos.z <= room.rect.maxZ &&
+            Math.round((prop.pos.y - 1.0) / FLOOR_HEIGHT) === room.floor &&
+            prop.kind !== 'ceiling_lamp' &&
+            prop.kind !== 'picture',
+        )
+        .map((prop) => prop.kind),
+    );
+    return kinds.size < 2;
+  });
+  check(
+    'A1 every room holds at least two kinds of furnishing besides its lamp and picture',
+    bareRooms.length === 0,
+    bareRooms.map((r) => r.name).join(', ') || `${level.rooms.length} rooms furnished`,
+  );
+
   /* ------------------------------------------------- furniture drop counts */
 
   // F1-F3: the building carries the generator's furniture-drop counters.

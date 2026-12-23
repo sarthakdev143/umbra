@@ -68,7 +68,8 @@ export interface SlotSpec {
 export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   wall: {
     match: [['plaster'], ['wall'], ['drywall']],
-    color: 0xbfb6a6,
+    // Cooler aged plaster: the warm beige multiplier turned textured rooms beige.
+    color: 0x9fa5a0,
     roughness: 0.94,
     metalness: 0,
     tile: 2.4,
@@ -76,7 +77,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   wallAccent: {
     match: [['plaster', 'accent'], ['wainscot'], ['paint']],
-    color: 0x9c9484,
+    color: 0x7f8680,
     roughness: 0.92,
     metalness: 0,
     tile: 2.2,
@@ -84,7 +85,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   ceiling: {
     match: [['ceiling'], ['plaster']],
-    color: 0xc9c4b8,
+    color: 0xa9ada8,
     roughness: 0.96,
     metalness: 0,
     tile: 2.6,
