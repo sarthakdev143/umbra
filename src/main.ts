@@ -3113,12 +3113,14 @@ function buildPayout(
         playersAlive,
       )
     : {
-        base: 120,
+        // The rules module is missing, so the award falls back to the
+        // configured base: the number is written down once.
+        base: CONFIG.economy.baseReward,
         difficulty: 0,
         objective: 0,
         ghost: 0,
         survival: 0,
-        total: 120,
+        total: CONFIG.economy.baseReward,
       };
   const split = G.economyModule?.publishPayout
     ? G.economyModule.publishPayout(
