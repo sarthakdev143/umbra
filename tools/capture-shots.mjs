@@ -650,7 +650,9 @@ const ensurePointerLock = async (label) => {
   return false;
 };
 
-await page.goto(BASE + '/?relay=' + encodeURIComponent(RELAY), {
+const SEED = process.env.UMBRA_SEED ?? '20251214';
+
+await page.goto(BASE + '/?relay=' + encodeURIComponent(RELAY) + '&seed=' + SEED, {
   waitUntil: 'domcontentloaded',
   timeout: 120_000,
 });

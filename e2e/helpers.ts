@@ -22,6 +22,16 @@ export const RELAY = process.env.UMBRA_RELAY ?? 'ws://127.0.0.1:8787/relay';
 export const relayQuery = (): string => '?relay=' + encodeURIComponent(RELAY);
 
 /**
+ * The query that fixes the night, so every CI run plays the same building.
+ *
+ * The game seeds the contract from Date.now() unless a caller passes ?seed=N,
+ * which made every test and capture a different night and every CI verdict a
+ * coin landing. A fixed seed here makes red mean bug and green mean fixed.
+ */
+export const seedQuery = (): string =>
+  '&seed=' + (process.env.UMBRA_SEED ?? '20251214');
+
+/**
  * How long to wait for each kind of state.
  *
  * A state the game reaches within a second gets ninety seconds; a state that
@@ -40,7 +50,13 @@ export const LONG_TIMEOUT = 300_000;
 
 /** Open the game and wait for the debug handle to exist. */
 export const boot = async (page: Page, query = ''): Promise<void> => {
-  await page.goto(BASE + '/' + query, {
+  // Every CI run plays the same night: the seed is appended unless the
+  // caller already set one, so the camera, the payout and the ghost tests are
+  // reproducible instead of random.
+  const hasSeed = query.includes('seed=');
+  const hasQ = query.startsWith('?');
+  const url = hasSeed ? query : hasQ ? query + seedQuery() : '?' + seedQuery().slice(1);
+  await page.goto(BASE + '/' + url, {
     waitUntil: 'domcontentloaded',
     timeout: BOOT_TIMEOUT,
   });

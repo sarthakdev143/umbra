@@ -925,6 +925,24 @@ const G = {
 
 /* ------------------------------------------------------------------ boot */
 
+/**
+ * The night a caller wants to play, or nothing for a fresh random one.
+ *
+ * The host's seed makes every contract a different building and every CI run
+ * a different night. A caller that needs a deterministic night for tests or
+ * capture passes `?seed=N`; the seed is then the same on every machine and
+ * the same every run, which is what makes a red or green verdict mean
+ * something.
+ */
+function sessionSeed(): number | undefined {
+  const raw = new URLSearchParams(location.search).get('seed');
+  if (raw === null || raw === undefined) return undefined;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n > 0 && n <= 0x7fffffff) return n;
+  console.warn('[main] ?seed ignored: expected a positive integer, got', raw);
+  return undefined;
+}
+
 /** True once the game has finished starting and the systems are in place. */
 let ready = false;
 
@@ -1464,557 +1482,567 @@ function startSession(transport: Transport): void {
     });
     void G.voice.enable().catch(() => undefined);
   }
-  G.session = new GameSession(transport, {
-    // The room says what the network is doing when it changes, so a night
-    // played over a struggling connection says so rather than pretending.
-    onNet: (status) => {
-      if (status.stale) G.ui?.toast(t('toast.connectionStruggling'));
-      else if (status.congested) G.ui?.toast(t('toast.connectionBackedUp'));
-    },
-    onState: (state) => {
-      G.objective = state.objective?.label ?? t('hud.objective.default');
-      // The host chose the objective, so every client must use the same one.
-      if (state.objective?.kind) {
-        G.objectiveKind = state.objective.kind as ObjectiveKind;
-      }
-      // The tier the room is playing by.
-      //
-      // The host chose it, so the host keeps it: its own state comes back to
-      // it, and the tier in that state is the one it chose - but a state that
-      // named another tier would be the room handing it one it never agreed
-      // to. A client takes the tier the room is playing by, because the ghost
-      // runs on the host's tier and a client on another tier would burn its
-      // consumables at a different rate and read the rules by different
-      // numbers.
-      if (
-        !G.transport?.isHost &&
-        state.difficulty &&
-        state.difficulty !== G.difficulty &&
-        (state.difficulty === 'easy' ||
-          state.difficulty === 'medium' ||
-          state.difficulty === 'insane' ||
-          state.difficulty === 'challenge')
-      ) {
-        G.difficulty = state.difficulty;
-        applyDifficultyProfile();
-      }
-      // The building the night is played in, told by the same state that tells
-      // the client the night has started: a client that kept its own choice
-      // would rebuild a different building from the host's seed.
-      if (
-        !G.transport?.isHost &&
-        state.mapId &&
-        G.maps.some((m) => m.id === state.mapId)
-      ) {
-        G.mapId = state.mapId;
-      }
-      G.journalEntries = state.journal ?? [];
-      refreshLobby();
-      if (state.phase === 'in_game' && G.phase !== 'in_game') {
-        // A client rebuilds the host's level deterministically from the shared seed.
-        void enterMatch(state.mapId, state.seed);
-      }
-      // The host ends the contract and publishes the result, so every
-      // machine reads the same outcome off the same state. The machine that
-      // asks for the outcome does not get to decide it.
-      if (state.phase === 'post_game' && G.phase !== 'post_game') {
-        // The payout travels with the state as well as in its own message,
-        // so a machine that hears one and not the other is still paid once.
-        if (state.payout) {
-          G.payout = state.payout;
-          applyPayout(state.payout);
+  G.session = new GameSession(
+    transport,
+    {
+      // The room says what the network is doing when it changes, so a night
+      // played over a struggling connection says so rather than pretending.
+      onNet: (status) => {
+        if (status.stale) G.ui?.toast(t('toast.connectionStruggling'));
+        else if (status.congested) G.ui?.toast(t('toast.connectionBackedUp'));
+      },
+      onState: (state) => {
+        G.objective = state.objective?.label ?? t('hud.objective.default');
+        // The host chose the objective, so every client must use the same one.
+        if (state.objective?.kind) {
+          G.objectiveKind = state.objective.kind as ObjectiveKind;
         }
-        void finishMatch(
-          state.outcome ?? 'loss',
-          state.resultReason ?? t('results.reason.over'),
-        );
-      }
-    },
-    onJournal: (entries) => {
-      G.journalEntries = entries;
-    },
-    onPayout: (payout) => {
-      // The host published the split; this machine takes the share that
-      // belongs to it and nobody else's. A payout left over from an earlier
-      // contract is not this night's, so it is not kept as this night's.
-      if (payout.contractId === contractIdOf()) G.payout = payout;
-      applyPayout(payout);
-    },
-    onEvent: (event) => {
-      if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
-      // The event was raised on this machine, so it is shown here rather than
-      // waiting for the snapshot to come back around.
-      handleWorldEvents([event]);
-      // Somebody died. This is how the ghost says so.
-      //
-      // The snapshot carries the dead flag of the player who is reading that
-      // same snapshot, so waiting for it meant the investigator never fell
-      // over: in a game of one the ghost could take you and nothing at all
-      // happened.
-      if (event.kind === 'playerDeath') {
-        const who = typeof event.id === 'string' ? event.id : null;
-        // The host is the only machine that hears every death, and the award
-        // is split by who was still standing, so the list lives here.
-        if (who) G.deadPlayers.add(who);
-        if (who === G.selfId) {
-          killLocalPlayer();
-          return;
-        }
-        const bot = G.bots.find((b) => b.id === who);
-        if (bot) {
-          bot.state.dead = true;
-          // Permadeath: a bot has no sender path to tell the host - it is
-          // host-side already - so the host ends a Challenge night here,
-          // through the same finishMatch loss the human permadeath act
-          // takes. finishMatch dedupes on phase. On every other tier the
-          // bot simply stays dead and the night continues, as before.
-          if (G.transport?.isHost && G.profile?.permadeath && G.phase === 'in_game') {
-            void finishMatch('loss', t('results.reason.caughtLast'));
-          }
-        }
-        return;
-      }
-      // Some objectives are completed by an act rather than by evidence.
-      // Producers stamp the actor on the event (WorldEvent.id: equipment
-      // ctx playerId for photograph, the recorded lighter for smudge
-      // expiry, the validated sender for a remote smudge act). A stamped
-      // id that names a known player corroborates THAT actor directly;
-      // the nearest-player derivation below remains only for unstamped
-      // legacy emits. The booleans stay for this machine's own
-      // objectiveComplete; the sets are what the host trusts from another
-      // machine in onAct.
-      const stampedActor = (): string | null => {
-        const id =
-          typeof event.id === 'string' && event.id.length > 0 ? event.id : null;
-        if (!id) return null;
-        if (id === G.selfId || G.bots.some((b) => b.id === id)) return id;
-        return G.session?.remotePoses()[id] ? id : null;
-      };
-      const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
-        let best: string | null = null;
-        let bestDist = maxDist;
-        const consider = (id: string, pos: Vec3 | undefined): void => {
-          if (!pos) return;
-          const d = Math.hypot(pos.x - target.x, pos.z - target.z);
-          if (d <= bestDist) {
-            best = id;
-            bestDist = d;
-          }
-        };
-        consider(G.selfId, G.player?.position);
-        for (const bot of G.bots) consider(bot.id, bot.state.pos);
-        for (const [id, pose] of Object.entries(G.session?.remotePoses() ?? {})) {
-          consider(id, pose);
-        }
-        return best;
-      };
-      if (event.kind === 'photograph') {
-        G.objectivePhotographed = true;
-        // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
-        // the range the camera fired within (equipment/system.ts:746).
-        if (event.pos) {
-          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 11);
-          if (actor) G.photographedBy.add(actor);
-        }
-        // The ghost was in front of the camera. A ghost that vanishes when
-        // it is filmed does so here, on the machine that runs the ghost.
-        G.ghost?.noteFilmed?.();
-      } else if (event.kind === 'smudge') {
-        const ghost = G.ghostState?.pos;
+        // The tier the room is playing by.
+        //
+        // The host chose it, so the host keeps it: its own state comes back to
+        // it, and the tier in that state is the one it chose - but a state that
+        // named another tier would be the room handing it one it never agreed
+        // to. A client takes the tier the room is playing by, because the ghost
+        // runs on the host's tier and a client on another tier would burn its
+        // consumables at a different rate and read the rules by different
+        // numbers.
         if (
-          ghost &&
-          event.pos &&
-          Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
+          !G.transport?.isHost &&
+          state.difficulty &&
+          state.difficulty !== G.difficulty &&
+          (state.difficulty === 'easy' ||
+            state.difficulty === 'medium' ||
+            state.difficulty === 'insane' ||
+            state.difficulty === 'challenge')
         ) {
-          G.objectiveSmudged = true;
-          const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 6);
-          if (actor) G.smudgedBy.add(actor);
+          G.difficulty = state.difficulty;
+          applyDifficultyProfile();
         }
-      }
-
-      // A raised crucifix only protects the investigator who raised it if the
-      // ghost can hear about it, and the ghost lives on the host.
-      if (event.kind === 'crucifix' && event.pos && !G.transport?.isHost) {
-        G.transport?.send('all', {
-          t: 'act',
-          kind: 'crucifix',
-          payload: {
-            pos: event.pos,
-            radius: G.equipment?.protectionRadius ?? 4,
-          },
-        });
-      }
-
-      // The objective makes itself known when the investigator is close.
-      // The hint is for the investigator who is near it, not for the whole room.
-      if (event.kind === 'objectiveHint' && event.pos && G.player) {
-        const near = Math.hypot(
-          event.pos.x - G.player.position.x,
-          event.pos.z - G.player.position.z,
-        );
-        if (near < 8) G.ui?.toast(t('toast.somethingClose'));
-      }
-
-      // A tell the player actually witnessed is evidence.
-      const witnessed = TELL_EVIDENCE[event.kind];
-      // A ghost leaves only the evidence its own roster gives it. The tell
-      // was written for any ghost near a light, so a ghost that cannot leave
-      // that reading was ruled out by a reading it never left.
-      const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
-      const canLeave =
-        !witnessed ||
-        (G.ghostState?.evidence
-          ? G.ghostState.evidence.includes(witnessed)
-          : !tellGhost ||
-            G.ghostRoster.some(
-              (g) => g.id === tellGhost && g.evidence.includes(witnessed),
-            ));
-      if (witnessed && canLeave) {
-        spawnWitnessProp(event.kind, event.pos);
-        const pos = event.pos ?? G.ghostState?.pos;
-        const near =
-          !pos ||
-          !G.player ||
-          Math.hypot(pos.x - G.player.position.x, pos.z - G.player.position.z) < 7;
-        if (near) {
-          // The reading has to reach the host, which owns the journal: a
-          // broadcast never echoes back to its sender, so the witness records
-          // it here as well. Without the broadcast a reading a client
-          // witnessed never reached the board and the next state wiped it.
-          G.transport?.send('all', {
-            t: 'evidence',
-            id: witnessed,
-            tool: TELL_TOOL[event.kind] ?? 'dots',
-            value: 1,
-          });
-          G.session?.recordEvidence(
-            witnessed,
-            TELL_TOOL[event.kind] ?? 'dots',
-            1,
-            G.selfId,
+        // The building the night is played in, told by the same state that tells
+        // the client the night has started: a client that kept its own choice
+        // would rebuild a different building from the host's seed.
+        if (
+          !G.transport?.isHost &&
+          state.mapId &&
+          G.maps.some((m) => m.id === state.mapId)
+        ) {
+          G.mapId = state.mapId;
+        }
+        G.journalEntries = state.journal ?? [];
+        refreshLobby();
+        if (state.phase === 'in_game' && G.phase !== 'in_game') {
+          // A client rebuilds the host's level deterministically from the shared seed.
+          void enterMatch(state.mapId, state.seed);
+        }
+        // The host ends the contract and publishes the result, so every
+        // machine reads the same outcome off the same state. The machine that
+        // asks for the outcome does not get to decide it.
+        if (state.phase === 'post_game' && G.phase !== 'post_game') {
+          // The payout travels with the state as well as in its own message,
+          // so a machine that hears one and not the other is still paid once.
+          if (state.payout) {
+            G.payout = state.payout;
+            applyPayout(state.payout);
+          }
+          void finishMatch(
+            state.outcome ?? 'loss',
+            state.resultReason ?? t('results.reason.over'),
           );
-          G.ui?.toast(t('toast.sawIt', { what: witnessed }));
         }
-      }
-      // A death is applied where the event arrives, not here: the host never
-      // receives its own snapshot, and the snapshot's own events never carried
-      // a death anyway.
-    },
-    onEvidence: () => {
-      // The reading is on the board. When the readings leave one ghost, the
-      // board offers to submit it, and the contract is won when an
-      // investigator says so rather than when the board notices.
-      if (!G.transport?.isHost) return;
-      if (G.phase !== 'in_game') return;
-      if (G.objectiveKind !== 'identify') return;
-      const solved = identifyGhost(G.ghostRoster, G.journalEntries);
-      if (solved) {
-        G.ui?.toast(t('toast.boardNames', { name: solved.name }));
-      }
-    },
-    onAct: (from, kind, payload) => {
-      // Host-side validation for network acts: numbers must be finite, and a
-      // position must be where the host already believes the sender stands
-      // (their published pose), within what they could have moved since.
-      const finiteVec = (p: unknown): p is Vec3 => {
-        if (!p || typeof p !== 'object') return false;
-        const v = p as Vec3;
-        return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
-      };
-      const senderPose = (id: string): { pos: Vec3; slack: number } | null => {
-        if (id === G.selfId) {
-          const here = G.player?.position;
-          return here ? { pos: here, slack: 0 } : null;
-        }
-        const pose = G.session?.remotePoses()[id];
-        if (!pose) return null;
-        // Slack, sourced: top speed is the sprint speed 4.6 m/s
-        // (CONFIG.player.sprintSpeed, src/core/config.ts:19) times the pose
-        // age plus one second of transit, plus a 2 m placement margin
-        // (tools are used at the sender feet; poses sample at 30 Hz).
-        return { pos: pose, slack: 4.6 * (pose.age / 1000 + 1) + 2 };
-      };
-      const nearSender = (id: string, pos: Vec3): boolean => {
-        const known = senderPose(id);
-        if (!known) return false;
-        return (
-          Math.hypot(pos.x - known.pos.x, pos.y - known.pos.y, pos.z - known.pos.z) <=
-          known.slack
-        );
-      };
-      const reject = (what: string): void => {
-        console.warn('[host] rejected ' + what + ' act from ' + from);
-      };
-      const clampNum = (v: number, max: number): number =>
-        Math.min(Math.max(v, 0), max);
-      if (kind === 'objective') {
-        // The investigator who carried the bone out of the building knows the
-        // objective is done, but the host owns the outcome and the money, so
-        // the news travels there and the host ends the contract.
-        const act = payload as { state?: string } | undefined;
-        if (!G.transport?.isHost) return;
-        if (G.phase !== 'in_game') return;
-        // The identify has its own act: it is won by naming the ghost, and
-        // it must not be won by a machine that says so.
-        if (G.objectiveKind === 'identify') return;
-        if (act?.state === 'done' || act?.state === 'lost') {
-          // Only the carrier may end the night this way. The host objectives
-          // system only ever records this machine as carrier (pickup is
-          // self-only at the KeyE handler, and no objectivePickup event is
-          // consumed here), so a remote carrier is corroborated physically:
-          // host-known pose at the delivery point for the carry kinds, or
-          // the host-observed completion facts for photo/smudge.
-          let corroborated =
-            from === G.selfId || from === (G.objectives?.carrierId ?? null);
-          if (!corroborated && act.state === 'done') {
-            const pose = senderPose(from);
-            const van = G.level?.spawnPoints[0];
-            const ghostPos = G.ghostState?.pos;
-            if (
-              pose &&
-              van &&
-              (G.objectiveKind === 'bone' ||
-                G.objectiveKind === 'urn' ||
-                G.objectiveKind === 'relic' ||
-                G.objectiveKind === 'escape')
-            ) {
-              // 2.5 m is VAN_RADIUS (src/game/objectives/system.ts:147), the
-              // same delivery radius objectiveComplete uses.
-              corroborated =
-                Math.hypot(pose.pos.x - van.x, pose.pos.z - van.z) <= 2.5 + pose.slack;
-            } else if (pose && ghostPos && G.objectiveKind === 'photo') {
-              // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154).
-              // Set membership is actor-scoped (nearest player to the ghost
-              // at the shutter moment, derived in handleWorldEvents); the
-              // boolean alone would let anyone claim after any photograph.
-              corroborated =
-                G.photographedBy.has(from) ||
-                Math.hypot(pose.pos.x - ghostPos.x, pose.pos.z - ghostPos.z) <=
-                  11 + pose.slack;
-            } else if (pose && ghostPos && G.objectiveKind === 'smudge') {
-              // 6 m is the distance the smudge completion flag already uses
-              // in handleWorldEvents above.
-              corroborated =
-                G.smudgedBy.has(from) ||
-                Math.hypot(
-                  pose.pos.x - ghostPos.x,
-                  pose.pos.y - ghostPos.y,
-                  pose.pos.z - ghostPos.z,
-                ) <=
-                  6 + pose.slack;
-            }
-          }
-          if (!corroborated && act.state === 'lost') {
-            corroborated = G.objectives?.destroyed() === true;
-          }
-          if (!corroborated) {
-            reject('objective ' + act.state);
+      },
+      onJournal: (entries) => {
+        G.journalEntries = entries;
+      },
+      onPayout: (payout) => {
+        // The host published the split; this machine takes the share that
+        // belongs to it and nobody else's. A payout left over from an earlier
+        // contract is not this night's, so it is not kept as this night's.
+        if (payout.contractId === contractIdOf()) G.payout = payout;
+        applyPayout(payout);
+      },
+      onEvent: (event) => {
+        if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
+        // The event was raised on this machine, so it is shown here rather than
+        // waiting for the snapshot to come back around.
+        handleWorldEvents([event]);
+        // Somebody died. This is how the ghost says so.
+        //
+        // The snapshot carries the dead flag of the player who is reading that
+        // same snapshot, so waiting for it meant the investigator never fell
+        // over: in a game of one the ghost could take you and nothing at all
+        // happened.
+        if (event.kind === 'playerDeath') {
+          const who = typeof event.id === 'string' ? event.id : null;
+          // The host is the only machine that hears every death, and the award
+          // is split by who was still standing, so the list lives here.
+          if (who) G.deadPlayers.add(who);
+          if (who === G.selfId) {
+            killLocalPlayer();
             return;
           }
-        } else {
-          return;
-        }
-        if (act?.state === 'done') {
-          void finishMatch('win', objectiveWonText());
-        } else if (act?.state === 'lost') {
-          void finishMatch('loss', t('results.reason.objectiveLost'));
-        }
-        return;
-      }
-      if (kind === 'permadeath') {
-        // Permadeath: the investigator who was caught is out for the night.
-        // The host ends the contract for everyone, so the news travels there
-        // rather than one machine declaring the night over on its own.
-        if (!G.transport?.isHost) return;
-        if (G.phase !== 'in_game') return;
-        // Only a sender the host already believes dead may end the night:
-        // a playerDeath the host ghost raised (deadPlayers, onEvent), the
-        // published dead pose, or this machine dead.
-        const believedDead =
-          G.deadPlayers.has(from) ||
-          G.session?.remotePoses()[from]?.dead === true ||
-          (from === G.selfId && G.player?.dead === true);
-        if (!believedDead) {
-          reject('permadeath');
-          return;
-        }
-        void finishMatch('loss', t('results.reason.caughtLast'));
-        return;
-      }
-      if (kind === 'identify') {
-        // Somebody submitted the ghost. The ghost lives on the host, so the
-        // host ends the contract and publishes the result.
-        //
-        // The machine that submitted the name hears the act echoed back to
-        // itself, and it used to end its own contract when it did: it showed
-        // a win that the host had not agreed to, and it paid itself the
-        // whole award. The host decides, and everybody reads the outcome off
-        // the state it publishes.
-        const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
-        console.info('[umbra] identify act', ghostId, 'phase', G.phase);
-        if (!G.transport?.isHost) return;
-        if (typeof ghostId !== 'string') return;
-        if (G.phase !== 'in_game') return;
-        // The ghost in the building is the one that counts: the board can
-        // narrow to a ghost that is not in this house, and the results must
-        // not say so.
-        const real = G.session?.match.ghostId;
-        if (real && real !== ghostId) {
-          G.ui?.toast(t('toast.notTheGhost'));
-          return;
-        }
-        const name = G.ghostRoster.find((g) => g.id === ghostId)?.name;
-        void finishMatch(
-          'win',
-          name
-            ? t('results.reason.identified', { name })
-            : t('results.reason.identifiedUnknown'),
-        );
-        return;
-      }
-      if (kind === 'saltScatter') {
-        // The host says the ghost walked over this pile.
-        const act = payload as { pos?: Vec3 } | undefined;
-        // Finite only, no pose check: the sender here is the host ghost
-        // context reporting a pile it scattered, so the pile position is
-        // legitimately far from any player pose.
-        if (!finiteVec(act?.pos)) {
-          reject('saltScatter');
-          return;
-        }
-        G.equipment?.scatterSaltAt?.(act.pos);
-        G.session?.emit({ kind: 'saltBreak', pos: act.pos });
-        return;
-      }
-      // The ghost is simulated on the host, so an act by another investigator has
-      // to be applied here rather than on the machine that raised it.
-      if (!G.transport?.isHost) return;
-      if (from === G.selfId) return;
-
-      if (kind === 'crucifix') {
-        const act = payload as
-          { pos?: Vec3; radius?: number; down?: boolean } | undefined;
-        // The investigator's crucifix burned down near the ghost: the spot it
-        // held is not held any more, and a host that goes on protecting it
-        // holds the ghost off with a tool that was put away minutes ago.
-        if (act?.down) {
-          dropRemoteCrucifix(from);
-          return;
-        }
-        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
-          reject('crucifix');
-          return;
-        }
-        if (act.radius !== undefined && !Number.isFinite(act.radius)) {
-          reject('crucifix');
-          return;
-        }
-        // A fresh raise is a fresh crucifix: the old one is gone.
-        dropRemoteCrucifix(from);
-        // Radius ceiling, sourced: base 4 m (CRUCIFIX_BASE_RADIUS,
-        // equipment/upgrades.ts:180) plus the full track at level 5:
-        // per-level 0.5 m x 4 plus (0.5 + 0.5 finale merged) = 3 m
-        // (TRACK_LENGTH 5, economy/upgrades.ts:116; track :191-192;
-        // mergeEffects sums same-kind deltas, :245-259). Total 7 m.
-        G.remoteCrucifix.push({
-          pos: act.pos,
-          radius: act.radius === undefined ? 4 : clampNum(act.radius, 7),
-          by: from,
-        });
-        return;
-      }
-      if (kind === 'smudge') {
-        const act = payload as { pos?: Vec3; seconds?: number } | undefined;
-        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
-          reject('smudge');
-          return;
-        }
-        if (act.seconds !== undefined && !Number.isFinite(act.seconds)) {
-          reject('smudge');
-          return;
-        }
-        // Seconds ceiling, sourced: base 60 s (SMUDGE_BASE_BURN,
-        // equipment/upgrades.ts:182) plus the full track at level 5:
-        // 12 s x 4 plus (12 + 12 finale merged) = 72 s, i.e. a 132 s stat
-        // maximum (economy/upgrades.ts:196-197; mergeEffects sums, :245-259).
-        // The wire value is consumableLifetime(stat) = stat / itemDecay
-        // (src/game/rules/difficulty.ts:460-461), so the ceiling is
-        // tier-aware: 132 / max(0.05, decay) at the host difficulty
-        // (G.difficulty via currentTier()). Easy guests (decay 0.75,
-        // difficulty.ts:139) legitimately send up to 176 s; with no tier
-        // loaded, 176 (132 / 0.75) is the hard ceiling.
-        const smudgeMaxSeconds = ((): number => {
-          const decay = currentTier()?.itemDecay;
-          return decay !== undefined && Number.isFinite(decay) && decay > 0
-            ? 132 / Math.max(0.05, decay)
-            : 176;
-        })();
-        G.ghostFactory?.applySmudge?.(
-          G.ghost as never,
-          act.pos,
-          act.seconds === undefined ? 6 : clampNum(act.seconds, smudgeMaxSeconds),
-        );
-        // Everyone should see the smoke, not only the investigator who lit it.
-        G.session?.emit({ kind: 'smudge', pos: act.pos, id: from });
-      } else if (kind === 'salt') {
-        const act = payload as { pos?: Vec3; radius?: number } | undefined;
-        if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
-          reject('salt');
-          return;
-        }
-        if (act.radius !== undefined && !Number.isFinite(act.radius)) {
-          reject('salt');
-          return;
-        }
-        // Radius ceiling, sourced: 1.2 m base coverage + 0.8 m/kg
-        // (equipment/system.ts:152-155) at the maximum salt amount:
-        // 0.5 kg base (equipment/upgrades.ts:174) + 0.15 x 4 + (0.15 +
-        // 0.25 finale merged) = 1.5 kg (economy/upgrades.ts:166-167;
-        // mergeEffects sums, :245-259), i.e. 1.2 + 1.0 x 0.8 = 2 m.
-        G.remoteSalt.push({
-          pos: act.pos,
-          radius: act.radius === undefined ? 1.2 : clampNum(act.radius, 2),
-        });
-      }
-    },
-    onChat: (id, text) => G.ui?.chat(id, text),
-    onPlayersChanged: (players) => {
-      // The board and the chat say who spoke, and the lobby is closed during a
-      // contract, so the names have to come from here.
-      G.ui?.setPlayerNames(players);
-      refreshLobby();
-    },
-    onSnapshot: (players, ghost, events) => {
-      // The frame the host publishes with no ghost in it still clears the one
-      // a client was drawing, so the next beat does not leave it standing.
-      G.ghostState = ghost;
-      // The host raised these events itself and has already handled them through
-      // onEvent, so replaying them here would play every sound twice.
-      if (events && !G.transport?.isHost) {
-        for (const ev of events) {
-          if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
-        }
-        handleWorldEvents(events);
-      }
-      for (const p of players) {
-        // Bots arrive through the snapshot rather than through peer state.
-        if (p.id !== G.selfId) {
-          const existed = G.avatars.has(p.id);
-          const a = ensureAvatar(p.id);
-          if (!existed) {
-            const info = G.session?.match.players[p.id];
-            if (info) a.setIdentity(info.name, info.color);
+          const bot = G.bots.find((b) => b.id === who);
+          if (bot) {
+            bot.state.dead = true;
+            // Permadeath: a bot has no sender path to tell the host - it is
+            // host-side already - so the host ends a Challenge night here,
+            // through the same finishMatch loss the human permadeath act
+            // takes. finishMatch dedupes on phase. On every other tier the
+            // bot simply stays dead and the night continues, as before.
+            if (G.transport?.isHost && G.profile?.permadeath && G.phase === 'in_game') {
+              void finishMatch('loss', t('results.reason.caughtLast'));
+            }
           }
-          a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
-          a.setDead(p.dead);
-          a.setVisible(true);
+          return;
         }
-        if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
-          killLocalPlayer();
+        // Some objectives are completed by an act rather than by evidence.
+        // Producers stamp the actor on the event (WorldEvent.id: equipment
+        // ctx playerId for photograph, the recorded lighter for smudge
+        // expiry, the validated sender for a remote smudge act). A stamped
+        // id that names a known player corroborates THAT actor directly;
+        // the nearest-player derivation below remains only for unstamped
+        // legacy emits. The booleans stay for this machine's own
+        // objectiveComplete; the sets are what the host trusts from another
+        // machine in onAct.
+        const stampedActor = (): string | null => {
+          const id =
+            typeof event.id === 'string' && event.id.length > 0 ? event.id : null;
+          if (!id) return null;
+          if (id === G.selfId || G.bots.some((b) => b.id === id)) return id;
+          return G.session?.remotePoses()[id] ? id : null;
+        };
+        const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
+          let best: string | null = null;
+          let bestDist = maxDist;
+          const consider = (id: string, pos: Vec3 | undefined): void => {
+            if (!pos) return;
+            const d = Math.hypot(pos.x - target.x, pos.z - target.z);
+            if (d <= bestDist) {
+              best = id;
+              bestDist = d;
+            }
+          };
+          consider(G.selfId, G.player?.position);
+          for (const bot of G.bots) consider(bot.id, bot.state.pos);
+          for (const [id, pose] of Object.entries(G.session?.remotePoses() ?? {})) {
+            consider(id, pose);
+          }
+          return best;
+        };
+        if (event.kind === 'photograph') {
+          G.objectivePhotographed = true;
+          // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
+          // the range the camera fired within (equipment/system.ts:746).
+          if (event.pos) {
+            const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 11);
+            if (actor) G.photographedBy.add(actor);
+          }
+          // The ghost was in front of the camera. A ghost that vanishes when
+          // it is filmed does so here, on the machine that runs the ghost.
+          G.ghost?.noteFilmed?.();
+        } else if (event.kind === 'smudge') {
+          const ghost = G.ghostState?.pos;
+          if (
+            ghost &&
+            event.pos &&
+            Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
+          ) {
+            G.objectiveSmudged = true;
+            const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 6);
+            if (actor) G.smudgedBy.add(actor);
+          }
         }
-      }
+
+        // A raised crucifix only protects the investigator who raised it if the
+        // ghost can hear about it, and the ghost lives on the host.
+        if (event.kind === 'crucifix' && event.pos && !G.transport?.isHost) {
+          G.transport?.send('all', {
+            t: 'act',
+            kind: 'crucifix',
+            payload: {
+              pos: event.pos,
+              radius: G.equipment?.protectionRadius ?? 4,
+            },
+          });
+        }
+
+        // The objective makes itself known when the investigator is close.
+        // The hint is for the investigator who is near it, not for the whole room.
+        if (event.kind === 'objectiveHint' && event.pos && G.player) {
+          const near = Math.hypot(
+            event.pos.x - G.player.position.x,
+            event.pos.z - G.player.position.z,
+          );
+          if (near < 8) G.ui?.toast(t('toast.somethingClose'));
+        }
+
+        // A tell the player actually witnessed is evidence.
+        const witnessed = TELL_EVIDENCE[event.kind];
+        // A ghost leaves only the evidence its own roster gives it. The tell
+        // was written for any ghost near a light, so a ghost that cannot leave
+        // that reading was ruled out by a reading it never left.
+        const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
+        const canLeave =
+          !witnessed ||
+          (G.ghostState?.evidence
+            ? G.ghostState.evidence.includes(witnessed)
+            : !tellGhost ||
+              G.ghostRoster.some(
+                (g) => g.id === tellGhost && g.evidence.includes(witnessed),
+              ));
+        if (witnessed && canLeave) {
+          spawnWitnessProp(event.kind, event.pos);
+          const pos = event.pos ?? G.ghostState?.pos;
+          const near =
+            !pos ||
+            !G.player ||
+            Math.hypot(pos.x - G.player.position.x, pos.z - G.player.position.z) < 7;
+          if (near) {
+            // The reading has to reach the host, which owns the journal: a
+            // broadcast never echoes back to its sender, so the witness records
+            // it here as well. Without the broadcast a reading a client
+            // witnessed never reached the board and the next state wiped it.
+            G.transport?.send('all', {
+              t: 'evidence',
+              id: witnessed,
+              tool: TELL_TOOL[event.kind] ?? 'dots',
+              value: 1,
+            });
+            G.session?.recordEvidence(
+              witnessed,
+              TELL_TOOL[event.kind] ?? 'dots',
+              1,
+              G.selfId,
+            );
+            G.ui?.toast(t('toast.sawIt', { what: witnessed }));
+          }
+        }
+        // A death is applied where the event arrives, not here: the host never
+        // receives its own snapshot, and the snapshot's own events never carried
+        // a death anyway.
+      },
+      onEvidence: () => {
+        // The reading is on the board. When the readings leave one ghost, the
+        // board offers to submit it, and the contract is won when an
+        // investigator says so rather than when the board notices.
+        if (!G.transport?.isHost) return;
+        if (G.phase !== 'in_game') return;
+        if (G.objectiveKind !== 'identify') return;
+        const solved = identifyGhost(G.ghostRoster, G.journalEntries);
+        if (solved) {
+          G.ui?.toast(t('toast.boardNames', { name: solved.name }));
+        }
+      },
+      onAct: (from, kind, payload) => {
+        // Host-side validation for network acts: numbers must be finite, and a
+        // position must be where the host already believes the sender stands
+        // (their published pose), within what they could have moved since.
+        const finiteVec = (p: unknown): p is Vec3 => {
+          if (!p || typeof p !== 'object') return false;
+          const v = p as Vec3;
+          return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+        };
+        const senderPose = (id: string): { pos: Vec3; slack: number } | null => {
+          if (id === G.selfId) {
+            const here = G.player?.position;
+            return here ? { pos: here, slack: 0 } : null;
+          }
+          const pose = G.session?.remotePoses()[id];
+          if (!pose) return null;
+          // Slack, sourced: top speed is the sprint speed 4.6 m/s
+          // (CONFIG.player.sprintSpeed, src/core/config.ts:19) times the pose
+          // age plus one second of transit, plus a 2 m placement margin
+          // (tools are used at the sender feet; poses sample at 30 Hz).
+          return { pos: pose, slack: 4.6 * (pose.age / 1000 + 1) + 2 };
+        };
+        const nearSender = (id: string, pos: Vec3): boolean => {
+          const known = senderPose(id);
+          if (!known) return false;
+          return (
+            Math.hypot(pos.x - known.pos.x, pos.y - known.pos.y, pos.z - known.pos.z) <=
+            known.slack
+          );
+        };
+        const reject = (what: string): void => {
+          console.warn('[host] rejected ' + what + ' act from ' + from);
+        };
+        const clampNum = (v: number, max: number): number =>
+          Math.min(Math.max(v, 0), max);
+        if (kind === 'objective') {
+          // The investigator who carried the bone out of the building knows the
+          // objective is done, but the host owns the outcome and the money, so
+          // the news travels there and the host ends the contract.
+          const act = payload as { state?: string } | undefined;
+          if (!G.transport?.isHost) return;
+          if (G.phase !== 'in_game') return;
+          // The identify has its own act: it is won by naming the ghost, and
+          // it must not be won by a machine that says so.
+          if (G.objectiveKind === 'identify') return;
+          if (act?.state === 'done' || act?.state === 'lost') {
+            // Only the carrier may end the night this way. The host objectives
+            // system only ever records this machine as carrier (pickup is
+            // self-only at the KeyE handler, and no objectivePickup event is
+            // consumed here), so a remote carrier is corroborated physically:
+            // host-known pose at the delivery point for the carry kinds, or
+            // the host-observed completion facts for photo/smudge.
+            let corroborated =
+              from === G.selfId || from === (G.objectives?.carrierId ?? null);
+            if (!corroborated && act.state === 'done') {
+              const pose = senderPose(from);
+              const van = G.level?.spawnPoints[0];
+              const ghostPos = G.ghostState?.pos;
+              if (
+                pose &&
+                van &&
+                (G.objectiveKind === 'bone' ||
+                  G.objectiveKind === 'urn' ||
+                  G.objectiveKind === 'relic' ||
+                  G.objectiveKind === 'escape')
+              ) {
+                // 2.5 m is VAN_RADIUS (src/game/objectives/system.ts:147), the
+                // same delivery radius objectiveComplete uses.
+                corroborated =
+                  Math.hypot(pose.pos.x - van.x, pose.pos.z - van.z) <=
+                  2.5 + pose.slack;
+              } else if (pose && ghostPos && G.objectiveKind === 'photo') {
+                // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154).
+                // Set membership is actor-scoped (nearest player to the ghost
+                // at the shutter moment, derived in handleWorldEvents); the
+                // boolean alone would let anyone claim after any photograph.
+                corroborated =
+                  G.photographedBy.has(from) ||
+                  Math.hypot(pose.pos.x - ghostPos.x, pose.pos.z - ghostPos.z) <=
+                    11 + pose.slack;
+              } else if (pose && ghostPos && G.objectiveKind === 'smudge') {
+                // 6 m is the distance the smudge completion flag already uses
+                // in handleWorldEvents above.
+                corroborated =
+                  G.smudgedBy.has(from) ||
+                  Math.hypot(
+                    pose.pos.x - ghostPos.x,
+                    pose.pos.y - ghostPos.y,
+                    pose.pos.z - ghostPos.z,
+                  ) <=
+                    6 + pose.slack;
+              }
+            }
+            if (!corroborated && act.state === 'lost') {
+              corroborated = G.objectives?.destroyed() === true;
+            }
+            if (!corroborated) {
+              reject('objective ' + act.state);
+              return;
+            }
+          } else {
+            return;
+          }
+          if (act?.state === 'done') {
+            void finishMatch('win', objectiveWonText());
+          } else if (act?.state === 'lost') {
+            void finishMatch('loss', t('results.reason.objectiveLost'));
+          }
+          return;
+        }
+        if (kind === 'permadeath') {
+          // Permadeath: the investigator who was caught is out for the night.
+          // The host ends the contract for everyone, so the news travels there
+          // rather than one machine declaring the night over on its own.
+          if (!G.transport?.isHost) return;
+          if (G.phase !== 'in_game') return;
+          // Only a sender the host already believes dead may end the night:
+          // a playerDeath the host ghost raised (deadPlayers, onEvent), the
+          // published dead pose, or this machine dead.
+          const believedDead =
+            G.deadPlayers.has(from) ||
+            G.session?.remotePoses()[from]?.dead === true ||
+            (from === G.selfId && G.player?.dead === true);
+          if (!believedDead) {
+            reject('permadeath');
+            return;
+          }
+          void finishMatch('loss', t('results.reason.caughtLast'));
+          return;
+        }
+        if (kind === 'identify') {
+          // Somebody submitted the ghost. The ghost lives on the host, so the
+          // host ends the contract and publishes the result.
+          //
+          // The machine that submitted the name hears the act echoed back to
+          // itself, and it used to end its own contract when it did: it showed
+          // a win that the host had not agreed to, and it paid itself the
+          // whole award. The host decides, and everybody reads the outcome off
+          // the state it publishes.
+          const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
+          console.info('[umbra] identify act', ghostId, 'phase', G.phase);
+          if (!G.transport?.isHost) return;
+          if (typeof ghostId !== 'string') return;
+          if (G.phase !== 'in_game') return;
+          // The ghost in the building is the one that counts: the board can
+          // narrow to a ghost that is not in this house, and the results must
+          // not say so.
+          const real = G.session?.match.ghostId;
+          if (real && real !== ghostId) {
+            G.ui?.toast(t('toast.notTheGhost'));
+            return;
+          }
+          const name = G.ghostRoster.find((g) => g.id === ghostId)?.name;
+          void finishMatch(
+            'win',
+            name
+              ? t('results.reason.identified', { name })
+              : t('results.reason.identifiedUnknown'),
+          );
+          return;
+        }
+        if (kind === 'saltScatter') {
+          // The host says the ghost walked over this pile.
+          const act = payload as { pos?: Vec3 } | undefined;
+          // Finite only, no pose check: the sender here is the host ghost
+          // context reporting a pile it scattered, so the pile position is
+          // legitimately far from any player pose.
+          if (!finiteVec(act?.pos)) {
+            reject('saltScatter');
+            return;
+          }
+          G.equipment?.scatterSaltAt?.(act.pos);
+          G.session?.emit({ kind: 'saltBreak', pos: act.pos });
+          return;
+        }
+        // The ghost is simulated on the host, so an act by another investigator has
+        // to be applied here rather than on the machine that raised it.
+        if (!G.transport?.isHost) return;
+        if (from === G.selfId) return;
+
+        if (kind === 'crucifix') {
+          const act = payload as
+            { pos?: Vec3; radius?: number; down?: boolean } | undefined;
+          // The investigator's crucifix burned down near the ghost: the spot it
+          // held is not held any more, and a host that goes on protecting it
+          // holds the ghost off with a tool that was put away minutes ago.
+          if (act?.down) {
+            dropRemoteCrucifix(from);
+            return;
+          }
+          if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+            reject('crucifix');
+            return;
+          }
+          if (act.radius !== undefined && !Number.isFinite(act.radius)) {
+            reject('crucifix');
+            return;
+          }
+          // A fresh raise is a fresh crucifix: the old one is gone.
+          dropRemoteCrucifix(from);
+          // Radius ceiling, sourced: base 4 m (CRUCIFIX_BASE_RADIUS,
+          // equipment/upgrades.ts:180) plus the full track at level 5:
+          // per-level 0.5 m x 4 plus (0.5 + 0.5 finale merged) = 3 m
+          // (TRACK_LENGTH 5, economy/upgrades.ts:116; track :191-192;
+          // mergeEffects sums same-kind deltas, :245-259). Total 7 m.
+          G.remoteCrucifix.push({
+            pos: act.pos,
+            radius: act.radius === undefined ? 4 : clampNum(act.radius, 7),
+            by: from,
+          });
+          return;
+        }
+        if (kind === 'smudge') {
+          const act = payload as { pos?: Vec3; seconds?: number } | undefined;
+          if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+            reject('smudge');
+            return;
+          }
+          if (act.seconds !== undefined && !Number.isFinite(act.seconds)) {
+            reject('smudge');
+            return;
+          }
+          // Seconds ceiling, sourced: base 60 s (SMUDGE_BASE_BURN,
+          // equipment/upgrades.ts:182) plus the full track at level 5:
+          // 12 s x 4 plus (12 + 12 finale merged) = 72 s, i.e. a 132 s stat
+          // maximum (economy/upgrades.ts:196-197; mergeEffects sums, :245-259).
+          // The wire value is consumableLifetime(stat) = stat / itemDecay
+          // (src/game/rules/difficulty.ts:460-461), so the ceiling is
+          // tier-aware: 132 / max(0.05, decay) at the host difficulty
+          // (G.difficulty via currentTier()). Easy guests (decay 0.75,
+          // difficulty.ts:139) legitimately send up to 176 s; with no tier
+          // loaded, 176 (132 / 0.75) is the hard ceiling.
+          const smudgeMaxSeconds = ((): number => {
+            const decay = currentTier()?.itemDecay;
+            return decay !== undefined && Number.isFinite(decay) && decay > 0
+              ? 132 / Math.max(0.05, decay)
+              : 176;
+          })();
+          G.ghostFactory?.applySmudge?.(
+            G.ghost as never,
+            act.pos,
+            act.seconds === undefined ? 6 : clampNum(act.seconds, smudgeMaxSeconds),
+          );
+          // Everyone should see the smoke, not only the investigator who lit it.
+          G.session?.emit({ kind: 'smudge', pos: act.pos, id: from });
+        } else if (kind === 'salt') {
+          const act = payload as { pos?: Vec3; radius?: number } | undefined;
+          if (!finiteVec(act?.pos) || !nearSender(from, act.pos)) {
+            reject('salt');
+            return;
+          }
+          if (act.radius !== undefined && !Number.isFinite(act.radius)) {
+            reject('salt');
+            return;
+          }
+          // Radius ceiling, sourced: 1.2 m base coverage + 0.8 m/kg
+          // (equipment/system.ts:152-155) at the maximum salt amount:
+          // 0.5 kg base (equipment/upgrades.ts:174) + 0.15 x 4 + (0.15 +
+          // 0.25 finale merged) = 1.5 kg (economy/upgrades.ts:166-167;
+          // mergeEffects sums, :245-259), i.e. 1.2 + 1.0 x 0.8 = 2 m.
+          G.remoteSalt.push({
+            pos: act.pos,
+            radius: act.radius === undefined ? 1.2 : clampNum(act.radius, 2),
+          });
+        }
+      },
+      onChat: (id, text) => G.ui?.chat(id, text),
+      onPlayersChanged: (players) => {
+        // The board and the chat say who spoke, and the lobby is closed during a
+        // contract, so the names have to come from here.
+        G.ui?.setPlayerNames(players);
+        refreshLobby();
+      },
+      onSnapshot: (players, ghost, events) => {
+        // The frame the host publishes with no ghost in it still clears the one
+        // a client was drawing, so the next beat does not leave it standing.
+        G.ghostState = ghost;
+        // The host raised these events itself and has already handled them through
+        // onEvent, so replaying them here would play every sound twice.
+        if (events && !G.transport?.isHost) {
+          for (const ev of events) {
+            if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
+          }
+          handleWorldEvents(events);
+        }
+        for (const p of players) {
+          // Bots arrive through the snapshot rather than through peer state.
+          if (p.id !== G.selfId) {
+            const existed = G.avatars.has(p.id);
+            const a = ensureAvatar(p.id);
+            if (!existed) {
+              const info = G.session?.match.players[p.id];
+              if (info) a.setIdentity(info.name, info.color);
+            }
+            a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
+            a.setDead(p.dead);
+            a.setVisible(true);
+          }
+          if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
+            killLocalPlayer();
+          }
+        }
+      },
     },
-  });
+    {
+      // The host names the night; a caller can fix it for deterministic tests
+      // and capture with ?seed=N. The seed is published in the state, so the
+      // same night is the same building on every machine.
+      seed: sessionSeed(),
+    },
+  );
 
   // The tier is the room's: the owner picks it in the lobby and every machine
   // plays by it, so the state the room publishes has to name it. The owner

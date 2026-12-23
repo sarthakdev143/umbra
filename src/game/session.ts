@@ -107,6 +107,15 @@ export interface RemotePose {
 export interface SessionIdentity {
   name?: string;
   color?: string;
+  /**
+   * The seed of the night, or absent for a fresh random one.
+   *
+   * The host's own random seed makes every contract a different building and
+   * every CI run a different night (Date.now() at construction). A caller
+   * that needs a fixed night for tests or capture passes the seed here; the
+   * seed is then the same on every machine and the same every run.
+   */
+  seed?: number;
 }
 
 export interface SessionCallbacks {
@@ -327,8 +336,12 @@ export class GameSession {
     this.transport = transport;
     this.cb = cb;
     this.identity = identity;
-    this.rng = new Rng(Date.now() & 0xffffffff);
-    this.match.seed = this.rng.int(1, 0x7fffffff);
+    // The host names the night: a seed the caller supplied (a fixed test or
+    // capture night) or a fresh one from the clock. Publishing the seed in
+    // the state is what makes the building deterministic — the generator
+    // reads it and every client sees it.
+    this.rng = new Rng(identity.seed ?? Date.now() & 0xffffffff);
+    this.match.seed = identity.seed ?? this.rng.int(1, 0x7fffffff);
     this.wire();
     // The machine says who it is. The owner puts it in the roster on that
     // word, so the room knows who is in it - and knows it again after a
