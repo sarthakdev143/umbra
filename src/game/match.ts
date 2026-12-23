@@ -131,9 +131,10 @@ export function objectivePool(difficulty: Difficulty): ObjectiveKind[] {
   // Every kind in a pool has to be one the game can finish, and the two
   // that used to be here are gone: 'hunt' and 'escape' had no rule behind
   // them, so a player who picked one was in a contract that could never be
-  // won and nothing said so.
-  if (difficulty === 'easy') return ['identify', 'bone', 'urn'];
-  if (difficulty === 'medium') return ['identify', 'bone', 'urn', 'photo'];
+  // won and nothing said so. The tiers are otherwise as they were.
+  if (difficulty === 'challenge') return ['identify', 'bone', 'urn', 'relic'];
+  if (difficulty === 'insane')
+    return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
   return ['identify', 'bone', 'urn', 'relic', 'photo', 'smudge'];
 }
 
