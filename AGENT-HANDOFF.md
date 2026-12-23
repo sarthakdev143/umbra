@@ -1,0 +1,98 @@
+# AGENT HANDOFF — Umbra (for the next agent, whoever you are)
+
+Read first, in this order: this file, `AGENTS.md`, `STATE.md`, `CRITIQUE.md`,
+`docs/HANDOFF.md`. Everything below is evidence-based; the truth is in the
+CI logs and the screenshots, not in prose.
+
+## The goal
+
+Umbra is to become the #1 browser horror game: AAA quality, a masterpiece that
+earns roughly $1,000/month, built for $0, running on Intel HD 4000-class
+laptops. The reference bar is Phasmophobia. Nothing in this repository is
+"done" because the code compiles; it is done when the game plays like a studio
+made it, and a claim is only made when the evidence was observed.
+
+## The current state (2026-12-23)
+
+- `main` = `75b23e3` (Dec 16) — stale. All real work lives in the branch below.
+- `feat/studio-round` = `1d5c886` + the just-committed fix wave. This is the
+  working line: 303+ commits, the studio round, CRITIQUE.md (Volumes 1-12),
+  STATE.md, and now the fixes for the failing gate. **PR #28** is open against
+  main and is **blocked by failing CI**.
+- `arena/4e1141ff-umbra` = the parallel fix branch by the arena agent. **PR #29**
+  is open, all checks green, mergeable clean. It fixes real defects in the old
+  main (world-event audio, relay membership, payout channels, objectives, the
+  gate harness) that studio-round also needed. The two branches overlap in
+  ~24 files and must be reconciled, not blind-merged.
+
+## What CI says right now
+
+Run `51234546152` on `1d5c886` (before the fix wave): **FAIL**, 3 validators:
+
+- VAL-005: contract.spec:439 (challenge medicine), contract.spec:593 (payout
+  expected 353, got 0), features.spec:128 (camera shutter sound missing).
+- VAL-042: multiplayer.spec:221 (guest payout expected 353, got 0).
+- VAL-044: deep.spec:606 (upgraded tool read null), deep.spec:955 (photograph
+  orb / camera-puts-nothing-else).
+
+The just-committed wave targets these: `wallet-storage.ts` (first-win payout:
+a fresh wallet is paid at once, a legacy wallet stays guarded), `frozenBy`
+state + capture-shots game-time waits (the ghost now appears in shot 09),
+camera shutter dedupe in the audio director, room-code normalisation, pause
+pointer-lock resume. **CI has not yet re-run on the wave — do not claim it is
+fixed until the run proves it.**
+
+## The single most important defect
+
+`src/game/session.ts:330` seeds every session from `Date.now()`. Every capture
+and every browser test therefore photographs or plays a **different night**
+each run: the shots job is a raffle, not a regression baseline, and the red set
+is not stable between runs on identical source. **Fix the seed first** — pin it
+(or make it env-injectable) for capture and tests. Until then, "green" is a
+coin landing and "red" is a coin landing.
+
+## The standing critique
+
+`CRITIQUE.md` is the work queue, 12 volumes + index, grounded in the CI runs,
+screenshots, code census, the 44-validator contract, 52 e2e titles and the
+1,917 inspector assertions. Volume 9 is the shortest statement of the gap:
+there is no picture yet of a monster, a dark room, two humans, a held tool, a
+van, or a room a player would recognise as a place. The seven ship-blockers,
+in order:
+
+1. Ghost visibly distinct per roster entry (one mesh today).
+2. Torch-off that is actually dark.
+3. Recorded audio shipped and played (81 recordings are downloaded and never
+   played).
+4. Payout that reaches the wallet (the e2e is red for a reason).
+5. Two humans in one house, CI-proven through the real player path.
+6. Rooms dressed beyond the bare beige boxes.
+7. The results/vote moment replacing a 19-second bot-carried receipt.
+
+## How to work
+
+- No browser on the development machine (compute policy). Everything that needs
+  a browser or a full suite runs on GitHub Actions. Local: `tsc --noEmit`,
+  `eslint .`, `prettier --check .`, one inspector at a time
+  (`node tools/run-inspect.mjs tools/inspect-<name>.ts`) or the set
+  (`node tools/run-all-inspect.mjs`).
+- Work on your own branch, one logical change per commit, conventional
+  messages. Never commit to `main`. Re-read `git diff` before committing.
+- The gate is `node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json`
+  (50 ACs, 44 validators, all required). A claim about the game rests on a CI
+  run, never on a unit test alone.
+- `main` is protected: `assets`, `lint`, `build`, `verify`, `shots` must pass
+  and the branch must be up to date.
+
+## The immediate next moves
+
+1. Re-run CI on `feat/studio-round` with the wave and confirm the three
+   validators go green.
+2. Reconcile PR #29 (arena) with studio-round: it fixes things studio-round
+   still lacks (the world-event vocabulary — `spiritBox`, `emfRead`,
+   `objectivePickup`/`objectiveDestroyed` are emitted but not in
+   `WorldEventKind` — relay membership, the gate harness). Keep both sets of
+   fixes, resolve the ~24 overlapping files deliberately, then land the
+   combined line on main.
+3. Then start the seven ship-blockers, in order, each proven by a CI screenshot
+   you have actually looked at.
