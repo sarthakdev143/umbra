@@ -394,7 +394,7 @@ test.describe('multiplayer', () => {
     // took: it used to show the wallet total and nothing else, because it
     // had no payout of its own to show.
     const clientText = await b.locator('#results').innerText();
-    expect(clientText.toUpperCase()).toContain('YOUR SHARE');
+    expect(clientText.toUpperCase()).toContain('YOU WERE PAID');
     expect(clientText.toUpperCase()).toContain('BASE AWARD');
     // Both machines were paid the same award, so both reports carry it.
     expect(clientText).toContain('$' + payout!.total);

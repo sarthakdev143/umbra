@@ -1760,7 +1760,12 @@ function startSession(transport: Transport): void {
         };
         const nearSender = (id: string, pos: Vec3): boolean => {
           const known = senderPose(id);
-          if (!known) return false;
+          // No pose yet is not proof of cheating: the host simply has not
+          // heard from this machine since it joined (poses sample at 30 Hz,
+          // but a runner at a frame a second may not have delivered one when
+          // the first act arrives). Accept the act's own position; the
+          // distance check below still applies once a pose is known.
+          if (!known) return true;
           return (
             Math.hypot(pos.x - known.pos.x, pos.y - known.pos.y, pos.z - known.pos.z) <=
             known.slack
@@ -2089,6 +2094,13 @@ function startSession(transport: Transport): void {
     if (wasHost && G.phase === 'in_game') {
       if (G.transport?.isHost) takeOverContract(id);
       else G.ui?.toast(t('toast.hostLeft'));
+    } else if (wasHost) {
+      // The host left before the night began. Nobody is left who can start
+      // the contract as the room was set up, and the player has to be told:
+      // the room used to sit there with no way to begin and no reason why.
+      // The next peer takes the room over, so the host-left line is also the
+      // hand-over told in the lobby.
+      G.ui?.setLobbyError(t('toast.hostLeft'));
     }
     // Drop the investigator from the roster so the lobby stays accurate.
     if (G.session && G.session.match.players[id]) {
