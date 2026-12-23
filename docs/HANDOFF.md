@@ -132,9 +132,9 @@ one is written down in the task contract as an acceptance criterion:
   and could not be finished in any way. A player who picked one was in a contract that could
   never be won.
 - The award is one number. The base award is written down once, in the config, and the rules
-  layer's copy of it is checked against it; the multipliers follow the objective's rule, so
-  every objective that is finished the same way is paid the same. The relic used to pay less
-  than the bone and the urn while all three are carried out of the building.
+  layer reads it from there instead of keeping a copy of its own; the multipliers follow the
+  objective's rule, so every objective that is finished the same way is paid the same. The relic
+  used to pay less than the bone and the urn while all three are carried out of the building.
 - The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
   measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
   agree, so a tool cannot sell the player a number that changes nothing.
@@ -259,6 +259,11 @@ The development machine has no GPU. A browser there renders in software at rough
 per second, so **no browser is ever run locally**. The asset pull (about 120 MB of textures,
 HDRIs and audio), the production build, the browser suite and the screenshots all run on
 GitHub runners.
+
+The browser suite needs a Chromium of its own (`npx playwright install chromium`). Without one,
+every spec fails the same way, at the launch, with `browserType.launch: Executable doesn't
+exist` — that is a machine that cannot run a browser, not a game that is broken, and the two
+are told apart by the message.
 
 ### The completion gate
 

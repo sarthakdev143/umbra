@@ -20,6 +20,7 @@
  * Pure arithmetic: no state, no randomness, no side effects.
  */
 
+import { CONFIG } from '../../core/config.js';
 import type { Difficulty } from '../../core/types.js';
 import { OBJECTIVE_RULES } from '../objectives/rules.js';
 import type { ObjectiveKind } from '../match.js';
@@ -53,10 +54,12 @@ export interface RewardBreakdown {
 /**
  * The base award of a contract.
  *
- * Mirrors CONFIG.economy.baseReward. The rules layer deliberately does not
- * import src/core/config.ts, so the two must be kept in step.
+ * Written down once, in the config, and read from there. The rules layer
+ * used to keep a copy of the number of its own, and the two were kept in
+ * step by hand; a hand is not a guarantee. Now there is one place the
+ * number lives and every layer reads that place.
  */
-export const BASE_REWARD = 120;
+export const BASE_REWARD = CONFIG.economy.baseReward;
 
 /** How many players a full team has, used to scale the survival bonus. */
 export const TEAM_SIZE = 4;
