@@ -99,28 +99,11 @@ from ambientCG and Poly Haven. Two registries hold more open models when the
 room needs something this generator cannot draw: OpenSource3DAssets.com indexes
 991+ CC0 models in the GLB format, and Poly Haven holds the textures.
 
-## Known gaps
+## What the repository guarantees
 
-These are open, and each one is written down rather than glossed over:
+Each of these is measured by an inspector that runs in node, without a browser, and each
+one is written down in the task contract as an acceptance criterion:
 
-- The ghost rules now cover every ghost whose description promises something the engine
-  can act on: how they sense, how fast they hunt, what stops them, what the tools do to
-  them and how far their voice carries. The rest of each description — the flavour and
-  the numbers that only the original game has — is still text.
-- The ghost's throws are heard and cost the investigator their nerve, and the object flies
-  across the room and stays where it lands. The level keeps its throwables out of the
-  merged furniture so they can be moved, which costs a handful of draw calls.
-- The ghost's tells are the world's own events: the ball it pushes, the flame it puts
-  out, the doll it grabs and the light it flickers are seen by the investigators who are
-  watching, and the salt it walks over and the smoke it walks into are found on the floor
-  afterwards. The D.O.T.S. projector used to make a reading up for the ghost — it reported
-  whatever the ghost happened to be showing, so it put "EMF Level 5" on the board for the
-  ghosts that cannot leave one — and it now shows the ghost's silhouette and nothing else.
-- The ghost's visibility follows the rules its own description gives it - the Goryo's
-  silhouette is only found through a camera, a ghost that has just been photographed drops out
-  of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
-  is simpler than the live game's.
-- A departing host ends the contract rather than migrating authority to another player.
 - The relay keeps the room exactly, and it is measured rather than assumed. A peer that joins
   another room leaves the first, a peer that joins the same room again is announced once and
   keeps its identity, a departure is announced once, and a peer that has stopped answering is
@@ -164,6 +147,31 @@ These are open, and each one is written down rather than glossed over:
   `src/core/types.ts`, the type is derived from it, and a kind outside it does not compile.
   Three events the game raises — the objective picked up, the objective put down and the
   objective broken by the ghost — had been outside it and made no sound at all; they do now.
+
+---
+
+## Known gaps
+
+These are open, and each one is written down rather than glossed over:
+
+- The ghost rules now cover every ghost whose description promises something the engine
+  can act on: how they sense, how fast they hunt, what stops them, what the tools do to
+  them and how far their voice carries. The rest of each description — the flavour and
+  the numbers that only the original game has — is still text.
+- The ghost's throws are heard and cost the investigator their nerve, and the object flies
+  across the room and stays where it lands. The level keeps its throwables out of the
+  merged furniture so they can be moved, which costs a handful of draw calls.
+- The ghost's tells are the world's own events: the ball it pushes, the flame it puts
+  out, the doll it grabs and the light it flickers are seen by the investigators who are
+  watching, and the salt it walks over and the smoke it walks into are found on the floor
+  afterwards. The D.O.T.S. projector used to make a reading up for the ghost — it reported
+  whatever the ghost happened to be showing, so it put "EMF Level 5" on the board for the
+  ghosts that cannot leave one — and it now shows the ghost's silhouette and nothing else.
+- The ghost's visibility follows the rules its own description gives it - the Goryo's
+  silhouette is only found through a camera, a ghost that has just been photographed drops out
+  of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
+  is simpler than the live game's.
+- A departing host ends the contract rather than migrating authority to another player.
 - The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
   calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
   preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
