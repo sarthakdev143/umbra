@@ -27,20 +27,21 @@ made it, and a claim is only made when the evidence was observed.
 
 ## What CI says right now
 
-Run `51234546152` on `1d5c886` (before the fix wave): **FAIL**, 3 validators:
+## What CI says right now
 
-- VAL-005: contract.spec:439 (challenge medicine), contract.spec:593 (payout
-  expected 353, got 0), features.spec:128 (camera shutter sound missing).
-- VAL-042: multiplayer.spec:221 (guest payout expected 353, got 0).
-- VAL-044: deep.spec:606 (upgraded tool read null), deep.spec:955 (photograph
-  orb / camera-puts-nothing-else).
+Run `51287735153` (the wave): VAL-005 and VAL-006 now PASS — challenge medicine,
+payout, camera shutter and tool selection all green. VAL-042 (multiplayer payout)
+and VAL-044 (ghost-rules/deep) still red. The `main` (PR 29) reconciliation is
+committed (`54dda17`) and CI run `51335213211` is queued on it — **do not push
+while it is in flight** (cancel-in-progress kills its browser legs). PR 28 is
+mergeable; it lands on main the moment the five required checks pass.
 
-The just-committed wave targets these: `wallet-storage.ts` (first-win payout:
-a fresh wallet is paid at once, a legacy wallet stays guarded), `frozenBy`
-state + capture-shots game-time waits (the ghost now appears in shot 09),
-camera shutter dedupe in the audio director, room-code normalisation, pause
-pointer-lock resume. **CI has not yet re-run on the wave — do not claim it is
-fixed until the run proves it.**
+The wave: `wallet-storage.ts` (first-win payout), `frozenBy` state + capture-
+shots game-time waits (the ghost now appears in shot 09), camera shutter dedupe
+in the audio director, room-code normalisation, pause pointer-lock resume. With
+the fixed seed, VAL-042's guest payout and VAL-044's deep 606/955 + ghost-rules
+378 are the remaining unknowns — check their verdicts this run before claiming
+anything.
 
 ## The single most important defect
 
@@ -89,13 +90,15 @@ in order:
 
 ## The immediate next moves
 
-1. Re-run CI on `feat/studio-round` with the wave and confirm the three
-   validators go green.
-2. Reconcile PR #29 (arena) with studio-round: it fixes things studio-round
-   still lacks (the world-event vocabulary — `spiritBox`, `emfRead`,
-   `objectivePickup`/`objectiveDestroyed` are emitted but not in
-   `WorldEventKind` — relay membership, the gate harness). Keep both sets of
-   fixes, resolve the ~24 overlapping files deliberately, then land the
-   combined line on main.
-3. Then start the seven ship-blockers, in order, each proven by a CI screenshot
+1. ~~Re-run CI on `feat/studio-round` with the wave~~ — done: VAL-005/006 green,
+   VAL-042/044 still red (run `51287735153`, pre-reconciliation).
+2. ~~Reconcile PR #29 into the studio round~~ — done (`54dda17`): studio keeps
+   its architecture (session owner/handover, paidUnknown wallet guard,
+   `BASE_REWARD` 240, objectives table, signed relay); PR 29's genuinely-new
+   pieces folded in (world-event vocabulary + sound rules, relay membership,
+   inspector runner/binding/LF/runtime checks, the merged contract's AC-051..054).
+   All 33 inspectors pass locally; CI `51335213211` is queued on the tip.
+3. Land PR #28 on `main` when run `51335213211` (or its successor) is green on
+   all five required checks.
+4. Then start the seven ship-blockers, in order, each proven by a CI screenshot
    you have actually looked at.
