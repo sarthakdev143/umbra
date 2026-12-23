@@ -17,6 +17,7 @@ import {
   payoutShare,
 } from '../src/game/economy/index.js';
 import { contractReward } from '../src/game/rules/index.js';
+import { DIFFICULTY_PROFILES } from '../src/game/rules/difficulty.js';
 import { BASE_REWARD } from '../src/game/rules/reward.js';
 import { OBJECTIVE_RULES } from '../src/game/objectives/rules.js';
 import type { ObjectiveKind } from '../src/game/match.js';
@@ -216,6 +217,26 @@ check(
   !/base:\s*\d+/.test(mainSource),
   'the fallback reads the configured award',
 );
+// The tier's reward multiplier is in the tier profile, and the config holds
+// the same numbers, and the payout reads the profile.
+let tiersAgree = true;
+for (const tier of tiers) {
+  const profile = DIFFICULTY_PROFILES[tier];
+  const configured = CONFIG.economy.difficultyMultiplier[tier];
+  if (profile.reward !== configured) {
+    tiersAgree = false;
+    console.log(
+      '   ' +
+        tier +
+        ' pays ' +
+        profile.reward +
+        ' in the tier profile and ' +
+        configured +
+        ' in the config',
+    );
+  }
+}
+check('the tier profile and the config agree on every tier', tiersAgree);
 
 /* ----------------------------------------------------- the multipliers */
 

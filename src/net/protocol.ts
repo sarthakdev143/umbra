@@ -8,6 +8,11 @@
  * Authority model: the HOST peer owns the simulation. In a Trystero room the host's
  * writes are signed by the 'roles' plugin (fail-closed: only verified admins may write
  * shared state), so a late joiner can trust the host even if it never met it.
+ *
+ * The host is the peer that opened the room. When it leaves, the contract ends: a
+ * direct room cannot be handed over, because the host owns the room itself, and
+ * the relay's room could be handed over but nothing has been written to do it.
+ * The event that would say so is not declared here until something raises it.
  */
 
 import type {
@@ -125,7 +130,6 @@ export interface TransportEventMap {
   'peer-join': { id: string };
   'peer-leave': { id: string };
   message: { from: string; msg: NetMessage };
-  'host-change': { id: string };
   voice: { id: string; stream: MediaStream };
   'voice-signal': { id: string; signal: VoiceSignal };
   status: { state: 'connecting' | 'connected' | 'failed' | 'closed'; detail?: string };
