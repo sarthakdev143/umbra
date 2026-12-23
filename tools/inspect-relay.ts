@@ -53,7 +53,16 @@ interface RelayEvent {
 
 interface Client {
   name: string;
-  ws: WebSocket;
+  /**
+   * The connection, spoken by hand.
+   *
+   * The relay used to be measured with node's own WebSocket, which is a
+   * global in node 22 and not in node 20, so the check only ran on the
+   * machines that happened to have the newer one. The raw client below
+   * speaks the protocol itself, so the relay is measured the same way
+   * everywhere.
+   */
+  ws: RawClient;
   id: string;
   /** The peer list the relay sent when this client joined. */
   roster: string[];
@@ -66,7 +75,6 @@ interface Client {
 }
 
 const PORT = 8900 + (process.pid % 300);
-const URL_BASE = `ws://127.0.0.1:${PORT}/relay`;
 
 /**
  * How often the relay pings its peers.
@@ -97,7 +105,7 @@ async function waitForServer(): Promise<void> {
 
 /** Connect a client and join a room. */
 async function join(name: string, room: string): Promise<Client> {
-  const ws = new WebSocket(URL_BASE);
+  const ws = await rawClient(PORT);
   const client: Client = {
     name,
     ws,
@@ -107,8 +115,8 @@ async function join(name: string, room: string): Promise<Client> {
     leaves: [],
     received: [],
   };
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(String(ev.data)) as RelayEvent;
+  ws.onText((text) => {
+    const msg = JSON.parse(text) as RelayEvent;
     if (msg.t === 'joined') {
       client.id = msg.id ?? '';
       client.roster = msg.peers ?? [];
@@ -120,11 +128,7 @@ async function join(name: string, room: string): Promise<Client> {
       client.received.push(msg);
     }
   });
-  await new Promise<void>((resolve, reject) => {
-    ws.addEventListener('open', () => resolve());
-    ws.addEventListener('error', () => reject(new Error('the relay refused')));
-  });
-  ws.send(JSON.stringify({ t: 'join', room }));
+  ws.sendText(JSON.stringify({ t: 'join', room }));
   await sleep(120);
   return client;
 }
@@ -155,6 +159,12 @@ interface RawClient {
   send(bytes: Buffer): void;
   /** Write a proper client frame: masked, as the protocol requires. */
   sendFrame(opcode: number, payload: Buffer): void;
+  /** Write a text frame, the way a client says something. */
+  sendText(text: string): void;
+  /** Close the connection. */
+  close(): void;
+  /** Listen for the text the relay sent. */
+  onText(cb: (text: string) => void): void;
 }
 
 /** Open a raw WebSocket connection to the relay. */
@@ -164,6 +174,8 @@ function rawClient(
 ): Promise<RawClient> {
   const answerPings = opts.answerPings !== false;
   const socket = connect({ host: '127.0.0.1', port });
+  /** The text the relay sent, for whoever is listening. */
+  const textListeners: ((text: string) => void)[] = [];
   const client: RawClient = {
     socket,
     closed: false,
@@ -190,6 +202,19 @@ function rawClient(
       for (let i = 0; i < masked.length; i++) masked[i] ^= mask[i & 3];
       socket.write(Buffer.concat([header, mask, masked]));
     },
+    sendText: (text) => client.sendFrame(0x1, Buffer.from(text, 'utf8')),
+    close: () => {
+      // A client says goodbye with a close frame, and the relay announces
+      // the departure when it reads one. A socket that is simply torn down
+      // is noticed much later, when the heartbeat gives up on it.
+      client.sendFrame(0x8, Buffer.alloc(0));
+      client.closed = true;
+      socket.end();
+      // The frame is given a moment to reach the relay; then the socket goes.
+      const timer = setTimeout(() => socket.destroy(), 250);
+      timer.unref?.();
+    },
+    onText: (cb) => textListeners.push(cb),
   };
 
   let buffer = Buffer.alloc(0);
@@ -230,6 +255,17 @@ function rawClient(
       client.frames.push({ opcode, payload });
       // A client has to answer a ping with a pong.
       if (opcode === 0x9 && answerPings) client.sendFrame(0xa, payload);
+      // The text the relay said, for whoever is listening.
+      if (opcode === 0x1) {
+        const text = payload.toString('utf8');
+        for (const cb of [...textListeners]) {
+          try {
+            cb(text);
+          } catch (err) {
+            console.error('relay inspector: a message listener threw', err);
+          }
+        }
+      }
     }
   };
 
@@ -313,7 +349,7 @@ try {
   );
 
   /* --- the traffic --- */
-  a.ws.send(
+  a.ws.sendText(
     JSON.stringify({
       t: 'to',
       payload: { kind: 'msg', msg: { t: 'chat', id: 'a', text: 'hello' } },
@@ -331,7 +367,7 @@ try {
     'a heard ' + count(a, 'msg'),
   );
 
-  a.ws.send(
+  a.ws.sendText(
     JSON.stringify({
       t: 'to',
       to: b.id,
@@ -347,7 +383,7 @@ try {
 
   /* --- another room --- */
   const other = await join('other', 'room-two');
-  a.ws.send(
+  a.ws.sendText(
     JSON.stringify({
       t: 'to',
       payload: { kind: 'msg', msg: { t: 'chat', id: 'a', text: 'other room' } },
@@ -383,14 +419,14 @@ try {
   // The id the room knows this peer by. The relay announces the departure
   // under the id the room was given, not under any id the peer takes later.
   const bKnownAs = b.id;
-  b.ws.send(JSON.stringify({ t: 'join', room: 'room-two' }));
+  b.ws.sendText(JSON.stringify({ t: 'join', room: 'room-two' }));
   await sleep(250);
   check(
     'a peer that joins another room leaves the first',
     a.leaves.length === beforeLeave + 1 && a.leaves[a.leaves.length - 1] === bKnownAs,
     'the first room heard ' + (a.leaves.length - beforeLeave) + ' departure(s)',
   );
-  a.ws.send(
+  a.ws.sendText(
     JSON.stringify({
       t: 'to',
       payload: { kind: 'msg', msg: { t: 'chat', id: 'a', text: 'still here' } },
@@ -414,7 +450,7 @@ try {
   const e = await join('e', 'room-three');
   const joinsBefore = e.joins.length;
   const dIdBefore = d.id;
-  d.ws.send(JSON.stringify({ t: 'join', room: 'room-three' }));
+  d.ws.sendText(JSON.stringify({ t: 'join', room: 'room-three' }));
   await sleep(200);
   check(
     'a peer that joins the same room twice is announced once',
@@ -438,7 +474,7 @@ try {
   const g = await join('g', 'room-four');
   const gId = g.id;
   const fIdBefore = f.id;
-  f.ws.send(JSON.stringify({ t: 'join', room: 'room-four', id: gId }));
+  f.ws.sendText(JSON.stringify({ t: 'join', room: 'room-four', id: gId }));
   await sleep(200);
   check(
     'a peer cannot take the identity of another peer',

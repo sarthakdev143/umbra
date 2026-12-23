@@ -117,6 +117,12 @@ jobs:
         run: node tools/run-all-inspect.mjs
       - name: The line endings are LF
         run: node tools/check-lines.mjs
+      - name: The reliability runtime is installed
+        # The gate runs every validator through the harness's own runner. If
+        # the harness cannot be found, every validator fails with exit 2 and
+        # the gate blames the repository, so the runtime is checked on its own
+        # first and says plainly what is missing.
+        run: node tools/check-gravitas-runtime.mjs
       - name: Run the task contract gate
         run: node tools/gravitas-gate.mjs .gravitas/contracts/core-systems.json
       - uses: actions/upload-artifact@v4

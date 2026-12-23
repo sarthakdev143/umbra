@@ -260,6 +260,13 @@ tree**. Self-review and prose are not evidence. The browser suite is one of thos
 so a claim about the game playing correctly always rests on a real run on a hosted runner.
 CI runs the gate in the `verify` job, and captures the screens in the `shots` job.
 
+The gate needs the Gravitas runtime, and the runtime does not always land where the package
+looks for it: pip writes the runtime assets under the interpreter's data directory, which on
+a system interpreter is `/usr/local/share`, while the package looks under the prefix and
+under the user directory. `tools/gravitas-runtime.mjs` searches every place the installer
+might have used, and `tools/check-gravitas-runtime.mjs` says so on its own — a harness that
+was never found is not a repository that is broken, and the gate used to report it as one.
+
 ### Trunk-based development
 
 `main` is the trunk: always green, always deployable, and protected — it requires a pull

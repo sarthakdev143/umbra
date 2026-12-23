@@ -190,6 +190,10 @@
     {
       "id": "AC-047",
       "statement": "Every inspector in the repository is bound to a validator in the contract, so an inspector nobody runs cannot be written and forgotten."
+    },
+    {
+      "id": "AC-048",
+      "statement": "The completion gate finds the reliability runtime wherever the installer put it, and says so plainly when it cannot: a harness that was never found is not a repository that is broken."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -528,6 +532,12 @@
       "command": ["node", "tools/check-inspectors-bound.mjs"],
       "criterion_ids": ["AC-047"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-029",
+      "command": ["node", "tools/check-gravitas-runtime.mjs"],
+      "criterion_ids": ["AC-048"],
+      "timeout": 300
     }
   ],
   "required_validators": [
@@ -558,7 +568,8 @@
     "VAL-025",
     "VAL-026",
     "VAL-027",
-    "VAL-028"
+    "VAL-028",
+    "VAL-029"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
