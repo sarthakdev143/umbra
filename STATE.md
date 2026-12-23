@@ -552,3 +552,16 @@ profiling, Gameplay proximity swing).
 
 - **CI 50683559856 on 27473ff: FAIL (1h1m27s).** VAL-005, VAL-006, VAL-042, VAL-044
   failed; 22 ACs unfresh; shots job failed with 09-ghost:
+
+## Round 97 — Volume 11 and CI 51222979075 (2026-12-23)
+
+- Pushed e379bad (CRITIQUE.md volumes 1-10 + state). CI **51222979075** on e379bad:
+  assets/lint/build OK, **shots PASS**, verify still running at 07:58 IST (started 07:25 IST).
+- **Same code, different night.** Only CRITIQUE.md + STATE.md changed from 27473ff
+  to e379bad, yet run 51222979075's screenshots differ from run 50683559856's:
+  different building/floor plan, different ghost, and **shot 09 now shows the ghost**
+  (translucent blue hooded figure, dark brow, two small round white eyes; the chevron
+  eyes of run 50506603562 are gone). Root: src/game/session.ts:330 seeds from
+  Date.now() - every capture script run photographs a new random night, so the shots
+  job is a raffle, not a regression baseline. Finding recorded in CRITIQUE Volume 11.
+- Still red in the fresh results shot: YOU
