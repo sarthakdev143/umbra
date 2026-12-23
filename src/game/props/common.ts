@@ -25,6 +25,7 @@
  */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** A material whose emissive term follows the prop's presence. */
 interface FadedMaterial {
@@ -133,6 +134,46 @@ export function trackMaterials(
       presence.trackMaterial(material, isLit(material));
     }
   });
+}
+
+/**
+ * Positions a geometry in place for merging: rotate about X, Y, Z, then
+ * translate. Scaling is done on the geometry before it is handed in.
+ */
+export function placed(
+  geometry: THREE.BufferGeometry,
+  x = 0,
+  y = 0,
+  z = 0,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.BufferGeometry {
+  if (rx !== 0) geometry.rotateX(rx);
+  if (ry !== 0) geometry.rotateY(ry);
+  if (rz !== 0) geometry.rotateZ(rz);
+  geometry.translate(x, y, z);
+  return geometry;
+}
+
+/**
+ * Merges transformed geometries into one mesh for one material. Props are
+ * assembled from many small parts; merging them keeps each prop to a handful
+ * of draw calls, which is what an HD 4000 notices.
+ */
+export function mergedMesh(
+  geometries: THREE.BufferGeometry[],
+  material: THREE.Material,
+  name: string,
+): THREE.Mesh {
+  const merged = mergeGeometries(geometries, false);
+  if (merged === null) throw new Error('prop geometry merge failed: ' + name);
+  for (const geometry of geometries) geometry.dispose();
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.name = name;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
 }
 
 /**

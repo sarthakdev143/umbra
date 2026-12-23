@@ -226,6 +226,10 @@
     {
       "id": "AC-056",
       "statement": "Every contract objective object reads as the thing it is named for: the bone is a full-length femur resting visibly (never buried in its crate), grounded, aged, and within triangle budget."
+    },
+    {
+      "id": "AC-057",
+      "statement": "Witnessed evidence props read as themselves: the candle has a flickering teardrop flame over wax and saucer, the doll is an articulated stitched figure, the ball is a two-tone sphere - all finite, grounded and within draw/triangle budgets."
     }
   ],
   "non_goals": [
@@ -753,6 +757,12 @@
       ],
       "criterion_ids": ["AC-056"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-049",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-props.ts"],
+      "criterion_ids": ["AC-057"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -803,7 +813,8 @@
     "VAL-045",
     "VAL-046",
     "VAL-047",
-    "VAL-048"
+    "VAL-048",
+    "VAL-049"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",

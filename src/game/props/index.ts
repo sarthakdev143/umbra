@@ -14,4 +14,5 @@ export { createDoll } from './doll.js';
 export { createCandle } from './candle.js';
 export { createBall } from './ball.js';
 export { PROP_FACTORIES } from './manifest.js';
+export type { CandleProp } from './candle.js';
 export type { SpawnableProp } from './manifest.js';

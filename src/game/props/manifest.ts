@@ -41,9 +41,9 @@ export interface SpawnableProp {
 /**
  * Every prop the game layer can spawn, by id.
  *
- *   doll    the voodoo doll the ghost manifests on 'ghostDoll'
- *   candle  a burning candle the ghost can put out on 'ghostCandle'
- *   ball    the ghost's ball, pushed across the floor on 'ghostBall'
+ *   doll    Voodoo Doll evidence — the doll the ghost manifests on 'ghostDoll'
+ *   candle  Flame evidence — a burning candle the ghost can put out on 'ghostCandle'
+ *   ball    Ghost Orb evidence — the ball the ghost pushes on 'ghostBall'
  */
 export const PROP_FACTORIES: Record<string, () => SpawnableProp> = {
   doll: createDoll,

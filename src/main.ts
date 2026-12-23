@@ -3304,9 +3304,14 @@ function updateWitnessProps(dt: number): void {
     // A candle's body is not what goes out: only its flame and the light it
     // casts gutter away, so a snuffed candle stays in the room as dark wax
     // and wick rather than vanishing with its glow.
-    const candle = entry.prop as SpawnableProp & { setLit?: (v: number) => void };
+    const candle = entry.prop as SpawnableProp & {
+      setLit?: (v: number) => void;
+      flicker?: (t: number) => void;
+    };
     if (typeof candle.setLit === 'function') {
       candle.setLit(presence);
+      // The flame breathes every frame; entry.life is this candle's clock.
+      candle.flicker?.(entry.life);
     } else {
       entry.prop.setPresence(presence);
     }
