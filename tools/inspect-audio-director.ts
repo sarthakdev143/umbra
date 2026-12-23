@@ -17,7 +17,7 @@
  * Run: node tools/run-inspect.mjs tools/inspect-audio-director.ts
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { repoPath } from './repo-root.js';
 import {
   EVENT_TABLE,
@@ -32,6 +32,7 @@ import {
   PRESENCE_DUCK,
 } from '../src/game/audio-director/mix.js';
 import { LOOP_IDS, normalizeToolId } from '../src/game/audio-director/loops.js';
+import { AudioEngineImpl } from '../src/audio/engine.js';
 import type { AudioEngine, AudioHandle } from '../src/audio/index.js';
 import type { DirectorContext } from '../src/game/audio-director/index.js';
 import { createAudioDirector } from '../src/game/audio-director/index.js';
@@ -45,9 +46,13 @@ import {
   parseGhostVoiceId,
 } from '../src/audio/ghost-voices.js';
 import {
+  EMF_FAR_DISTANCE,
+  EMF_NEAR_DISTANCE,
   OCCLUSION_ATTENUATION_DB,
   OCCLUSION_CUTOFF_HZ,
   USUAL_REACH,
+  emfLevelForDistance,
+  emfLevelScale,
   reachGain,
   spatialGain,
 } from '../src/audio/spatial.js';
@@ -57,7 +62,8 @@ import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 
 interface Manifest {
-  audio?: { id: string }[];
+  audio?: { id: string; path?: string; file?: string }[];
+  playback?: { recordedFilesPlayedByTheGame?: boolean };
 }
 
 const manifest = JSON.parse(
@@ -108,11 +114,13 @@ class FakeSource extends FakeNode {
   playbackRate = new FakeParam();
   detune = new FakeParam();
   onended: (() => void) | null = null;
-  start(_when?: number): void {
-    /* ignore */
+  started = false;
+  stopped = false;
+  start(_when?: number, _offset?: number): void {
+    this.started = true;
   }
   stop(_when?: number): void {
-    /* ignore */
+    this.stopped = true;
   }
 }
 
@@ -131,9 +139,20 @@ class FakeBuffer {
 }
 
 class FakeAudioContext {
+  static last: FakeAudioContext | null = null;
   currentTime = 0;
   sampleRate = 48000;
   destination = new FakeNode();
+  readonly bufferSources: FakeSource[] = [];
+  readonly oscillators: FakeSource[] = [];
+  readonly panners: (FakeNode & Record<string, unknown>)[] = [];
+  readonly decoded = new FakeBuffer(1, 4800, 48000);
+  decodeCalls = 0;
+
+  constructor() {
+    FakeAudioContext.last = this;
+  }
+
   listener = {
     positionX: new FakeParam(),
     positionY: new FakeParam(),
@@ -159,6 +178,7 @@ class FakeAudioContext {
     };
     node.type = 'sine';
     node.frequency = new FakeParam();
+    this.oscillators.push(node);
     return node;
   }
 
@@ -188,7 +208,22 @@ class FakeAudioContext {
   }
 
   createBufferSource(): FakeSource {
-    return new FakeSource();
+    const node = new FakeSource();
+    this.bufferSources.push(node);
+    return node;
+  }
+
+  decodeAudioData(_bytes: ArrayBuffer): Promise<FakeBuffer> {
+    this.decodeCalls++;
+    return Promise.resolve(this.decoded);
+  }
+
+  resume(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 
   createWaveShaper(): FakeNode & { curve: unknown; oversample: string } {
@@ -200,6 +235,7 @@ class FakeAudioContext {
 
   createPanner(): FakeNode & Record<string, unknown> {
     const node = new FakeNode() as FakeNode & Record<string, unknown>;
+    node.context = this;
     node.positionX = new FakeParam();
     node.positionY = new FakeParam();
     node.positionZ = new FakeParam();
@@ -215,6 +251,7 @@ class FakeAudioContext {
     node.maxDistance = 20;
     node.rolloffFactor = 1.4;
     node.coneInnerAngle = 360;
+    this.panners.push(node);
     return node;
   }
 
@@ -253,6 +290,46 @@ function check(label: string, ok: boolean, detail = ''): void {
 function note(text: string): void {
   console.log('     ' + text);
 }
+
+/* ------------------------------------------------------------------ */
+/* 0. the recorded catalogue is real and the manifest tells the truth   */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE RECORDED CATALOGUE');
+
+const audioEntries = manifest.audio ?? [];
+const unresolvedFiles: string[] = [];
+for (const entry of audioEntries) {
+  const rel = entry.path ?? entry.file ?? '';
+  if (!rel) {
+    unresolvedFiles.push(entry.id + ' has no path');
+    continue;
+  }
+  const clean = rel.replace(/^\.?\//, '').replace(/^assets\//, '');
+  const full = repoPath('public', 'assets', clean);
+  try {
+    if (!existsSync(full) || statSync(full).size <= 0) {
+      unresolvedFiles.push(entry.id + ' -> ' + rel);
+    }
+  } catch {
+    unresolvedFiles.push(entry.id + ' -> ' + rel);
+  }
+}
+check(
+  'every recorded audio file the manifest publishes resolves to a non-empty file',
+  audioEntries.length > 0 && unresolvedFiles.length === 0,
+  audioEntries.length
+    ? unresolvedFiles.length
+      ? unresolvedFiles.join(', ')
+      : audioEntries.length + ' recorded file(s)'
+    : 'the manifest publishes no recorded audio',
+);
+const recordedFlag = manifest.playback?.recordedFilesPlayedByTheGame;
+check(
+  'the manifest playback flag is truthful',
+  recordedFlag === (audioEntries.length > 0 && unresolvedFiles.length === 0),
+  'recordedFilesPlayedByTheGame=' + String(recordedFlag),
+);
 
 /** True when the engine can make this sound. */
 function soundExists(id: string): boolean {
@@ -508,6 +585,48 @@ check(
     : idleSignatures.size + ' distinct idle voices',
 );
 
+const sampled = roster.map((ghost) => ({
+  id: ghost.id,
+  params: ghostVoiceParams(ghost.sound.idle),
+}));
+const registers = new Set(sampled.map((s) => s.params?.register.toFixed(2) ?? 'none'));
+const formant1 = new Set(sampled.map((s) => s.params?.f1.toFixed(2) ?? 'none'));
+const formant2 = new Set(sampled.map((s) => s.params?.f2.toFixed(2) ?? 'none'));
+const noises = new Set(sampled.map((s) => s.params?.noise ?? 'none'));
+const timbres = new Set(sampled.map((s) => s.params?.timbre ?? 'none'));
+check(
+  'every sampled ghost has its own pitch register and formants',
+  registers.size === roster.length &&
+    formant1.size === roster.length &&
+    formant2.size === roster.length,
+  `${registers.size} registers, ${formant1.size} f1, ${formant2.size} f2 for ${roster.length} ghosts`,
+);
+const momentCollisions: string[] = [];
+for (const moment of GHOST_MOMENTS) {
+  const p = roster.map((ghost) => ghostVoiceParams(ghost.sound[moment]));
+  const unique = (pick: (v: NonNullable<(typeof p)[number]>) => string): number =>
+    new Set(p.map((v) => (v ? pick(v) : 'none'))).size;
+  if (
+    unique((v) => v.register.toFixed(2)) !== roster.length ||
+    unique((v) => v.f1.toFixed(2)) !== roster.length ||
+    unique((v) => v.f2.toFixed(2)) !== roster.length
+  ) {
+    momentCollisions.push(moment);
+  }
+}
+check(
+  'the pitch and formants stay distinct for all three moments of every ghost',
+  momentCollisions.length === 0,
+  momentCollisions.length
+    ? momentCollisions.join(', ')
+    : `${roster.length} ghosts x ${GHOST_MOMENTS.length} moments`,
+);
+check(
+  'the ghost voices draw on more than one noise colour and timbre',
+  noises.size > 1 && timbres.size > 1,
+  `${noises.size} noises, ${timbres.size} timbres`,
+);
+
 const sameMoment: string[] = [];
 for (const ghost of roster) {
   const sigs = GHOST_MOMENTS.map((m) => signature(ghost.sound[m]));
@@ -578,6 +697,43 @@ check(
   'a wall muffles and quietens',
   OCCLUSION_CUTOFF_HZ < 20000 && OCCLUSION_ATTENUATION_DB < 0,
   OCCLUSION_CUTOFF_HZ + ' Hz at ' + OCCLUSION_ATTENUATION_DB + ' dB',
+);
+
+// The EMF field: level raises the beep, distance inside the reach lowers it.
+const emf0 = emfLevelScale(0, 2, USUAL_REACH);
+const emf1 = emfLevelScale(1, 2, USUAL_REACH);
+const emf5 = emfLevelScale(5, 2, USUAL_REACH);
+check(
+  'the EMF buzz is silent at level 0 and louder and higher at level 5',
+  emf0.gain === 0 && emf5.gain > emf1.gain && emf1.gain > 0 && emf5.rate > emf1.rate,
+  `g ${emf0.gain.toFixed(2)} -> ${emf1.gain.toFixed(2)} -> ${emf5.gain.toFixed(2)}, r ${emf1.rate.toFixed(2)} -> ${emf5.rate.toFixed(2)}`,
+);
+const emfClose = emfLevelScale(4, 2, USUAL_REACH);
+const emfFar = emfLevelScale(4, 12, USUAL_REACH);
+const emfPast = emfLevelScale(4, USUAL_REACH + 1, USUAL_REACH);
+check(
+  'the EMF buzz falls in gain and rate as the emitter moves away',
+  emfClose.gain > emfFar.gain && emfFar.gain > 0 && emfClose.rate > emfFar.rate,
+  `g ${emfClose.gain.toFixed(3)} -> ${emfFar.gain.toFixed(3)}, r ${emfClose.rate.toFixed(3)} -> ${emfFar.rate.toFixed(3)}`,
+);
+check(
+  'the EMF buzz is silent past its reach',
+  emfPast.gain === 0,
+  emfPast.gain.toFixed(3),
+);
+let emfReadsFall = true;
+let lastRead = emfLevelForDistance(EMF_NEAR_DISTANCE);
+for (let d = EMF_NEAR_DISTANCE; d <= EMF_FAR_DISTANCE; d += 0.5) {
+  const read = emfLevelForDistance(d);
+  if (read > lastRead) emfReadsFall = false;
+  lastRead = read;
+}
+check(
+  'the EMF needle reads 5 at the ghost and 0 at its outer distance',
+  emfLevelForDistance(EMF_NEAR_DISTANCE) === 5 &&
+    emfLevelForDistance(EMF_FAR_DISTANCE) === 0 &&
+    emfReadsFall,
+  `${emfLevelForDistance(EMF_NEAR_DISTANCE)} -> ${emfLevelForDistance(EMF_FAR_DISTANCE)}`,
 );
 
 /* ------------------------------------------------------------------ */
@@ -1034,6 +1190,122 @@ check(
   JSON.stringify(eventEngine.spatial),
 );
 eventDirector.dispose();
+
+/* ------------------------------------------------------------------ */
+/* 9. the engine plays the recorded file first, synthesis as fallback   */
+/* ------------------------------------------------------------------ */
+
+console.log('\nTHE RECORDED PLAYBACK');
+
+const settle = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+function fakeResponse(body: {
+  json?: unknown;
+  bytes?: number;
+  ok?: boolean;
+}): Response {
+  return {
+    ok: body.ok ?? true,
+    status: body.ok === false ? 404 : 200,
+    json: async () => body.json,
+    arrayBuffer: async () => new ArrayBuffer(body.bytes ?? 0),
+  } as unknown as Response;
+}
+
+const realFetch = globalThis.fetch;
+const realAudio = (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+const manifestText = readFileSync(
+  repoPath('public', 'assets', 'manifest.json'),
+  'utf8',
+);
+
+try {
+  let audioPresent = true;
+  const fetchedUrls: string[] = [];
+  const fakeFetch = async (input: unknown): Promise<Response> => {
+    const url = typeof input === 'string' ? input : String(input);
+    fetchedUrls.push(url);
+    if (url.endsWith('assets/manifest.json')) {
+      return fakeResponse({ json: JSON.parse(manifestText), ok: true });
+    }
+    if (audioPresent && /\.(mp3|wav)$/i.test(url)) {
+      return fakeResponse({ bytes: 32 });
+    }
+    return fakeResponse({ ok: false });
+  };
+  (globalThis as unknown as { fetch: typeof fetch }).fetch =
+    fakeFetch as unknown as typeof fetch;
+  (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+    FakeAudioContext as unknown as typeof AudioContext;
+
+  // A file in the shipped manifest: decoded and played, one-shot and spatial.
+  audioPresent = true;
+  FakeAudioContext.last = null;
+  const engine = new AudioEngineImpl();
+  await engine.init();
+  const recCtx = FakeAudioContext.last;
+  if (!recCtx) throw new Error('the engine created no AudioContext');
+  engine.setListener({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 });
+  engine.playOneShot('footstep:gravel', { gain: 0.6 });
+  const spatialHandle = engine.playSpatial(
+    'footstep:gravel',
+    { x: 4, y: 0, z: 0 },
+    { gain: 0.8, maxDistance: USUAL_REACH },
+  );
+  await settle(40);
+  const decodedSources = recCtx.bufferSources.filter(
+    (s) => s.buffer === recCtx.decoded,
+  );
+  check(
+    'the engine resolves a manifest recording to its published file URL',
+    fetchedUrls.some((u) => u.endsWith('assets/audio/footsteps/footsteps_gravel.mp3')),
+    fetchedUrls.filter((u) => /\.(mp3|wav)$/i.test(u)).join(', ') ||
+      'no audio URL fetched',
+  );
+  check(
+    'the engine decodes recorded audio with decodeAudioData and plays the buffer',
+    recCtx.decodeCalls > 0 &&
+      decodedSources.length >= 2 &&
+      decodedSources.every((s) => s.started),
+    `${recCtx.decodeCalls} decode(s), ${decodedSources.length} buffer source(s)`,
+  );
+  check(
+    'recorded spatial playback goes through the HRTF panner chain',
+    recCtx.panners.length > 0,
+    recCtx.panners.length + ' panner(s)',
+  );
+  spatialHandle.stop();
+  engine.dispose();
+  await settle(200);
+
+  // No file: the synthesiser is the fallback and still makes the sound.
+  audioPresent = false;
+  FakeAudioContext.last = null;
+  const fallbackEngine = new AudioEngineImpl();
+  await fallbackEngine.init();
+  const fallbackCtx = FakeAudioContext.last;
+  if (!fallbackCtx) throw new Error('the fallback engine created no AudioContext');
+  fallbackEngine.playOneShot('switchClick', { gain: 0.5 });
+  await settle(80);
+  check(
+    'when a recording is absent or fails, the synthesiser is the fallback',
+    fallbackCtx.decodeCalls === 0 &&
+      fallbackCtx.bufferSources.length > 0 &&
+      fallbackCtx.oscillators.length > 0,
+    `${fallbackCtx.decodeCalls} decode(s), ${fallbackCtx.oscillators.length} oscillator(s)`,
+  );
+  fallbackEngine.dispose();
+  await settle(20);
+} finally {
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = realFetch;
+  if (realAudio === undefined) {
+    delete (globalThis as unknown as { AudioContext?: unknown }).AudioContext;
+  } else {
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = realAudio;
+  }
+}
+
 console.log('');
 if (failures.length) {
   console.error(failures.length + ' check(s) failed:');

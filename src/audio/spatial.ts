@@ -214,6 +214,54 @@ export function spatialGain(distance: number, reach: number): number {
   return inverse * reachGain(d, reach);
 }
 
+/* --------------------------------------------------------------- EMF field */
+
+/** Full scale of the EMF needle: 0 is silent, 5 is a scream. */
+export const EMF_LEVEL_MAX = 5;
+/** Distance at or below which an EMF field reads full strength, in metres. */
+export const EMF_NEAR_DISTANCE = 3;
+/** Distance at or past which an EMF field reads silent, in metres. */
+export const EMF_FAR_DISTANCE = 18;
+
+/** The EMF needle reading (0..5) a ghost at this distance produces. */
+export function emfLevelForDistance(distance: number | null | undefined): number {
+  if (distance === null || distance === undefined || !Number.isFinite(distance)) {
+    return 0;
+  }
+  const d = Math.max(0, distance);
+  if (d >= EMF_FAR_DISTANCE) return 0;
+  const t = Math.min(
+    1,
+    Math.max(0, (EMF_FAR_DISTANCE - d) / (EMF_FAR_DISTANCE - EMF_NEAR_DISTANCE)),
+  );
+  return Math.round(t * EMF_LEVEL_MAX);
+}
+
+/**
+ * EMF level (0..5) and distance -> linear gain and playback-rate multiplier.
+ *
+ * The needle is not a fixed beep: level 0 is silent, every step up raises
+ * the amplitude and the pitch/tremolo rate, and moving away inside the
+ * emitter's reach lowers both until the reach closes over it. Recorded EMF
+ * layers use this envelope so they follow the same curve as the synthesised
+ * buzz; the engine applies it only to recorded sources, because the
+ * procedural generator already maps `setLevel` itself.
+ */
+export function emfLevelScale(
+  level: number,
+  distance = 0,
+  reach: number = USUAL_REACH,
+): { gain: number; rate: number } {
+  const l = Number.isFinite(level) ? Math.min(EMF_LEVEL_MAX, Math.max(0, level)) : 0;
+  const t = l / EMF_LEVEL_MAX;
+  const proximity = reachGain(distance, reach);
+  const levelGain = t <= 0 ? 0 : 0.2 + 0.8 * t;
+  return {
+    gain: levelGain * proximity,
+    rate: 0.75 + 0.75 * t * (0.5 + 0.5 * proximity),
+  };
+}
+
 /**
  * Apply an emitter's reach to its chain.
  *

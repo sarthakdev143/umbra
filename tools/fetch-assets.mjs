@@ -569,13 +569,14 @@ async function buildOutputManifest(src, classes, outDir) {
         provider: entry.provider,
         license: entry.license,
         use: entry.use,
-        // Whether the game plays this recording.
+        // Whether the game plays this recording, from the entry's own
+        // `played` metadata in tools/asset-manifest.json.
         //
-        // It does not: the engine asks the synthesis registry first and only
-        // looks for a file when there is no generator, and every sound the
-        // game asks for has one. The manifest says so, rather than leaving a
-        // reader to assume that a published recording is a heard one.
-        played: false,
+        // The engine resolves a published recording FIRST (decodeAudioData,
+        // synthesis only as fallback), so an entry marked played is heard
+        // whenever the game asks for its id. Unmarked entries stay false:
+        // published-but-unheard must never read as heard.
+        played: entry.played === true,
       });
     }
   }
@@ -664,7 +665,9 @@ function buildCredits(src, manifest) {
     L.push('');
     if (manifest.playback) {
       L.push(
-        'These are fetched and published, and the game does not play them: ' +
+        (manifest.playback.recordedFilesPlayedByTheGame
+          ? 'The engine plays published recordings first (synthesis is the fallback): '
+          : 'These are fetched and published, and the game does not play them: ') +
           manifest.playback.why,
       );
       L.push('');

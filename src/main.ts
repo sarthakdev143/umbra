@@ -5371,7 +5371,7 @@ async function finishMatch(
 
 /**
  * Map a level surface onto one of the audio engine's footstep surfaces.
- * Stone, dirt and grass all read as a dull scuff rather than a distinct footstep.
+ * Stone and dirt read as a dull scuff; grass has its own recorded loop.
  */
 function footstepSurface(surface: string | undefined): string {
   switch (surface) {
@@ -5384,10 +5384,13 @@ function footstepSurface(surface: string | undefined): string {
       return 'water';
     case 'carpet':
       return 'carpet';
+    case 'grass':
+      // A recorded grass loop ships (footsteps_grass) and the engine plays
+      // recorded files first, so outdoor steps sound like grass.
+      return 'grass';
     case 'concrete':
     case 'stone':
     case 'dirt':
-    case 'grass':
       return 'concrete';
     default:
       return 'wood';

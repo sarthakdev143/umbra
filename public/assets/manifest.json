@@ -536,7 +536,55 @@
       "license": "CC0 1.0 (generated in-repo)"
     }
   ],
-  "audio": [],
+  "audio": [
+    {
+      "id": "footsteps_grass",
+      "file": "audio/footsteps/footsteps_grass.mp3",
+      "path": "audio/footsteps/footsteps_grass.mp3",
+      "category": "footsteps",
+      "size": 793226,
+      "source": "https://assets.mixkit.co/active_storage/sfx/532/532-preview.mp3",
+      "sourcePage": "https://mixkit.co/free-sound-effects/footsteps/",
+      "title": "Footsteps on tall grass",
+      "duration": "0:23",
+      "provider": "mixkit",
+      "license": "Mixkit Sound Effects Free License",
+      "use": "Player footstep on outdoor grass",
+      "played": true
+    },
+    {
+      "id": "footsteps_gravel",
+      "file": "audio/footsteps/footsteps_gravel.mp3",
+      "path": "audio/footsteps/footsteps_gravel.mp3",
+      "category": "footsteps",
+      "size": 380383,
+      "source": "https://assets.mixkit.co/active_storage/sfx/1269/1269-preview.mp3",
+      "sourcePage": "https://mixkit.co/free-sound-effects/footsteps/",
+      "title": "Walking on stones loop",
+      "duration": "0:15",
+      "provider": "mixkit",
+      "license": "Mixkit Sound Effects Free License",
+      "use": "Player footstep on gravel (surfaces: gravel)",
+      "played": true
+    }
+  ],
   "models": [],
-  "missing": []
+  "missing": [],
+  "playback": {
+    "recordedFilesPlayedByTheGame": true,
+    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. Both audio entries exist under public/assets/audio and are played: footsteps_gravel for gravel, footsteps_grass for grass (main.ts footstepSurface maps grass to the grass recording).",
+    "recordedAudioFiles": 2,
+    "recordedAudioIds": [
+      "footsteps_grass",
+      "footsteps_gravel"
+    ],
+    "playedIds": [
+      "footsteps_grass",
+      "footsteps_gravel"
+    ],
+    "bedsAreSynthesised": true,
+    "bedNote": "The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; no recorded ambience track is published in this manifest.",
+    "recordedBedIds": [],
+    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
+  }
 }

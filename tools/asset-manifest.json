@@ -331,6 +331,36 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
+      "id": "footsteps_grass",
+      "category": "footsteps",
+      "file": "footsteps_grass.mp3",
+      "provider": "mixkit",
+      "assetId": "532",
+      "title": "Footsteps on tall grass",
+      "duration": "0:23",
+      "use": "Player footstep on outdoor grass (surfaces: grass)",
+      "tags": ["Footsteps", "Walk"],
+      "url": "https://assets.mixkit.co/active_storage/sfx/532/532-preview.mp3",
+      "page": "https://mixkit.co/free-sound-effects/footsteps/",
+      "license": "Mixkit Sound Effects Free License"
+    },
+    {
+      "played": true,
+      "id": "footsteps_gravel",
+      "category": "footsteps",
+      "file": "footsteps_gravel.mp3",
+      "provider": "mixkit",
+      "assetId": "1269",
+      "title": "Walking on stones loop",
+      "duration": "0:15",
+      "use": "Player footstep on gravel (surfaces: gravel)",
+      "tags": ["Footsteps", "Walk"],
+      "url": "https://assets.mixkit.co/active_storage/sfx/1269/1269-preview.mp3",
+      "page": "https://mixkit.co/free-sound-effects/footsteps/",
+      "license": "Mixkit Sound Effects Free License"
+    },
+    {
       "id": "footsteps_water",
       "category": "footsteps",
       "file": "footsteps_water.mp3",
@@ -1520,8 +1550,8 @@
     }
   ],
   "playback": {
-    "recordedFilesPlayedByTheGame": false,
-    "why": "The engine resolves a sound id to a procedural generator first and to a recorded file only when there is no generator (src/audio/engine.ts, buildProcedural). Every sound the game asks for has a generator, so no recorded file in this manifest is heard.",
+    "recordedFilesPlayedByTheGame": true,
+    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. footsteps_gravel and footsteps_grass are played for their surfaces; every other published recording is fetched but unplayed.",
     "bedsAreSynthesised": true,
     "bedNote": "No recorded ambience track is engine-known or played. The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; the eight locations name the amb_* beds. The eight recorded tracks formerly listed in recordedBedIds were deleted in f2cb98d and are gone from this manifest.",
     "recordedBedIds": [],

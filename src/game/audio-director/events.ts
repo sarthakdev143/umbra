@@ -436,8 +436,9 @@ const NO_SOUNDS: readonly EventSound[] = [];
 /**
  * Map a level surface onto one of the engine's footstep surfaces.
  *
- * Stone, dirt and grass all read as a dull scuff rather than a distinct
- * footstep — the same mapping the game uses for its own steps.
+ * Stone and dirt read as a dull scuff rather than a distinct footstep;
+ * grass has its own recorded loop. The same mapping the game uses for its
+ * own steps.
  */
 export function normalizeSurface(surface: string | undefined): string {
   switch ((surface ?? '').trim().toLowerCase()) {
@@ -450,10 +451,12 @@ export function normalizeSurface(surface: string | undefined): string {
       return 'water';
     case 'carpet':
       return 'carpet';
+    case 'grass':
+      // Recorded grass loop ships; the engine resolves recordings first.
+      return 'grass';
     case 'concrete':
     case 'stone':
     case 'dirt':
-    case 'grass':
       return 'concrete';
     default:
       return FOOTSTEP_SURFACES[0];

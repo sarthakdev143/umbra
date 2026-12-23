@@ -241,7 +241,7 @@ export const GHOST_VOICE_PROFILES: Readonly<Record<string, GhostVoiceProfile>> =
   },
   // Raiju — it lives in live electronics: a crack of static and a short yell.
   raiju: {
-    register: 340,
+    register: 352,
     noise: 'white',
     decay: 0.8,
     timbre: 'scream',
@@ -442,7 +442,7 @@ export function encodeGhostVoiceCue(
     peak: recipe.peak,
     sweep: profile.register * recipe.sweep,
     f1: clampRange(profile.register * 2.4, 160, 1400),
-    f2: clampRange(profile.register * 6.2, 520, 4200),
+    f2: clampRange(profile.register * 6.2, 180, 4200),
     growl: recipe.growl,
     hits: moment === 'event' && profile.timbre === 'clatter' ? 5 : 0,
     length: profile.decay * recipe.length,
