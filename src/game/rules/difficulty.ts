@@ -84,10 +84,9 @@ export interface DifficultyProfile {
 /**
  * The four tiers, ordered from gentlest to harshest.
  *
- * The reward multipliers match CONFIG.economy.difficultyMultiplier and the
- * multipliers used by payout() in src/game/match.ts, and the payout helper
- * reads them from here, so the lobby, the payout and this table cannot drift
- * apart.
+ * The reward multipliers match CONFIG.economy.difficultyMultiplier, and the
+ * payout helper reads them from here, so the lobby, the payout and this table
+ * cannot drift apart. The inspector proves the two tables still agree.
  */
 export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
   easy: {

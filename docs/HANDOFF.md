@@ -171,7 +171,11 @@ These are open, and each one is written down rather than glossed over:
   silhouette is only found through a camera, a ghost that has just been photographed drops out
   of the picture for a few seconds, and a hunting ghost is never hidden - but the fade itself
   is simpler than the live game's.
-- A departing host ends the contract rather than migrating authority to another player.
+- A departing host ends the contract rather than migrating authority to another player. The
+  reason it is not closed yet: a direct room cannot be handed over at all, because the host
+  owns the room itself, so the handover would only be real on the relay — and the takeover
+  has to rebuild the ghost, the bots and the outcome, not just move a flag. The room says
+  so rather than sitting there with no way to begin the contract and no reason why.
 - The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
   calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
   preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
