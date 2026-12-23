@@ -170,6 +170,26 @@
     {
       "id": "AC-042",
       "statement": "Every objective the lobby offers can be finished: the kind of an objective and the way it is finished live in one table, so a contract that cannot be won cannot be offered."
+    },
+    {
+      "id": "AC-043",
+      "statement": "The building is lit: every room of the shipped map has light in it, and the light budget of the largest building in the game holds."
+    },
+    {
+      "id": "AC-044",
+      "statement": "The sanity rule holds: an investigator standing in the dark loses their nerve, and a team that has lost its nerve brings the ghost."
+    },
+    {
+      "id": "AC-045",
+      "statement": "The ghost comes: the hunt starts when the team's average sanity falls below the ghost's threshold, there is a breather between two hunts, and a harder tier brings it sooner."
+    },
+    {
+      "id": "AC-046",
+      "statement": "The inspectors run on a build server: an inspector's bundle carries no game assets with it, and a failed inspector says what it found."
+    },
+    {
+      "id": "AC-047",
+      "statement": "Every inspector in the repository is bound to a validator in the contract, so an inspector nobody runs cannot be written and forgotten."
     }
   ],
   "non_goals": ["No new ghost types.", "No change to the map generator."],
@@ -460,6 +480,54 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-objectives.ts"],
       "criterion_ids": ["AC-042"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-021",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-level.ts"],
+      "criterion_ids": ["AC-009", "AC-010"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-022",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-lights.ts"],
+      "criterion_ids": ["AC-043"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-023",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-sanity.ts"],
+      "criterion_ids": ["AC-044"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-024",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-hunt.ts"],
+      "criterion_ids": ["AC-045"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-025",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-identify.ts"],
+      "criterion_ids": ["AC-021", "AC-022"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-026",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-sounds.ts"],
+      "criterion_ids": ["AC-023", "AC-028", "AC-029"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-027",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-runner.ts"],
+      "criterion_ids": ["AC-046"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-028",
+      "command": ["node", "tools/check-inspectors-bound.mjs"],
+      "criterion_ids": ["AC-047"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -482,7 +550,15 @@
     "VAL-017",
     "VAL-018",
     "VAL-019",
-    "VAL-020"
+    "VAL-020",
+    "VAL-021",
+    "VAL-022",
+    "VAL-023",
+    "VAL-024",
+    "VAL-025",
+    "VAL-026",
+    "VAL-027",
+    "VAL-028"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
