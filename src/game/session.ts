@@ -670,7 +670,15 @@ export class GameSession {
 
   /* ------------------------------------------------------------ the world */
 
-  /** Host: push the authoritative match state to everyone. */
+  /**
+   * Host: push the authoritative match state to everyone.
+   *
+   * The payout travels with the state and nowhere else. It used to travel
+   * twice — in a message of its own and inside the state — so every machine
+   * was handed the same money twice and only the contract id kept it from
+   * being paid twice. One channel, one payout, and the contract id is what
+   * stops a night being paid again.
+   */
   publishState(): void {
     if (!this.transport.isHost) return;
     // The contract's version keeps going up across a handover: the new owner

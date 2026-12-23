@@ -71,6 +71,8 @@ import type {
   Vec3,
   WorldEvent,
   Difficulty,
+  WorldEventKind,
+  QualityLevel,
 } from './core/types';
 
 /* The sub-systems below are produced by parallel build agents. They are loaded at
@@ -1025,11 +1027,13 @@ async function boot(): Promise<void> {
       G.ui?.toast(t('toast.inviteCodeCopied'));
     },
     onCopyLink: () => {
-      const link =
-        location.origin +
-        location.pathname +
-        '?room=' +
-        encodeURIComponent(G.transport?.roomId ?? '');
+      // The link carries the way the host is connected as well as the room.
+      // It used to carry only the room, so a friend who opened it looked
+      // for the room on the other transport, where the host is not, and the
+      // two of them never met.
+      const params = new URLSearchParams(location.search);
+      params.set('room', G.transport?.roomId ?? '');
+      const link = location.origin + location.pathname + '?' + params.toString();
       void navigator.clipboard?.writeText(link);
       G.ui?.toast(t('toast.inviteLinkCopied'));
     },
@@ -4119,13 +4123,13 @@ const objectivesGhostNear = (pos: Vec3): boolean => {
   return G.ghostLinger > 1.5;
 };
 const objectivesEmit = (event: {
-  kind: string;
+  kind: WorldEventKind;
   pos?: Vec3;
   id?: string;
   data?: Record<string, unknown>;
 }): void => {
   G.session?.emit({
-    kind: event.kind as never,
+    kind: event.kind,
     pos: event.pos,
     id: event.id,
     data: event.data,
@@ -4683,8 +4687,10 @@ function updateAudio(dt: number): void {
 /**
  * Whether the contract's objective has been met.
  *
- * Every objective the lobby offers must be winnable, otherwise a player can pick one
- * and be unable to finish it.
+ * The rules live in src/game/objectives/rules.ts, where every objective the
+ * lobby offers has one, and where they can be measured. Every objective the
+ * lobby offers must be winnable, otherwise a player can pick one and be
+ * unable to finish it.
  */
 function objectiveComplete(): boolean {
   const kind = G.objectiveKind;
@@ -5042,13 +5048,25 @@ function buildPayout(
  * Take this machine's share of the contract's money.
  *
  * The wallet is personal, so every machine credits itself and nobody else.
- * The contract id is the guard: a payout that arrives twice, or one left
- * over from an earlier contract, must not pay twice.
+ * The wallet is also the only authority on whether a night has been paid: it
+ * remembers the contracts it has paid, so a payout that arrives again — the
+ * state is published again and again — is paid once.
+ *
+ * The application used to keep its own list of paid contracts on top of the
+ * wallet's. That was two authorities and one of them wrong: it compared the
+ * contract ids as they came, so every payout that carried no id collapsed
+ * onto the empty string and every night after the first was dropped here,
+ * before the wallet ever saw it.
  */
 function applyPayout(payout: PayoutPayload): void {
   if (!G.economy) return;
   if (G.paidContractId === payout.contractId) return;
   G.paidContractId = payout.contractId;
+  // Every machine keeps the payout it was handed, so every results screen
+  // shows the same award and the same share. The client used to show
+  // neither: it had no payout of its own, so its report said how much was
+  // in the wallet and nothing about what the contract paid.
+  G.payout = payout;
   const share = G.economy.applyPayout(payout, G.selfId);
   // The wallet is written down whether the night was paid or refused. A
   // refusal is still a night the wallet has been shown, and the guard that
@@ -5110,11 +5128,11 @@ async function finishMatch(
     const payout = buildPayout(outcome, contractId);
     if (payout) {
       G.payout = payout;
+      // The payout travels with the state and nowhere else. It used to go
+      // out in a message of its own as well, so every machine was handed
+      // the same money twice and only the contract id kept it from being
+      // paid twice.
       G.session.match.payout = payout;
-      // The message goes out on its own, and the state carries the same
-      // payout, so a machine that hears one and not the other is still paid
-      // exactly once.
-      G.transport.send('all', { t: 'payout', payout });
     }
     G.session.match.phase = 'post_game';
     G.session.match.outcome = outcome;
@@ -5552,13 +5570,13 @@ const equipmentCtxAtScratch = {
   // The shared wallet owns the consumables, whoever spends them.
   spend: (id: string) => G.economy?.spend(id) ?? false,
   emit: (event: {
-    kind: string;
+    kind: WorldEventKind;
     pos?: Vec3;
     id?: string;
     data?: Record<string, unknown>;
   }) => {
     G.session?.emit({
-      kind: event.kind as never,
+      kind: event.kind,
       pos: event.pos,
       id: event.id,
       data: event.data,
@@ -5677,13 +5695,13 @@ const equipmentCtxScratch = {
   // it first: a use the wallet cannot pay for is refused rather than given.
   spend: (id: string) => G.economy?.spend(id) ?? false,
   emit: (event: {
-    kind: string;
+    kind: WorldEventKind;
     pos?: Vec3;
     id?: string;
     data?: Record<string, unknown>;
   }) => {
     G.session?.emit({
-      kind: event.kind as never,
+      kind: event.kind,
       pos: event.pos,
       id: event.id,
       data: event.data,

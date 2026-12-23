@@ -208,6 +208,40 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('switchClick', { space: 'local', gain: 0.8, duration: 0.12 })],
   },
 
+  /* The investigator picked the objective up: handled, weighty, spatial. */
+  objectivePickup: {
+    sounds: [
+      proc('switchClick', { space: 'spatial', gain: 0.55, duration: 0.25 }),
+      proc('debrisScatter', { space: 'spatial', gain: 0.25, duration: 0.2 }),
+    ],
+    variants: {
+      urn: [proc('glassBreak', { space: 'spatial', gain: 0.3, duration: 0.3 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.5, duration: 0.15 })],
+    },
+  },
+
+  /* The investigator put the objective down: a dull thud on the floor. */
+  objectiveDrop: {
+    sounds: [proc('toyDrop', { space: 'spatial', gain: 0.6, duration: 0.3 })],
+    variants: {
+      urn: [proc('debrisScatter', { space: 'spatial', gain: 0.65, duration: 0.35 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.6, duration: 0.15 })],
+    },
+  },
+
+  /* The ghost destroyed the objective being carried: the night is lost. */
+  objectiveDestroyed: {
+    sounds: [
+      proc('glassBreak', { space: 'spatial', gain: 0.85, duration: 0.8 }),
+      proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
+    ],
+    variants: {
+      bone: [proc('frostCrack', { space: 'spatial', gain: 0.8, duration: 0.4 })],
+      urn: [proc('glassBreak', { space: 'spatial', gain: 0.9, duration: 0.9 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.7, duration: 0.2 })],
+    },
+  },
+
   /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
     sounds: [

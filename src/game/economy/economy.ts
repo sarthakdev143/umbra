@@ -488,6 +488,7 @@ class EconomyImpl implements Economy {
 
   applyPayout(payout: PublishedPayout, playerId: string): number {
     // The contract id is required: a payout without one cannot be guarded
+    // The contract id is required: a payout without one cannot be guarded
     // against paying the same night twice, so it is refused outright.
     const contractId = typeof payout.contractId === 'string' ? payout.contractId : '';
     if (!contractId) return 0;

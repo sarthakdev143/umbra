@@ -268,7 +268,11 @@ function soundExists(id: string): boolean {
  */
 function worldEventKinds(): string[] {
   const source = readFileSync(repoPath('src', 'core', 'types.ts'), 'utf8');
-  const match = /export type WorldEventKind\s*=\s*([\s\S]*?);/.exec(source);
+  // The vocabulary is the WORLD_EVENT_KINDS const array; the union type is
+  // derived from it, so the array is the source to read for the kinds.
+  const match = /export const WORLD_EVENT_KINDS\s*=\s*\[([\s\S]*?)\]\s*as const/.exec(
+    source,
+  );
   if (!match) return [];
   // Strip comments first: an apostrophe in prose ("the relic's seal") would
   // otherwise pair with the next kind's quote and invent a bogus kind.

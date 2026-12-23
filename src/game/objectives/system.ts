@@ -38,7 +38,7 @@
  */
 
 import { Rng } from '../../core/rng';
-import type { PlayerId, PlayerState, Vec3 } from '../../core/types';
+import type { PlayerId, PlayerState, Vec3, WorldEventKind } from '../../core/types';
 import type { LevelData } from '../level/types';
 import {
   ITEM_FLOOR_CLEARANCE,
@@ -72,9 +72,16 @@ export interface ObjectiveContext {
    */
   readingsCount?: number;
   random: () => number;
-  /** Emit a world event so clients can play the matching sound. */
+  /**
+   * Emit a world event so clients can play the matching sound.
+   *
+   * The kind is a `WorldEventKind`, not a string: the objective system raises
+   * `objectiveDestroyed`, and a kind that is not in the vocabulary does not
+   * compile. That is what stopped the ghost breaking the objective in
+   * silence.
+   */
   emit: (event: {
-    kind: string;
+    kind: WorldEventKind;
     pos?: Vec3;
     id?: string;
     data?: Record<string, unknown>;
@@ -186,7 +193,7 @@ const GRAVITY = -9.81;
 
 /** An event raised outside a frame, flushed on the next update. */
 interface PendingEvent {
-  kind: string;
+  kind: WorldEventKind;
   pos: Vec3;
   id: string;
   data?: Record<string, unknown>;

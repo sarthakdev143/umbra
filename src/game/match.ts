@@ -31,6 +31,12 @@ import type { ObjectiveKind } from './objectives/rules.js';
  * own copy of the list, its own copy of the pool and its own copy of the
  * labels, so the lobby and the table could say different things about the
  * same contract. Now they are read out of the one table.
+ *
+ * Two kinds used to live here with no rule at all — 'hunt', whose label
+ * promised the ghost's spirit at the van and which was actually finished by
+ * taking a photograph, and 'escape', which put nothing in the building and
+ * could not be finished in any way. Both are gone from the public type: an
+ * objective with no rule is a contract nobody can finish.
  */
 export type { ObjectiveKind };
 
@@ -111,8 +117,10 @@ export interface MatchState {
   /**
    * The contract's payout, published by the host.
    *
-   * The state carries it as well as the payout message, so a machine that
-   * hears one and not the other is still paid exactly once.
+   * It travels with the state and nowhere else, so a machine is handed the
+   * money once: the state is the channel every other part of the match
+   * travels on, and a late joiner reads the payout off it like everything
+   * else.
    */
   payout?: {
     total: number;

@@ -104,6 +104,10 @@ restrictive networks.
   with and the sound it ends with. The bell belongs to the school, so it is only heard
   there, and the host rings it there as a world event with a position - so it is heard once,
   and from the tower it was rung from.
+- **Every moment has a sound**: the objective picked up, the objective put down and the
+  objective broken by the ghost are all heard, and so is every tool in the catalogue. The
+  kinds the world can raise live in one list, so an event cannot be added to the game
+  without a sound to go with it.
 - **The room reacts to the state of the night**: a presence bed swells as the ghost comes
   within twelve metres, a tension bed tightens as the investigator's sanity falls below
   fifty-five, and a hunt bed comes up when the ghost starts hunting, with the room pushed
@@ -163,6 +167,57 @@ from ambientCG and Poly Haven. Two registries hold more open models when the
 room needs something this generator cannot draw: OpenSource3DAssets.com indexes
 991+ CC0 models in the GLB format, and Poly Haven holds the textures.
 
+## What the repository guarantees
+
+Each of these is measured by an inspector that runs in node, without a browser, and each
+one is written down in the task contract as an acceptance criterion:
+
+- The relay keeps the room exactly, and it is measured rather than assumed. A peer that joins
+  another room leaves the first, a peer that joins the same room again is announced once and
+  keeps its identity, a departure is announced once, and a peer that has stopped answering is
+  dropped, so the roster never keeps an investigator nobody can reach. A frame whose declared
+  length is beyond the megabyte the relay accepts is refused before any of it is buffered, and
+  a frame of exactly that size is still served. `tools/inspect-relay.ts` proves all of it in
+  node, over the wire, with a client that speaks the framing by hand.
+- The contract's money travels once. The payout rides the match state and has no message of its
+  own, so a machine is handed the award once; the wallet remembers the contracts it has paid and
+  is the only authority on whether a night has been paid. The application used to keep a second
+  list of paid contracts of its own, and that one was wrong: it collapsed every payout without
+  a contract id onto a single key, so the first was paid and every night after it was dropped
+  before the wallet ever saw it. Every machine now also keeps the payout it was handed, so a
+  client's report says what the contract paid and what that investigator took, which it used to
+  leave out entirely.
+- The invite a player shares carries the room and the way the host is connected, so the friend
+  who follows it lands in the same room. It used to carry only the room, which sent a guest
+  looking on the other transport, where the host is not. A room whose host leaves before the
+  night says so, rather than sitting there with no way to begin the contract and no reason why.
+- Every objective the lobby offers can be finished. The kind of an objective and the way it is
+  finished live in one table in `src/game/objectives/rules.ts`, so they cannot drift apart, and
+  `tools/inspect-objectives.ts` plays every objective the lobby offers through it and puts the
+  item of every carrying objective into a real building. The lobby used to offer two objectives
+  that no rule could finish: 'hunt', whose label promised the ghost's spirit at the van and
+  which was actually finished by a photograph, and 'escape', which put nothing in the building
+  and could not be finished in any way. A player who picked one was in a contract that could
+  never be won.
+- The award is one number. The base award is written down once, in the config, and the rules
+  layer reads it from there instead of keeping a copy of its own; the multipliers follow the
+  objective's rule, so every objective that is finished the same way is paid the same. The relic
+  used to pay less than the bone and the urn while all three are carried out of the building.
+- The upgrade catalogue is one source of truth. The shop's catalogue and the stats the tools
+  measure are compared by `catalogueMismatches()`, and `tools/inspect-tier.ts` asserts that they
+  agree, so a tool cannot sell the player a number that changes nothing.
+- The recorded sounds the event table asks for are published: the asset list carries 83
+  recordings, and `tools/inspect-sounds.ts` checks every sound id the tables name against that
+  list rather than against the generated manifest, which only exists after the CI asset pull.
+  Every one of them resolves, and the ones that do not have a recording are covered by a
+  procedural generator or a documented fallback.
+- The world-event vocabulary is closed. The kinds the world can raise live in one list in
+  `src/core/types.ts`, the type is derived from it, and a kind outside it does not compile.
+  Three events the game raises — the objective picked up, the objective put down and the
+  objective broken by the ghost — had been outside it and made no sound at all; they do now.
+
+---
+
 ## Known gaps
 
 These are open, and each one is written down rather than glossed over:
@@ -193,6 +248,11 @@ These are open, and each one is written down rather than glossed over:
   and the things it threw in silence until they were synthesised. The engine is
   procedural-first (the manifest's `playback.recordedFilesPlayedByTheGame` is false), so the
   synthesised sounds are what the game plays.
+- A departing host ends the contract rather than migrating authority to another player. The
+  reason it is not closed yet: a direct room cannot be handed over at all, because the host
+  owns the room itself, so the handover would only be real on the relay — and the takeover
+  has to rebuild the ghost, the bots and the outcome, not just move a flag. The room says
+  so rather than sitting there with no way to begin the contract and no reason why.
 - The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
   calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
   preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
@@ -293,6 +353,23 @@ node tools/run-inspect.mjs tools/inspect-lore.ts          # the thirty ghosts' w
 node tools/run-inspect.mjs tools/inspect-player.ts        # landing, the crouch capsule, and where the dead come to rest
 ```
 
+Also, in one go:
+
+node tools/run-all-inspect.mjs # every inspector in the repository, in node
+node tools/check-inspectors-bound.mjs # every inspector on disk is bound to the contract
+node tools/check-lines.mjs # the repository stores LF, and it says so
+
+An inspector is a measurement that can fail: it prints what it measured and then says what is
+broken, and it exits non-zero when something is. The runner bundles an inspector with Vite and
+runs it in node, and the bundle carries no game assets with it — a normal build copies the
+public directory, which on a build server is every downloaded texture, model and recording, and
+an inspector has no use for them. When an inspector fails, the runner prints the reason as a
+workflow annotation, so the check explains itself without a scroll through the log.
+
+Every inspector on disk is bound to a validator in the contract, and `tools/check-inspectors-bound.mjs`
+says so: an inspector that no validator runs is a test nobody runs, and it looks exactly like a
+test that is being run.
+
 The game publishes a debug handle at `window.__umbra` once it is up: the transport, the
 session, the phase, the player and the whole game state. It is published when the boot has
 settled and not when the module loads, so a test that finds it is holding a game whose
@@ -305,6 +382,11 @@ The development machine has no GPU. A browser there renders in software at rough
 per second, so **no browser is ever run locally**. The asset pull (about 120 MB of textures,
 HDRIs and audio), the production build, the browser suite and the screenshots all run on
 GitHub runners.
+
+The browser suite needs a Chromium of its own (`npx playwright install chromium`). Without one,
+every spec fails the same way, at the launch, with `browserType.launch: Executable doesn't
+exist` — that is a machine that cannot run a browser, not a game that is broken, and the two
+are told apart by the message.
 
 ### The completion gate
 
@@ -334,6 +416,13 @@ validator, so a run killed at the job's time cap still says where it died. The b
 fails if the entry chunk's summed gzip size passes its budget (2,147,803 bytes), and the gate
 can overlap VAL-005 with VAL-042 inside one job when `UMBRA_GATE_OVERLAP=1` is set — off by
 default.
+
+The gate needs the Gravitas runtime, and the runtime does not always land where the package
+looks for it: pip writes the runtime assets under the interpreter's data directory, which on
+a system interpreter is `/usr/local/share`, while the package looks under the prefix and
+under the user directory. `tools/gravitas-runtime.mjs` searches every place the installer
+might have used, and `tools/check-gravitas-runtime.mjs` says so on its own — a harness that
+was never found is not a repository that is broken, and the gate used to report it as one.
 
 ### Trunk-based development
 

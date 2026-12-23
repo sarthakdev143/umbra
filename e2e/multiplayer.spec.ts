@@ -4,6 +4,7 @@ import {
   LONG_TIMEOUT,
   LOBBY_TIMEOUT,
   QUICK_TIMEOUT,
+  RELAY,
   boot,
   holdGhostAt,
   pinGhost,
@@ -138,7 +139,61 @@ test.describe('multiplayer', () => {
       )
       .toBe(true);
 
+    // The invite link carries the way the host is connected as well as the
+    // room. It used to carry only the room, so a friend who opened the link
+    // went looking for the room on the other transport, where the host is
+    // not, and the two of them never met.
+    await a.evaluate(() => {
+      const w = window as unknown as { __copied?: string };
+      w.__copied = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            w.__copied = text;
+          },
+        },
+      });
+    });
+    await a.click('#btn-copy-link');
+    const link = await a.evaluate(
+      () => (window as unknown as { __copied?: string }).__copied ?? '',
+    );
+    expect(link).toContain('relay=');
+    expect(link).toContain('room=' + encodeURIComponent(code));
+
     await ctxA.close();
+    await ctxB.close();
+  });
+
+  test('the room says so when the host leaves before the night', async ({
+    browser,
+  }) => {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+
+    const relay = '?relay=' + encodeURIComponent(RELAY);
+
+    await boot(a, relay);
+    await a.click('#btn-create');
+    await expect(a.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
+    const code = (await a.textContent('#room-code'))?.trim() ?? '';
+
+    await boot(b, relay + '&room=' + encodeURIComponent(code));
+    await expect(b.locator('#lobby')).toHaveClass(/active/, { timeout: 90_000 });
+    await expect(b.locator('#playerlist .prow')).toHaveCount(2, { timeout: 90_000 });
+
+    // The host walks out. Nobody is left who can begin the contract, and the
+    // player has to be told: the room used to sit there with no way to start
+    // and no reason why.
+    await a.close();
+
+    await expect(b.locator('#lobby-err')).toContainText(/host left/i, {
+      timeout: 60_000,
+    });
+
     await ctxB.close();
   });
 
@@ -333,6 +388,16 @@ test.describe('multiplayer', () => {
     const text = await a.locator('#results').innerText();
     expect(text.toUpperCase()).toContain('YOU WERE PAID');
     expect(text.toUpperCase()).toContain('BASE AWARD');
+
+    // The client reads the same report. It is handed the payout with the
+    // match state, so its screen says what the contract paid and what it
+    // took: it used to show the wallet total and nothing else, because it
+    // had no payout of its own to show.
+    const clientText = await b.locator('#results').innerText();
+    expect(clientText.toUpperCase()).toContain('YOUR SHARE');
+    expect(clientText.toUpperCase()).toContain('BASE AWARD');
+    // Both machines were paid the same award, so both reports carry it.
+    expect(clientText).toContain('$' + payout!.total);
 
     await ctxA.close();
     await ctxB.close();

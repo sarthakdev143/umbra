@@ -111,15 +111,6 @@ export type NetMessage =
       unreliable?: boolean;
     }
   | { t: 'journal'; entries: JournalEntry[] }
-  | { t: 'chat'; id: string; text: string }
-  /**
-   * The contract's payout.
-   *
-   * The wallet is personal, so the host cannot credit everybody's balance out
-   * of its own game. It publishes the whole award, the share each
-   * investigator takes, and the breakdown that says where the money came
-   * from; every machine then takes the share that belongs to it.
-   */
   | {
       t: 'payout';
       payout: {
@@ -142,6 +133,7 @@ export type NetMessage =
         };
       };
     }
+  | { t: 'chat'; id: string; text: string }
   | { t: 'event'; kind: WorldEventKind; data?: unknown }
   | { t: 'ping'; ts: number }
   | { t: 'pong'; ts: number };

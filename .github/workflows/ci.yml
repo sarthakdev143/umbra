@@ -133,15 +133,10 @@ jobs:
           python-version: '3.12'
       - run: npm ci --no-audit --no-fund
       - name: Every inspector on disk is bound to the contract
-        run: >
-          node -e "const fs=require('fs');
-          const disk=new Set(fs.readdirSync('tools').filter(n=>/^inspect-.*\.ts$/.test(n)).map(n=>'tools/'+n));
-          const c=JSON.parse(fs.readFileSync('.gravitas/contracts/core-systems.json','utf8'));
-          const bound=new Set(c.validators.flatMap(v=>v.command.filter(t=>/^tools\/inspect-.*\.ts$/.test(t))));
-          const unbound=[...disk].filter(p=>!bound.has(p)).sort();
-          const missing=[...bound].filter(p=>!disk.has(p)).sort();
-          if(unbound.length||missing.length){console.error('inspectors on disk but unbound:',unbound.join(', ')||'(none)');console.error('bound in contract but missing on disk:',missing.join(', ')||'(none)');process.exit(1);}
-          console.log('inspectors bound exactly:',disk.size);"
+        # An inspector that no validator runs is a test nobody runs, and a
+        # validator that names an inspector that is not there is a promise the
+        # contract cannot keep. The two lists have to be the same list.
+        run: node tools/check-inspectors-bound.mjs
       - uses: actions/download-artifact@v4
         with:
           name: game-assets
@@ -153,6 +148,21 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Install the Gravitas reliability runtime
         run: python -m pip install --quiet git+https://github.com/udaysharmadev/Gravitas.git
+      - name: The rules still hold
+        # Every inspector in the repository, found by scanning tools/ for
+        # inspect-*.ts. The list used to be written out here, and an
+        # inspector that was not on it never ran anywhere: inspect-level.ts
+        # was written and nobody ever ran it. The runner finds them, so a
+        # new inspector is registered by being written.
+        run: node tools/run-all-inspect.mjs
+      - name: The line endings are LF
+        run: node tools/check-lines.mjs
+      - name: The reliability runtime is installed
+        # The gate runs every validator through the harness's own runner. If
+        # the harness cannot be found, every validator fails with exit 2 and
+        # the gate blames the repository, so the runtime is checked on its own
+        # first and says plainly what is missing.
+        run: node tools/check-gravitas-runtime.mjs
       - name: Two inspectors cannot collide
         # run-all-inspect.mjs finds inspectors by globbing tools/inspect-*.ts;
         # this proof is tools/prove-inspect-isolation.mjs, so the glob cannot

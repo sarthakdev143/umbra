@@ -120,7 +120,7 @@ so (`* text=auto eol=lf`), the formatter's own rule is `endOfLine: "lf"` and
 machine with `core.autocrlf=true` checks the files out as CRLF while the
 formatter and the runner both expect LF, and `prettier --check .` fails on
 files nobody touched. Pictures, audio and archives are marked binary, so they
-are never translated.
+are never translated. `node tools/check-lines.mjs` proves all of that.
 
 ## Assets
 

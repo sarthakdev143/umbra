@@ -77,7 +77,7 @@
     },
     {
       "id": "AC-019",
-      "statement": "The colour grade answers the investigator\u00e2\u20ac\u2122s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
+      "statement": "The colour grade answers the investigatorâ€™s fear: the grain moves, the corners close in, the colours bleed apart and the image warps as the sanity goes."
     },
     {
       "id": "AC-020",
@@ -93,7 +93,7 @@
     },
     {
       "id": "AC-023",
-      "statement": "The investigator's own tools make a sound, and the ghost's signature tells \u00e2\u20ac\u201d the ball, the candle, the doll and the crucifix \u00e2\u20ac\u201d are heard."
+      "statement": "The investigator's own tools make a sound, and the ghost's signature tells â€” the ball, the candle, the doll and the crucifix â€” are heard."
     },
     {
       "id": "AC-024",
@@ -202,6 +202,22 @@
     {
       "id": "AC-050",
       "statement": "Push-to-talk voice returns a cancelled microphone and stops re-offering: disabling while the microphone prompt is open stops the late track without installing or publishing it, concurrent enable() calls coalesce to one microphone request, the relay mesh stops re-offering after ten retries, and a departing peer clears its talking state and is announced before its entry is removed."
+    },
+    {
+      "id": "AC-051",
+      "statement": "Every world event the game raises makes a sound, so the ghost breaking the objective the investigator is carrying is heard rather than passing in silence."
+    },
+    {
+      "id": "AC-052",
+      "statement": "Every tool in the shop's catalogue makes a sound when it is used, including the candle."
+    },
+    {
+      "id": "AC-053",
+      "statement": "The world-event vocabulary is closed: a kind the world does not know does not compile, and no cast lets one through."
+    },
+    {
+      "id": "AC-054",
+      "statement": "The inspectors run on a build server: an inspector's bundle carries no game assets with it, and a failed inspector says what it found."
     }
   ],
   "non_goals": [
@@ -701,6 +717,18 @@
         "AC-043"
       ],
       "timeout": 12000
+    },
+    {
+      "id": "VAL-045",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-events.ts"],
+      "criterion_ids": ["AC-051", "AC-052", "AC-053"],
+      "timeout": 600
+    },
+    {
+      "id": "VAL-046",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-runner.ts"],
+      "criterion_ids": ["AC-054"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -747,7 +775,9 @@
     "VAL-041",
     "VAL-042",
     "VAL-043",
-    "VAL-044"
+    "VAL-044",
+    "VAL-045",
+    "VAL-046"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
