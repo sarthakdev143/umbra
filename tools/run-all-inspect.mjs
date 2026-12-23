@@ -13,7 +13,7 @@
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runInspector } from './inspect-runner.mjs';
+import { annotateFailure, failureReason, runInspector } from './inspect-runner.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TOOLS = join(ROOT, 'tools');
@@ -43,12 +43,19 @@ for (const entry of inspectors) {
   process.stdout.write('--- ' + label + ' ');
   const started = Date.now();
   let code = 0;
+  let output = '';
   try {
-    code = await runInspector(entry);
+    const result = await runInspector(entry);
+    code = result.code;
+    output = result.output;
+    // The inspector's own words go to the log, and the reason it failed is
+    // also an annotation, so a check that fails says why without a scroll.
+    if (output) process.stdout.write(output);
   } catch (err) {
+    output = err instanceof Error ? (err.stack ?? err.message) : String(err);
     console.log('');
     console.error('  ' + label + ' did not finish:');
-    console.error(err instanceof Error ? err.stack : String(err));
+    console.error(output);
     code = 1;
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -56,6 +63,10 @@ for (const entry of inspectors) {
     failed++;
     failures.push(label);
     console.log('--- ' + label + ' FAILED (' + seconds + 's)');
+    annotateFailure(
+      'inspector failed: ' + label,
+      failureReason(output || 'the inspector said nothing'),
+    );
   } else {
     console.log('--- ' + label + ' ok (' + seconds + 's)');
   }

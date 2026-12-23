@@ -9,7 +9,12 @@
  * Usage: node tools/run-inspect.mjs tools/inspect-level.ts
  */
 
-import { runInspector } from './inspect-runner.mjs';
+import { annotateFailure, failureReason, runInspector } from './inspect-runner.mjs';
 
 const entry = process.argv[2] ?? 'tools/inspect-level.ts';
-process.exitCode = await runInspector(entry);
+const result = await runInspector(entry);
+if (result.output) process.stdout.write(result.output);
+if (result.code !== 0) {
+  annotateFailure('inspector failed: ' + entry, failureReason(result.output));
+}
+process.exitCode = result.code;

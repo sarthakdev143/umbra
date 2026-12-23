@@ -178,3 +178,54 @@ console.log(
     2,
   ),
 );
+
+/* ------------------------------------------------------------- the checks */
+
+console.log('\nTHE CHECKS');
+
+let failures = 0;
+
+function check(label: string, ok: boolean, detail = ''): void {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label + (detail ? ' — ' + detail : ''));
+  if (!ok) failures++;
+}
+
+// The investigator starts on the ground floor, in the room nearest the van,
+// on a cell an investigator can stand on.
+check(
+  'the spawn is on the ground floor',
+  spawnRoom.floor === 0,
+  spawnRoom.type + ' on floor ' + spawnRoom.floor,
+);
+check('the spawn cell is walkable', cellOf(spawnRoom.pos.x, spawnRoom.pos.z).walkable);
+check(
+  'the spawn is near the van',
+  spawnD <= 15,
+  spawnD.toFixed(1) + ' m from the truck',
+);
+// The first frame looks down a sightline with room in it: the game never
+// opens on a plaster surface.
+check(
+  'the first frame has room in it',
+  best.reach >= 6,
+  best.reach.toFixed(1) + ' m of sightline',
+);
+check(
+  'the first frame looks into the building',
+  best.align >= 0.3,
+  'aligned ' + best.align.toFixed(2) + ' with the centre',
+);
+// The ghost throws what the building holds, so the building has to hold some.
+check(
+  'the building holds things to throw',
+  throwables >= 1,
+  throwables + ' of ' + level.props.length + ' props',
+);
+
+console.log('');
+if (failures > 0) {
+  console.error(failures + ' level check(s) failed.');
+  process.exitCode = 1;
+} else {
+  console.log('Every level check passed.\n');
+}

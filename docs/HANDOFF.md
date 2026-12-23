@@ -221,8 +221,21 @@ node tools/run-inspect.mjs tools/inspect-tier.ts    # the tier reaching the gear
 node tools/run-inspect.mjs tools/inspect-ghosts.ts  # every ghost playing by its own description
 node tools/run-inspect.mjs tools/inspect-events.ts  # every world event and every tool making a sound
 node tools/run-inspect.mjs tools/inspect-relay.ts   # the relay's rooms, identities, frames and heartbeat
+node tools/run-inspect.mjs tools/inspect-objectives.ts # every objective the lobby offers, played to the end
+node tools/check-inspectors-bound.mjs               # every inspector on disk is bound to the contract
 node tools/check-lines.mjs                          # the repository stores LF, and it says so
 ```
+
+An inspector is a measurement that can fail: it prints what it measured and then says what is
+broken, and it exits non-zero when something is. The runner bundles an inspector with Vite and
+runs it in node, and the bundle carries no game assets with it — a normal build copies the
+public directory, which on a build server is every downloaded texture, model and recording, and
+an inspector has no use for them. When an inspector fails, the runner prints the reason as a
+workflow annotation, so the check explains itself without a scroll through the log.
+
+Every inspector on disk is bound to a validator in the contract, and `tools/check-inspectors-bound.mjs`
+says so: an inspector that no validator runs is a test nobody runs, and it looks exactly like a
+test that is being run.
 
 ### Heavy work belongs in CI
 
