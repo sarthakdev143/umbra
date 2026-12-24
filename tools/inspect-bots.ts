@@ -1142,29 +1142,38 @@ section("The bot kit, wired like a player's.");
       (ctxRegion.includes('applySmudge') || mainSource.includes('applySmudge')),
     'equipmentContextAt callbacks',
   );
-  const spawnAt = mainSource.indexOf('function spawnBots(');
-  const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 2200) : '';
+  // spawnBots moved to src/game/spawn-bots.ts (seam extraction). Its source
+  // pins read the module body plus the view wiring main.ts hands it, because
+  // the wallet ranks, shared pill spend and roster sink stay host-side.
+  const spawnModuleSource = readFileSync('src/game/spawn-bots.ts', 'utf8');
+  const spawnAt = spawnModuleSource.indexOf('export function spawnBots(');
+  const spawnModuleRegion =
+    spawnAt >= 0 ? spawnModuleSource.slice(spawnAt, spawnAt + 2200) : '';
+  const spawnViewAt = mainSource.indexOf('const spawnBotsView: SpawnBotsView = {');
+  const spawnViewRegion =
+    spawnViewAt >= 0 ? mainSource.slice(spawnViewAt, spawnViewAt + 1400) : '';
+  const spawnRegion = spawnModuleRegion + '\n' + spawnViewRegion;
   check(
     'spawnBots applies the wallet upgrade ranks to each bot kit',
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
-    'spawnBots in main.ts',
+    'spawnBots in spawn-bots.ts + view in main.ts',
   );
-  const rosterAt = mainSource.indexOf('G.session.match.players[bot.id]', spawnAt);
+  const rosterAt = mainSource.indexOf('G.session.match.players[bot.id]');
   const rosterRegion = rosterAt >= 0 ? mainSource.slice(rosterAt, rosterAt + 400) : '';
   check(
     'each bot wears its own jacket colour from spawn wiring to the roster',
     spawnRegion.includes('BOT_COLORS') &&
       spawnRegion.includes('Number.parseInt(botColor') &&
       rosterRegion.includes('color: botColor'),
-    'spawnBots in main.ts',
+    'spawnBots in spawn-bots.ts + roster sink in main.ts',
   );
   // The bot pill spends from the shared wallet at spawn wiring: the
-  // spendPill callback handed to createBot (spawnBots region above). If
-  // this goes, bot pills restore sanity for free.
+  // spendPill callback handed to createBot (spawnBots view in main.ts).
+  // If this goes, bot pills restore sanity for free.
   check(
     'bots spend pills from the shared wallet at spawn wiring',
     spawnRegion.includes("spendPill: () => G.economy?.spend('pills')"),
-    'createBot spendPill in spawnBots, main.ts',
+    'createBot spendPill view in spawnBots, main.ts',
   );
   // The human pill spend ordering: economy.spend('pills') sits INSIDE
   // the restoreSanity callback the equipment context hands over, before

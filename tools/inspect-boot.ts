@@ -1497,6 +1497,25 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted spawn-bots seam stays out */
+
+const spawnBotsSeam = await import('../src/game/spawn-bots.js');
+const spawnBotsSrc = readFileSync(repoPath('src', 'game', 'spawn-bots.ts'), 'utf8');
+check(
+  'the spawn-bots seam is its own module, imported by the host, with no path back',
+  typeof spawnBotsSeam.spawnBots === 'function' &&
+    /from ['"]\.\/game\/spawn-bots(?:\.js)?['"]/.test(source) &&
+    /spawnBots\(spawnBotsView\)/.test(source) &&
+    !/function (?:spawnBots|walkableSpots)\b/.test(source) &&
+    !/\bBOT_COLORS\b/.test(source) &&
+    !/\bG\./.test(spawnBotsSrc) &&
+    spawnBotsSrc.includes('BOT_COLORS') &&
+    spawnBotsSrc.includes('Number.parseInt(botColor') &&
+    spawnBotsSrc.includes('setUpgrades') &&
+    spawnBotsSrc.includes('walkableSpots') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(spawnBotsSrc),
+);
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');

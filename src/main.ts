@@ -56,6 +56,7 @@ import {
   updateEquipmentBeat,
   type EquipmentBeatView,
 } from './game/equipment-beat';
+import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
 import {
   POSE_KEY,
   publishPose,
@@ -2334,7 +2335,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   }
 
   // Fill empty slots with AI investigators so a group of one is still playable.
-  spawnBots();
+  spawnBots(spawnBotsView);
 
   G.entering = false;
   // The ghost needs a body so the player can see it coming — wearing THIS
@@ -2934,94 +2935,33 @@ function openShop(): void {
   );
 }
 
-/**
- * A handful of walkable spots inside the building, for the AI investigators to
- * start on.
- */
-function walkableSpots(count: number): Vec3[] {
-  const nav = G.level?.nav;
-  if (!nav || !nav.walkable) {
-    return (G.level?.spawnPoints ?? []).slice(0, count);
-  }
-  const out: Vec3[] = [];
-  const cell = nav.cell;
-  const step = Math.max(
-    1,
-    Math.floor(Math.sqrt((nav.width * nav.depth) / (count * 8))),
-  );
-  for (let cz = 1; cz < nav.depth - 1 && out.length < count; cz += step) {
-    for (let cx = 1; cx < nav.width - 1 && out.length < count; cx += step) {
-      if (!nav.walkable[cz * nav.width + cx]) continue;
-      out.push({
-        x: nav.origin.x + (cx + 0.5) * cell,
-        y: nav.origin.y,
-        z: nav.origin.z + (cz + 0.5) * cell,
-      });
-    }
-  }
-  return out;
-}
-
-function spawnBots(): void {
-  G.bots = [];
-  G.botEquipment.clear();
-  if (!G.botFactory || !G.level) return;
-  const humans = G.transport?.peers.size ?? 0;
-  const wanted = Math.max(0, 3 - humans);
-  // The bots must start on walkable ground inside the building, or they
-  // cannot path anywhere and stand still for the whole contract.
-  // The same upgrade ranks the host applies to its own kit at loadout:
-  // purchases happen truck-side before the contract, so the ranks at
-  // spawn are the ranks for the whole night.
-  const botLevels = G.economy?.upgrades ?? {};
-  const spots = walkableSpots(wanted + 1);
-  // One jacket per investigator: bots used to all wear the same blue, so a
-  // room of teammates read as clones even before the body variation landed.
-  const BOT_COLORS = ['#6ea8fe', '#e8836b', '#7fb069', '#c39bd3'];
-  for (let i = 0; i < wanted; i++) {
-    const at = spots[i] ?? { x: 0, y: 1, z: 0 };
-    const botColor = BOT_COLORS[i % BOT_COLORS.length];
-    const bot = G.botFactory.createBot({
-      id: 'bot-' + i,
-      name: G.botFactory.botName(i),
-      color: Number.parseInt(botColor.slice(1), 16),
-      spawn: { x: at.x, y: at.y + 0.4, z: at.z },
-      // Bot pills draw on the shared wallet like the human path's do.
-      spendPill: () => G.economy?.spend('pills') ?? false,
-    });
-    G.bots.push(bot);
-    // The bot carries its own kit: same loadout as the host player, its
-    // own instance, so its tools never rewrite the player's state.
-    const botEquipment = createEquipmentSystem();
-    botEquipment.setLoadout(G.equipment?.inventory ?? []);
-    if (Object.keys(botLevels).length) {
-      botEquipment.setUpgrades(botLevels as Record<string, number>);
-    }
-    // The factory is typed by the narrow interface; the ghost context
-    // also reads the pile registry off the same instance.
-    G.botEquipment.set(
-      bot.id,
-      botEquipment as ReturnType<typeof createEquipmentSystem> & {
-        readonly saltPileStates: readonly {
-          pos: Vec3;
-          radius: number;
-          broken: boolean;
-        }[];
-      },
-    );
-    if (G.session) {
-      G.session.match.players[bot.id] = {
-        id: bot.id,
-        name: bot.name,
-        color: botColor,
-        isHost: false,
-        isBot: true,
-        ready: true,
-      };
-      G.session.publishState();
-    }
-  }
-}
+/** The host state and sinks the bot spawn reads: live reads, callbacks and roster sinks. */
+const spawnBotsView: SpawnBotsView = {
+  botFactory: () => G.botFactory,
+  level: () => G.level,
+  humanCount: () => G.transport?.peers.size ?? 0,
+  upgrades: () => G.economy?.upgrades ?? {},
+  inventory: () => G.equipment?.inventory ?? [],
+  // Bot pills draw on the shared wallet like the human path's do.
+  spendPill: () => G.economy?.spend('pills') ?? false,
+  resetBots: () => {
+    G.bots = [];
+    return G.bots;
+  },
+  botEquipment: () => G.botEquipment,
+  publishBot: (bot, botColor) => {
+    if (!G.session) return;
+    G.session.match.players[bot.id] = {
+      id: bot.id,
+      name: bot.name,
+      color: botColor,
+      isHost: false,
+      isBot: true,
+      ready: true,
+    };
+    G.session.publishState();
+  },
+};
 
 /**
  * Take an investigator's raised crucifix off the host's list.
