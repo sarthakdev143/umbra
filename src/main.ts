@@ -118,7 +118,8 @@ import {
   type CarriedToolsView,
 } from './game/carried-tools';
 import { updateHud } from './game/crosshair';
-import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
+import { buildMenuScene } from './game/menu-scene';
+import { restoreMenu, type MenuRestoreView } from './game/menu-restore';
 import { leaveRoom, returnToTruck } from './game/teardown';
 import { applyPayout, type PayoutPayload } from './game/match-end';
 import {
@@ -2607,29 +2608,24 @@ const carriedToolsView: CarriedToolsView = {
   },
 };
 
-/** Put the menu's building and the menu's world back behind the menu. */
-function restoreMenu(): void {
-  restoreMenuScene({
-    render: G.render,
-    ghostAvatar: G.ghostAvatar,
-    liveProps: G.liveProps,
-    phase: G.phase,
-    carrying: G.equipment?.carrying ?? null,
-    player: G.player,
-    removeLevelGroup: () => {
-      if (G.level?.group) G.render?.scene.remove(G.level.group);
-    },
-    disposeLevelMaterials: () => G.level?.materials?.dispose(),
-    clearLevel: () => {
-      G.level = null;
-      G.levelLights = [];
-    },
-    menuLevel: G.menuLevel,
-  });
-}
+/** The host state and sinks restoring the menu behind the truck reads or calls. */
+const menuRestoreView: MenuRestoreView = {
+  render: () => G.render,
+  ghostAvatar: () => G.ghostAvatar,
+  liveProps: () => G.liveProps,
+  phase: () => G.phase,
+  carrying: () => G.equipment?.carrying ?? null,
+  player: () => G.player,
+  level: () => G.level,
+  menuLevel: () => G.menuLevel,
+  clearLevel: () => {
+    G.level = null;
+    G.levelLights = [];
+  },
+};
 
 const teardownCallbacks = {
-  restoreMenuScene: restoreMenu,
+  restoreMenuScene: () => restoreMenu(menuRestoreView),
   refreshLobby: () => refreshLobby(lobbyRefreshView),
 };
 

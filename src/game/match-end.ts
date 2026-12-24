@@ -132,22 +132,13 @@ export interface PayoutBuildRules {
 
 /** The host state the payout build reads. G satisfies this. */
 export interface PayoutBuildView {
-  /** The room roster and the ghost the night is about. */
+  /** The open room session, for the ghost the night is about. */
   session:
     | {
-        match: {
-          players: Record<string, { readonly id?: string; readonly isBot?: boolean }>;
-          ghostId?: string | null;
-        };
+        match: { ghostId?: string | null };
       }
     | null
     | undefined;
-  /** The investigators the host has seen die this night. */
-  deadPlayers: ReadonlySet<string>;
-  /** This machine's id. */
-  selfId: string;
-  /** The local player body, when there is one. */
-  player: { readonly dead?: boolean } | null | undefined;
   /** The whole roster, for the ghost's own rating. */
   ghostRoster: readonly { readonly id: string; readonly difficulty: number }[];
   /** The tier rules module. */
@@ -160,56 +151,12 @@ export interface PayoutBuildView {
   economyModule: PayoutPublisher | null | undefined;
 }
 
-/** The investigators and the survival count the payout build asks for. */
+/** The people in the room the payout build splits between. */
 export interface PayoutBuildCallbacks {
   /** The people in the room and whether they were still standing. */
   investigators(): { id: string; alive: boolean }[];
   /** How many investigators were still standing, the AI ones included. */
   survivors(): number;
-}
-
-/**
- * The people in the room, and whether they were still standing.
- *
- * The AI investigators are the game's stand-ins, not people: they count for
- * the survival bonus, but they take no share of the money, because there is
- * no wallet behind them and their cut would simply vanish.
- *
- * The host is the only machine that hears every death, so it is the only one
- * that can say who survived, and the award is split by that.
- */
-export function investigators(view: PayoutBuildView): { id: string; alive: boolean }[] {
-  const roster = view.session?.match.players ?? {};
-  const out: { id: string; alive: boolean }[] = [];
-  for (const [id, info] of Object.entries(roster)) {
-    if (info?.isBot) continue;
-    const dead =
-      view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true);
-    out.push({ id, alive: !dead });
-  }
-  // The machine playing is always part of the team, even before the lobby
-  // has said so.
-  if (!out.some((p) => p.id === view.selfId)) {
-    out.push({ id: view.selfId, alive: view.player?.dead !== true });
-  }
-  return out;
-}
-
-/**
- * How many investigators were still standing, the AI ones included.
- *
- * The survival bonus is about the team that came out of the building, so the
- * AI investigators count towards it even though they take no money.
- */
-export function survivorsCount(view: PayoutBuildView): number {
-  const roster = view.session?.match.players ?? {};
-  let alive = 0;
-  for (const id of Object.keys(roster)) {
-    const dead =
-      view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true);
-    if (!dead) alive++;
-  }
-  return alive;
 }
 
 /**

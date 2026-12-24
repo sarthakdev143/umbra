@@ -3728,6 +3728,64 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(crosshairSrc),
 );
 
+/* ------------------------------------- the extracted menu-restore seam stays out */
+
+const menuRestore = await import('../src/game/menu-restore.js');
+const menuRestoreSrc = readFileSync(repoPath('src', 'game', 'menu-restore.ts'), 'utf8');
+check(
+  'the menu-restore seam is its own module, imported by the host, with no path back',
+  typeof menuRestore.restoreMenu === 'function' &&
+    /from ['"]\.\/game\/menu-restore(?:\.js)?['"]/.test(source) &&
+    /restoreMenu\(menuRestoreView\)/.test(source) &&
+    !/function restoreMenu\b/.test(source) &&
+    !/\bG\./.test(menuRestoreSrc) &&
+    menuRestoreSrc.includes('restoreMenuScene({') &&
+    menuRestoreSrc.includes('removeLevelGroup: () => {') &&
+    menuRestoreSrc.includes(
+      'disposeLevelMaterials: () => view.level()?.materials?.dispose()',
+    ) &&
+    menuRestoreSrc.includes('clearLevel: () => view.clearLevel()') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(menuRestoreSrc),
+);
+
+{
+  type View = Parameters<typeof menuRestore.restoreMenu>[0];
+  const calls: string[] = [];
+  const nightGroup = { name: 'night' };
+  const menuGroup = { name: 'menu', parent: null };
+  const render = {
+    scene: {
+      remove: (o: { name?: string }) => calls.push('remove:' + o.name),
+      add: (o: { name?: string }) => calls.push('add:' + o.name),
+      getObjectByName: () => undefined,
+    },
+    camera: {} as never,
+    setFog: () => calls.push('fog'),
+    setTorchLit: (lit: boolean) => calls.push('torch:' + lit),
+  };
+  const view: View = {
+    render: () => render,
+    ghostAvatar: () => ({ despawn: () => calls.push('despawn') }),
+    liveProps: () => [],
+    phase: () => 'lobby',
+    carrying: () => null,
+    player: () => null,
+    level: () => ({
+      group: nightGroup as never,
+      materials: { dispose: () => calls.push('materials') },
+    }),
+    menuLevel: () => ({ group: menuGroup as never }),
+    clearLevel: () => calls.push('clearLevel'),
+  };
+  menuRestore.restoreMenu(view);
+  check(
+    'restoreMenu wires the host state into the menu-scene restore order',
+    calls.join('|') ===
+      'despawn|torch:true|remove:night|materials|clearLevel|add:menu|fog',
+    calls.join('|'),
+  );
+}
+
 /* ------------------------------------- the extracted menu-scene seam stays out */
 
 const menuScene = await import('../src/game/menu-scene.js');
@@ -3739,7 +3797,7 @@ check(
     /from ['"]\.\/game\/menu-scene(?:\.js)?['"]/.test(source) &&
     !/function (?:buildMenuScene|restoreMenuScene)\b/.test(source) &&
     /buildMenuScene\(\{/.test(source) &&
-    /restoreMenuScene\(\{/.test(source) &&
+    menuRestoreSrc.includes('restoreMenuScene({') &&
     !/\bG\./.test(menuSceneSrc) &&
     menuSceneSrc.includes("getObjectByName('exterior:ground')") &&
     menuSceneSrc.includes('setTorchLit(true)') &&
