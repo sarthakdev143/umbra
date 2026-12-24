@@ -124,6 +124,24 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionEventsSrc),
 );
 
+/* ------------------------------------- the session-acts seam stays out */
+
+const sessionActs = await import('../src/game/session-acts.js');
+const sessionActsSrc = readFileSync(repoPath('src', 'game', 'session-acts.ts'), 'utf8');
+check(
+  'the session-acts seam is its own module, imported by the host, with no path back',
+  typeof sessionActs.sessionActsCallbacks === 'function' &&
+    /from ['"]\.\/game\/session-acts(?:\.js)?['"]/.test(source) &&
+    /sessionActsCallbacks\(sessionActsView,/.test(source) &&
+    !/function sessionActsCallbacks\b/.test(source) &&
+    !/\bG\./.test(sessionActsSrc) &&
+    sessionActsSrc.includes('finiteVec') &&
+    sessionActsSrc.includes('nearSender') &&
+    sessionActsSrc.includes("'saltScatter'") &&
+    sessionActsSrc.includes('remoteCrucifix.push') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionActsSrc),
+);
+
 /* ------------------------------------- the extracted held-tool seam stays out */
 
 const heldTool = await import('../src/game/held-tool.js');
@@ -1011,6 +1029,387 @@ console.log('\nTHE SESSION-HOST CALLBACK ORDER');
       view.pendingEvents.length === 0,
     calls.join('|'),
   );
+}
+
+/* ------------------------------------------- the session-act authority keeps its order */
+
+console.log('\nTHE SESSION-ACT AUTHORITY ORDER');
+
+{
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const infos: string[] = [];
+  const oldWarn = console.warn;
+  const oldInfo = console.info;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  console.info = (...args: unknown[]) => {
+    infos.push(args.map(String).join(' '));
+  };
+  const reset = (): void => {
+    calls.length = 0;
+    warns.length = 0;
+    infos.length = 0;
+  };
+  const remote: Record<
+    string,
+    { x: number; y: number; z: number; dead: boolean; age: number }
+  > = {};
+  let tierDecay: number | undefined = 0.5;
+  let destroyedResult = false;
+  type View = Parameters<typeof sessionActs.sessionActsCallbacks>[0];
+  const view: View = {
+    session: {
+      transport: { isHost: true },
+      phase: 'in_game',
+      remotePoses: () => remote,
+      emit: (event) =>
+        calls.push(
+          'emit:' + event.kind + ':' + (event.id ?? '') + ':' + (event.pos?.x ?? ''),
+        ),
+      ghostId: 'spirit',
+    },
+    player: {
+      selfId: 'me',
+      position: { x: 0, y: 1, z: 0 },
+      dead: false,
+      deadPlayers: new Set<string>(),
+    },
+    equipment: {
+      system: {
+        scatterSaltAt: (pos) => calls.push('scatter:' + pos.x),
+      },
+      remoteSalt: [],
+      remoteCrucifix: [],
+    },
+    objectives: {
+      objectiveKind: 'bone',
+      carrierId: null,
+      photographedBy: new Set<string>(),
+      smudgedBy: new Set<string>(),
+      destroyed: () => {
+        calls.push('destroyed');
+        return destroyedResult;
+      },
+    },
+    ghost: {
+      state: { pos: { x: 10, y: 0, z: 10 } },
+      controller: { id: 'spirit' },
+      factory: {
+        applySmudge: (controller, pos, seconds) =>
+          calls.push(
+            'smudge:' +
+              ((controller as { id?: string }).id ?? '') +
+              ':' +
+              pos.x +
+              ':' +
+              seconds,
+          ),
+      },
+      roster: [
+        { id: 'spirit', name: 'Spirit' },
+        { id: 'demon', name: 'Demon' },
+      ],
+    },
+    world: { vanSpawn: { x: 2, y: 1, z: 2 } },
+    ui: { toast: (text) => calls.push('toast:' + text) },
+  };
+  const cb = sessionActs.sessionActsCallbacks(view, {
+    finishMatch: (outcome, reason) => {
+      calls.push('finish:' + outcome + ':' + reason);
+      return Promise.resolve();
+    },
+    objectiveWonText: () => {
+      calls.push('wonText');
+      return 'WON:' + view.objectives.objectiveKind;
+    },
+    dropRemoteCrucifix: (id) => {
+      calls.push('drop:' + id);
+      for (let i = view.equipment.remoteCrucifix.length - 1; i >= 0; i--) {
+        if (view.equipment.remoteCrucifix[i].by === id) {
+          view.equipment.remoteCrucifix.splice(i, 1);
+        }
+      }
+    },
+    currentTier: () => (tierDecay === undefined ? undefined : { itemDecay: tierDecay }),
+  });
+
+  view.session.transport = { isHost: false };
+  cb.onAct?.('guest', 'crucifix', { pos: { x: 0, y: 1, z: 0 } });
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  cb.onAct?.('guest', 'permadeath', {});
+  cb.onAct?.('guest', 'saltScatter', { pos: { x: 3, y: 0, z: 0 } });
+  cb.onAct?.('guest', 'identify', { ghostId: 'spirit' });
+  check(
+    'a non-host applies saltScatter only: the other acts stop at the host gate',
+    calls.join('|') === 'scatter:3|emit:saltBreak::3' &&
+      infos.join('|') === '[umbra] identify act spirit phase in_game' &&
+      warns.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  reset();
+  view.session.transport = { isHost: true };
+  cb.onAct?.('me', 'crucifix', { pos: { x: 0, y: 1, z: 0 } });
+  cb.onAct?.('me', 'smudge', { pos: { x: 0, y: 1, z: 0 } });
+  cb.onAct?.('me', 'salt', { pos: { x: 0, y: 1, z: 0 } });
+  check(
+    'the host ignores its own remote acts after the host gate',
+    calls.length === 0 && warns.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  reset();
+  view.session.phase = 'lobby';
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  cb.onAct?.('guest', 'permadeath', {});
+  cb.onAct?.('guest', 'identify', { ghostId: 'spirit' });
+  view.session.phase = 'in_game';
+  check(
+    'objective, permadeath and identify stop outside in_game without rejecting',
+    calls.length === 0 && warns.length === 0 && infos.length === 1,
+    calls.join('|') || 'no calls',
+  );
+
+  reset();
+  view.objectives.objectiveKind = 'bone';
+  view.objectives.carrierId = null;
+  remote.guest = { x: 20, y: 1, z: 20, dead: false, age: 0 };
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  check(
+    'a remote done without carrier, van proximity or facts is rejected',
+    calls.length === 0 &&
+      warns.join('|') === '[host] rejected objective done act from guest',
+    warns.join('|') || 'no warnings',
+  );
+
+  reset();
+  remote.guest = { x: 4, y: 1, z: 4, dead: false, age: 0 };
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  check(
+    'a remote done with the host pose near the van wins the contract',
+    calls.join('|') === 'wonText|finish:win:WON:bone',
+    calls.join('|'),
+  );
+
+  reset();
+  view.objectives.carrierId = 'guest';
+  remote.guest = { x: 20, y: 1, z: 20, dead: false, age: 0 };
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  check(
+    'the host-known carrier wins the contract without a pose check',
+    calls.join('|') === 'wonText|finish:win:WON:bone',
+    calls.join('|'),
+  );
+
+  reset();
+  view.objectives.objectiveKind = 'identify';
+  view.objectives.carrierId = null;
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  check(
+    'an identify contract ignores the objective act entirely',
+    calls.length === 0 && warns.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  reset();
+  view.objectives.objectiveKind = 'photo';
+  view.objectives.photographedBy.clear();
+  remote.guest = { x: 50, y: 1, z: 50, dead: false, age: 0 };
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  const photoRejected = calls.length === 0;
+  reset();
+  view.objectives.photographedBy.add('guest');
+  cb.onAct?.('guest', 'objective', { state: 'done' });
+  check(
+    'the photo objective is corroborated only by the actor set or ghost range',
+    photoRejected &&
+      calls.join('|') === 'wonText|finish:win:WON:photo' &&
+      warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  view.objectives.objectiveKind = 'bone';
+  view.objectives.carrierId = null;
+  destroyedResult = false;
+  cb.onAct?.('guest', 'objective', { state: 'lost' });
+  const lostRejected = calls.join('|') === 'destroyed';
+  reset();
+  destroyedResult = true;
+  cb.onAct?.('guest', 'objective', { state: 'lost' });
+  check(
+    'a lost objective is rejected until the host saw it destroyed, then loses',
+    lostRejected &&
+      calls.join('|') ===
+        'destroyed|finish:loss:' + t('results.reason.objectiveLost') &&
+      warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  view.player.deadPlayers.clear();
+  view.player.dead = false;
+  remote.guest = { x: 20, y: 1, z: 20, dead: false, age: 0 };
+  cb.onAct?.('guest', 'permadeath', {});
+  const deadRejected =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected permadeath act from guest';
+  reset();
+  view.player.deadPlayers.add('guest');
+  cb.onAct?.('guest', 'permadeath', {});
+  const deadAccepted =
+    calls.join('|') === 'finish:loss:' + t('results.reason.caughtLast');
+  reset();
+  view.player.deadPlayers.clear();
+  remote.guest.dead = true;
+  cb.onAct?.('guest', 'permadeath', {});
+  check(
+    'permadeath requires a believed dead sender: dead list or dead pose',
+    deadRejected &&
+      deadAccepted &&
+      calls.join('|') === 'finish:loss:' + t('results.reason.caughtLast') &&
+      warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  view.objectives.objectiveKind = 'bone';
+  view.session.ghostId = 'spirit';
+  cb.onAct?.('guest', 'identify', { ghostId: 'demon' });
+  const wrongGhost =
+    calls.join('|') === 'toast:' + t('toast.notTheGhost') &&
+    infos.join('|') === '[umbra] identify act demon phase in_game';
+  reset();
+  cb.onAct?.('guest', 'identify', { ghostId: 'spirit' });
+  check(
+    'identify names the real ghost, refuses another and wins on the true name',
+    wrongGhost &&
+      calls.join('|') ===
+        'finish:win:' + t('results.reason.identified', { name: 'Spirit' }) &&
+      warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  remote.guest = { x: 5, y: 1, z: 5, dead: false, age: 0 };
+  view.equipment.remoteCrucifix.length = 0;
+  cb.onAct?.('guest', 'crucifix', { down: true });
+  check(
+    'a crucifix down act drops before any position check',
+    calls.join('|') === 'drop:guest' && warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  view.equipment.remoteCrucifix.push({
+    pos: { x: 6, y: 1, z: 6 },
+    radius: 4,
+    by: 'guest',
+  });
+  cb.onAct?.('guest', 'crucifix', { pos: { x: 5, y: 1, z: 5 }, radius: Infinity });
+  const badRadius =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected crucifix act from guest' &&
+    view.equipment.remoteCrucifix.length === 1;
+  reset();
+  cb.onAct?.('guest', 'crucifix', { pos: { x: NaN, y: 1, z: 5 } });
+  const badPos =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected crucifix act from guest' &&
+    view.equipment.remoteCrucifix.length === 1;
+  reset();
+  cb.onAct?.('guest', 'crucifix', { pos: { x: 50, y: 1, z: 50 } });
+  const farCrucifix =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected crucifix act from guest' &&
+    view.equipment.remoteCrucifix.length === 1;
+  check(
+    'a bad radius, bad pos or far crucifix rejects before dropping the old one',
+    badRadius && badPos && farCrucifix,
+    warns.join('|') || 'no warnings',
+  );
+
+  reset();
+  cb.onAct?.('guest', 'crucifix', { pos: { x: 5, y: 1, z: 5 }, radius: 99 });
+  const raised = view.equipment.remoteCrucifix[0];
+  const clamped = calls.join('|') === 'drop:guest';
+  reset();
+  cb.onAct?.('guest', 'crucifix', { pos: { x: 5, y: 1, z: 5 } });
+  check(
+    'a fresh crucifix drops the old one then pushes the clamped radius',
+    clamped &&
+      raised?.radius === 7 &&
+      raised?.by === 'guest' &&
+      raised?.pos.x === 5 &&
+      view.equipment.remoteCrucifix.length === 1 &&
+      view.equipment.remoteCrucifix[0]?.radius === 4 &&
+      calls.join('|') === 'drop:guest' &&
+      warns.length === 0,
+    calls.join('|'),
+  );
+
+  reset();
+  remote.guest = { x: 5, y: 1, z: 5, dead: false, age: 0 };
+  tierDecay = 0.5;
+  cb.onAct?.('guest', 'smudge', { pos: { x: 5, y: 1, z: 5 }, seconds: 999 });
+  const tiered =
+    calls.join('|') === 'smudge:spirit:5:264|emit:smudge:guest:5' && warns.length === 0;
+  reset();
+  tierDecay = undefined;
+  cb.onAct?.('guest', 'smudge', { pos: { x: 5, y: 1, z: 5 }, seconds: 999 });
+  const fallback =
+    calls.join('|') === 'smudge:spirit:5:176|emit:smudge:guest:5' && warns.length === 0;
+  reset();
+  cb.onAct?.('guest', 'smudge', { pos: { x: 5, y: 1, z: 5 } });
+  const defaultSmudge = calls.join('|') === 'smudge:spirit:5:6|emit:smudge:guest:5';
+  reset();
+  cb.onAct?.('guest', 'smudge', { pos: { x: 5, y: 1, z: 5 }, seconds: Infinity });
+  check(
+    'smudge clamps seconds by tier and defaults to 6, rejecting a bad seconds',
+    tiered &&
+      fallback &&
+      defaultSmudge &&
+      calls.length === 0 &&
+      warns.join('|') === '[host] rejected smudge act from guest',
+    warns.join('|') || 'no warnings',
+  );
+
+  reset();
+  view.equipment.remoteSalt.length = 0;
+  cb.onAct?.('guest', 'salt', { pos: { x: 5, y: 1, z: 5 }, radius: 99 });
+  const clampedSalt = view.equipment.remoteSalt[0];
+  const saltClampedCalls = calls.length === 0 && warns.length === 0;
+  reset();
+  view.equipment.remoteSalt.length = 0;
+  cb.onAct?.('guest', 'salt', { pos: { x: 5, y: 1, z: 5 } });
+  const defaultSalt = view.equipment.remoteSalt[0];
+  const saltDefaultCalls = calls.length === 0 && warns.length === 0;
+  reset();
+  cb.onAct?.('guest', 'salt', { pos: { x: 5, y: 1, z: 5 }, radius: Infinity });
+  const badSaltRadiusRejected =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected salt act from guest' &&
+    view.equipment.remoteSalt.length === 1;
+  reset();
+  delete remote.guest;
+  cb.onAct?.('guest', 'salt', { pos: { x: 99, y: 1, z: 99 }, radius: 1 });
+  check(
+    'salt pushes clamped/default radii, rejects a bad radius, and accepts an unknown pose',
+    saltClampedCalls &&
+      clampedSalt?.radius === 2 &&
+      saltDefaultCalls &&
+      defaultSalt?.radius === 1.2 &&
+      badSaltRadiusRejected &&
+      view.equipment.remoteSalt.length === 2 &&
+      view.equipment.remoteSalt[1]?.pos.x === 99 &&
+      warns.length === 0,
+    JSON.stringify(view.equipment.remoteSalt.map((s) => s.radius)),
+  );
+
+  console.warn = oldWarn;
+  console.info = oldInfo;
 }
 
 /* ------------------------------------------- the action dispatch keeps its order */
