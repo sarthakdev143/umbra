@@ -1156,10 +1156,11 @@ function functionBody(source: string, name: string): string {
 }
 
 const mainSource = readFileSync('src/main.ts', 'utf8');
+const contractPublishSource = readFileSync('src/game/contract-publish.ts', 'utf8');
 const startMatch = functionBody(mainSource, 'startMatch');
 const enterMatch = functionBody(mainSource, 'enterMatch');
-const publishContract = functionBody(mainSource, 'publishContract');
-const placementFor = functionBody(mainSource, 'placementFor');
+const publishContract = functionBody(contractPublishSource, 'publishContract');
+const placementFor = functionBody(contractPublishSource, 'placementFor');
 
 const askedAt = startMatch.indexOf('generateContract(');
 const enteredAt = startMatch.indexOf('enterMatch(');

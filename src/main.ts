@@ -60,6 +60,13 @@ import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
 import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
 import { refreshLobby, type LobbyRefreshView } from './game/lobby-refresh';
 import {
+  contractOf,
+  placementFor,
+  publishContract,
+  syncContractItem,
+  type ContractPublishView,
+} from './game/contract-publish';
+import {
   POSE_KEY,
   publishPose,
   rescueFallenPlayer,
@@ -86,11 +93,7 @@ import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
 import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
-import {
-  OBJECTIVE_LABELS,
-  type ObjectiveKind,
-  type PublishedContract,
-} from './game/match';
+import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
@@ -1756,104 +1759,16 @@ const lobbyRefreshView: LobbyRefreshView = {
   createOption: () => document.createElement('option'),
 };
 
-/* ----------------------------------------------------------- match start */
-
-/**
- * The contract of the night being played.
- *
- * It is built from the seed, the map, the tier, the objective and the ghost,
- * and every one of those is known to the whole room, so the host and every
- * client build the same contract and put the objective item in the same
- * place. The generator refuses a contract it cannot prove, and a refused
- * contract is not played.
- */
-function contractOf(mapId: string, seed: number): ContractLike | null {
-  if (!G.contractFactory) return null;
-  const result = G.contractFactory.generateContract({
-    seed,
-    difficulty: G.difficulty,
-    mapId,
-    ghostId: G.session?.match.ghostId ?? undefined,
-    objective: G.objectiveKind,
-    survivors: Math.max(1, survivorsCount()),
-  });
-  if (!result.ok) return null;
-  return result.contract ?? null;
-}
-
-/**
- * Publish the contract of the night.
- *
- * The host is the machine that proved the contract, so the host is the one
- * that says where the objective item goes. The clients are told before the
- * night starts, so the bone stands in the same place on every machine.
- *
- * @param seed the seed the night was built from
- * @param mapId the building the night is played in
- */
-function publishContract(seed: number, mapId: string): void {
-  const item = G.contract?.item ?? null;
-  const published: PublishedContract = {
-    seed,
-    mapId,
-    objective: G.objectiveKind,
-    item: item ? { kind: item.kind as ObjectiveKind, pos: { ...item.pos } } : null,
-  };
-  // The placement travels inside the state, so the same publication that
-  // tells a machine the night also tells it where the objective item goes.
-  if (G.session) {
-    G.session.match.contract = published;
-    G.session.publishState();
-  }
-}
-
-/**
- * Keep the published placement honest about the item's live state.
- *
- * The published contract is a copy made at publish time (its item pos was
- * copied out of the proof contract), so refreshing its carrierId/pos here
- * cannot disturb the proof or any machine that already spawned its item
- * from it. The host calls this when the item changes hands or is lost;
- * the next state publication — this helper's caller publishes right
- * after — carries it to the room, and a takeover adopts from it.
- */
-function syncContractItem(): void {
-  const published = G.session?.match.contract;
-  const live = G.objectives?.item;
-  if (!published?.item || !live) return;
-  published.item.carrierId = G.objectives?.carrierId ?? null;
-  published.item.pos = { ...live.pos };
-}
-
-/**
- * The contract for the night being played, when the room told us one.
- *
- * The host publishes the contract before the night begins, so the placement
- * is here by the time the state says the match has started. A contract for
- * another night is no contract for this one.
- *
- * @param mapId the building this night is played in
- * @param seed the seed this night was built from
- * @returns the published contract, or null when the room has not said
- */
-function placementFor(mapId: string, seed: number): PublishedContract | null {
-  // The state is the room's word and it arrives off the wire, so the placement
-  // is read the way the state is read: the shape this machine can stand an item
-  // in, or nothing. There is no other place the placement lives.
-  const published = G.session?.match.contract;
-  if (!published) return null;
-  if (published.seed !== seed || published.mapId !== mapId) return null;
-  if (!OBJECTIVE_LABELS[published.objective]) return null;
-  const item = published.item;
-  if (item) {
-    if (!OBJECTIVE_LABELS[item.kind]) return null;
-    const p = item.pos;
-    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
-      return null;
-    }
-  }
-  return published;
-}
+/** The host state and session the contract publication helpers read and write. */
+const contractPublishView: ContractPublishView = {
+  contractFactory: () => G.contractFactory,
+  session: () => G.session,
+  difficulty: () => G.difficulty,
+  objectiveKind: () => G.objectiveKind,
+  survivors: () => survivorsCount(),
+  contract: () => G.contract,
+  objectives: () => G.objectives,
+};
 
 async function startMatch(): Promise<void> {
   if (!G.transport?.isHost || !G.session) return;
@@ -1941,7 +1856,7 @@ async function startMatch(): Promise<void> {
   // The contract travels to the clients before the night begins: the objective
   // item has to stand in the same place on every machine, and the place is
   // the one the contract names.
-  publishContract(seed, G.mapId);
+  publishContract(contractPublishView, seed, G.mapId);
 
   if (!(await enterMatch(G.mapId, seed))) return;
 
@@ -2046,7 +1961,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // never regenerated locally: local inputs can diverge from the host's,
   // so warn loudly and skip the item this pass - an absent item beats a
   // wrong-place item. Regenerating via contractOf is solo-only (no session).
-  const published = placementFor(mapId, seed);
+  const published = placementFor(contractPublishView, mapId, seed);
   const kind = (published?.objective ?? G.objectiveKind) as ObjectiveKind;
   G.objectives = G.objectiveFactory ? G.objectiveFactory.createObjectiveSystem() : null;
   if (
@@ -2057,7 +1972,10 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
     // the investigators can walk to, so the objective can be finished.
     const publishedPos = published?.item?.pos;
     const place =
-      publishedPos ?? (!G.session ? contractOf(mapId, seed)?.item?.pos : undefined);
+      publishedPos ??
+      (!G.session
+        ? contractOf(contractPublishView, mapId, seed)?.item?.pos
+        : undefined);
     if (!place && G.session) {
       console.warn(
         '[main] host contract carried no objective-item placement for ' +
@@ -3020,7 +2938,7 @@ const framePartsView: FramePartsView = {
   },
   random: sharedRandom,
   emit: (event) => G.session?.emit(event),
-  syncContractItem,
+  syncContractItem: () => syncContractItem(contractPublishView),
   publishState: () => G.session?.publishState(),
   inGame: () => G.phase === 'in_game',
   objectiveComplete,

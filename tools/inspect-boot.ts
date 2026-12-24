@@ -1924,6 +1924,207 @@ check(
   );
 }
 
+/* ------------------------------------- the contract-publish seam stays out */
+
+const contractPublish = await import('../src/game/contract-publish.js');
+const contractPublishSrc = readFileSync(
+  repoPath('src', 'game', 'contract-publish.ts'),
+  'utf8',
+);
+check(
+  'the contract-publish seam is its own module, imported by the host, with no path back',
+  typeof contractPublish.contractOf === 'function' &&
+    typeof contractPublish.publishContract === 'function' &&
+    typeof contractPublish.syncContractItem === 'function' &&
+    typeof contractPublish.placementFor === 'function' &&
+    /from ['"]\.\/game\/contract-publish(?:\.js)?['"]/.test(source) &&
+    /contractOf\(contractPublishView, mapId, seed\)/.test(source) &&
+    /publishContract\(contractPublishView, seed, G\.mapId\)/.test(source) &&
+    /syncContractItem\(contractPublishView\)/.test(source) &&
+    /placementFor\(contractPublishView, mapId, seed\)/.test(source) &&
+    !/function (?:contractOf|publishContract|syncContractItem|placementFor)\b/.test(
+      source,
+    ) &&
+    !/\bG\./.test(contractPublishSrc) &&
+    contractPublishSrc.includes('OBJECTIVE_LABELS[published.objective]') &&
+    contractPublishSrc.includes('session.match.contract = published') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(contractPublishSrc),
+);
+
+{
+  type View = Parameters<typeof contractPublish.publishContract>[0];
+  const calls: string[] = [];
+  let contract: ReturnType<View['contract']> = {
+    item: { kind: 'bone', pos: { x: 1, y: 0, z: 2 } },
+  };
+  const objectiveKind = 'bone' as ReturnType<View['objectiveKind']>;
+  const difficulty = 'medium' as ReturnType<View['difficulty']>;
+  let survivors = 2;
+  let sessionOpen = true;
+  const session: NonNullable<ReturnType<View['session']>> = {
+    match: { contract: null, ghostId: 'spirit' },
+    publishState: () =>
+      calls.push('publish:' + (session.match.contract?.seed ?? 'none')),
+  };
+  let live: {
+    pos: { x: number; y: number; z: number };
+    carrierId: string | null;
+  } | null = {
+    pos: { x: 1, y: 0, z: 3 },
+    carrierId: 'me',
+  };
+  let factory: NonNullable<ReturnType<View['contractFactory']>> | null = {
+    generateContract: (request) => {
+      calls.push(
+        'generate:' +
+          request.seed +
+          ':' +
+          request.mapId +
+          ':' +
+          request.ghostId +
+          ':' +
+          request.difficulty +
+          ':' +
+          request.objective +
+          ':' +
+          request.survivors,
+      );
+      if (request.seed === 13)
+        return { ok: false, refusal: { code: 'x', reason: 'no' } };
+      return { ok: true, contract: contract ?? undefined };
+    },
+  };
+  const view: View = {
+    contractFactory: () => factory,
+    session: () => (sessionOpen ? session : null),
+    difficulty: () => difficulty,
+    objectiveKind: () => objectiveKind,
+    survivors: () => survivors,
+    contract: () => contract,
+    objectives: () =>
+      live ? { item: { pos: live.pos }, carrierId: live.carrierId } : null,
+  };
+
+  contractPublish.publishContract(view, 42, 'mansion');
+  const written = session.match.contract;
+  const shape =
+    Object.keys(written ?? {}).join(',') +
+    '/' +
+    Object.keys(written?.item ?? {}).join(',');
+  const proofPos = contract?.item?.pos;
+  check(
+    'publishing writes the contract into the state, then publishes the state',
+    calls.join('|') === 'publish:42' &&
+      written?.seed === 42 &&
+      written?.mapId === 'mansion' &&
+      written?.objective === 'bone' &&
+      shape === 'seed,mapId,objective,item/kind,pos' &&
+      written?.item?.kind === 'bone' &&
+      written?.item?.pos.x === 1 &&
+      written?.item?.pos.y === 0 &&
+      written?.item?.pos.z === 2 &&
+      written?.item?.pos !== proofPos,
+    calls.join('|') + ' ' + shape,
+  );
+
+  contract = { item: null };
+  session.match.contract = null;
+  calls.length = 0;
+  contractPublish.publishContract(view, 42, 'mansion');
+  const nullItem = session.match.contract?.item === null;
+  calls.length = 0;
+  sessionOpen = false;
+  contractPublish.publishContract(view, 43, 'mansion');
+  const noSessionQuiet = calls.length === 0 && session.match.contract?.seed === 42;
+  sessionOpen = true;
+  check(
+    'a contract without an item publishes a null item and no session is silent',
+    nullItem && noSessionQuiet,
+    calls.join('|') || 'no calls',
+  );
+
+  contract = { item: { kind: 'bone', pos: { x: 1, y: 0, z: 2 } } };
+  contractPublish.publishContract(view, 42, 'mansion');
+  const placed = contractPublish.placementFor(view, 'mansion', 42);
+  const wrongSeed = contractPublish.placementFor(view, 'mansion', 43);
+  const wrongMap = contractPublish.placementFor(view, 'school', 42);
+  session.match.contract = { ...session.match.contract!, objective: 'bogus' as never };
+  const badObjective = contractPublish.placementFor(view, 'mansion', 42);
+  session.match.contract = {
+    seed: 42,
+    mapId: 'mansion',
+    objective: 'bone',
+    item: { kind: 'bogus' as never, pos: { x: 0, y: 0, z: 0 } },
+  };
+  const badItemKind = contractPublish.placementFor(view, 'mansion', 42);
+  session.match.contract = {
+    seed: 42,
+    mapId: 'mansion',
+    objective: 'bone',
+    item: { kind: 'bone', pos: { x: Number.NaN, y: 0, z: 0 } },
+  };
+  const badPos = contractPublish.placementFor(view, 'mansion', 42);
+  session.match.contract = {
+    seed: 42,
+    mapId: 'mansion',
+    objective: 'bone',
+    item: null,
+  };
+  const noItem = contractPublish.placementFor(view, 'mansion', 42);
+  check(
+    'placementFor keeps the placement to its own night and rejects a malformed shape',
+    placed?.item?.kind === 'bone' &&
+      wrongSeed === null &&
+      wrongMap === null &&
+      badObjective === null &&
+      badItemKind === null &&
+      badPos === null &&
+      noItem?.item === null,
+    `${placed?.item?.kind} ${wrongSeed} ${wrongMap} ${badObjective} ${badItemKind} ${badPos} ${noItem?.item}`,
+  );
+
+  calls.length = 0;
+  survivors = 0;
+  const asked = contractPublish.contractOf(view, 'mansion', 77);
+  const askedCall = calls.join('|');
+  const refused = contractPublish.contractOf(view, 'mansion', 13);
+  factory = null;
+  const noFactory = contractPublish.contractOf(view, 'mansion', 77);
+  check(
+    'contractOf asks for the night with the room ghost and at least one survivor',
+    asked === contract &&
+      refused === null &&
+      noFactory === null &&
+      askedCall === 'generate:77:mansion:spirit:medium:bone:1',
+    askedCall,
+  );
+
+  contract = { item: { kind: 'bone', pos: { x: 1, y: 0, z: 2 } } };
+  live = { pos: { x: 1, y: 0, z: 3 }, carrierId: 'me' };
+  contractPublish.publishContract(view, 42, 'mansion');
+  const itemPos = session.match.contract?.item?.pos;
+  live.pos = { x: 3, y: 4, z: 5 };
+  live.carrierId = 'you';
+  contractPublish.syncContractItem(view);
+  const synced = session.match.contract?.item;
+  const copyKept = itemPos !== live.pos && synced?.pos !== live.pos;
+  const proofKept = contract?.item?.pos.x === 1 && contract?.item?.pos.z === 2;
+  live = null;
+  contractPublish.syncContractItem(view);
+  check(
+    'syncing the item copies the live pos and carrier without touching the proof or existing placement',
+    synced?.carrierId === 'you' &&
+      synced?.pos.x === 3 &&
+      synced?.pos.y === 4 &&
+      synced?.pos.z === 5 &&
+      copyKept &&
+      proofKept &&
+      itemPos?.x === 1 &&
+      session.match.contract?.item?.carrierId === 'you',
+    `${synced?.carrierId} ${synced?.pos.x},${synced?.pos.y},${synced?.pos.z}`,
+  );
+}
+
 {
   const calls: string[] = [];
   const warns: string[] = [];
