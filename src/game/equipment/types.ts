@@ -93,6 +93,14 @@ export interface EquipmentContext {
   upgrades?: Record<string, number>;
   /** Restore sanity, e.g. when the player takes a sanity pill. */
   restoreSanity?: (amount: number) => boolean;
+  /**
+   * Spend one use of a consumable. False when the wallet has none left.
+   *
+   * The wallet owns the consumables, so a tool that is thrown or raised has to
+   * ask before it goes: the equipment refuses the use when the answer is false
+   * instead of using something the player never paid for.
+   */
+  spend?: (tool: ToolId) => boolean;
   /** Is there line of sight to a world point? */
   lineOfSight: (pos: Vec3) => boolean;
   /** Distance to the nearest interactive prop of a kind, or Infinity. */
@@ -138,8 +146,16 @@ export interface EquipmentSystem {
   cycleSelection(delta: number): void;
   /** The reach of the raised crucifix, in metres. */
   readonly protectionRadius: number;
+  /** True when a raised crucifix protects this position. */
+  protectedAt(pos: Vec3): boolean;
+  /** Where the crucifix was raised, or null when none is raised. */
+  readonly holderPosition: Vec3 | null;
   /** The ghost walked over a pile: the salt is gone. */
   scatterSaltAt(pos: Vec3): void;
+  /** The salt piles on the floor, broken ones included until swept. */
+  readonly saltPileStates: readonly { pos: Vec3; radius: number; broken: boolean }[];
+  /** The smudges burning on the floor, and how long each has left. */
+  readonly smudgeStates: readonly { pos: Vec3; radius: number; t: number }[];
   /** Replace the carried loadout, e.g. from what the player bought. */
   setLoadout(items: ToolId[]): void;
   /** Apply the player's upgrade levels to the loadout. */

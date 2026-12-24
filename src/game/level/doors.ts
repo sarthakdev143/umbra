@@ -11,7 +11,7 @@ import type { Vec3 } from '../../core/types';
 import type { Rng } from '../../core/rng';
 import type { DoorDef } from '../data/schema';
 import type { OpeningSpec, StairPlan } from './types';
-import { GeoBuilder, boxGeometry } from './props';
+import { GeoBuilder, boxGeometry, mergeWorldGeometries } from './props';
 import { CELL, FLOOR_HEIGHT, STAIR_STEPS, WALL_THICKNESS } from './rooms';
 
 export interface OpeningPlacement {
@@ -54,25 +54,199 @@ function localBox(
   return geo;
 }
 
+/** Width of a door jamb; the hinge sits just inside the left one. */
+const JAMB = 0.085;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * Tints for the leaf's joinery. The whole leaf is one instanced geometry on
+ * the single `door` slot, so handles, hinges and panel mouldings are told
+ * apart by vertex colour (which multiplies the wood material) rather than by
+ * new material slots and draw calls.
+ */
+const LEAF_TINTS = {
+  core: new THREE.Color(0.5, 0.48, 0.46),
+  moulding: new THREE.Color(0.76, 0.74, 0.71),
+  field: new THREE.Color(0.9, 0.87, 0.84),
+  brass: new THREE.Color(2.3, 1.9, 1.15),
+  hinge: new THREE.Color(0.45, 0.44, 0.42),
+};
+
+/**
+ * Hinge-local leaf geometries, one per leaf size.
+ *
+ * The leaf is real joinery, not a slab: a recessed core behind stiles, rails
+ * and a centre muntin, four raised panels with a stepped field on both faces,
+ * lever handles on both faces and three hinge knuckles in the hinge gap. The
+ * whole assembly is one instanced mesh built out from the hinge, so turning
+ * the hinge swings it as one piece and every door of a size is one draw call.
+ */
+const leafShapes = new Map<string, THREE.BufferGeometry>();
+
+function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
+  const key = `${leafW.toFixed(3)}:${leafH.toFixed(3)}`;
+  const cached = leafShapes.get(key);
+  if (cached) return cached;
+
+  const parts: { geo: THREE.BufferGeometry; color?: THREE.Color }[] = [];
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    color?: THREE.Color,
+  ): void => {
+    const geo = boxGeometry(w, h, d);
+    geo.translate(x, y, z);
+    parts.push({ geo, color });
+  };
+
+  const stileW = clamp(leafW * 0.13, 0.07, 0.105);
+  const muntinW = 0.055;
+  const topRailH = 0.11;
+  const bottomRailH = clamp(leafH * 0.1, 0.16, 0.22);
+  const lockRailH = 0.13;
+  const lockY = leafH * 0.47;
+  const thickness = 0.045;
+  const cx = leafW / 2;
+
+  // Recessed core slab: the back of every panel opening.
+  addBox(leafW, leafH, 0.018, cx, leafH / 2, 0, LEAF_TINTS.core);
+  // Stiles, rails and the centre muntin stand proud of the core on both faces.
+  for (const x of [stileW / 2, leafW - stileW / 2]) {
+    addBox(stileW, leafH, thickness, x, leafH / 2, 0);
+  }
+  const railW = leafW - stileW * 2;
+  addBox(railW, topRailH, thickness, cx, leafH - topRailH / 2, 0);
+  addBox(railW, bottomRailH, thickness, cx, bottomRailH / 2, 0);
+  addBox(railW, lockRailH, thickness, cx, lockY, 0);
+  addBox(
+    muntinW,
+    leafH - topRailH - bottomRailH,
+    thickness,
+    cx,
+    (bottomRailH + (leafH - topRailH)) / 2,
+    0,
+  );
+
+  // Four raised panels with a stepped field; each box shows on both faces.
+  const colW = (railW - muntinW) / 2;
+  const rows = [
+    { y0: bottomRailH, y1: lockY - lockRailH / 2 },
+    { y0: lockY + lockRailH / 2, y1: leafH - topRailH },
+  ];
+  for (const colX of [stileW + colW / 2, leafW - stileW - colW / 2]) {
+    for (const row of rows) {
+      const cy = (row.y0 + row.y1) / 2;
+      const openH = row.y1 - row.y0;
+      const reveal = 0.014;
+      const mouldW = colW - reveal * 2;
+      const mouldH = openH - reveal * 2;
+      addBox(mouldW, mouldH, 0.024, colX, cy, 0, LEAF_TINTS.moulding);
+      addBox(mouldW - 0.05, mouldH - 0.05, 0.032, colX, cy, 0, LEAF_TINTS.field);
+    }
+  }
+
+  // Lever handles on both faces, on the lock stile at rail height.
+  const hx = leafW - stileW / 2;
+  const face = thickness / 2;
+  for (const side of [-1, 1]) {
+    const rose = new THREE.CylinderGeometry(0.03, 0.03, 0.01, 6);
+    rose.rotateX(Math.PI / 2);
+    rose.translate(hx, lockY, side * (face + 0.005));
+    parts.push({ geo: rose, color: LEAF_TINTS.brass });
+    const spindle = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 4);
+    spindle.rotateX(Math.PI / 2);
+    spindle.translate(hx, lockY, side * (face + 0.0275));
+    parts.push({ geo: spindle, color: LEAF_TINTS.brass });
+    // The lever lies along the face, pointing back toward the hinge.
+    addBox(
+      0.095,
+      0.018,
+      0.02,
+      hx - 0.038,
+      lockY,
+      side * (face + 0.048),
+      LEAF_TINTS.brass,
+    );
+  }
+
+  // Three hinge knuckles in the gap along the hinge edge.
+  for (const hy of [0.2, leafH / 2, leafH - 0.2]) {
+    const knuckle = new THREE.CylinderGeometry(0.012, 0.012, 0.1, 4);
+    knuckle.translate(-0.008, hy, 0);
+    parts.push({ geo: knuckle, color: LEAF_TINTS.hinge });
+  }
+
+  const merged = mergeWorldGeometries(parts);
+  leafShapes.set(key, merged);
+  return merged;
+}
+
+/** A door's hinge transform in world space, at swing angle `angle` (0 = closed, door.theta = open). */
+function leafMatrixAt(door: DoorDef, angle: number): THREE.Matrix4 {
+  const hinge = -door.width / 2 + JAMB;
+  const cos = Math.cos(door.rotY);
+  const sin = Math.sin(door.rotY);
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(
+      door.pos.x + hinge * cos,
+      door.pos.y + 0.014,
+      door.pos.z - hinge * sin,
+    ),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, door.rotY + angle, 0)),
+    new THREE.Vector3(1, 1, 1),
+  );
+}
+
+/** A door's hinge transform in world space, at its open or closed angle. */
+function leafMatrix(door: DoorDef, open: boolean): THREE.Matrix4 {
+  return leafMatrixAt(door, open ? (door.theta ?? 0) : 0);
+}
+
+/** How long a door takes to swing between its endpoints, in seconds. */
+export const DOOR_SWING_SECONDS = 0.75;
+
+/**
+ * How long a slammed door takes to shut, in seconds. A slam is a
+ * jumpscare beat, not a swing: the leaf accelerates into the frame, hits
+ * hard at 80% of the beat, rebounds a few degrees and settles shut by the
+ * end of it.
+ */
+export const DOOR_SLAM_SECONDS = 0.15;
+
+/** One doorway as built: its data, its leaf shape and the leaf's start transform. */
+export interface BuiltDoor {
+  door: DoorDef;
+  /** Hinge-local leaf geometry, shared by every door of the same size. */
+  leaf: THREE.BufferGeometry;
+  /** World matrix of the leaf at its starting angle. */
+  leafMatrix: THREE.Matrix4;
+}
+
 /** Builds the door frame, the leaf and the DoorDef for one doorway. */
 export function buildDoor(
   geo: GeoBuilder,
   placement: OpeningPlacement,
   rng: Rng,
-): DoorDef {
+): BuiltDoor {
   const { centre, rotY, width, height, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.05;
-  const jamb = 0.085;
 
-  // Frame.
+  // Frame: two jambs and a head lining the opening through the wall.
   geo.add(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      -width / 2 + jamb / 2,
+      -width / 2 + JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -84,10 +258,10 @@ export function buildDoor(
     'trim',
     localBox(
       'trim',
-      jamb,
+      JAMB,
       height,
       frameT,
-      width / 2 - jamb / 2,
+      width / 2 - JAMB / 2,
       height / 2,
       0,
       rotY,
@@ -97,63 +271,432 @@ export function buildDoor(
   );
   geo.add(
     'trim',
-    localBox('trim', width, jamb, frameT, 0, height - jamb / 2, 0, rotY, centre, baseY),
+    localBox('trim', width, JAMB, frameT, 0, height - JAMB / 2, 0, rotY, centre, baseY),
   );
 
-  // Leaf, hinged on the left jamb and standing slightly open.
-  const leafW = width - jamb * 2 - 0.01;
-  const leafH = height - jamb - 0.02;
-  const theta = rng.float(0.22, 1.15);
-  const hinge = -width / 2 + jamb;
-  const leaf = boxGeometry(leafW, leafH, 0.045);
-  leaf.translate(leafW / 2, leafH / 2, 0);
-  leaf.rotateY(theta);
-  leaf.rotateY(rotY);
-  const cos = Math.cos(rotY);
-  const sin = Math.sin(rotY);
-  leaf.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('door', leaf);
-
-  // Panelled detail so the leaf does not read as a slab.
-  const panelW = leafW - 0.16;
-  const panelH = leafH * 0.36;
-  for (const py of [leafH * 0.3, leafH * 0.68]) {
-    const panel = boxGeometry(panelW, panelH, 0.012);
-    panel.translate(leafW / 2, py, 0);
-    panel.rotateY(theta);
-    panel.rotateY(rotY);
-    panel.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-    // The panels are a shade darker than the leaf, or the door reads as a
-    // flat slab of paint with no joinery on it.
-    geo.add('door', panel, new THREE.Color(0x8a8a8a));
+  // Architrave on both faces of the wall, casing the opening past the jambs.
+  const casing = 0.07;
+  const casingT = 0.02;
+  for (const side of [-1, 1]) {
+    const z = side * (WALL_THICKNESS / 2 + casingT / 2);
+    for (const sx of [-1, 1]) {
+      geo.add(
+        'trim',
+        localBox(
+          'trim',
+          casing,
+          height + casing,
+          casingT,
+          sx * (width / 2 + casing / 2),
+          (height + casing) / 2,
+          z,
+          rotY,
+          centre,
+          baseY,
+        ),
+      );
+    }
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        width + casing * 2,
+        casing,
+        casingT,
+        0,
+        height + casing / 2,
+        z,
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
   }
 
-  // Handle.
-  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
-  handle.rotateX(Math.PI / 2);
-  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
-  handle.rotateY(theta);
-  handle.rotateY(rotY);
-  handle.translate(centre.x + hinge * cos, baseY + 0.01, centre.z - hinge * sin);
-  geo.add('metal', handle);
+  // Threshold strip across the foot of the doorway.
+  geo.add(
+    'trim',
+    localBox('trim', width, 0.012, frameT, 0, 0.006, 0, rotY, centre, baseY),
+    new THREE.Color(0.72, 0.7, 0.66),
+  );
 
-  return {
+  // Leaf, hinged on the left jamb: an open door stands ajar, a closed one sits
+  // in its frame.
+  const leafW = width - JAMB * 2 - 0.01;
+  const leafH = height - JAMB - 0.02;
+  const open = rng.bool(0.55);
+  // The angle the leaf swings through when it is opened. Every door carries
+  // one, open or not, or a door the ghost opens would have nowhere to go.
+  const theta = rng.float(0.22, 1.15);
+
+  const startAngle = open ? theta : 0;
+  const state = {
+    open,
+    angle: startAngle,
+    from: startAngle,
+    target: startAngle,
+    elapsed: DOOR_SWING_SECONDS,
+    duration: DOOR_SWING_SECONDS,
+    owner: 'proximity' as 'ghost' | 'proximity',
+    proxOpened: false,
+    proxInside: false,
+    proxBlocked: false,
+  };
+  const door: DoorDef = {
     id: placement.id,
     pos: { x: centre.x, y: baseY, z: centre.z },
     rotY,
     width,
     height,
-    open: rng.bool(0.55),
-    locked: false,
+    theta,
+    get open(): boolean {
+      return state.open;
+    },
+    // Anything that opens a door - the ghost, a net event - writes door.open,
+    // so the write turns the leaf instead of a separate call having to be
+    // remembered at every site.
+    set open(value: boolean) {
+      swingDoor(door, value);
+    },
   };
+  states.set(door, state);
+  allDoors.add(door);
+  return { door, leaf: leafShape(leafW, leafH), leafMatrix: leafMatrix(door, open) };
 }
 
-/** Builds a window frame, glass and sill. The glass gets a collider. */
-export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void {
-  const { centre, rotY, width, height, sill, baseY } = placement;
-  const frameT = WALL_THICKNESS + 0.06;
-  const bar = 0.055;
+/** Where a door's leaf sits in the building's instanced leaf mesh. */
+interface LeafSeat {
+  mesh: THREE.InstancedMesh;
+  index: number;
+}
 
+const seats = new WeakMap<DoorDef, LeafSeat>();
+
+/** Per-door swing state for every door the generator built, behind its `open` accessor. */
+interface DoorState {
+  open: boolean;
+  /** Current swing angle: 0 closed, door.theta open. */
+  angle: number;
+  /** Angle the current swing started from. */
+  from: number;
+  /** Angle the current swing is heading to. */
+  target: number;
+  /** Seconds elapsed in the current swing. */
+  elapsed: number;
+  /** Seconds the current swing takes in total. */
+  duration: number;
+  /** Who drives this leaf's target: ghost truth, or local proximity. */
+  owner: 'ghost' | 'proximity';
+  /** True when proximity opened this door (so proximity may close it). */
+  proxOpened: boolean;
+  /** Latched while the local player is inside the proximity range. */
+  proxInside: boolean;
+  /**
+   * Set when the ghost acted while the player was inside: proximity
+   * must not reopen until the player leaves range entirely.
+   */
+  proxBlocked: boolean;
+}
+
+/** Every door the generator built, for the proximity pass. */
+const allDoors = new Set<DoorDef>();
+
+/**
+ * How close the local player must be to a closed door for it to swing
+ * open on approach: a leaf is ~0.9 m wide and the player walks 2.6 m/s,
+ * so at 1.6 m from the doorway centre the leaf is most of the way open
+ * (0.75 s swing) before the capsule reaches it.
+ */
+export const PROXIMITY_RANGE = 1.6;
+
+/** Extra distance beyond PROXIMITY_RANGE before proximity lets go. */
+export const PROXIMITY_HYSTERESIS = 0.6;
+
+const states = new WeakMap<DoorDef, DoorState>();
+
+/** Doors mid-swing, advanced by updateDoors and dropped when settled. */
+const swingingDoors = new Set<DoorDef>();
+
+/**
+ * Doors mid-write in swingDoor(), so a door with no state does not re-enter
+ * itself forever through its own `open` setter.
+ */
+const swinging = new WeakSet<DoorDef>();
+
+/** Puts a door in the instanced leaf mesh so swingDoor() can turn it. */
+export function attachDoorLeaf(
+  door: DoorDef,
+  mesh: THREE.InstancedMesh,
+  index: number,
+): void {
+  seats.set(door, { mesh, index });
+}
+
+/**
+ * Opens or closes a door and turns its leaf to match.
+ *
+ * Every leaf is one instance of the same mesh, so the whole building's doors
+ * cost one draw call; swinging one rewrites only its own instance matrix.
+ */
+/** Start (or retarget) a swing from the leaf's current angle. */
+function beginSwing(
+  door: DoorDef,
+  state: DoorState,
+  open: boolean,
+  seconds: number,
+): void {
+  state.from = state.angle;
+  state.target = open ? (door.theta ?? 0) : 0;
+  state.elapsed = 0;
+  state.duration =
+    Number.isFinite(seconds) && seconds > 0 ? seconds : DOOR_SWING_SECONDS;
+  swingingDoors.add(door);
+}
+
+export function swingDoor(
+  door: DoorDef,
+  open: boolean,
+  seconds: number = DOOR_SWING_SECONDS,
+): void {
+  const state = states.get(door);
+  if (state) {
+    // Already heading to (or settled at) that destination: nothing to do.
+    // The truth flag alone cannot decide this — proximity may have the
+    // leaf travelling the other way while the truth flag stays put.
+    if (state.open === open && state.target === (open ? (door.theta ?? 0) : 0)) return;
+    state.open = open;
+    // Ghost truth takes ownership: proximity must not reopen (or close)
+    // this leaf again until the player has left its range entirely.
+    state.owner = 'ghost';
+    state.proxOpened = false;
+    state.proxBlocked = state.proxInside;
+    // Set the destination only: updateDoors eases the leaf there over
+    // `seconds`, so a ghost toggle swings instead of snapping (and a
+    // slam, at DOOR_SLAM_SECONDS, arrives as a snap of its own).
+    beginSwing(door, state, open, seconds);
+    return;
+  }
+  if (!swinging.has(door)) {
+    // A door built elsewhere has no state, so the write re-enters this function.
+    swinging.add(door);
+    door.open = open;
+    swinging.delete(door);
+  }
+  const seat = seats.get(door);
+  if (!seat) return;
+  seat.mesh.setMatrixAt(seat.index, leafMatrix(door, open));
+  seat.mesh.instanceMatrix.needsUpdate = true;
+  // The mesh culls as one bounding sphere, so it has to cover where the leaf is now.
+  seat.mesh.computeBoundingSphere();
+}
+
+/**
+ * Opens or closes a door at its endpoint immediately, with no swing.
+ * For snapshot application: a door a late joiner receives must START at
+ * its published angle, not swing there as a storm of animation.
+ */
+export function snapDoor(door: DoorDef, open: boolean): void {
+  const state = states.get(door);
+  if (!state) {
+    swingDoor(door, open);
+    return;
+  }
+  const angle = open ? (door.theta ?? 0) : 0;
+  state.open = open;
+  state.owner = 'ghost';
+  state.proxOpened = false;
+  state.proxBlocked = state.proxInside;
+  state.angle = angle;
+  state.from = angle;
+  state.target = angle;
+  state.elapsed = DOOR_SWING_SECONDS;
+  state.duration = DOOR_SWING_SECONDS;
+  swingingDoors.delete(door);
+  const seat = seats.get(door);
+  if (!seat) return;
+  seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, angle));
+  seat.mesh.instanceMatrix.needsUpdate = true;
+  seat.mesh.computeBoundingSphere();
+}
+
+/** How close the local player must be to a door to be offered the toggle (mirrors the pickup reach). */
+export const DOOR_INTERACT_RANGE = 2.4;
+
+/** True when the door's leaf is heading open (its current destination). */
+export function doorTargetOpen(door: DoorDef): boolean {
+  const state = states.get(door);
+  return state ? state.target > 0 : door.open;
+}
+
+/**
+ * The door a player facing `yaw` from `pos` is looking at: the nearest
+ * doorway within reach whose centre lies in the front half-cone
+ * (cos ≥ 0.5, about 60°). Standing in the doorway counts as facing it.
+ */
+export function nearestDoorAt(
+  doors: readonly DoorDef[],
+  pos: Vec3,
+  yaw: number,
+  maxDist: number = DOOR_INTERACT_RANGE,
+): DoorDef | null {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  let best: DoorDef | null = null;
+  let bestDist = Infinity;
+  for (const door of doors) {
+    const dx = door.pos.x - pos.x;
+    const dz = door.pos.z - pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > maxDist || d >= bestDist) continue;
+    if (d > 1e-4 && (dx * fx + dz * fz) / d < 0.5) continue;
+    best = door;
+    bestDist = d;
+  }
+  return best;
+}
+
+/**
+ * A player's manual toggle: flips the leaf's destination (not the truth
+ * flag alone, so a proximity-opened door closes on E) and claims
+ * authoritative ownership, exactly as a ghost swing does — proximity
+ * will not fight it while the player stands in the doorway. Returns
+ * the new destination state. Doors are cosmetic (no colliders), so
+ * this needs no host validation: forged spam only reverses swings.
+ */
+export function toggleDoor(door: DoorDef): boolean {
+  const state = states.get(door);
+  if (!state) {
+    door.open = !door.open;
+    return door.open;
+  }
+  const nowOpen = !(state.target > 0);
+  state.open = nowOpen;
+  state.owner = 'ghost';
+  state.proxOpened = false;
+  state.proxBlocked = state.proxInside;
+  beginSwing(door, state, nowOpen, DOOR_SWING_SECONDS);
+  return nowOpen;
+}
+
+/**
+ * Eased fraction of the way from `from` to `target` for the current swing.
+ *
+ * A normal swing is a cubic ease-in-out: the leaf starts from rest and
+ * settles without a jolt. A closing slam accelerates into the frame, reaches
+ * the stop at 80% of the beat, rebounds a few degrees and settles by the end,
+ * so the impact reads even at DOOR_SLAM_SECONDS. Both end on the exact target.
+ */
+function swingFraction(state: DoorState): number {
+  const k = Math.min(1, state.elapsed / (state.duration ?? DOOR_SWING_SECONDS));
+  const slam = state.duration <= DOOR_SLAM_SECONDS + 1e-6 && state.target < state.from;
+  if (!slam) {
+    return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  }
+  const impact = 0.8;
+  if (k <= impact) return Math.pow(k / impact, 2.2);
+  const since = (k - impact) / (1 - impact);
+  return 1 - 0.06 * Math.sin(Math.PI * since);
+}
+
+/**
+ * Advances every swinging door toward its target (see swingFraction),
+ * writing instance matrices only for doors still moving. Settled doors are
+ * dropped from the set and never touched again until swung.
+ */
+export function updateDoors(dt: number, playerPos?: Vec3): void {
+  // Proximity pass (local visual only): the local player's approach may
+  // swing a door it owns open, and leaving the hysteresis band closes
+  // only doors proximity itself opened. Ghost/snapshot state is never
+  // written here — `state.open` stays the replicated truth, and remote
+  // avatars never trigger this (main passes only the local player).
+  // A peer therefore sees this avatar walk through a leaf that is
+  // closed on their screen if they approached it: accepted cosmetic
+  // divergence, of the same kind swing transients already have.
+  if (playerPos) {
+    for (const door of allDoors) {
+      const st = states.get(door);
+      if (!st) continue;
+      const d = Math.hypot(playerPos.x - door.pos.x, playerPos.z - door.pos.z);
+      if (!st.proxInside && d <= PROXIMITY_RANGE) {
+        st.proxInside = true;
+        if (!st.proxBlocked && st.target === 0) {
+          st.owner = 'proximity';
+          st.proxOpened = true;
+          beginSwing(door, st, true, DOOR_SWING_SECONDS);
+        }
+      } else if (st.proxInside && d > PROXIMITY_RANGE + PROXIMITY_HYSTERESIS) {
+        st.proxInside = false;
+        st.proxBlocked = false;
+        if (st.owner === 'proximity' && st.proxOpened) {
+          st.proxOpened = false;
+          beginSwing(door, st, false, DOOR_SWING_SECONDS);
+        } else if (st.owner === 'ghost') {
+          st.owner = 'proximity';
+        }
+      }
+    }
+  }
+  if (swingingDoors.size === 0) return;
+  for (const door of [...swingingDoors]) {
+    const state = states.get(door);
+    if (!state) {
+      swingingDoors.delete(door);
+      continue;
+    }
+    state.elapsed += dt;
+    const eased = swingFraction(state);
+    state.angle = state.from + (state.target - state.from) * eased;
+    if (state.elapsed >= (state.duration ?? DOOR_SWING_SECONDS)) {
+      state.angle = state.target;
+      swingingDoors.delete(door);
+    }
+    const seat = seats.get(door);
+    if (!seat) continue;
+    seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, state.angle));
+    seat.mesh.instanceMatrix.needsUpdate = true;
+    seat.mesh.computeBoundingSphere();
+  }
+}
+
+/**
+ * The map's daytime mood label, still carried in the map spec. Windows no
+ * longer paint a card from it: the grounds built by exterior.ts are the view.
+ */
+export type ViewStyle = 'forest' | 'field' | 'yard' | 'sea' | 'garden';
+
+/** Builds a window frame, cross muntins, dark glass, architrave and sill. The glass gets a collider. */
+export function buildWindow(
+  geo: GeoBuilder,
+  placement: OpeningPlacement,
+  _view: ViewStyle = 'garden',
+  outward: { x: number; z: number } = { x: 0, z: 1 },
+): void {
+  const { centre, rotY, width, height, sill, baseY } = placement;
+  const frameT = WALL_THICKNESS + 0.02;
+  const bar = 0.06;
+  const casing = 0.085;
+  const casingT = 0.02;
+  const muntin = 0.032;
+  const muntinT = 0.04;
+
+  // Outer frame: jambs, head and bottom rail spanning the wall thickness.
+  for (const sx of [-1, 1]) {
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        bar,
+        height,
+        frameT,
+        sx * (width / 2 - bar / 2),
+        sill + height / 2,
+        0,
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
+  }
   geo.add(
     'trim',
     localBox('trim', width, bar, frameT, 0, sill + bar / 2, 0, rotY, centre, baseY),
@@ -173,14 +716,19 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
       baseY,
     ),
   );
+
+  // Cross muntins dividing the glass into four panes.
+  const innerW = width - bar * 2;
+  const innerH = height - bar * 2;
+  const transomY = sill + bar + innerH * 0.52;
   geo.add(
     'trim',
     localBox(
       'trim',
-      bar,
-      height,
-      frameT,
-      -width / 2 + bar / 2,
+      muntin,
+      innerH,
+      muntinT,
+      0,
       sill + height / 2,
       0,
       rotY,
@@ -190,42 +738,16 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
   );
   geo.add(
     'trim',
-    localBox(
-      'trim',
-      bar,
-      height,
-      frameT,
-      width / 2 - bar / 2,
-      sill + height / 2,
-      0,
-      rotY,
-      centre,
-      baseY,
-    ),
-  );
-  // Central mullion.
-  geo.add(
-    'trim',
-    localBox(
-      'trim',
-      0.035,
-      height - bar * 2,
-      frameT * 0.7,
-      0,
-      sill + height / 2,
-      0,
-      rotY,
-      centre,
-      baseY,
-    ),
+    localBox('trim', innerW, muntin, muntinT, 0, transomY, 0, rotY, centre, baseY),
   );
 
-  // Glass.
+  // Dark glass: still translucent so the view behind it reads through, but
+  // tinted down toward night glass.
   const glass = localBox(
     'glass',
-    width - bar * 2,
-    height - bar * 2,
-    0.016,
+    innerW,
+    innerH,
+    0.014,
     0,
     sill + height / 2,
     0,
@@ -233,15 +755,82 @@ export function buildWindow(geo: GeoBuilder, placement: OpeningPlacement): void 
     centre,
     baseY,
   );
-  geo.add('glass', glass);
+  geo.add('glass', glass, new THREE.Color(0.62, 0.68, 0.76));
 
-  // Interior sill board.
+  // Which wall face is the room: the side the world beyond is not on.
+  const outZ = outward.x * Math.sin(rotY) + outward.z * Math.cos(rotY);
+  const inside = outZ >= 0 ? -1 : 1;
+
+  // Interior sill board over the opening, and the apron under it.
+  const wallFace = WALL_THICKNESS / 2;
   geo.add(
     'trim',
-    localBox('trim', width + 0.12, 0.05, 0.2, 0, sill - 0.025, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      width + 0.18,
+      0.045,
+      0.2,
+      0,
+      sill - 0.0225,
+      inside * (wallFace + 0.05),
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      width + casing * 2,
+      0.055,
+      0.018,
+      0,
+      sill - 0.0725,
+      inside * (wallFace + 0.009),
+      rotY,
+      centre,
+      baseY,
+    ),
   );
 
-  // The glass stops the player walking through the opening.
+  // Interior architrave: side casings running up to the head casing.
+  for (const sx of [-1, 1]) {
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        casing,
+        height + casing,
+        casingT,
+        sx * (width / 2 + casing / 2),
+        sill + (height + casing) / 2,
+        inside * (wallFace + casingT / 2),
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
+  }
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      width + casing * 2,
+      casing,
+      casingT,
+      0,
+      sill + height + casing / 2,
+      inside * (wallFace + casingT / 2),
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+
+  // The glass stops the player walking through the opening. Beyond it is the
+  // real grounds (exterior.ts), so the tinted pane looks out on terrain,
+  // trees, fence, neighbour and the night sky instead of a painted card.
   geo.addCollider({
     pos: { x: centre.x, y: baseY + sill + height / 2, z: centre.z },
     half: {

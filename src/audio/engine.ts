@@ -12,16 +12,17 @@
  *
  *   source ─> input gain ─> lowpass (occlusion) ─> HRTF panner ─> sfx bus
  *
- * Sounds are resolved in two steps: procedural generators first (the
- * signature Phasmophobia sounds are synthesised, see synthesis.ts), then
- * sampled files resolved through the runtime asset manifest. A missing file
- * is a silent no-op — it never throws.
+ * Sounds are resolved in two steps: a recorded file published in the
+ * runtime asset manifest first (decoded with decodeAudioData), then the
+ * procedural generators (the Phasmophobia-style voices synthesised in
+ * synthesis.ts) as the fallback when the file is absent or fails. A missing
+ * file is a silent no-op on the sample path — it never throws.
  *
  * Depends on nothing outside src/audio and the shared Vec3 type.
  */
 
-import type { Vec3 } from '../core/types';
-import type { AudioBus, AudioEngine, AudioHandle } from './index';
+import type { GhostAudioCue, Vec3 } from '../core/types';
+import type { AudioBus, AudioEngine, AudioHandle, AudioSubBus } from './index';
 import { AmbienceMix } from './ambience';
 import { FootstepMachine, parseFootstepSurface } from './footsteps';
 import { getGenerator, type ProceduralVoice } from './synthesis';
@@ -29,6 +30,7 @@ import {
   PannerPool,
   applyOcclusion,
   applyReachGain,
+  emfLevelScale,
   setListenerPose,
   setPannerPosition,
   type OcclusionProvider,
@@ -51,9 +53,17 @@ interface OneShotEntry {
 interface SpatialEntry {
   chain: SpatialChain;
   gain: GainNode;
+  /** Level envelope node between the base gain and the spatial chain. */
+  levelGain: GainNode;
   pos: Vec3;
   voice: ProceduralVoice | null;
   source: AudioBufferSourceNode | null;
+  /** Sound id the handle was opened for, or null for a ghost cue. */
+  id: string | null;
+  /** Rate asked for when the source was opened. */
+  baseRate: number;
+  /** Last continuous level value (setLevel), or null before one is set. */
+  level: number | null;
   stopped: boolean;
 }
 
@@ -71,10 +81,51 @@ function clampGain(v: number): number {
 function normalizeId(id: string): string {
   return id
     .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
     .replace(/\.[a-z0-9]{2,4}$/i, '')
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Engine cue id -> the manifest id of the recording cast for that cue.
+ *
+ * The manifest names files by asset (`door_open_creak`); the game asks by
+ * cue (`doorCreak` -> `doorcreak`). Without this table the recorded-first
+ * probe can never match a door, switch or break cue, so the synthesiser
+ * always won and the fetched recordings shipped unheard. Each row is a
+ * deliberate casting: the recording replaces the synth for that cue only,
+ * and the synth remains the fallback when the file is absent.
+ */
+const RECORDED_ALIASES: Readonly<Record<string, string>> = {
+  doorcreak: 'door_open_creak',
+  doorslam: 'door_slam',
+  glassbreak: 'glass_break',
+  switchclick: 'switch_click',
+  toydrop: 'toy_drop',
+  bodyfall: 'body_fall_heavy',
+  ghostfootstep: 'ghost_footstep',
+  radiostatic: 'radio_static',
+};
+
+/** A manifest key's step aliases: footstep_gravel and footsteps_gravel are one sound. */
+function sampleKeyVariants(key: string): string[] {
+  const keys = [key];
+  const alias = RECORDED_ALIASES[key];
+  if (alias) keys.push(alias);
+  if (key.startsWith('footsteps_')) {
+    keys.push('footstep_' + key.slice('footsteps_'.length));
+  } else if (key.startsWith('footstep_')) {
+    keys.push('footsteps_' + key.slice('footstep_'.length));
+  }
+  return keys;
+}
+
+function isEmfId(id: string | null): boolean {
+  if (!id) return false;
+  const key = id.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return key === 'emf' || key === 'emfbuzz' || key === 'emfbeep';
 }
 
 function basename(path: string): string {
@@ -149,6 +200,7 @@ export class AudioEngineImpl implements AudioEngine {
   private readonly pending = new Map<string, Promise<AudioBuffer | null>>();
   private readonly manifest = new Map<string, string>();
   private readonly missing = new Set<string>();
+  private manifestLoaded = false;
 
   private duckAmount = 0;
   private readyFlag = false;
@@ -248,7 +300,17 @@ export class AudioEngineImpl implements AudioEngine {
     volume.gain.value = 1;
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -18;
+    // The compressor is the safety net at the end of the chain: it catches
+    // what the layers stack up to and keeps the output inside the headroom.
+    //
+    // Its threshold has to sit above the level the room itself plays at, or
+    // it stops being a safety net and becomes a second volume control on the
+    // beds: the room would be squeezed all night, and the eight locations
+    // would not keep the relative loudness their beds were written at. The
+    // loudest room measured - the campsite, whose rain sits under four beds
+    // - plays at -13 dBFS on its own, so the threshold is set at -6 dB: above
+    // the room, and low enough to catch a hunt cry over the rain.
+    compressor.threshold.value = -6;
     compressor.knee.value = 12;
     compressor.ratio.value = 4;
     compressor.attack.value = 0.004;
@@ -264,10 +326,14 @@ export class AudioEngineImpl implements AudioEngine {
 
     for (const name of SUB_BUSES) {
       const gain = ctx.createGain();
-      gain.gain.value = 1;
+      // A bus level asked for before the graph existed is kept: the mix
+      // sets the room's level when the director is made, and the director
+      // can be made before the engine has been started.
+      const base = this.busBase.get(name) ?? 1;
+      gain.gain.value = base;
       gain.connect(master);
       this.busNodes.set(name, gain);
-      this.busBase.set(name, 1);
+      this.busBase.set(name, base);
     }
   }
 
@@ -350,74 +416,145 @@ export class AudioEngineImpl implements AudioEngine {
   private updateSpatialFor(entry: SpatialEntry): void {
     const listener = this.listenerPos;
     if (!listener) return;
-    applyReachGain(entry.chain, distanceBetween(listener, entry.pos));
+    const distance = distanceBetween(listener, entry.pos);
+    applyReachGain(entry.chain, distance);
+    // A recorded EMF layer follows the same level/distance curve as the
+    // synthesised buzz; the procedural voice maps setLevel itself.
+    if (entry.source && entry.level !== null && isEmfId(entry.id)) {
+      this.applySpatialLevel(entry, distance);
+    }
     const provider = this.occlusionProvider;
     if (!provider) return;
     applyOcclusion(entry.chain, provider(listener, entry.pos));
   }
 
+  /**
+   * Put the continuous level onto a recorded spatial source.
+   *
+   * EMF uses the spatial level/distance envelope; the other layers use the
+   * plain 0..1 level their procedural generators expect from setLevel.
+   * Procedural voices are left to their own setLevel.
+   */
+  private applySpatialLevel(entry: SpatialEntry, distance?: number): void {
+    if (!entry.source || entry.level === null) return;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const d =
+      distance ?? (this.listenerPos ? distanceBetween(this.listenerPos, entry.pos) : 0);
+    const t = ctx.currentTime;
+    if (isEmfId(entry.id)) {
+      const scale = emfLevelScale(entry.level, d, entry.chain.maxDistance);
+      entry.levelGain.gain.setTargetAtTime(scale.gain, t, 0.05);
+      try {
+        entry.source.playbackRate.setTargetAtTime(
+          rateWithDetune(entry.baseRate * scale.rate, 0),
+          t,
+          0.05,
+        );
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    const l = Number.isFinite(entry.level) ? Math.min(1, Math.max(0, entry.level)) : 0;
+    entry.levelGain.gain.setTargetAtTime(l, t, 0.05);
+  }
+
   /* ------------------------------------------------------------- playback */
 
   playOneShot(
-    id: string,
-    opts: { gain?: number; rate?: number; detune?: number } = {},
+    id: string | GhostAudioCue,
+    opts: { gain?: number; rate?: number; detune?: number; bus?: AudioSubBus } = {},
   ): void {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus) return;
 
-    const voice = this.buildProcedural(id, opts.rate ?? 1);
-    if (voice) {
-      const gain = ctx.createGain();
-      gain.gain.value = clampGain(opts.gain ?? 1);
-      voice.output.connect(gain);
-      gain.connect(bus);
-
-      const entry: OneShotEntry = { voice, gain };
-      this.oneShots.add(entry);
-      const life = Number.isFinite(voice.duration)
-        ? voice.duration * 1000 + 150
-        : CONTINUOUS_ONE_SHOT_MS;
-      setTimeout(() => this.releaseOneShot(entry), life);
+    // A cue is already the voice (it names no file); synthesise it directly.
+    if (typeof id !== 'string') {
+      this.playProceduralOneShot(id, opts, ctx, bus);
       return;
     }
 
-    // Sampled fallback — silent no-op when the file is missing.
+    // Recorded file first; the synthesiser is only the fallback when the file
+    // is absent or fails to fetch/decode. A generator-backed id that the
+    // loaded manifest does not publish skips the probe so synthesis stays
+    // immediate instead of waiting on 404s.
+    const key = normalizeId(id);
+    if (key && (this.missing.has(key) || this.synthesiseDirectly(id, key))) {
+      this.playProceduralOneShot(id, opts, ctx, bus);
+      return;
+    }
     void this.loadSample(id).then((buffer) => {
-      if (!buffer) return;
       const live = this.ctx;
-      if (!live) return;
-      const source = live.createBufferSource();
-      source.buffer = buffer;
-      source.playbackRate.value = rateWithDetune(opts.rate ?? 1, opts.detune ?? 0);
-      const gain = live.createGain();
-      gain.gain.value = clampGain(opts.gain ?? 1);
-      source.connect(gain);
-      gain.connect(bus);
-      source.onended = () => {
-        try {
-          source.disconnect();
-          gain.disconnect();
-        } catch {
-          /* ignore */
-        }
-      };
-      source.start();
+      const target = live ? this.busNodes.get(opts.bus ?? 'sfx') : null;
+      if (!live || !target) return;
+      if (buffer) {
+        this.playRecordedOneShot(buffer, opts, live, target);
+        return;
+      }
+      this.playProceduralOneShot(id, opts, live, target);
     });
   }
 
+  private playRecordedOneShot(
+    buffer: AudioBuffer,
+    opts: { gain?: number; rate?: number; detune?: number },
+    ctx: AudioContext,
+    bus: AudioNode,
+  ): void {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rateWithDetune(opts.rate ?? 1, opts.detune ?? 0);
+    const gain = ctx.createGain();
+    gain.gain.value = clampGain(opts.gain ?? 1);
+    source.connect(gain);
+    gain.connect(bus);
+    source.onended = () => {
+      try {
+        source.disconnect();
+        gain.disconnect();
+      } catch {
+        /* ignore */
+      }
+    };
+    source.start();
+  }
+
+  private playProceduralOneShot(
+    id: string | GhostAudioCue,
+    opts: { gain?: number; rate?: number; detune?: number },
+    ctx: AudioContext,
+    bus: AudioNode,
+  ): void {
+    const voice = this.buildProcedural(id, opts.rate ?? 1);
+    if (!voice) return;
+    const gain = ctx.createGain();
+    gain.gain.value = clampGain(opts.gain ?? 1);
+    voice.output.connect(gain);
+    gain.connect(bus);
+
+    const entry: OneShotEntry = { voice, gain };
+    this.oneShots.add(entry);
+    const life = Number.isFinite(voice.duration)
+      ? voice.duration * 1000 + 150
+      : CONTINUOUS_ONE_SHOT_MS;
+    setTimeout(() => this.releaseOneShot(entry), life);
+  }
+
   playSpatial(
-    id: string,
+    id: string | GhostAudioCue,
     pos: Vec3,
     opts: {
       gain?: number;
       rate?: number;
       loop?: boolean;
       maxDistance?: number;
+      bus?: AudioSubBus;
     } = {},
   ): AudioHandle {
     const ctx = this.ctx;
-    const bus = this.busNodes.get('sfx');
+    const bus = this.busNodes.get(opts.bus ?? 'sfx');
     if (!ctx || !bus || !this.pool) return DEAD_HANDLE;
 
     const reach = opts.maxDistance ?? 0;
@@ -427,36 +564,55 @@ export class AudioEngineImpl implements AudioEngine {
     );
     const gain = ctx.createGain();
     gain.gain.value = clampGain(opts.gain ?? 1);
-    gain.connect(chain.input);
+    const levelGain = ctx.createGain();
+    levelGain.gain.value = 1;
+    gain.connect(levelGain);
+    levelGain.connect(chain.input);
     setPannerPosition(chain.panner, pos);
 
     const entry: SpatialEntry = {
       chain,
       gain,
+      levelGain,
       pos: { x: pos.x, y: pos.y, z: pos.z },
       voice: null,
       source: null,
+      id: typeof id === 'string' ? id : null,
+      baseRate: opts.rate ?? 1,
+      level: null,
       stopped: false,
     };
     this.spatial.add(entry);
 
-    const voice = this.buildProcedural(id, opts.rate ?? 1);
-    if (voice) {
-      voice.output.connect(gain);
-      entry.voice = voice;
-    } else {
+    const key = typeof id === 'string' ? normalizeId(id) : '';
+    if (
+      typeof id === 'string' &&
+      key &&
+      !this.missing.has(key) &&
+      !this.synthesiseDirectly(id, key)
+    ) {
+      // Recorded file first, spatialised through the same chain; the
+      // procedural voice is built only when the file is absent or fails.
       void this.loadSample(id).then((buffer) => {
-        if (!buffer || entry.stopped) return;
+        if (entry.stopped) return;
         const live = this.ctx;
         if (!live) return;
-        const source = live.createBufferSource();
-        source.buffer = buffer;
-        source.loop = opts.loop ?? false;
-        source.playbackRate.value = opts.rate ?? 1;
-        source.connect(gain);
-        source.start();
-        entry.source = source;
+        if (buffer) {
+          const source = live.createBufferSource();
+          source.buffer = buffer;
+          const generator = getGenerator(id);
+          source.loop = opts.loop ?? generator?.kind === 'continuous';
+          source.playbackRate.value = rateWithDetune(opts.rate ?? 1, 0);
+          source.connect(gain);
+          source.start();
+          entry.source = source;
+          this.applySpatialLevel(entry);
+          return;
+        }
+        this.attachProceduralSpatial(entry, id, opts);
       });
+    } else {
+      this.attachProceduralSpatial(entry, id, opts);
     }
 
     this.updateSpatialFor(entry);
@@ -472,9 +628,35 @@ export class AudioEngineImpl implements AudioEngine {
         this.updateSpatialFor(entry);
       },
       setLevel: (value: number) => {
+        entry.level = value;
         entry.voice?.setLevel?.(value);
+        this.applySpatialLevel(entry);
       },
     };
+  }
+
+  /** Whether the loaded manifest explicitly publishes a recording for this key. */
+  private hasManifestSample(key: string): boolean {
+    return sampleKeyVariants(key).some((variant) => this.manifest.has(variant));
+  }
+
+  /** A sound the registry or footstep machine can synthesise without a file. */
+  private synthesiseDirectly(id: string, key: string): boolean {
+    if (!this.manifestLoaded || this.hasManifestSample(key)) return false;
+    return getGenerator(id) !== null || parseFootstepSurface(id) !== null;
+  }
+
+  private attachProceduralSpatial(
+    entry: SpatialEntry,
+    id: string | GhostAudioCue,
+    opts: { rate?: number },
+  ): void {
+    if (entry.stopped || entry.voice) return;
+    const voice = this.buildProcedural(id, opts.rate ?? 1);
+    if (!voice) return;
+    voice.output.connect(entry.gain);
+    entry.voice = voice;
+    if (entry.level !== null) voice.setLevel?.(entry.level);
   }
 
   setAmbience(id: string, active: boolean, gain?: number): void {
@@ -545,17 +727,26 @@ export class AudioEngineImpl implements AudioEngine {
       } catch {
         /* ignore */
       }
+      try {
+        entry.levelGain.disconnect();
+      } catch {
+        /* ignore */
+      }
       this.pool?.release(entry.chain);
     }, 130);
   }
 
-  /** Build a procedural voice for an id, or null when it has to be sampled. */
-  private buildProcedural(id: string, rate: number): ProceduralVoice | null {
+  /** Build a procedural voice for an id or a cue, or null when nothing makes it. */
+  private buildProcedural(
+    id: string | GhostAudioCue,
+    rate: number,
+  ): ProceduralVoice | null {
     const ctx = this.ctx;
     if (!ctx) return null;
 
     const generator = getGenerator(id);
     if (generator) return generator.create(ctx, { rate });
+    if (typeof id !== 'string') return null;
 
     const footstep = parseFootstepSurface(id);
     if (footstep) {
@@ -572,6 +763,7 @@ export class AudioEngineImpl implements AudioEngine {
       if (!res.ok) return;
       const json: unknown = await res.json();
       this.ingestManifest(json);
+      this.manifestLoaded = true;
     } catch {
       // No manifest yet — the conventional paths are tried instead.
     }
@@ -629,31 +821,42 @@ export class AudioEngineImpl implements AudioEngine {
   private registerPath(id: string, path: string): void {
     const url = toAssetUrl(path);
     if (!url) return;
-    const key = normalizeId(id);
-    if (key && !this.manifest.has(key)) this.manifest.set(key, url);
-    const base = normalizeId(basename(path));
-    if (base && !this.manifest.has(base)) this.manifest.set(base, url);
+    const names = [normalizeId(id), normalizeId(basename(path))];
+    for (const name of names) {
+      if (!name) continue;
+      for (const key of sampleKeyVariants(name)) {
+        if (!this.manifest.has(key)) this.manifest.set(key, url);
+      }
+    }
   }
 
   /** Conventional locations probed when the manifest has no entry. */
   private sampleCandidates(key: string): string[] {
-    const parts = key.split('_').filter(Boolean);
-    const name = parts.length > 1 ? parts.slice(1).join('_') : key;
-    const categories: string[] = [];
-    if (parts.length > 1) {
-      categories.push(parts[0]);
-      if (parts[0].endsWith('s')) categories.push(parts[0].slice(0, -1));
-      else categories.push(parts[0] + 's');
-    } else {
-      categories.push('', 'ambience', 'sfx');
-    }
     const urls: string[] = [];
-    for (const category of categories) {
-      for (const ext of ['.mp3', '.wav']) {
-        const url = category
-          ? `assets/audio/${category}/${name}${ext}`
-          : `assets/audio/${name}${ext}`;
-        if (!urls.includes(url)) urls.push(url);
+    const add = (url: string): void => {
+      if (!urls.includes(url)) urls.push(url);
+    };
+    for (const variant of sampleKeyVariants(key)) {
+      const parts = variant.split('_').filter(Boolean);
+      const name = parts.length > 1 ? parts.slice(1).join('_') : variant;
+      const categories: string[] = [];
+      if (parts.length > 1) {
+        categories.push(parts[0]);
+        if (parts[0].endsWith('s')) categories.push(parts[0].slice(0, -1));
+        else categories.push(parts[0] + 's');
+      } else {
+        categories.push('', 'ambience', 'sfx');
+      }
+      for (const category of categories) {
+        for (const ext of ['.mp3', '.wav']) {
+          if (category) {
+            add(`assets/audio/${category}/${name}${ext}`);
+            add(`assets/audio/${category}/${variant}${ext}`);
+          } else {
+            add(`assets/audio/${name}${ext}`);
+            add(`assets/audio/${variant}${ext}`);
+          }
+        }
       }
     }
     return urls;
@@ -685,8 +888,10 @@ export class AudioEngineImpl implements AudioEngine {
     if (!ctx) return null;
 
     const urls: string[] = [];
-    const fromManifest = this.manifest.get(key);
-    if (fromManifest) urls.push(fromManifest);
+    for (const variant of sampleKeyVariants(key)) {
+      const fromManifest = this.manifest.get(variant);
+      if (fromManifest && !urls.includes(fromManifest)) urls.push(fromManifest);
+    }
     for (const url of this.sampleCandidates(key)) {
       if (!urls.includes(url)) urls.push(url);
     }

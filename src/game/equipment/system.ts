@@ -18,6 +18,7 @@ import type { EvidenceId, ToolId, Vec3 } from '../../core/types';
 import type { EquipmentContext, EquipmentSystem, EvidenceReading } from './types';
 import { TOOL_DEFS } from '../data/equipment.ts';
 import { consumableLifetime, readingMisleads } from '../rules/difficulty.ts';
+import { t } from '../text/index.js';
 import {
   BASE_RANGE,
   PUBLISHED_RANGE,
@@ -54,6 +55,23 @@ function round1(value: number): number {
 /** The signal a reading needs before it counts as a result. */
 const SIGNAL_THRESHOLD = 0.03;
 
+/**
+ * How long a raised crucifix lasts, in seconds.
+ *
+ * The crucifix is not a permanent shield. Its own description says it burns
+ * down near a ghost, and without that one raised crucifix protected the
+ * investigator for the whole contract.
+ */
+const CRUCIFIX_LIFE = 45;
+
+/**
+ * How fast the crucifix burns down while the ghost is inside its reach.
+ *
+ * The ghost is held off at the edge of the radius, so the crucifix burns for
+ * as long as the investigator keeps it up.
+ */
+const CRUCIFIX_BURN_RATE = 3.5;
+
 /** The evidence the ghost leaves on the floor for the investigators to find. */
 type GhostTell = 'salt' | 'candle' | 'smudge';
 
@@ -65,9 +83,9 @@ type GhostTell = 'salt' | 'candle' | 'smudge';
  * event into a reading instead of a tool returning one.
  */
 const GHOST_TELLS: Readonly<Record<GhostTell, { tool: ToolId; label: string }>> = {
-  salt: { tool: 'salt', label: 'The salt was disturbed' },
-  candle: { tool: 'candle', label: 'The ghost put out a flame' },
-  smudge: { tool: 'smudge', label: 'The ghost was blinded by the incense' },
+  salt: { tool: 'salt', label: t('tools.salt.reading.disturbed') },
+  candle: { tool: 'candle', label: t('tools.candle.reading.flameOut') },
+  smudge: { tool: 'smudge', label: t('tools.smudge.reading.blinded') },
 };
 
 /**
@@ -87,43 +105,43 @@ const FALSE_POSITIVES: Readonly<Record<string, () => EvidenceReading>> = {
     evidence: 'emf5',
     tool: 'emf',
     value: 5,
-    label: 'EMF reached Level 5',
+    label: t('tools.emf.reading.level5'),
   }),
   spiritbox: () => ({
     evidence: 'spiritbox',
     tool: 'spiritbox',
     value: 1,
-    label: 'The spirit box answered',
+    label: t('tools.spiritbox.reading.answered'),
   }),
   thermometer: () => ({
     evidence: 'freezing',
     tool: 'thermometer',
     value: -2,
-    label: 'The temperature dropped to -2°C',
+    label: t('tools.thermometer.reading.freezing', { temp: -2 }),
   }),
   uv: () => ({
     evidence: 'fingerprints',
     tool: 'uv',
     value: 1,
-    label: 'Fingerprints under the UV light',
+    label: t('tools.uv.reading.fingerprints'),
   }),
   dots: () => ({
     evidence: 'dots',
     tool: 'dots',
     value: 1,
-    label: 'A silhouette crossed the projector beams',
+    label: t('tools.dots.reading.silhouette'),
   }),
   book: () => ({
     evidence: 'writing',
     tool: 'book',
     value: 1,
-    label: 'The ghost wrote on the wall',
+    label: t('tools.book.reading.wrote'),
   }),
   camera: () => ({
     evidence: 'ball',
     tool: 'camera',
     value: 1,
-    label: 'A ghost orb on the camera feed',
+    label: t('tools.camera.reading.orb'),
   }),
 };
 
@@ -160,6 +178,8 @@ interface Smudge {
   t: number;
   /** Metres around the smudge the ghost is driven out of. */
   radius: number;
+  /** Who lit it (EquipmentContext.playerId at light time); stamped on expiry. */
+  by: string;
 }
 
 /** One candle burning on the floor. */
@@ -188,6 +208,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
   private smudges: Smudge[] = [];
   private candles: Candle[] = [];
   private crucifix = false;
+  /** How much of the raised crucifix is left, in seconds. */
+  private crucifixLife = 0;
   private lastEmfSignal = 0;
   /** Readings the ghost itself produced, waiting to be put on the board. */
   private readonly pending: EvidenceReading[] = [];
@@ -282,6 +304,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
   }
 
   use(tool: ToolId, ctx: EquipmentContext): EvidenceReading | null {
+    // A tool that is not in the bag cannot be used. The guard follows the
+    // wallet: the caller that hands over a spend hook is the caller that owns
+    // the loadout, while a caller without one hands the tool in directly and
+    // has no wallet to check it against.
+    if (ctx.spend && !this.inventory.includes(tool)) return null;
     // The context may carry the player's levels, so they are always in step.
     this.applyLevels(ctx.upgrades);
     return this.maybeMislead(tool, this.read(tool, ctx), ctx);
@@ -407,9 +434,13 @@ class EquipmentSystemImpl implements EquipmentSystem {
       }
     }
 
-    // Salt piles scatter when the ghost passes close.
+    // Salt piles scatter when the ghost passes close — but only a ghost
+    // that disturbs salt scatters them. A zero salt signal (salt-immune
+    // ghosts, an enraged Gallu) walks over the pile without touching it:
+    // no hits, no break, no reading.
     for (const pile of this.saltPiles) {
       if (pile.broken) continue;
+      if ((ctx.signals.get('salt') ?? 0) <= SIGNAL_THRESHOLD) continue;
       if (
         ctx.ghostPos &&
         Math.hypot(ctx.ghostPos.x - pile.pos.x, ctx.ghostPos.z - pile.pos.z) <
@@ -425,11 +456,33 @@ class EquipmentSystemImpl implements EquipmentSystem {
       }
     }
 
+    // The crucifix burns down near the ghost. Its own description says so, and
+    // without this one raised crucifix protected the investigator for the
+    // whole contract: the ghost could never come, so the tool never had to
+    // be raised a second time.
+    if (this.crucifix && this.holderPos && ctx.ghostPos) {
+      const radius = this.stat('crucifix', 'protectionRadius');
+      const d = Math.hypot(
+        ctx.ghostPos.x - this.holderPos.x,
+        ctx.ghostPos.z - this.holderPos.z,
+      );
+      // The ghost is held off at the edge of the radius, so it burns down
+      // for as long as the investigator keeps it up.
+      if (d <= radius * 1.25) {
+        this.crucifixLife -= dt * CRUCIFIX_BURN_RATE;
+        if (this.crucifixLife <= 0) {
+          this.crucifix = false;
+          this.crucifixLife = 0;
+          this.holderPos = null;
+        }
+      }
+    }
+
     // Smudges burn out after a few seconds.
     for (const s of this.smudges) {
       s.t -= dt;
       if (s.t <= 0) {
-        ctx.emit({ kind: 'smudge', pos: s.pos });
+        ctx.emit({ kind: 'smudge', pos: s.pos, id: s.by });
       }
     }
     this.smudges = this.smudges.filter((s) => s.t > 0);
@@ -541,9 +594,17 @@ class EquipmentSystemImpl implements EquipmentSystem {
 
   private useEmf(ctx: EquipmentContext): EvidenceReading | null {
     const level = Math.round(this.emfLevel);
-    const label = level <= 0 ? 'EMF Reader: no reading' : 'EMF Reader: Level ' + level;
+    const label =
+      level <= 0
+        ? t('tools.emf.reading.none')
+        : t('tools.emf.reading.level', { level });
     if (level >= 5) {
-      return { evidence: 'emf5', tool: 'emf', value: 5, label: 'EMF reached Level 5' };
+      return {
+        evidence: 'emf5',
+        tool: 'emf',
+        value: 5,
+        label: t('tools.emf.reading.level5'),
+      };
     }
     ctx.emit({ kind: 'emfRead', pos: ctx.position, data: { level } });
     return { evidence: 'emf5', tool: 'emf', value: level, label, negative: true };
@@ -560,14 +621,14 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'spiritbox',
         tool: 'spiritbox',
         value: 1,
-        label: 'The spirit box answered',
+        label: t('tools.spiritbox.reading.answered'),
       };
     }
     return {
       evidence: 'spiritbox',
       tool: 'spiritbox',
       value: 0,
-      label: 'The spirit box stayed silent',
+      label: t('tools.spiritbox.reading.silent'),
       negative: true,
     };
   }
@@ -581,14 +642,14 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'freezing',
         tool: 'thermometer',
         value: temp,
-        label: 'The temperature dropped to ' + temp + '°C',
+        label: t('tools.thermometer.reading.freezing', { temp }),
       };
     }
     return {
       evidence: 'freezing',
       tool: 'thermometer',
       value: temp,
-      label: 'Temperature ' + temp + '°C',
+      label: t('tools.thermometer.reading.temperature', { temp }),
       negative: true,
     };
   }
@@ -603,7 +664,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           evidence: 'uv',
           tool: 'uv',
           value: 1,
-          label: 'The ghost is lit up by the UV light',
+          label: t('tools.uv.reading.lit'),
         };
       }
       if ((ctx.signals.get('fingerprints') ?? 0) > SIGNAL_THRESHOLD) {
@@ -611,7 +672,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           evidence: 'fingerprints',
           tool: 'uv',
           value: 1,
-          label: 'Fingerprints under the UV light',
+          label: t('tools.uv.reading.fingerprints'),
         };
       }
       if ((ctx.signals.get('footprints') ?? 0) > SIGNAL_THRESHOLD) {
@@ -619,7 +680,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           evidence: 'footprints',
           tool: 'uv',
           value: 1,
-          label: 'Footprints under the UV light',
+          label: t('tools.uv.reading.footprints'),
         };
       }
     }
@@ -627,7 +688,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
       evidence: 'fingerprints',
       tool: 'uv',
       value: 0,
-      label: 'No fingerprints under the UV light',
+      label: t('tools.uv.reading.none'),
       negative: true,
     };
   }
@@ -652,14 +713,14 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'dots',
         tool: 'dots',
         value: 1,
-        label: 'A silhouette crossed the projector beams',
+        label: t('tools.dots.reading.silhouette'),
       };
     }
     return {
       evidence: 'dots',
       tool: 'dots',
       value: 0,
-      label: 'Nothing on the D.O.T.S. projector',
+      label: t('tools.dots.reading.nothing'),
       negative: true,
     };
   }
@@ -673,7 +734,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'ball',
         tool: 'camera',
         value: 0,
-        label: 'Nothing in frame',
+        label: t('tools.camera.reading.nothingInFrame'),
         negative: true,
       };
     }
@@ -685,7 +746,11 @@ class EquipmentSystemImpl implements EquipmentSystem {
     // Every caller reads 'visible' as a distance check, and the camera's own
     // range is the tighter of the two, so the range decides.
     if (ctx.ghostDistance < range) {
-      ctx.emit({ kind: 'photograph', pos: ctx.ghostPos ?? ctx.position });
+      ctx.emit({
+        kind: 'photograph',
+        pos: ctx.ghostPos ?? ctx.position,
+        id: ctx.playerId,
+      });
       // The D.O.T.S. projector is the tool that puts a silhouette on the
       // board: a photograph is not board evidence, it is the photo
       // objective, and it travels as the photograph event. The one thing
@@ -695,7 +760,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
           evidence: 'ball',
           tool: 'camera',
           value: 1,
-          label: 'A ghost orb on the camera feed',
+          label: t('tools.camera.reading.orb'),
         };
       }
       return null;
@@ -704,13 +769,26 @@ class EquipmentSystemImpl implements EquipmentSystem {
       evidence: 'ball',
       tool: 'camera',
       value: 0,
-      label: 'Nothing in frame',
+      label: t('tools.camera.reading.nothingInFrame'),
       negative: true,
     };
   }
 
   private useCrucifix(ctx: EquipmentContext): EvidenceReading | null {
+    // One raise is one crucifix, and the wallet owns the crucifix: a raise
+    // with none left is refused instead of shielding for free.
+    if (ctx.spend?.('crucifix') === false) {
+      return {
+        evidence: 'crucifix',
+        tool: 'crucifix',
+        value: 0,
+        label: t('tools.crucifix.reading.none'),
+        negative: true,
+      };
+    }
     this.crucifix = true;
+    // A fresh raise is a fresh crucifix: it has its full life again.
+    this.crucifixLife = this.consumableLife(ctx, CRUCIFIX_LIFE);
     this.holderPos = { ...ctx.position };
     ctx.emit({ kind: 'crucifix', pos: ctx.position });
     return null;
@@ -730,6 +808,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
         pos: { ...ctx.position },
         t: burn,
         radius: this.stat('smudge', 'burnArea'),
+        by: ctx.playerId,
       });
       // Lighting the stick is not evidence. The reading belongs to the ghost
       // that the smoke actually blinded, and it is made when the ghost runs
@@ -740,7 +819,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
       evidence: 'smudge',
       tool: 'smudge',
       value: 0,
-      label: 'No smudge sticks left',
+      label: t('tools.smudge.reading.none'),
       negative: true,
     };
   }
@@ -753,7 +832,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'pills',
         tool: 'pills',
         value: 0,
-        label: 'The medication does nothing on this tier',
+        label: t('tools.pills.reading.noMedication'),
         negative: true,
       };
     }
@@ -767,8 +846,8 @@ class EquipmentSystemImpl implements EquipmentSystem {
       tool: 'pills',
       value: amount,
       label: restored
-        ? 'You feel steadier (+' + amount + ' sanity)'
-        : 'The medication restores ' + amount + ' sanity',
+        ? t('tools.pills.reading.steadier', { amount })
+        : t('tools.pills.reading.restores', { amount }),
       negative: true,
     };
   }
@@ -800,7 +879,7 @@ class EquipmentSystemImpl implements EquipmentSystem {
       evidence: 'salt',
       tool: 'salt',
       value: 0,
-      label: 'No salt left',
+      label: t('tools.salt.reading.none'),
       negative: true,
     };
   }
@@ -813,19 +892,30 @@ class EquipmentSystemImpl implements EquipmentSystem {
         evidence: 'writing',
         tool: 'book',
         value: 1,
-        label: 'The ghost wrote on the wall',
+        label: t('tools.book.reading.wrote'),
       };
     }
     return {
       evidence: 'writing',
       tool: 'book',
       value: 0,
-      label: 'The book shows nothing new',
+      label: t('tools.book.reading.nothing'),
       negative: true,
     };
   }
 
   private useCandle(ctx: EquipmentContext): EvidenceReading | null {
+    // One flame is one candle, and the wallet owns the candle: lighting a
+    // candle the investigator does not have is refused.
+    if (ctx.spend?.('candle') === false) {
+      return {
+        evidence: 'candle',
+        tool: 'candle',
+        value: 0,
+        label: t('tools.candle.reading.none'),
+        negative: true,
+      };
+    }
     this.candles.push({
       pos: { ...ctx.position },
       lit: true,
@@ -871,79 +961,111 @@ class EquipmentSystemImpl implements EquipmentSystem {
     switch (this.carrying) {
       case 'emf':
         return {
-          label: 'EMF Reader',
-          value: 'Level ' + Math.round(this.emfLevel),
+          label: t('tools.emf.readout.label'),
+          value: t('tools.emf.readout.value', { level: Math.round(this.emfLevel) }),
           level: Math.round(this.emfLevel),
         };
       case 'thermometer':
         return {
-          label: 'Thermometer',
-          value: Math.round(this.temperature * 10) / 10 + '°C',
+          label: t('tools.thermometer.readout.label'),
+          value: t('tools.thermometer.readout.value', {
+            temp: Math.round(this.temperature * 10) / 10,
+          }),
           level: Math.max(0, Math.round((18 - this.temperature) / 2)),
         };
       case 'spiritbox':
         return {
-          label: 'Spirit Box',
-          value: this.spiritCharged ? 'Response' : 'Static',
+          label: t('tools.spiritbox.readout.label'),
+          value: this.spiritCharged
+            ? t('tools.spiritbox.readout.response')
+            : t('tools.spiritbox.readout.static'),
         };
       case 'uv':
         return {
-          label: 'UV Light',
-          value: 'Ready · ' + round1(this.stat('uv', 'revealRadius')) + ' m',
+          label: t('tools.uv.readout.label'),
+          value: t('tools.uv.readout.value', {
+            range: round1(this.stat('uv', 'revealRadius')),
+          }),
         };
       case 'dots':
         return {
-          label: 'D.O.T.S.',
-          value: 'Ready · ' + round1(this.stat('dots', 'projectionRange')) + ' m',
+          label: t('tools.dots.readout.label'),
+          value: t('tools.dots.readout.value', {
+            range: round1(this.stat('dots', 'projectionRange')),
+          }),
         };
       case 'camera':
         return {
-          label: 'Camera',
-          value: 'Ready · ' + Math.round(this.cameraCharge * 100) + '%',
+          label: t('tools.camera.readout.label'),
+          value: t('tools.camera.readout.value', {
+            charge: Math.round(this.cameraCharge * 100),
+          }),
         };
       case 'crucifix':
         return {
-          label: 'Crucifix',
+          label: t('tools.crucifix.readout.label'),
           value: this.crucifix
-            ? 'Active · ' + round1(this.stat('crucifix', 'protectionRadius')) + ' m'
-            : 'Ready',
+            ? t('tools.crucifix.readout.active', {
+                range: round1(this.stat('crucifix', 'protectionRadius')),
+              })
+            : t('tools.crucifix.readout.ready'),
         };
       case 'smudge':
         return {
-          label: 'Smudge',
-          value: 'Ready · ' + Math.round(this.stat('smudge', 'burnDuration')) + ' s',
+          label: t('tools.smudge.readout.label'),
+          value: t('tools.smudge.readout.value', {
+            seconds: Math.round(this.stat('smudge', 'burnDuration')),
+          }),
         };
       case 'pills':
         return {
-          label: 'Medication',
-          value: 'Ready · +' + Math.round(this.stat('pills', 'sanityRestore')) + '%',
+          label: t('tools.pills.readout.label'),
+          value: t('tools.pills.readout.value', {
+            restore: Math.round(this.stat('pills', 'sanityRestore')),
+          }),
         };
       case 'salt':
         return {
-          label: 'Salt',
-          value: 'Ready · ' + round1(this.stat('salt', 'saltAmount')) + ' kg',
+          label: t('tools.salt.readout.label'),
+          value: t('tools.salt.readout.value', {
+            amount: round1(this.stat('salt', 'saltAmount')),
+          }),
         };
       case 'candle':
         return {
-          label: 'Firelight',
-          value: 'Ready · ' + Math.round(this.stat('candle', 'burnDuration')) + ' s',
+          label: t('tools.candle.readout.label'),
+          value: t('tools.candle.readout.value', {
+            seconds: Math.round(this.stat('candle', 'burnDuration')),
+          }),
         };
       case 'book':
         return {
-          label: 'Ghost Book',
-          value: 'Ready · +' + Math.round(this.stat('book', 'writeRate') * 100) + '%',
+          label: t('tools.book.readout.label'),
+          value: t('tools.book.readout.value', {
+            rate: Math.round(this.stat('book', 'writeRate') * 100),
+          }),
         };
       case 'flashlight':
         return {
-          label: 'Flashlight',
-          value:
-            'In hand · ' +
-            Math.round(this.stat('flashlight', 'batteryCapacity')) +
-            ' s',
+          label: t('tools.flashlight.readout.label'),
+          value: t('tools.flashlight.readout.value', {
+            seconds: Math.round(this.stat('flashlight', 'batteryCapacity')),
+          }),
         };
       default:
         return null;
     }
+  }
+
+  /**
+   * Where the crucifix was raised.
+   *
+   * The protection is measured from here and not from where the investigator
+   * stands now: walking away from a raised crucifix leaves it behind, so
+   * every ghost has to measure its reach from the same place.
+   */
+  get holderPosition(): { x: number; y: number; z: number } | null {
+    return this.holderPos ? { ...this.holderPos } : null;
   }
 
   /** True when a crucifix is held up near a position (used by the ghost to check protection). */

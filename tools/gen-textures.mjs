@@ -31,7 +31,7 @@
  * The generator is deterministic: the same seed always produces the same bytes.
  */
 
-import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -49,6 +49,7 @@ const MAP_KEY = {
   Roughness: 'roughness',
   AmbientOcclusion: 'ao',
   Displacement: 'displacement',
+  Alpha: 'alpha',
 };
 
 const toPosix = (p) => p.split('\\').join('/');
@@ -235,6 +236,37 @@ const PROFILES = {
     aoStrength: 0.55,
     stripes: { count: 4, depth: 0.38, sharp: 0.09 },
   },
+  wood_trim: {
+    base: [235, 232, 228],
+    tint: [154, 151, 140],
+    roughness: [0.5, 0.72],
+    octaves: 6,
+    freq: 7,
+    strength: 2.2,
+    colorVariation: 0.2,
+    aoStrength: 0.5,
+    stripes: { count: 6, depth: 0.3, sharp: 0.08 },
+  },
+  metal: {
+    base: [255, 255, 255],
+    tint: [177, 158, 131],
+    roughness: [0.35, 0.8],
+    octaves: 6,
+    freq: 5,
+    strength: 2.6,
+    colorVariation: 0.22,
+    aoStrength: 0.5,
+  },
+  metal_dark: {
+    base: [255, 255, 255],
+    tint: [175, 154, 128],
+    roughness: [0.5, 0.9],
+    octaves: 6,
+    freq: 5,
+    strength: 2.4,
+    colorVariation: 0.2,
+    aoStrength: 0.55,
+  },
   plaster_wall: {
     base: [198, 193, 184],
     tint: [172, 168, 160],
@@ -244,6 +276,16 @@ const PROFILES = {
     strength: 1.7,
     colorVariation: 0.12,
     aoStrength: 0.45,
+  },
+  plaster_accent: {
+    base: [158, 148, 128],
+    tint: [128, 116, 96],
+    roughness: [0.78, 0.95],
+    octaves: 7,
+    freq: 9,
+    strength: 2.0,
+    colorVariation: 0.18,
+    aoStrength: 0.55,
   },
   ceiling_plaster: {
     base: [190, 186, 178],
@@ -285,6 +327,78 @@ const PROFILES = {
     strength: 3.2,
     colorVariation: 0.2,
     aoStrength: 0.6,
+  },
+  fabric: {
+    base: [112, 106, 96],
+    tint: [88, 82, 74],
+    roughness: [0.88, 1.0],
+    octaves: 7,
+    freq: 12,
+    strength: 2.4,
+    colorVariation: 0.14,
+    aoStrength: 0.5,
+  },
+  paper: {
+    base: [222, 214, 196],
+    tint: [196, 188, 170],
+    roughness: [0.85, 1.0],
+    octaves: 5,
+    freq: 14,
+    strength: 0.9,
+    colorVariation: 0.05,
+    aoStrength: 0.25,
+  },
+  cardboard: {
+    base: [185, 145, 100],
+    tint: [138, 102, 64],
+    roughness: [0.8, 0.95],
+    octaves: 6,
+    freq: 8,
+    strength: 1.8,
+    colorVariation: 0.22,
+    aoStrength: 0.5,
+  },
+  leather: {
+    base: [232, 222, 208],
+    tint: [167, 152, 139],
+    roughness: [0.55, 0.8],
+    octaves: 8,
+    freq: 10,
+    strength: 3.2,
+    colorVariation: 0.16,
+    aoStrength: 0.45,
+  },
+  plastic: {
+    base: [235, 238, 240],
+    tint: [200, 205, 212],
+    roughness: [0.25, 0.5],
+    octaves: 5,
+    freq: 10,
+    strength: 0.8,
+    colorVariation: 0.08,
+    aoStrength: 0.3,
+  },
+  leaf: {
+    base: [225, 235, 215],
+    tint: [170, 185, 160],
+    roughness: [0.7, 0.9],
+    octaves: 6,
+    freq: 8,
+    strength: 1.6,
+    colorVariation: 0.18,
+    aoStrength: 0.4,
+    alpha: { vein: { centre: 0.5, width: 0.06, depth: 0.8 } },
+  },
+  glass: {
+    base: [230, 238, 245],
+    tint: [190, 200, 215],
+    roughness: [0.08, 0.3],
+    octaves: 5,
+    freq: 6,
+    strength: 0.5,
+    colorVariation: 0.05,
+    aoStrength: 0.15,
+    alpha: { min: 0.82 },
   },
   gravel: {
     base: [124, 118, 108],
@@ -357,6 +471,29 @@ function buildHeight(size, p, seed) {
     }
   }
   return h;
+}
+
+/**
+ * Optional alpha map from the height field, emitted only by sets that
+ * define `alpha`. Two shapes: `vein` cuts a soft band along a height
+ * contour (leaf veins / cracks, for alphaTest), `grime` keeps alpha in
+ * [min, 1] (glass dulling, where transparency stays material-level).
+ */
+function buildAlpha(height, size, alpha) {
+  const out = new Uint8Array(size * size);
+  for (let i = 0; i < height.length; i++) {
+    const h = height[i];
+    let a;
+    if (alpha.vein) {
+      const d = (h - alpha.vein.centre) / alpha.vein.width;
+      a = 1 - alpha.vein.depth * Math.exp(-d * d);
+    } else {
+      const min = alpha.min ?? 0.85;
+      a = min + (1 - min) * h;
+    }
+    out[i] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+  }
+  return out;
 }
 
 /**
@@ -442,6 +579,103 @@ function buildColor(h, size, p, seed) {
   return out;
 }
 
+/** One channel row of an RGBE scanline, Radiance RLE (runs >128, literals <=128). */
+function rleChannel(row, out) {
+  let i = 0;
+  while (i < row.length) {
+    const val = row[i];
+    let run = 1;
+    while (i + run < row.length && row[i + run] === val && run < 127) run++;
+    if (run > 1) {
+      out.push(128 + run, val);
+      i += run;
+      continue;
+    }
+    let lit = 1;
+    while (i + lit < row.length && lit < 128) {
+      if (lit > 1 && row[i + lit] === row[i + lit - 1]) break;
+      lit++;
+    }
+    out.push(lit, ...row.slice(i, i + lit));
+    i += lit;
+  }
+}
+
+/** Linear RGB floats -> Radiance RGBE bytes (shared-exponent encoding). */
+function toRgbe(r, g, b) {
+  const m = Math.max(r, g, b);
+  if (m < 1e-32) return [0, 0, 0, 0];
+  const exp = Math.floor(Math.log2(m)) + 1;
+  const scale = Math.pow(2, -exp) * 255;
+  const byte = (c) => Math.max(0, Math.min(255, Math.round(c * scale)));
+  return [byte(r), byte(g), byte(b), exp + 128];
+}
+
+/** Encode an equirectangular float image as a Radiance HDR (new-style RLE). */
+function encodeHdr(width, height, pixels) {
+  const chunks = [Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n', 'ascii')];
+  chunks.push(Buffer.from(`-Y ${height} +X ${width}\n`, 'ascii'));
+  const scanline = [];
+  for (let y = 0; y < height; y++) {
+    const channels = [[], [], [], []];
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      const [r, g, b, e] = toRgbe(pixels[i], pixels[i + 1], pixels[i + 2]);
+      channels[0].push(r);
+      channels[1].push(g);
+      channels[2].push(b);
+      channels[3].push(e);
+    }
+    scanline.push(2, 2, (width >> 8) & 255, width & 255);
+    for (const row of channels) rleChannel(row, scanline);
+    chunks.push(Buffer.from(scanline));
+    scanline.length = 0;
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * The night sky the menu and windows look at: a moonless gradient (deep
+ * zenith, a dim horizon glow, dark ground below) with seeded stars.
+ * Deterministic per seed; values are linear HDR, kept low so the
+ * environment stays a whisper under the practicals.
+ */
+function buildSkyPixels(width, height, seed) {
+  const px = new Float32Array(width * height * 3);
+  let state = seed >>> 0 || 1;
+  const rand = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const zenith = [0.03, 0.045, 0.09];
+  const horizon = [0.17, 0.18, 0.21];
+  const ground = [0.012, 0.016, 0.012];
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    let c;
+    if (v < 0.5) {
+      const t = Math.pow(v * 2, 1.3);
+      c = horizon.map((h, ch) => h + (zenith[ch] - h) * t);
+    } else {
+      const t = Math.pow((v - 0.5) * 2, 0.7);
+      c = horizon.map((h, ch) => h + (ground[ch] - h) * t);
+    }
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      px[i] = c[0];
+      px[i + 1] = c[1];
+      px[i + 2] = c[2];
+      if (v < 0.46 && rand() > 0.9993) {
+        const star = (0.6 + rand() * 1.8) * (1 - v / 0.46);
+        px[i] += star * 0.8;
+        px[i + 1] += star * 0.9;
+        px[i + 2] += star;
+      }
+    }
+  }
+  return px;
+}
+
 /** Greyscale displacement / height map. */
 function buildDisplacement(h, size) {
   const out = new Uint8Array(size * size);
@@ -462,6 +696,7 @@ function parseArgs(argv) {
     seed: 1337,
     manifest: true,
     help: false,
+    sky: false,
   };
   for (const arg of argv) {
     const m = /^--([^=]+)(?:=(.*))?$/.exec(arg);
@@ -497,6 +732,9 @@ function parseArgs(argv) {
       case 'no-manifest':
         opts.manifest = false;
         break;
+      case 'sky':
+        opts.sky = true;
+        break;
       case 'help':
       case 'h':
         opts.help = true;
@@ -522,6 +760,7 @@ const HELP = [
   '  --size=N     texture size in pixels (default: 512)',
   '  --seed=N     base seed (default: 1337)',
   '  --no-manifest  do not merge into public/assets/manifest.json',
+  '  --sky          also write the procedural night-sky HDRI (hdri/moonless_golf_1k.hdr)',
   '',
   '  Output: <set>/{Color,NormalGL,Roughness,AmbientOcclusion,Displacement}.png',
   '',
@@ -580,6 +819,70 @@ async function plannedSets() {
 
 /* ------------------------------------------------------------------- main */
 
+/**
+ * The procedural night-sky HDRI: written where the renderer already asks
+ * for it (assets/hdri/moonless_golf_1k.hdr), merged into the manifest's
+ * hdri section with the same atomic temp-then-rename write as the texture
+ * merge. A missing or corrupt file keeps the renderer's flat fallback.
+ */
+async function generateSky(opts, outDir) {
+  const width = opts.size;
+  const height = Math.max(2, Math.floor(opts.size / 2));
+  const data = encodeHdr(width, height, buildSkyPixels(width, height, opts.seed));
+  const hdriDir = join(dirname(outDir), 'hdri');
+  await mkdir(hdriDir, { recursive: true });
+  await writeFile(join(hdriDir, 'moonless_golf_1k.hdr'), data);
+  console.log(
+    '  ok    moonless_golf_1k     ' +
+      width +
+      'x' +
+      height +
+      '  ' +
+      (data.length / 1024).toFixed(1) +
+      'KB',
+  );
+  if (!opts.manifest) return;
+  const manifestPath = join(REPO_ROOT, 'public', 'assets', 'manifest.json');
+  let manifest = {
+    generated: new Date().toISOString(),
+    textures: [],
+    hdri: [],
+    audio: [],
+    models: [],
+  };
+  try {
+    const prev = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest = { ...prev, hdri: Array.isArray(prev.hdri) ? prev.hdri : [] };
+    if (!Array.isArray(manifest.textures)) manifest.textures = [];
+  } catch {
+    /* start a fresh manifest */
+  }
+  const entry = {
+    id: 'moonless_golf_1k',
+    path: 'hdri/moonless_golf_1k.hdr',
+    size: data.length,
+    source: 'procedural://tools/gen-textures.mjs --sky',
+    provider: 'procedural',
+    license: 'CC0 1.0 (generated in-repo)',
+  };
+  const at = manifest.hdri.findIndex((h) => h && h.id === entry.id);
+  if (at >= 0) manifest.hdri[at] = entry;
+  else manifest.hdri.push(entry);
+  manifest.generated = new Date().toISOString();
+  // Same pid-unique temp + atomic rename as mergeManifest below: concurrent
+  // --sky runs (or a --sky racing a texture merge) would otherwise interleave
+  // on one shared `.tmp` name. Failed write/rename cleans up and rethrows.
+  const tmpPath = manifestPath + '.tmp-' + process.pid;
+  try {
+    await writeFile(tmpPath, JSON.stringify(manifest, null, 2) + '\n');
+    await rename(tmpPath, manifestPath);
+  } catch (err) {
+    await rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+  console.log('[gen-textures] merged hdri into ' + toPosix(manifestPath));
+}
+
 async function main() {
   let opts;
   try {
@@ -587,11 +890,15 @@ async function main() {
   } catch (err) {
     console.error('[gen-textures] ' + err.message);
     console.error(HELP);
-    process.exit(0);
+    process.exit(2);
   }
   if (opts.help) {
     console.log(HELP);
     process.exit(0);
+  }
+  if (opts.sky) {
+    await generateSky(opts, opts.out ? resolve(process.cwd(), opts.out) : DEFAULT_OUT);
+    if (!opts.set && !opts.spec && !opts.all) process.exit(0);
   }
 
   const outDir = opts.out ? resolve(process.cwd(), opts.out) : DEFAULT_OUT;
@@ -668,7 +975,12 @@ async function main() {
       await writeFile(join(setDir, name + '.png'), png);
       total += png.length;
     }
-    written.push({ id: spec.id, size, total, use: spec.use });
+    if (p.alpha) {
+      const png = encodePng(size, size, 1, buildAlpha(height, size, p.alpha));
+      await writeFile(join(setDir, 'Alpha.png'), png);
+      total += png.length;
+    }
+    written.push({ id: spec.id, size, total, use: spec.use, alpha: !!p.alpha });
     console.log(
       '  ok    ' +
         spec.id.padEnd(22) +
@@ -676,7 +988,7 @@ async function main() {
         'px  ' +
         (total / 1048576).toFixed(2) +
         'MB  ' +
-        MAPS.length +
+        (MAPS.length + (p.alpha ? 1 : 0)) +
         ' maps',
     );
   }
@@ -692,9 +1004,11 @@ async function main() {
         ' -> ' +
         toPosix(join(relative(REPO_ROOT, outDir), w.id)) +
         '/{' +
-        MAPS.join(',') +
+        (w.alpha ? [...MAPS, 'Alpha'] : MAPS).join(',') +
         '}.png',
     );
+  // Every write above was awaited to completion (fs.promises resolves after
+  // write + close), so this exit cannot truncate a file or strand a handle.
   process.exit(0);
 }
 
@@ -740,6 +1054,14 @@ async function mergeManifest(written, outDir) {
       mapSizes[MAP_KEY[name]] = bytes;
       total += bytes;
     }
+    try {
+      const bytes = (await stat(join(outDir, w.id, 'Alpha.png'))).size;
+      maps[MAP_KEY.Alpha] = rel + '/Alpha.png';
+      mapSizes[MAP_KEY.Alpha] = bytes;
+      total += bytes;
+    } catch {
+      /* sets without an alpha map keep the five-map entry */
+    }
     const existing = manifest.textures.findIndex((t) => t.id === w.id);
     const entry = {
       id: w.id,
@@ -771,7 +1093,24 @@ async function mergeManifest(written, outDir) {
 
   manifest.generated = new Date().toISOString();
   await mkdir(dirname(manifestPath), { recursive: true });
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  // Write to a sibling temp file, then rename over the manifest: the merge
+  // target is shared with concurrent asset work, and a direct in-place write
+  // there is the one await in this tool that can block indefinitely on a
+  // locked file (observed as a hang on exit with the CPU idle). The rename
+  // either lands atomically or fails fast and loud. The temp name carries
+  // this process's pid because concurrent generator runs (multi-lane waves)
+  // would otherwise interleave on one shared `.tmp` name — one run renaming
+  // the other's half-written file — while pid-unique temps stay private
+  // until the atomic rename. A failed write or rename cleans its temp up
+  // best-effort and rethrows, so the run still exits nonzero and loud.
+  const tmpManifestPath = manifestPath + '.tmp-' + process.pid;
+  try {
+    await writeFile(tmpManifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    await rename(tmpManifestPath, manifestPath);
+  } catch (err) {
+    await rm(tmpManifestPath, { force: true }).catch(() => {});
+    throw err;
+  }
   console.log('[gen-textures] merged into ' + toPosix(manifestPath));
 }
 
@@ -783,5 +1122,5 @@ function hashString(s) {
 
 main().catch((err) => {
   console.error('[gen-textures] fatal: ' + (err && err.stack ? err.stack : err));
-  process.exit(0);
+  process.exit(1);
 });

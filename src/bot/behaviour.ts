@@ -21,14 +21,41 @@
  */
 
 import { CONFIG } from '../core/config';
-import type { ToolId, Vec3 } from '../core/types';
-import { lightLevelAt, sanityRatePerSecond } from '../game/sanity';
+import type { GhostMode, ToolId, Vec3 } from '../core/types';
+import { t } from '../game/text/index.js';
+import type { TextKey, TextVars } from '../game/text/index.js';
+import {
+  GHOST_PROXIMITY_DRAIN_PER_SEC,
+  lightLevelAt,
+  sanityRatePerSecond,
+} from '../game/sanity';
 import type { LevelData, PlacedRoom } from '../game/level/types';
 import type { NavGrid } from '../game/data/schema';
 
 /** The states an investigator bot can be in. */
 export type BotMode =
   'explore' | 'investigate' | 'flee' | 'regroup' | 'extract' | 'dead';
+
+/**
+ * What a tool use gave back.
+ *
+ * Older hosts answer only whether something was read (true/false). A host
+ * that knows which reading was recorded can answer with this instead, so the
+ * investigator names the evidence it actually found and does not re-announce
+ * a reading the journal already holds.
+ */
+export interface BotToolResult {
+  /** The evidence the tool read, e.g. emf5 or freezing. */
+  evidence?: string;
+  tool?: ToolId;
+  value?: number | string;
+  unreliable?: boolean;
+  /** False when the host did not record the reading (duplicate or unknown). */
+  recorded?: boolean;
+}
+
+/** The temperament that colours an investigator's lines. */
+export type BotVoice = 'steady' | 'sharp' | 'nervy' | 'dry';
 
 /**
  * What the host tells a bot about the world.
@@ -41,6 +68,26 @@ export interface BotContext {
   dt: number;
   /** The ghost's current position, or null. */
   ghostPos: Vec3 | null;
+  /**
+   * Optional: the ghost is blinded/frozen right now (host-derived from
+   * the ghost snapshot mode). Absent means unknown: consumers fall back
+   * to the stillness anchor heuristic instead of spending smudge.
+   */
+  ghostBlinded?: boolean;
+  /**
+   * Optional: the ghost's mode right now. An absent mode is unknown, so the
+   * bot does not claim a hunt it cannot confirm.
+   */
+  ghostMode?: GhostMode;
+  /** Optional: the ghost is visible right now (a manifestation). */
+  ghostVisible?: boolean;
+  /**
+   * Optional: the tier forbids medicine (challenge). A pill then does
+   * literally nothing, so burning one only spends the investigator's
+   * turns. Absent means unknown: the pill decision falls back to the
+   * sanity threshold alone, as before.
+   */
+  noMedication?: boolean;
   /** Where the ghost was last heard. */
   lastGhostPos: Vec3 | null;
   /** Has the contract been won? */
@@ -53,7 +100,7 @@ export interface BotContext {
   random: () => number;
 
   /** Optional: use a tool. The host supplies this so bots gather evidence. */
-  useTool?: (toolId: ToolId) => boolean | void;
+  useTool?: (toolId: ToolId) => boolean | BotToolResult | void;
   /** Optional: say something to the room. */
   say?: (text: string) => void;
   /** Optional: the tool the bot is holding. */
@@ -72,8 +119,8 @@ export interface BotBehaviour {
   readonly pos: Vec3;
   /** Facing in radians, 0 = -Z. */
   readonly yaw: number;
-  /** 0..100. */
-  readonly sanity: number;
+  /** 0..100. Written by the controller when a pill is taken. */
+  sanity: number;
   /** 0..100. */
   readonly stamina: number;
   /** True while the bot is running. */
@@ -90,12 +137,6 @@ export interface BotBehaviour {
 
 /* --------------------------------------------------------------- tuning */
 
-/** Distance (m) at which the ghost becomes a threat and the bot runs. */
-const FLEE_DISTANCE = 6;
-/** Distance (m) beyond which the ghost is no longer a threat. */
-const SAFE_DISTANCE = 14;
-/** Sanity at or below which the bot runs for its life. */
-const PANIC_SANITY = 40;
 /** Distance (m) within which a held tool can pick up a reading. */
 const TOOL_RANGE = 9;
 /** Seconds between two tool uses. */
@@ -106,14 +147,161 @@ const EVENT_MEMORY = 30;
 const ARRIVE = 1.5;
 /** Distance (m) within which a path waypoint counts as reached. */
 const WAYPOINT = 0.35;
-/** Distance (m) within which the bot stops trying to rejoin the team. */
-const GROUP_RADIUS = 6;
-/** Distance (m) beyond which the bot turns back to the team. */
-const GROUP_LEASH = 22;
 /** Seconds without progress before the bot assumes it is stuck. */
 const STUCK_TIME = 3;
 /** Metres of progress that count as "not stuck" over STUCK_TIME seconds. */
 const STUCK_DISTANCE = 0.75;
+
+/**
+ * How one temperament handles the same house.
+ *
+ * Thresholds and room weights move with the voice, so the steady bot keeps
+ * the old baseline and the others respond to the same ghost differently:
+ * nervy backs off, smudges and pills sooner and stays closer to the team;
+ * sharp works the ghost room harder; dry hangs back and roams further solo.
+ */
+interface VoiceProfile {
+  /** Distance (m) at which the ghost becomes a threat and the bot runs. */
+  fleeDistance: number;
+  /** Distance (m) beyond which the ghost is no longer a threat. */
+  safeDistance: number;
+  /** Sanity at or below which the bot runs for its life. */
+  panicSanity: number;
+  /**
+   * Distance (m) within which a ghost is close enough to be met with a
+   * smudge. The team shares its supplies, so a teammate burning a stick
+   * spends a stick; the stick buys the team a room the ghost is not in.
+   */
+  defendRange: number;
+  /** Seconds between two defensive uses. */
+  defenceCooldown: number;
+  /**
+   * Sanity at or below which the investigator takes a pill. An investigator
+   * who is losing their mind cannot read a thermometer.
+   */
+  pillSanity: number;
+  /**
+   * Pills one investigator may draw from the shared team supplies in a
+   * contract. The wallet holds 4 pills for the whole team, so a bot that
+   * pills earlier (nervy) still stops before it drains the team's share.
+   */
+  pillBudget: number;
+  /**
+   * Smudge sticks one investigator may draw from the shared team supplies
+   * in a contract. A wide defend range spends sticks sooner, so nervy gets
+   * a tighter budget even though it still defends from further away.
+   */
+  smudgeBudget: number;
+  /** Distance (m) within which the bot stops trying to rejoin the team. */
+  groupRadius: number;
+  /** Distance (m) beyond which the bot turns back to the team. */
+  groupLeash: number;
+  /** Room scoring weights for explore mode. */
+  explore: {
+    unvisited: number;
+    visited: number;
+    event: number;
+    team: number;
+    distance: number;
+    leash: number;
+  };
+}
+
+const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
+  steady: {
+    fleeDistance: 6,
+    safeDistance: 14,
+    panicSanity: 40,
+    defendRange: 8,
+    defenceCooldown: 12,
+    pillSanity: 35,
+    pillBudget: 2,
+    smudgeBudget: 2,
+    groupRadius: 6,
+    groupLeash: 22,
+    explore: {
+      unvisited: 16,
+      visited: -14,
+      event: 70,
+      team: 18,
+      distance: 0.7,
+      leash: 2.5,
+    },
+  },
+  sharp: {
+    fleeDistance: 5.5,
+    safeDistance: 13,
+    panicSanity: 38,
+    defendRange: 7.5,
+    defenceCooldown: 11,
+    pillSanity: 38,
+    pillBudget: 2,
+    smudgeBudget: 2,
+    groupRadius: 7,
+    groupLeash: 24,
+    explore: {
+      unvisited: 18,
+      visited: -12,
+      event: 90,
+      team: 12,
+      distance: 0.5,
+      leash: 2.0,
+    },
+  },
+  nervy: {
+    fleeDistance: 8,
+    safeDistance: 16,
+    panicSanity: 50,
+    defendRange: 10,
+    defenceCooldown: 10,
+    pillSanity: 45,
+    pillBudget: 2,
+    smudgeBudget: 1,
+    groupRadius: 4,
+    groupLeash: 16,
+    explore: {
+      unvisited: 12,
+      visited: -10,
+      event: 55,
+      team: 32,
+      distance: 0.85,
+      leash: 4.0,
+    },
+  },
+  dry: {
+    fleeDistance: 5,
+    safeDistance: 12,
+    panicSanity: 32,
+    defendRange: 6.5,
+    defenceCooldown: 14,
+    pillSanity: 28,
+    pillBudget: 1,
+    smudgeBudget: 1,
+    groupRadius: 9,
+    groupLeash: 28,
+    explore: {
+      unvisited: 24,
+      visited: -20,
+      event: 45,
+      team: 8,
+      distance: 0.45,
+      leash: 1.2,
+    },
+  },
+};
+
+/**
+ * Each temperament's tool preference order.
+ *
+ * The kit is shared but the investigators reach for different readers first,
+ * so two bots in the same room do not file the same reading in lockstep.
+ */
+const VOICE_TOOL_ORDER: Readonly<Record<BotVoice, readonly ToolId[]>> = {
+  steady: ['emf', 'spiritbox', 'dots', 'camera', 'thermometer', 'uv', 'book'],
+  sharp: ['spiritbox', 'emf', 'dots', 'camera', 'uv', 'thermometer', 'book'],
+  nervy: ['thermometer', 'dots', 'camera', 'book', 'uv', 'emf', 'spiritbox'],
+  dry: ['book', 'camera', 'dots', 'uv', 'thermometer', 'spiritbox', 'emf'],
+};
 
 /** Walk speeds in m/s. */
 const SPEED_EXPLORE = 1.8;
@@ -134,8 +322,195 @@ const THINK_MAX = 1;
 /** Tools a bot falls back on when the host does not say what it carries. */
 const DEFAULT_TOOLS: readonly ToolId[] = ['emf', 'spiritbox', 'thermometer'];
 
+/**
+ * The tools that read something.
+ *
+ * The team shares the truck's kit, so the investigators reach for the tools
+ * that give a reading rather than for whatever happens to be in hand: a
+ * flashlight in your hand is no reading at all.
+ */
+const READING_TOOLS: readonly ToolId[] = [
+  'emf',
+  'spiritbox',
+  'thermometer',
+  'uv',
+  'dots',
+  'camera',
+  'book',
+];
+
+/**
+ * The tools that need the ghost itself.
+ *
+ * The EMF, the spirit box, the projector and the camera say nothing until the
+ * ghost is close, so they are only worth reaching for near it.
+ */
+const GHOST_TOOLS: readonly ToolId[] = ['emf', 'spiritbox', 'dots', 'camera'];
+
+/**
+ * The tools that read the room, wherever the investigator is standing.
+ *
+ * A thermometer and an ultraviolet light say something about the room they
+ * are in, so they are worth carrying the length of the house.
+ */
+const ROOM_TOOLS: readonly ToolId[] = ['thermometer', 'uv', 'book'];
+
 /** Shared empty room list, so the hot path never allocates. */
 const NO_ROOMS: PlacedRoom[] = [];
+
+/* ----------------------------------------------------------------- voice */
+
+/** Seconds between ordinary lines from one investigator. */
+const SAY_COOLDOWN = 6;
+/** Shorter gap for a warning that must not be swallowed by chatter. */
+const URGENT_COOLDOWN = 4;
+/** How many recent lines one investigator avoids repeating. */
+const RECENT_LINES = 6;
+
+const VOICES: readonly BotVoice[] = ['steady', 'sharp', 'nervy', 'dry'];
+
+/** Each named investigator keeps a temperament of their own. */
+const VOICE_BY_NAME: Readonly<Record<string, BotVoice>> = {
+  Riley: 'steady',
+  Morgan: 'sharp',
+  Casey: 'nervy',
+  Rowan: 'dry',
+};
+
+function voiceFor(name?: string): BotVoice {
+  if (!name) return 'steady';
+  const fixed = VOICE_BY_NAME[name];
+  if (fixed) return fixed;
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return VOICES[Math.abs(hash) % VOICES.length]!;
+}
+
+/** One line per voice for every evidence a bot can read with its own tool. */
+const READING_LINES: Readonly<Record<string, Readonly<Record<BotVoice, TextKey>>>> = {
+  emf5: {
+    steady: 'bot.reading.emf5.steady',
+    sharp: 'bot.reading.emf5.sharp',
+    nervy: 'bot.reading.emf5.nervy',
+    dry: 'bot.reading.emf5.dry',
+  },
+  spiritbox: {
+    steady: 'bot.reading.spiritbox.steady',
+    sharp: 'bot.reading.spiritbox.sharp',
+    nervy: 'bot.reading.spiritbox.nervy',
+    dry: 'bot.reading.spiritbox.dry',
+  },
+  freezing: {
+    steady: 'bot.reading.freezing.steady',
+    sharp: 'bot.reading.freezing.sharp',
+    nervy: 'bot.reading.freezing.nervy',
+    dry: 'bot.reading.freezing.dry',
+  },
+  fingerprints: {
+    steady: 'bot.reading.fingerprints.steady',
+    sharp: 'bot.reading.fingerprints.sharp',
+    nervy: 'bot.reading.fingerprints.nervy',
+    dry: 'bot.reading.fingerprints.dry',
+  },
+  footprints: {
+    steady: 'bot.reading.footprints.steady',
+    sharp: 'bot.reading.footprints.sharp',
+    nervy: 'bot.reading.footprints.nervy',
+    dry: 'bot.reading.footprints.dry',
+  },
+  uv: {
+    steady: 'bot.reading.uv.steady',
+    sharp: 'bot.reading.uv.sharp',
+    nervy: 'bot.reading.uv.nervy',
+    dry: 'bot.reading.uv.dry',
+  },
+  dots: {
+    steady: 'bot.reading.dots.steady',
+    sharp: 'bot.reading.dots.sharp',
+    nervy: 'bot.reading.dots.nervy',
+    dry: 'bot.reading.dots.dry',
+  },
+  ball: {
+    steady: 'bot.reading.ball.steady',
+    sharp: 'bot.reading.ball.sharp',
+    nervy: 'bot.reading.ball.nervy',
+    dry: 'bot.reading.ball.dry',
+  },
+  writing: {
+    steady: 'bot.reading.writing.steady',
+    sharp: 'bot.reading.writing.sharp',
+    nervy: 'bot.reading.writing.nervy',
+    dry: 'bot.reading.writing.dry',
+  },
+};
+
+/** Where a tool's reading lands when the host answers only true or false. */
+const TOOL_EVIDENCE: Readonly<Record<string, string>> = {
+  emf: 'emf5',
+  spiritbox: 'spiritbox',
+  thermometer: 'freezing',
+  // With a boolean host result the UV reading could be uv, fingerprints or
+  // footprints; the UV line stays true for all three. A host that returns
+  // BotToolResult names the exact evidence instead.
+  // shortcut: boolean host cannot tell the three UV evidence types apart, upgrade when main.useTool returns BotToolResult.
+  uv: 'uv',
+  dots: 'dots',
+  camera: 'ball',
+  book: 'writing',
+};
+
+type Situation =
+  'complete' | 'hunt' | 'manifest' | 'threat' | 'sanity' | 'near' | 'smudge';
+
+/** Two lines per situation per voice, so no two voices share a sentence. */
+const LINES: Readonly<
+  Record<Situation, Readonly<Record<BotVoice, readonly TextKey[]>>>
+> = {
+  complete: {
+    steady: ['bot.say.complete.steady.1', 'bot.say.complete.steady.2'],
+    sharp: ['bot.say.complete.sharp.1', 'bot.say.complete.sharp.2'],
+    nervy: ['bot.say.complete.nervy.1', 'bot.say.complete.nervy.2'],
+    dry: ['bot.say.complete.dry.1', 'bot.say.complete.dry.2'],
+  },
+  hunt: {
+    steady: ['bot.say.hunt.steady.1', 'bot.say.hunt.steady.2'],
+    sharp: ['bot.say.hunt.sharp.1', 'bot.say.hunt.sharp.2'],
+    nervy: ['bot.say.hunt.nervy.1', 'bot.say.hunt.nervy.2'],
+    dry: ['bot.say.hunt.dry.1', 'bot.say.hunt.dry.2'],
+  },
+  manifest: {
+    steady: ['bot.say.manifest.steady.1', 'bot.say.manifest.steady.2'],
+    sharp: ['bot.say.manifest.sharp.1', 'bot.say.manifest.sharp.2'],
+    nervy: ['bot.say.manifest.nervy.1', 'bot.say.manifest.nervy.2'],
+    dry: ['bot.say.manifest.dry.1', 'bot.say.manifest.dry.2'],
+  },
+  threat: {
+    steady: ['bot.say.threat.steady.1', 'bot.say.threat.steady.2'],
+    sharp: ['bot.say.threat.sharp.1', 'bot.say.threat.sharp.2'],
+    nervy: ['bot.say.threat.nervy.1', 'bot.say.threat.nervy.2'],
+    dry: ['bot.say.threat.dry.1', 'bot.say.threat.dry.2'],
+  },
+  sanity: {
+    steady: ['bot.say.sanity.steady.1', 'bot.say.sanity.steady.2'],
+    sharp: ['bot.say.sanity.sharp.1', 'bot.say.sanity.sharp.2'],
+    nervy: ['bot.say.sanity.nervy.1', 'bot.say.sanity.nervy.2'],
+    dry: ['bot.say.sanity.dry.1', 'bot.say.sanity.dry.2'],
+  },
+  near: {
+    steady: ['bot.say.near.steady.1', 'bot.say.near.steady.2'],
+    sharp: ['bot.say.near.sharp.1', 'bot.say.near.sharp.2'],
+    nervy: ['bot.say.near.nervy.1', 'bot.say.near.nervy.2'],
+    dry: ['bot.say.near.dry.1', 'bot.say.near.dry.2'],
+  },
+  smudge: {
+    steady: ['bot.say.smudge.steady.1', 'bot.say.smudge.steady.2'],
+    sharp: ['bot.say.smudge.sharp.1', 'bot.say.smudge.sharp.2'],
+    nervy: ['bot.say.smudge.nervy.1', 'bot.say.smudge.nervy.2'],
+    dry: ['bot.say.smudge.dry.1', 'bot.say.smudge.dry.2'],
+  },
+};
 
 /* -------------------------------------------------------------- helpers */
 
@@ -187,6 +562,19 @@ export class BotBehaviourEngine implements BotBehaviour {
   private thinkTimer = 0;
   /** Seconds until the tool may be used again. */
   private toolTimer = 0;
+  /** Seconds until this investigator may use the smoke again. */
+  private defenceTimer = 0;
+  /** Pills this investigator may still draw from the shared supplies. */
+  private pillsLeft: number;
+  /** Smudge sticks this investigator may still draw from the shared supplies. */
+  private smudgesLeft: number;
+  /**
+   * Where the ghost stood when the last stick was burned. While it has
+   * not moved off that spot it is already smoked out (blinded ghosts
+   * stand still, some for minutes), so another stick would only spend
+   * the team's supplies.
+   */
+  private smudgeAnchor: Vec3 | null = null;
   /** Seconds since the contract started. */
   private clock = 0;
   /** Rooms this bot has walked through. */
@@ -204,15 +592,31 @@ export class BotBehaviourEngine implements BotBehaviour {
   private readonly teamRooms: string[] = [];
   /** Seconds before this investigator says anything else. */
   private sayCooldown = 0;
+  /** Temperament this investigator speaks with. */
+  private readonly voice: BotVoice;
+  /** The thresholds and room weights that temperament uses. */
+  private readonly profile: VoiceProfile;
+  /** Evidence types this investigator has already reported. */
+  private readonly reported = new Set<string>();
+  /** Recent lines, so this investigator does not repeat itself. */
+  private readonly recentLines: TextKey[] = [];
+  /** Whether the current low-sanity spell has been warned about. */
+  private lowSanityWarned = false;
+  /** Whether the ghost has already been called near in this approach. */
+  private nearWarned = false;
   /** Position of the last room check, so the lookup is not every frame. */
   private readonly lastVisit: Vec3 = { x: 0, y: 0, z: 0 };
   /** Watchdog: seconds and metres travelled since the last check. */
   private stuckClock = 0;
   private stuckDistance = 0;
 
-  constructor(spawn: Vec3, tool?: ToolId | null) {
+  constructor(spawn: Vec3, tool?: ToolId | null, name?: string) {
     this.pos = { x: spawn.x, y: spawn.y, z: spawn.z };
     this.carrying = tool ?? null;
+    this.voice = voiceFor(name);
+    this.profile = VOICE_PROFILE[this.voice];
+    this.pillsLeft = this.profile.pillBudget;
+    this.smudgesLeft = this.profile.smudgeBudget;
     this.lastVisit.x = spawn.x;
     this.lastVisit.z = spawn.z;
   }
@@ -241,16 +645,24 @@ export class BotBehaviourEngine implements BotBehaviour {
         this.mode = 'extract';
         this.targetRoomId = null;
         this.setTarget(ctx.vanPos, ctx);
-        this.speak(ctx, 'It is done. Getting out.');
+        this.say(ctx, 'complete', true);
       }
     } else if (this.threatened(ghostDist)) {
       if (this.mode !== 'flee') {
         this.mode = 'flee';
         this.targetRoomId = null;
         this.setTarget(this.fleeTarget(ctx), ctx);
-        this.speak(ctx, 'It is here. Run!');
+        this.nearWarned = false;
+        const situation: Situation =
+          ctx.ghostMode === 'hunt'
+            ? 'hunt'
+            : ctx.ghostVisible === true
+              ? 'manifest'
+              : 'threat';
+        this.say(ctx, situation, true);
       }
     }
+    this.warn(ctx, ghostDist);
 
     // Soft decisions: what to do while nothing is chasing the bot.
     this.thinkTimer -= dt;
@@ -260,6 +672,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     }
 
     this.toolTimer -= dt;
+    this.defenceTimer -= dt;
     this.maybeUseTool(ctx, ghostDist);
 
     this.move(dt, ctx);
@@ -300,7 +713,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     }
     // Nothing scary: stay with the team rather than wandering off alone.
     const mate = this.nearestTeammate(ctx);
-    if (mate && dist2(this.pos, mate) > GROUP_RADIUS) {
+    if (mate && dist2(this.pos, mate) > this.profile.groupRadius) {
       this.mode = 'regroup';
       this.targetRoomId = null;
       this.setTarget(mate, ctx);
@@ -367,24 +780,25 @@ export class BotBehaviourEngine implements BotBehaviour {
     return rooms[0].pos;
   }
 
-  /** How good a room is as a next destination. */
+  /** How good a room is as a next destination, weighed by temperament. */
   private scoreRoom(room: PlacedRoom, mate: Vec3 | null): number {
+    const weights = this.profile.explore;
     let score = 0;
-    if (this.visited.has(room.id)) score -= 14;
-    else score += 16;
+    if (this.visited.has(room.id)) score += weights.visited;
+    else score += weights.unvisited;
     // The room the ghost was heard in is the interesting one.
-    if (this.eventRoomId === room.id) score += 70;
+    if (this.eventRoomId === room.id) score += weights.event;
     // Rooms the team has been in are safer to walk through.
     for (let i = 0; i < this.teamRooms.length; i++) {
       if (this.teamRooms[i] === room.id) {
-        score += 18;
+        score += weights.team;
         break;
       }
     }
-    score -= dist2(this.pos, room.pos) * 0.7;
+    score -= dist2(this.pos, room.pos) * weights.distance;
     if (mate) {
-      const leash = dist2(mate, room.pos) - GROUP_LEASH;
-      if (leash > 0) score -= leash * 2.5;
+      const leash = dist2(mate, room.pos) - this.profile.groupLeash;
+      if (leash > 0) score -= leash * weights.leash;
     }
     return score;
   }
@@ -498,9 +912,14 @@ export class BotBehaviourEngine implements BotBehaviour {
 
   private threatened(ghostDist: number): boolean {
     // Close enough to run.
-    if (ghostDist < FLEE_DISTANCE) return true;
+    if (ghostDist < this.profile.fleeDistance) return true;
     // Low sanity only matters while the ghost is still around.
-    if (this.sanity <= PANIC_SANITY && ghostDist < SAFE_DISTANCE) return true;
+    if (
+      this.sanity <= this.profile.panicSanity &&
+      ghostDist < this.profile.safeDistance
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -521,9 +940,11 @@ export class BotBehaviourEngine implements BotBehaviour {
       [...(this.level?.practicals ?? []), ...(this.level?.lights ?? [])],
       this.pos,
     );
+    // The one shared proximity constant (sanity.ts), untiered here as
+    // before: BotContext carries no tier, and bot behaviour is unchanged.
     const rate =
       sanityRatePerSecond({ lightLevel, torchOn: true }) -
-      CONFIG.sanity.decayNearGhost * near;
+      GHOST_PROXIMITY_DRAIN_PER_SEC * near;
     let sanity = this.sanity + rate * dt;
     if (sanity < 0) sanity = 0;
     else if (sanity > 100) sanity = 100;
@@ -555,43 +976,189 @@ export class BotBehaviourEngine implements BotBehaviour {
     if (room) this.visited.add(room.id);
   }
 
-  /** Take a reading when the ghost is close enough to give one. */
+  /**
+   * Use a tool: to defend, to look after the investigator, or to read.
+   *
+   * A teammate that only reads while the ghost is eating the team is
+   * furniture. The order matters: a ghost that is coming for this
+   * investigator is met with the smoke, and an investigator who is losing
+   * their mind takes a pill before they read anything.
+   */
   private maybeUseTool(ctx: BotContext, ghostDist: number): void {
     if (this.mode === 'dead' || this.mode === 'extract') return;
     const use = ctx.useTool;
     if (!use) return;
-    if (ghostDist > TOOL_RANGE) return;
     if (this.toolTimer > 0) return;
-    const tool = this.pickTool(ctx);
+
+    // A ghost this close is met with the smoke, which drives it out of the
+    // room. The team shares its supplies, so the stick is the team's: each
+    // investigator spends at most its temperament budget and leaves the
+    // rest for the team (a refused spend also uses the attempt, so an empty
+    // wallet cannot loop the bot on smudge).
+    if (
+      ghostDist <= this.profile.defendRange &&
+      this.defenceTimer <= 0 &&
+      this.smudgesLeft > 0
+    ) {
+      if (ctx.tools?.includes('smudge')) {
+        const anchor = this.smudgeAnchor;
+        // Precise when the host says: a blinded ghost needs no second
+        // stick whatever it does. The stillness anchor is only the
+        // fallback for contexts that cannot say (undefined field).
+        const stillSmokedOut =
+          ctx.ghostBlinded === true ||
+          (ctx.ghostBlinded === undefined &&
+            anchor !== null &&
+            ctx.ghostPos !== null &&
+            dist2(ctx.ghostPos, anchor) < 1);
+        if (!stillSmokedOut) {
+          this.smudgesLeft--;
+          use('smudge');
+          this.smudgeAnchor = ctx.ghostPos ? { ...ctx.ghostPos } : null;
+          this.defenceTimer = this.profile.defenceCooldown;
+          this.toolTimer = TOOL_COOLDOWN;
+          this.say(ctx, 'smudge', true);
+          return;
+        }
+      }
+    }
+
+    // Nerve first: an investigator who cannot hold their nerve cannot read
+    // a thermometer. On a tier that forbids medicine a pill does nothing
+    // at all, so burning one would loop forever at low sanity and never
+    // reach the reading tools below — skip it and read instead. The team
+    // shares 4 pills, so each temperament has a per-contract attempt
+    // budget: once spent (or refused by an empty wallet) the bot stops
+    // trying and goes back to reading instead of looping on a dead pill.
+    if (
+      this.sanity <= this.profile.pillSanity &&
+      this.pillsLeft > 0 &&
+      ctx.noMedication !== true &&
+      ctx.tools?.includes('pills')
+    ) {
+      this.pillsLeft--;
+      use('pills');
+      this.toolTimer = TOOL_COOLDOWN;
+      return;
+    }
+
+    const tool = this.pickTool(ctx, ghostDist);
     if (!tool) return;
     const took = use(tool);
     this.toolTimer = TOOL_COOLDOWN;
-    // A reading that came back positive is worth telling the team about.
-    if (took === true) this.speak(ctx, 'I have a reading on it.');
+    if (!took) return;
+    const outcome: BotToolResult | null =
+      typeof took === 'object' && took !== null ? took : null;
+    if (outcome?.recorded === false) return;
+    const sourceTool = outcome?.tool ?? tool;
+    const evidence = outcome?.evidence ?? TOOL_EVIDENCE[sourceTool];
+    if (!evidence || this.reported.has(evidence)) return;
+    const table = READING_LINES[evidence];
+    if (!table) return;
+    // Findings are callouts: announce at once, in the room the tool was used.
+    const said = this.speakPool(
+      ctx,
+      [table[this.voice]],
+      { room: this.roomName() },
+      true,
+    );
+    if (said) this.reported.add(evidence);
   }
 
   /**
-   * Say something to the room.
+   * Say a line from a situation pool.
    *
-   * An investigator who never speaks is furniture. The team hears what the
-   * investigators found and where the ghost was, which is the difference
-   * between four people in a building and three statues.
+   * Returns false while the speech cooldown is still running, so a finding
+   * that was not said yet can try again instead of being marked heard.
    */
-  private speak(ctx: BotContext, text: string): void {
-    if (this.sayCooldown > 0) return;
-    this.sayCooldown = 12;
-    ctx.say?.(text);
+  private say(ctx: BotContext, situation: Situation, urgent = false): boolean {
+    return this.speakPool(
+      ctx,
+      LINES[situation][this.voice],
+      { room: this.roomName() },
+      urgent,
+    );
   }
 
-  /** The tool the bot reaches for. It cycles so it gathers different evidence. */
-  private pickTool(ctx: BotContext): ToolId | null {
-    if (ctx.carrying) {
-      this.carrying = ctx.carrying;
-      return ctx.carrying;
+  /** Pick a line outside the recent no-repeat window and say it. */
+  private speakPool(
+    ctx: BotContext,
+    pool: readonly TextKey[],
+    vars?: TextVars,
+    urgent = false,
+  ): boolean {
+    if (!urgent && this.sayCooldown > 0) return false;
+    const key = this.pickLine(pool, ctx);
+    this.sayCooldown = urgent ? URGENT_COOLDOWN : SAY_COOLDOWN;
+    ctx.say?.(t(key, vars));
+    return true;
+  }
+
+  /** A key from the pool the bot has not just used. */
+  private pickLine(pool: readonly TextKey[], ctx: BotContext): TextKey {
+    const fresh = pool.filter((key) => !this.recentLines.includes(key));
+    const choices = fresh.length > 0 ? fresh : pool;
+    const index = Math.min(
+      choices.length - 1,
+      Math.floor(ctx.random() * choices.length),
+    );
+    const key = choices[Math.max(0, index)]!;
+    this.recentLines.push(key);
+    if (this.recentLines.length > RECENT_LINES) this.recentLines.shift();
+    return key;
+  }
+
+  /** Warn the team once per episode about nerve and a nearby ghost. */
+  private warn(ctx: BotContext, ghostDist: number): void {
+    if (this.mode === 'dead' || this.mode === 'extract') return;
+    const panic = this.profile.panicSanity;
+    const safe = this.profile.safeDistance;
+    if (this.sanity <= panic) {
+      if (!this.lowSanityWarned && this.say(ctx, 'sanity')) {
+        this.lowSanityWarned = true;
+      }
+    } else if (this.sanity > panic + 5) {
+      this.lowSanityWarned = false;
     }
-    const tools = ctx.tools && ctx.tools.length > 0 ? ctx.tools : DEFAULT_TOOLS;
-    const tool = tools[this.toolIndex % tools.length];
-    this.toolIndex = (this.toolIndex + 1) % tools.length;
+    if (
+      ghostDist < safe &&
+      ghostDist >= this.profile.fleeDistance &&
+      this.sanity > panic &&
+      this.mode !== 'flee'
+    ) {
+      if (!this.nearWarned && this.say(ctx, 'near')) this.nearWarned = true;
+    } else if (ghostDist > safe + 2) {
+      this.nearWarned = false;
+    }
+  }
+
+  /** The name of the room the bot is standing in. */
+  private roomName(): string {
+    const room = this.roomAt(this.pos);
+    return room?.name || t('bot.room.unknown');
+  }
+
+  /**
+   * The tool the investigator reaches for.
+   *
+   * It cycles through the tools that read something, so the team gathers
+   * different evidence instead of the same reading six times. The tool in the
+   * player's hand is the player's: an investigator reads with their own.
+   */
+  private pickTool(ctx: BotContext, ghostDist: number): ToolId | null {
+    const kit = ctx.tools && ctx.tools.length > 0 ? ctx.tools : DEFAULT_TOOLS;
+    const readers = kit.filter((t) => READING_TOOLS.includes(t));
+    const near = readers.filter((t) => GHOST_TOOLS.includes(t));
+    const far = readers.filter((t) => ROOM_TOOLS.includes(t));
+    // Near the ghost, the tools that read the ghost are worth reaching for.
+    // Away from it, only the tools that read the room say anything at all.
+    const pool = ghostDist <= TOOL_RANGE ? [...near, ...far] : far;
+    const base = pool.length > 0 ? pool : DEFAULT_TOOLS;
+    // Each temperament cycles its own order through the available readers.
+    const tools = VOICE_TOOL_ORDER[this.voice].filter((t) => base.includes(t));
+    const ordered = tools.length > 0 ? tools : DEFAULT_TOOLS;
+    const tool = ordered[this.toolIndex % ordered.length]!;
+    this.toolIndex = (this.toolIndex + 1) % ordered.length;
     this.carrying = tool;
     return tool;
   }
@@ -792,6 +1359,10 @@ export class BotBehaviourEngine implements BotBehaviour {
 }
 
 /** Creates the behaviour engine for one bot. */
-export function createBotBehaviour(spawn: Vec3, tool?: ToolId | null): BotBehaviour {
-  return new BotBehaviourEngine(spawn, tool);
+export function createBotBehaviour(
+  spawn: Vec3,
+  tool?: ToolId | null,
+  name?: string,
+): BotBehaviour {
+  return new BotBehaviourEngine(spawn, tool, name);
 }

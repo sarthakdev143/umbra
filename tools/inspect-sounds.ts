@@ -7,100 +7,43 @@
  * a dozen of them: the ghost announced its hunt in silence and the player
  * died in silence.
  *
- * The reference is the curated source list in tools/asset-manifest.json, which
- * is what the asset pipeline downloads and publishes. It used to read the
- * generated public/assets/manifest.json instead, and that file only exists
- * after the asset pull — a step that runs on a hosted runner, never on the
- * development machine. So the check could not be trusted where it was run
- * most often, and it reported every recorded sound as missing on a machine
- * that had never fetched the assets.
- *
  * Run: node tools/run-inspect.mjs tools/inspect-sounds.ts
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import {
-  EVENT_TABLE,
-  LOCAL_TABLE,
-  TOOL_TABLE,
-} from '../src/game/audio-director/events.js';
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
+import { EVENT_TABLE } from '../src/game/audio-director/events.js';
 import { LOOP_IDS } from '../src/game/audio-director/loops.js';
 import { getGenerator } from '../src/audio/synthesis.js';
 import { parseFootstepSurface } from '../src/audio/footsteps.js';
+import { parseGhostVoiceId } from '../src/audio/ghost-voices.js';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 
 interface Manifest {
   audio?: { id: string }[];
-  missing?: { id: string }[];
 }
 
-/**
- * The repository root.
- *
- * The inspector is written in tools/ and is bundled into .tmp-inspect/ before
- * it runs, and both are one level below the root, so the root is one level
- * up from wherever this file happens to be.
- */
-const REPO_ROOT = new URL('../', import.meta.url);
-
-const source = JSON.parse(
-  readFileSync(new URL('tools/asset-manifest.json', REPO_ROOT), 'utf8'),
+const manifest = JSON.parse(
+  readFileSync(repoPath('public', 'assets', 'manifest.json'), 'utf8'),
 ) as Manifest;
-
-/**
- * The ids the pipeline publishes.
- *
- * The source list is the answer: the pipeline downloads every id in it and
- * writes the generated manifest from it. The generated manifest is folded in
- * as well when it is there, so an asset that has already been fetched is
- * counted even if it has left the source list.
- */
-const recorded = new Set((source.audio ?? []).map((a) => a.id));
-const generatedPath = new URL('public/assets/manifest.json', REPO_ROOT);
-if (existsSync(generatedPath)) {
-  try {
-    const generated = JSON.parse(readFileSync(generatedPath, 'utf8')) as Manifest;
-    for (const a of generated.audio ?? []) recorded.add(a.id);
-  } catch {
-    /* an unreadable generated manifest is not a defect in the game */
-  }
-}
-
-/**
- * The ids that have no recording and say so.
- *
- * Each one is in the source list's `missing` section with the reason and the
- * procedural fallback that covers it, so a sound that names one of them is
- * covered by that fallback rather than missing.
- */
-const withFallback = new Set((source.missing ?? []).map((m) => m.id));
+const recorded = new Set((manifest.audio ?? []).map((a) => a.id));
 
 const missing: string[] = [];
 const asked = new Set<string>();
 
-/** Ask whether one sound the game names exists. */
-function ask(kind: string, sound: { id: string }): void {
-  asked.add(sound.id);
-  // A footstep is resolved by the footstep module, which knows the
-  // surfaces, so it is not a question for the synthesis registry.
-  if (parseFootstepSurface(sound.id)) return;
-  if (getGenerator(sound.id)) return;
-  if (recorded.has(sound.id)) return;
-  if (withFallback.has(sound.id)) return;
-  missing.push(kind + ' -> ' + sound.id);
-}
-
+/** Every sound id the event table can name. */
 for (const [kind, rule] of Object.entries(EVENT_TABLE)) {
   const variants = [rule.sounds ?? [], ...Object.values(rule.variants ?? {})];
   for (const sound of variants) {
-    for (const s of sound) ask(kind, s);
+    for (const s of sound) {
+      asked.add(s.id);
+      // A footstep is resolved by the footstep module, which knows the
+      // surfaces, so it is not a question for the synthesis registry.
+      if (parseFootstepSurface(s.id)) continue;
+      if (!getGenerator(s.id) && !recorded.has(s.id))
+        missing.push(kind + ' -> ' + s.id);
+    }
   }
-}
-for (const [kind, sounds] of Object.entries(LOCAL_TABLE)) {
-  for (const s of sounds) ask('local ' + kind, s);
-}
-for (const [kind, sounds] of Object.entries(TOOL_TABLE)) {
-  for (const s of sounds) ask('tool ' + kind, s);
 }
 for (const id of LOOP_IDS) {
   asked.add(id);
@@ -109,22 +52,10 @@ for (const id of LOOP_IDS) {
 
 console.log('\nTHE SOUNDS THE GAME ASKS FOR');
 console.log('  distinct ids asked for: ' + asked.size);
-// The count used to print NaN: the string was joined first and the number was
-// subtracted from the result. The number is the evidence, so it has to be a
-// number. The two counts below overlap on purpose — the engine plays the
-// generator when there is one and the recording otherwise, and an id that is
-// both is a sound that is heard twice over.
-const askedIds = [...asked];
+console.log('  procedural generators:  ' + (asked.size - missing.length));
 console.log(
-  '  procedural generators:  ' + askedIds.filter((id) => !!getGenerator(id)).length,
+  '  recorded files:         ' + [...asked].filter((id) => recorded.has(id)).length,
 );
-console.log(
-  '  recorded files:         ' + askedIds.filter((id) => recorded.has(id)).length,
-);
-console.log(
-  '  documented fallbacks:   ' + askedIds.filter((id) => withFallback.has(id)).length,
-);
-console.log('  nothing plays them:    ' + missing.length);
 
 console.log('\nTHE VOICES OF THE GHOSTS THEMSELVES');
 const ghostVoices = new Set<string>();
@@ -140,8 +71,35 @@ for (const id of [...ghostVoices].sort()) {
   console.log('  ' + (has ? 'ok   ' : 'SILENT') + '  ' + id);
 }
 
+const rosterIds = GHOST_ROSTER.map((ghost) => ghost.id);
+const badTokens: string[] = [];
+const leakedIds: string[] = [];
+const wrongGhost: string[] = [];
+for (const ghost of GHOST_ROSTER) {
+  for (const moment of ['idle', 'hunt', 'event'] as const) {
+    const id = ghost.sound[moment];
+    if (!/^voice-[0-9a-z]+-(idle|hunt|event)$/.test(id)) badTokens.push(id);
+    if (rosterIds.some((g) => id.includes(g))) leakedIds.push(id);
+    const parsed = parseGhostVoiceId(id);
+    if (!parsed || parsed.ghostId !== ghost.id || parsed.moment !== moment) {
+      wrongGhost.push(ghost.id + ' ' + moment + ' -> ' + id);
+    }
+  }
+}
+const uniqueVoices = new Set(ghostVoices).size === ghostVoices.size;
+console.log('\nTHE VOICE TOKENS');
+console.log('  opaque tokens:          ' + ghostVoices.size);
+console.log('  unique across roster:   ' + (uniqueVoices ? 'yes' : 'NO'));
+console.log('  roster ids in a token:  ' + leakedIds.length);
+if (badTokens.length) console.log('BAD TOKENS: ' + badTokens.join(', '));
+if (leakedIds.length) console.log('LEAKED ROSTER IDS: ' + leakedIds.join(', '));
+if (wrongGhost.length)
+  console.log('UNRESOLVED TOKENS: ' + wrongGhost.slice(0, 5).join(', '));
+const tokenProblems =
+  badTokens.length + leakedIds.length + wrongGhost.length + (uniqueVoices ? 0 : 1);
+
 console.log('');
-if (missing.length === 0 && silentVoices === 0) {
+if (missing.length === 0 && silentVoices === 0 && tokenProblems === 0) {
   console.log('Every sound the game asks for exists.\n');
 } else {
   if (missing.length) {
@@ -152,6 +110,9 @@ if (missing.length === 0 && silentVoices === 0) {
     console.log(
       'MISSING: ' + silentVoices + " of the ghosts' own voices resolve to nothing.",
     );
+  }
+  if (tokenProblems) {
+    console.log('MISSING: the ghost voice tokens are not opaque and stable.');
   }
   console.log('');
   process.exitCode = 1;

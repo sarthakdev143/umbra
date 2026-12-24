@@ -26,6 +26,16 @@ export const OCCLUSION_ATTENUATION_DB = -6;
 /** Frequency of a completely clear emitter (bypasses the filter). */
 export const OCCLUSION_OPEN_HZ = 20000;
 
+/** The distance at which an emitter is at unity gain, in metres. */
+export const REF_DISTANCE = 1.5;
+/** How fast a sound falls off with distance. */
+export const ROLLOFF_FACTOR = 1.4;
+/**
+ * The reach a sound carries when nothing says otherwise: the roster's
+ * "the usual 20 m".
+ */
+export const USUAL_REACH = 20;
+
 /** Game supplied raycast hook. Returns 0 (clear) .. 1 (fully blocked). */
 export type OcclusionProvider = (from: Vec3, to: Vec3) => number;
 
@@ -33,7 +43,16 @@ export type OcclusionProvider = (from: Vec3, to: Vec3) => number;
 export interface SpatialChain {
   /** Source gain — the engine connects the voice into this. */
   readonly input: GainNode;
-  /** Low-pass used for occlusion (its `gain` param carries the -6 dB). */
+  /**
+   * The attenuation of an emitter that is behind a wall.
+   *
+   * It has to be a gain node of its own: the `gain` parameter of a low-pass
+   * filter does nothing, so the -6 dB that was written into the filter was
+   * never heard. A sound on the far side of a wall was muffled but not
+   * quieter, which is not what being behind a wall sounds like.
+   */
+  readonly occlusion: GainNode;
+  /** Low-pass used for occlusion. */
   readonly filter: BiquadFilterNode;
   /** HRTF panner. */
   readonly panner: PannerNode;
@@ -82,11 +101,11 @@ export interface SpatialOptions {
 }
 
 const DEFAULTS: Required<SpatialOptions> = {
-  refDistance: 1.5,
+  refDistance: REF_DISTANCE,
   // The reach a sound carries when nothing says otherwise: the roster's
   // "the usual 20 m".
-  maxDistance: 20,
-  rolloffFactor: 1.4,
+  maxDistance: USUAL_REACH,
+  rolloffFactor: ROLLOFF_FACTOR,
   maxChains: 48,
 };
 
@@ -154,9 +173,11 @@ export function applyOcclusion(
   const a = amount < 0 ? 0 : amount > 1 ? 1 : amount;
   const t = chain.panner.context.currentTime;
   const freq = OCCLUSION_OPEN_HZ * Math.pow(OCCLUSION_CUTOFF_HZ / OCCLUSION_OPEN_HZ, a);
-  const gainDb = OCCLUSION_ATTENUATION_DB * a;
   chain.filter.frequency.setTargetAtTime(freq, t, smoothing);
-  chain.filter.gain.setTargetAtTime(gainDb, t, smoothing);
+  // The attenuation is in decibels and a gain node wants a linear factor, so
+  // the six decibels are converted rather than written in raw.
+  const gainDb = OCCLUSION_ATTENUATION_DB * a;
+  chain.occlusion.gain.setTargetAtTime(Math.pow(10, gainDb / 20), t, smoothing);
 }
 
 /**
@@ -174,6 +195,71 @@ export function reachGain(distance: number, reach: number): number {
   const d = Number.isFinite(distance) && distance > 0 ? distance : 0;
   if (d >= reach) return 0;
   return 1 - d / reach;
+}
+
+/**
+ * The gain an emitter carries at a distance.
+ *
+ * This is the whole model: the panner's inverse-distance curve, which shapes
+ * the sound on the way, multiplied by the reach envelope, which decides
+ * where it stops. It is written out here so the falloff can be checked
+ * against the same numbers the engine runs on.
+ *
+ * A shorter reach is quieter at every distance inside it, never louder.
+ */
+export function spatialGain(distance: number, reach: number): number {
+  const d = Number.isFinite(distance) && distance > 0 ? distance : 0;
+  const inverse =
+    REF_DISTANCE / (REF_DISTANCE + ROLLOFF_FACTOR * Math.max(0, d - REF_DISTANCE));
+  return inverse * reachGain(d, reach);
+}
+
+/* --------------------------------------------------------------- EMF field */
+
+/** Full scale of the EMF needle: 0 is silent, 5 is a scream. */
+export const EMF_LEVEL_MAX = 5;
+/** Distance at or below which an EMF field reads full strength, in metres. */
+export const EMF_NEAR_DISTANCE = 3;
+/** Distance at or past which an EMF field reads silent, in metres. */
+export const EMF_FAR_DISTANCE = 18;
+
+/** The EMF needle reading (0..5) a ghost at this distance produces. */
+export function emfLevelForDistance(distance: number | null | undefined): number {
+  if (distance === null || distance === undefined || !Number.isFinite(distance)) {
+    return 0;
+  }
+  const d = Math.max(0, distance);
+  if (d >= EMF_FAR_DISTANCE) return 0;
+  const t = Math.min(
+    1,
+    Math.max(0, (EMF_FAR_DISTANCE - d) / (EMF_FAR_DISTANCE - EMF_NEAR_DISTANCE)),
+  );
+  return Math.round(t * EMF_LEVEL_MAX);
+}
+
+/**
+ * EMF level (0..5) and distance -> linear gain and playback-rate multiplier.
+ *
+ * The needle is not a fixed beep: level 0 is silent, every step up raises
+ * the amplitude and the pitch/tremolo rate, and moving away inside the
+ * emitter's reach lowers both until the reach closes over it. Recorded EMF
+ * layers use this envelope so they follow the same curve as the synthesised
+ * buzz; the engine applies it only to recorded sources, because the
+ * procedural generator already maps `setLevel` itself.
+ */
+export function emfLevelScale(
+  level: number,
+  distance = 0,
+  reach: number = USUAL_REACH,
+): { gain: number; rate: number } {
+  const l = Number.isFinite(level) ? Math.min(EMF_LEVEL_MAX, Math.max(0, level)) : 0;
+  const t = l / EMF_LEVEL_MAX;
+  const proximity = reachGain(distance, reach);
+  const levelGain = t <= 0 ? 0 : 0.2 + 0.8 * t;
+  return {
+    gain: levelGain * proximity,
+    rate: 0.75 + 0.75 * t * (0.5 + 0.5 * proximity),
+  };
 }
 
 /**
@@ -212,6 +298,9 @@ export class PannerPool {
     const input = this.ctx.createGain();
     input.gain.value = 1;
 
+    const occlusion = this.ctx.createGain();
+    occlusion.gain.value = 1;
+
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = OCCLUSION_OPEN_HZ;
@@ -226,10 +315,11 @@ export class PannerPool {
     panner.rolloffFactor = this.options.rolloffFactor;
     panner.coneInnerAngle = 360;
 
-    input.connect(filter);
+    input.connect(occlusion);
+    occlusion.connect(filter);
     filter.connect(panner);
 
-    return { input, filter, panner, bus: null, maxDistance: 0 };
+    return { input, occlusion, filter, panner, bus: null, maxDistance: 0 };
   }
 
   /**
@@ -246,6 +336,7 @@ export class PannerPool {
       this.activeCount++;
     }
     chain.input.gain.value = 1;
+    chain.occlusion.gain.value = 1;
     chain.filter.frequency.value = OCCLUSION_OPEN_HZ;
     chain.filter.gain.value = 0;
     // A reused chain keeps the last emitter's reach, so it is set every time.
@@ -298,7 +389,9 @@ export class PannerPool {
     panner.distanceModel = 'inverse';
     panner.rolloffFactor = this.options.rolloffFactor;
     panner.refDistance = this.options.refDistance;
-    panner.maxDistance = this.options.maxDistance;
+    // The panner's own reach is the emitter's reach, so the curve the ear
+    // hears is exactly the one spatialGain() describes.
+    panner.maxDistance = chain.maxDistance;
   }
 
   /** Disconnect and forget every chain (full teardown). */

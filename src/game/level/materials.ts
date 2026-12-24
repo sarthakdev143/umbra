@@ -38,7 +38,8 @@ export type MatSlot =
   | 'paper'
   | 'leaf'
   | 'emissiveWarm'
-  | 'emissiveCool';
+  | 'exterior'
+  | 'sky';
 
 export interface SlotSpec {
   /**
@@ -59,15 +60,16 @@ export interface SlotSpec {
   emissiveIntensity?: number;
   transparent?: boolean;
   opacity?: number;
+  /** Alpha below this is discarded; only meaningful with an alphaMap. */
+  alphaTest?: number;
   side?: THREE.Side;
-  /** Roughness is driven by a map, so the scalar value is ignored in that case. */
-  roughnessFromMap?: boolean;
 }
 
 export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   wall: {
-    match: [['plaster'], ['wall'], ['drywall'], ['concrete']],
-    color: 0xbfb6a6,
+    match: [['plaster'], ['wall'], ['drywall']],
+    // Cooler aged plaster: the warm beige multiplier turned textured rooms beige.
+    color: 0x9fa5a0,
     roughness: 0.94,
     metalness: 0,
     tile: 2.4,
@@ -75,7 +77,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   wallAccent: {
     match: [['plaster', 'accent'], ['wainscot'], ['paint']],
-    color: 0x9c9484,
+    color: 0x7f8680,
     roughness: 0.92,
     metalness: 0,
     tile: 2.2,
@@ -83,7 +85,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   ceiling: {
     match: [['ceiling'], ['plaster']],
-    color: 0xc9c4b8,
+    color: 0xa9ada8,
     roughness: 0.96,
     metalness: 0,
     tile: 2.6,
@@ -114,7 +116,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.9,
   },
   floorConcrete: {
-    match: [['concrete'], ['cement'], ['stone']],
+    match: [['concrete'], ['cement']],
     color: 0x6d6a66,
     roughness: 0.9,
     metalness: 0,
@@ -122,7 +124,9 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.7,
   },
   trim: {
-    match: [['wood', 'trim'], ['trim'], ['wood']],
+    // Never a bare 'wood' group: it matches wood_floor's id and hands the floor
+    // texture to the trim, while floorWood already claims that texture.
+    match: [['wood', 'trim'], ['trim']],
     color: 0x6b4d31,
     roughness: 0.55,
     metalness: 0,
@@ -170,7 +174,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.65,
   },
   ceramic: {
-    match: [['ceramic'], ['porcelain'], ['tile']],
+    match: [['ceramic'], ['porcelain']],
     color: 0xe6e6e2,
     roughness: 0.18,
     metalness: 0,
@@ -198,7 +202,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.4,
   },
   cardboard: {
-    match: [['cardboard'], ['box'], ['kraft'], ['paper']],
+    match: [['cardboard'], ['box'], ['kraft']],
     color: 0xa9825a,
     roughness: 0.95,
     metalness: 0,
@@ -214,7 +218,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     normalScale: 0.75,
   },
   paper: {
-    match: [['paper'], ['book'], ['cardboard']],
+    match: [['paper'], ['book']],
     color: 0xd8d2c4,
     roughness: 0.92,
     metalness: 0,
@@ -228,6 +232,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     metalness: 0,
     tile: 0.5,
     normalScale: 0.6,
+    alphaTest: 0.5,
   },
   emissiveWarm: {
     match: [['emissive'], ['lamp']],
@@ -237,17 +242,39 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     tile: 1,
     normalScale: 0.2,
     emissive: 0xffd9a0,
-    emissiveIntensity: 2.6,
+    emissiveIntensity: 4.5,
   },
-  emissiveCool: {
-    match: [['screen'], ['emissive']],
-    color: 0x8fb6d8,
-    roughness: 0.25,
+  /**
+   * The world beyond a window.
+   *
+   * The colour of the card is in its vertices, so the material itself is
+   * white: the ground half of the card takes the gravel map multiplied
+   * over its vertex colours, and the sky half is a separate slot (below)
+   * so no texture ever muddies it.
+   */
+  exterior: {
+    match: [['backdrop'], ['exterior'], ['gravel']],
+    color: 0xffffff,
+    roughness: 0.95,
     metalness: 0,
-    tile: 1,
-    normalScale: 0.2,
-    emissive: 0x7fa8d8,
-    emissiveIntensity: 1.9,
+    tile: 8,
+    normalScale: 0.15,
+    side: THREE.DoubleSide,
+  },
+  /**
+   * The sky half of a window view card. Vertex colours carry the whole
+   * gradient and no manifest texture ever resolves here (no id carries
+   * 'sky'), so the upper card stays a clean gradient while the ground
+   * half below it takes gravel through the exterior slot.
+   */
+  sky: {
+    match: [['sky']],
+    color: 0xffffff,
+    roughness: 0.95,
+    metalness: 0,
+    tile: 8,
+    normalScale: 0.15,
+    side: THREE.DoubleSide,
   },
 };
 
@@ -259,6 +286,7 @@ export interface ManifestTexture {
   normal?: string;
   roughness?: string;
   ao?: string;
+  alpha?: string;
   /** Metres covered by one repeat of this texture. */
   tile?: number;
 }
@@ -313,6 +341,7 @@ function normaliseTexture(raw: unknown, fallbackId: string): ManifestTexture | n
     normal: pick(['normalgl', 'normal', 'norm']),
     roughness: pick(['roughness', 'rough']),
     ao: pick(['ambientocclusion', 'ao', 'occlusion']),
+    alpha: pick(['alpha', 'alphamap', 'opacity']),
     tile: typeof obj.tile === 'number' ? obj.tile : undefined,
   };
 }
@@ -351,7 +380,9 @@ export class MaterialLibrary {
   readonly materials = new Map<MatSlot, THREE.MeshStandardMaterial>();
   manifest: AssetManifest | null = null;
   private readonly loaded = new Set<string>();
-  private readonly pending: Promise<void>[] = [];
+  private readonly warned = new Set<string>();
+  private inFlight: Promise<void> | null = null;
+  private disposed = false;
 
   private constructor(manifest: AssetManifest | null) {
     this.manifest = manifest;
@@ -375,16 +406,28 @@ export class MaterialLibrary {
    * Loads the manifest and upgrades every slot that has a matching texture.
    * Never rejects: a missing asset pipeline must not break level generation.
    */
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    // Coalesce concurrent callers; clearing on settle lets a later explicit
+    // load() retry a failed fetch.
+    if (this.inFlight) return this.inFlight;
+    if (this.disposed) return Promise.resolve();
+    const run = this.runLoad().finally(() => {
+      if (this.inFlight === run) this.inFlight = null;
+    });
+    this.inFlight = run;
+    return run;
+  }
+
+  private async runLoad(): Promise<void> {
     try {
       const fetched = await this.fetchManifest();
-      if (!fetched) return;
+      if (!fetched || this.disposed) return;
       const { url, manifest } = fetched;
       this.manifest = manifest;
       const textures = this.collectTextures(manifest);
       if (textures.length === 0) return;
-      await Promise.all(this.pending);
       for (const slot of Object.keys(SLOT_SPECS) as MatSlot[]) {
+        if (this.disposed) return;
         const spec = SLOT_SPECS[slot];
         const tex = findManifestTexture(textures, spec);
         if (!tex) continue;
@@ -457,6 +500,7 @@ export class MaterialLibrary {
       mat.opacity = spec.opacity ?? 1;
       mat.depthWrite = false;
     }
+    if (spec.alphaTest !== undefined) mat.alphaTest = spec.alphaTest;
     if (spec.side !== undefined) mat.side = spec.side;
     mat.name = slot;
     return mat;
@@ -468,6 +512,7 @@ export class MaterialLibrary {
     tex: ManifestTexture,
     manifestUrl: string,
   ): Promise<void> {
+    if (this.disposed) return;
     const mat = this.get(slot);
     const tile = tex.tile ?? spec.tile;
     const loader = new THREE.TextureLoader();
@@ -498,16 +543,34 @@ export class MaterialLibrary {
       if (!url) return Promise.resolve(null);
       const key = `${slot}|${url}|${srgb ? 's' : 'l'}`;
       if (this.loaded.has(key)) return Promise.resolve(null);
-      this.loaded.add(key);
-      return load(url, srgb).catch(() => null);
+      return load(url, srgb)
+        .then((t) => {
+          this.loaded.add(key);
+          return t;
+        })
+        .catch(() => {
+          if (!this.warned.has(key)) {
+            this.warned.add(key);
+            console.warn(`[materials] failed to load ${slot} texture: ${url}`);
+          }
+          return null;
+        });
     };
 
-    const [color, normal, roughness, ao] = await Promise.all([
+    const [color, normal, roughness, ao, alpha] = await Promise.all([
       need(tex.color, true),
       need(tex.normal, false),
       need(tex.roughness, false),
       need(tex.ao, false),
+      need(tex.alpha, false),
     ]);
+
+    // dispose() ran while the textures were loading: release them rather than
+    // attaching them to materials the library no longer owns.
+    if (this.disposed) {
+      for (const tex of [color, normal, roughness, ao, alpha]) tex?.dispose();
+      return;
+    }
 
     if (color) mat.map = color;
     if (normal) {
@@ -524,12 +587,22 @@ export class MaterialLibrary {
       mat.aoMap.channel = 1;
       mat.aoMapIntensity = 0.85;
     }
+    // Alpha modulates opacity (glass grime) or feeds alphaTest cutout
+    // (leaf veins) depending on the slot; absent a file nothing changes.
+    if (alpha) mat.alphaMap = alpha;
     mat.needsUpdate = true;
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const mat of this.materials.values()) {
-      for (const key of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) {
+      for (const key of [
+        'map',
+        'normalMap',
+        'roughnessMap',
+        'aoMap',
+        'alphaMap',
+      ] as const) {
         const tex = mat[key];
         if (tex) tex.dispose();
       }

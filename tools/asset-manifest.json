@@ -303,34 +303,6 @@
   ],
   "audio": [
     {
-      "id": "footsteps_grass",
-      "category": "footsteps",
-      "file": "footsteps_grass.mp3",
-      "provider": "mixkit",
-      "assetId": "532",
-      "title": "Footsteps on tall grass",
-      "duration": "0:23",
-      "use": "Player footstep on outdoor grass",
-      "tags": ["Footsteps", "Human", "Walk"],
-      "url": "https://assets.mixkit.co/active_storage/sfx/532/532-preview.mp3",
-      "page": "https://mixkit.co/free-sound-effects/footsteps/",
-      "license": "Mixkit Sound Effects Free License"
-    },
-    {
-      "id": "footsteps_gravel",
-      "category": "footsteps",
-      "file": "footsteps_gravel.mp3",
-      "provider": "mixkit",
-      "assetId": "1269",
-      "title": "Walking on stones loop",
-      "duration": "0:15",
-      "use": "Player footstep on gravel (surfaces: gravel)",
-      "tags": ["Mountain", "Footsteps"],
-      "url": "https://assets.mixkit.co/active_storage/sfx/1269/1269-preview.mp3",
-      "page": "https://mixkit.co/free-sound-effects/footsteps/",
-      "license": "Mixkit Sound Effects Free License"
-    },
-    {
       "id": "footsteps_carpet",
       "category": "footsteps",
       "file": "footsteps_carpet.mp3",
@@ -355,6 +327,36 @@
       "use": "Player footstep on concrete (surfaces: concrete)",
       "tags": ["Footsteps", "Walk"],
       "url": "https://assets.mixkit.co/active_storage/sfx/543/543-preview.mp3",
+      "page": "https://mixkit.co/free-sound-effects/footsteps/",
+      "license": "Mixkit Sound Effects Free License"
+    },
+    {
+      "played": true,
+      "id": "footsteps_grass",
+      "category": "footsteps",
+      "file": "footsteps_grass.mp3",
+      "provider": "mixkit",
+      "assetId": "532",
+      "title": "Footsteps on tall grass",
+      "duration": "0:23",
+      "use": "Player footstep on outdoor grass (surfaces: grass)",
+      "tags": ["Footsteps", "Walk"],
+      "url": "https://assets.mixkit.co/active_storage/sfx/532/532-preview.mp3",
+      "page": "https://mixkit.co/free-sound-effects/footsteps/",
+      "license": "Mixkit Sound Effects Free License"
+    },
+    {
+      "played": true,
+      "id": "footsteps_gravel",
+      "category": "footsteps",
+      "file": "footsteps_gravel.mp3",
+      "provider": "mixkit",
+      "assetId": "1269",
+      "title": "Walking on stones loop",
+      "duration": "0:15",
+      "use": "Player footstep on gravel (surfaces: gravel)",
+      "tags": ["Footsteps", "Walk"],
+      "url": "https://assets.mixkit.co/active_storage/sfx/1269/1269-preview.mp3",
       "page": "https://mixkit.co/free-sound-effects/footsteps/",
       "license": "Mixkit Sound Effects Free License"
     },
@@ -471,6 +473,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "ghost_footstep",
       "category": "ghost",
       "file": "ghost_footstep.mp3",
@@ -513,6 +516,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "door_open_creak",
       "category": "doors",
       "file": "door_open_creak.mp3",
@@ -555,6 +559,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "door_slam",
       "category": "doors",
       "file": "door_slam.mp3",
@@ -779,6 +784,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "glass_break",
       "category": "glass",
       "file": "glass_break.mp3",
@@ -877,6 +883,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "body_fall_heavy",
       "category": "impact",
       "file": "body_fall_heavy.mp3",
@@ -1143,6 +1150,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "radio_static",
       "category": "voices",
       "file": "radio_static.mp3",
@@ -1325,6 +1333,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "switch_click",
       "category": "devices",
       "file": "switch_click.mp3",
@@ -1437,6 +1446,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "toy_drop",
       "category": "props",
       "file": "toy_drop.mp3",
@@ -1472,7 +1482,7 @@
       "kind": "audio",
       "reason": "mixkit publishes no wood-floor footstep recording (all 35 footstep-tagged assets inspected; none are wood, tile, concrete, carpet or gravel tagged).",
       "proxy": "footsteps_carpet (mixkit 534, mattress) pitched down, mixed with floorboard_creak_haunted (336).",
-      "fallback": "Procedural Web Audio: filtered noise burst (bandpass 180 Hz, Q 1.4) + decaying wood body resonance at 90 Hz, rendered as a step transient."
+      "fallback": "Procedural (in-tree): `footstep` synth, wood surface spec (synthesis.ts FOOTSTEP_SURFACE_SPEC.wood) — bandpass noise at 320 Hz Q3 over a 92 Hz body thump, low-passed at 2.6 kHz."
     },
     {
       "id": "footsteps_tile",
@@ -1480,7 +1490,7 @@
       "kind": "audio",
       "reason": "No ceramic-tile footstep recording available on mixkit.",
       "proxy": "footsteps_concrete (mixkit 543, tunnel) pitch-shifted up ~1.5 semitones for a harder surface.",
-      "fallback": "Procedural: bright noise transient with a short 2.5 kHz click tail."
+      "fallback": "Procedural (in-tree): `footstep` synth, tile surface spec (synthesis.ts) — bright bandpass noise burst at 4.2 kHz Q6, high-passed at 1.8 kHz, 0.08 s."
     },
     {
       "id": "footsteps_carpet_exact",
@@ -1496,7 +1506,7 @@
       "kind": "audio",
       "reason": "No gravel footstep recording; mixkit only has a stones loop.",
       "proxy": "footsteps_gravel (mixkit 1269, walking on stones) is the intended substitute.",
-      "fallback": "Procedural: dense granular noise bursts (8 grains per step, 3-7 ms spacing)."
+      "fallback": "Procedural (in-tree): `footstep` synth, gravel surface spec (synthesis.ts) — broad bandpass noise at 3.2 kHz Q0.8 with 25 Hz band jitter for the crunch, 0.22 s."
     },
     {
       "id": "whisper",
@@ -1504,7 +1514,7 @@
       "kind": "audio",
       "reason": "mixkit has no whisper asset (catalogue searched for whisper, murmur, mutter, spoken and talking).",
       "proxy": "radio_broken (mixkit 2563) heavily band-passed and gated.",
-      "fallback": "Procedural: narrow bandpass noise at 1.2-2.6 kHz with amplitude-modulated formant envelopes (Web Audio noise + gain LFO)."
+      "fallback": "Procedural (in-tree): `spiritBox`/`spiritBoxResponse` synths (synthesis.ts) — bandpass noise carrier swept around 1.2 kHz with irregular whisper bursts at 700 Hz-2.2 kHz; sanity whispers use `sanityWhisper`."
     },
     {
       "id": "chair_scrape",
@@ -1512,7 +1522,7 @@
       "kind": "audio",
       "reason": "No chair, seat or furniture-drag asset exists in the mixkit catalogue.",
       "proxy": "wood_hit (mixkit 2182) time-reversed and low-passed.",
-      "fallback": "Procedural: band-passed noise with a slow 0.35 s amplitude ramp plus a creak oscillator."
+      "fallback": "Procedural (in-tree, shipped wave 65): `chairScrape` synth (synthesis.ts) — detuned sines sweeping 820-1250 Hz through a resonant bandpass plus grit noise, 0.75 s; triggered when the ghost drags a chair (objectMove in behaviours.ts)."
     },
     {
       "id": "object_throw",
@@ -1520,7 +1530,7 @@
       "kind": "audio",
       "reason": "No throw, toss or hurl asset exists in the mixkit catalogue.",
       "proxy": "impact_deep (mixkit 1143) reversed for the whoosh tail.",
-      "fallback": "Procedural: noise through a bandpass sweeping 300 Hz to 2.5 kHz over 0.25 s (whoosh), then a short impact transient."
+      "fallback": "Procedural (in-tree): `throwWhoosh` synth (synthesis.ts) — bandpass noise sweeping 420-2200-520 Hz over 0.3 s, with `toyDrop` as the landing."
     },
     {
       "id": "ball_rolling",
@@ -1528,7 +1538,7 @@
       "kind": "audio",
       "reason": "No continuous ball-rolling loop; mixkit only has discrete ball bounces.",
       "proxy": "ball_bounce_stop (mixkit 2089) is the intended substitute.",
-      "fallback": "Procedural: low-passed noise with a 6 Hz amplitude modulation, bandpass tracking the roll speed."
+      "fallback": "Procedural (in-tree): `ballRoll` synth (synthesis.ts) — brown noise through a 900 Hz lowpass with a 6 Hz gain wobble, 1.8 s on the ghostBall tell."
     },
     {
       "id": "house_settling",
@@ -1536,7 +1546,7 @@
       "kind": "audio",
       "reason": "No dedicated house-settling recording; mixkit has creaking floors but not structural settling.",
       "proxy": "floorboard_creak_haunted (336) plus floorboard_creak_slow (178).",
-      "fallback": "Procedural: low-frequency creak oscillator (60-140 Hz FM) with slow random trigger timing."
+      "fallback": "Procedural (in-tree): `amb_house_settle` ambience bed (ambience.ts) — brown noise low-passed at 215 Hz with a 96 Hz hum, plus panned door-creak events every 9-26 s; beds start per-map from main's ambience sync."
     },
     {
       "id": "body_fall",
@@ -1544,15 +1554,15 @@
       "kind": "audio",
       "reason": "No clean human-body-drop recording; mixkit only has generic falls.",
       "proxy": "body_fall_heavy (mixkit 753) is the intended substitute.",
-      "fallback": "Procedural: 70 Hz sine thump with 0.12 s decay plus a broadband cloth rustle."
-    },
-    {
-      "id": "water_puddle",
-      "category": "textures",
-      "kind": "texture",
-      "reason": "Neither ambientCG nor Poly Haven publishes a photogrammetry water/puddle PBR set (both catalogues searched).",
-      "proxy": "none",
-      "fallback": "Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO."
+      "fallback": "Procedural (in-tree, shipped wave 65): `bodyFall` synth (synthesis.ts) — sine thud dropping 70-45 Hz with cloth bursts, layered under the death scream on playerDeath."
     }
-  ]
+  ],
+  "playback": {
+    "recordedFilesPlayedByTheGame": true,
+    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. Entries marked played:true are cast to engine cues via RECORDED_ALIASES + direct id matches in engine.ts (10 recordings: 2 footstep surfaces, door creak/slam, glass break, switch click, toy drop, body fall, ghost footstep, radio static). Every other published recording is fetched but unplayed; ghost voice registers, spirit-box responses and ambience beds remain synthesised by design.",
+    "bedsAreSynthesised": true,
+    "bedNote": "No recorded ambience track is engine-known or played. The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; the eight locations name the amb_* beds. The eight recorded tracks formerly listed in recordedBedIds were deleted in f2cb98d and are gone from this manifest.",
+    "recordedBedIds": [],
+    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
+  }
 }

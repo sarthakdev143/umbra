@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-13T22:59:55.985Z",
+  "generated": "2026-12-19T06:32:31.781Z",
   "textures": [
     {
       "id": "wood_floor",
@@ -28,33 +28,514 @@
       "use": "Interior floor of the haunted house (primary walkable surface)"
     },
     {
-      "id": "water_puddle",
-      "path": "textures/water_puddle",
+      "id": "plaster_wall",
+      "path": "textures/plaster_wall",
       "maps": {
-        "color": "textures/water_puddle/Color.png",
-        "normal": "textures/water_puddle/NormalGL.png",
-        "roughness": "textures/water_puddle/Roughness.png",
-        "ao": "textures/water_puddle/AmbientOcclusion.png",
-        "displacement": "textures/water_puddle/Displacement.png"
+        "color": "textures/plaster_wall/Color.png",
+        "normal": "textures/plaster_wall/NormalGL.png",
+        "roughness": "textures/plaster_wall/Roughness.png",
+        "ao": "textures/plaster_wall/AmbientOcclusion.png",
+        "displacement": "textures/plaster_wall/Displacement.png"
       },
       "mapSizes": {
-        "color": 91189,
-        "normal": 102488,
-        "roughness": 24728,
-        "ao": 39211,
-        "displacement": 84059
+        "color": 249974,
+        "normal": 301644,
+        "roughness": 91837,
+        "ao": 121697,
+        "displacement": 218775
       },
-      "size": 341675,
+      "size": 983927,
       "source": "procedural://tools/gen-textures.mjs",
       "sourcePage": "docs/reference/assets.md",
       "sourceAssetId": null,
       "provider": "procedural",
-      "title": "water puddle",
+      "title": "plaster wall",
       "license": "CC0 1.0 (generated in-repo)",
-      "use": "Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO."
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "ceiling_plaster",
+      "path": "textures/ceiling_plaster",
+      "maps": {
+        "color": "textures/ceiling_plaster/Color.png",
+        "normal": "textures/ceiling_plaster/NormalGL.png",
+        "roughness": "textures/ceiling_plaster/Roughness.png",
+        "ao": "textures/ceiling_plaster/AmbientOcclusion.png",
+        "displacement": "textures/ceiling_plaster/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 256481,
+        "normal": 314505,
+        "roughness": 103132,
+        "ao": 127553,
+        "displacement": 233036
+      },
+      "size": 1034707,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "ceiling plaster",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "concrete",
+      "path": "textures/concrete",
+      "maps": {
+        "color": "textures/concrete/Color.png",
+        "normal": "textures/concrete/NormalGL.png",
+        "roughness": "textures/concrete/Roughness.png",
+        "ao": "textures/concrete/AmbientOcclusion.png",
+        "displacement": "textures/concrete/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 166414,
+        "normal": 321086,
+        "roughness": 99772,
+        "ao": 131663,
+        "displacement": 211332
+      },
+      "size": 930267,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "concrete",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "carpet",
+      "path": "textures/carpet",
+      "maps": {
+        "color": "textures/carpet/Color.png",
+        "normal": "textures/carpet/NormalGL.png",
+        "roughness": "textures/carpet/Roughness.png",
+        "ao": "textures/carpet/AmbientOcclusion.png",
+        "displacement": "textures/carpet/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 139075,
+        "normal": 519913,
+        "roughness": 94630,
+        "ao": 181147,
+        "displacement": 261254
+      },
+      "size": 1196019,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "carpet",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "brick",
+      "path": "textures/brick",
+      "maps": {
+        "color": "textures/brick/Color.png",
+        "normal": "textures/brick/NormalGL.png",
+        "roughness": "textures/brick/Roughness.png",
+        "ao": "textures/brick/AmbientOcclusion.png",
+        "displacement": "textures/brick/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 91632,
+        "normal": 118674,
+        "roughness": 80241,
+        "ao": 90464,
+        "displacement": 148754
+      },
+      "size": 529765,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "brick",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "wood_wall_panel",
+      "path": "textures/wood_wall_panel",
+      "maps": {
+        "color": "textures/wood_wall_panel/Color.png",
+        "normal": "textures/wood_wall_panel/NormalGL.png",
+        "roughness": "textures/wood_wall_panel/Roughness.png",
+        "ao": "textures/wood_wall_panel/AmbientOcclusion.png",
+        "displacement": "textures/wood_wall_panel/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 43181,
+        "normal": 57465,
+        "roughness": 66860,
+        "ao": 59090,
+        "displacement": 120446
+      },
+      "size": 347042,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "wood wall panel",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "ceramic_tile",
+      "path": "textures/ceramic_tile",
+      "maps": {
+        "color": "textures/ceramic_tile/Color.png",
+        "normal": "textures/ceramic_tile/NormalGL.png",
+        "roughness": "textures/ceramic_tile/Roughness.png",
+        "ao": "textures/ceramic_tile/AmbientOcclusion.png",
+        "displacement": "textures/ceramic_tile/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 104762,
+        "normal": 28153,
+        "roughness": 55708,
+        "ao": 50933,
+        "displacement": 103828
+      },
+      "size": 343384,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "ceramic tile",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "plaster_accent",
+      "path": "textures/plaster_accent",
+      "maps": {
+        "color": "textures/plaster_accent/Color.png",
+        "normal": "textures/plaster_accent/NormalGL.png",
+        "roughness": "textures/plaster_accent/Roughness.png",
+        "ao": "textures/plaster_accent/AmbientOcclusion.png",
+        "displacement": "textures/plaster_accent/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 247015,
+        "normal": 378944,
+        "roughness": 99596,
+        "ao": 160057,
+        "displacement": 246756
+      },
+      "size": 1132368,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "plaster accent",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "gravel",
+      "path": "textures/gravel",
+      "maps": {
+        "color": "textures/gravel/Color.png",
+        "normal": "textures/gravel/NormalGL.png",
+        "roughness": "textures/gravel/Roughness.png",
+        "ao": "textures/gravel/AmbientOcclusion.png",
+        "displacement": "textures/gravel/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 242104,
+        "normal": 538154,
+        "roughness": 132467,
+        "ao": 179098,
+        "displacement": 269490
+      },
+      "size": 1361313,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "gravel",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "fabric",
+      "path": "textures/fabric",
+      "maps": {
+        "color": "textures/fabric/Color.png",
+        "normal": "textures/fabric/NormalGL.png",
+        "roughness": "textures/fabric/Roughness.png",
+        "ao": "textures/fabric/AmbientOcclusion.png",
+        "displacement": "textures/fabric/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 212501,
+        "normal": 487490,
+        "roughness": 94687,
+        "ao": 182472,
+        "displacement": 278378
+      },
+      "size": 1255528,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "fabric",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "metal",
+      "path": "textures/metal",
+      "maps": {
+        "color": "textures/metal/Color.png",
+        "normal": "textures/metal/NormalGL.png",
+        "roughness": "textures/metal/Roughness.png",
+        "ao": "textures/metal/AmbientOcclusion.png",
+        "displacement": "textures/metal/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 210474,
+        "normal": 135882,
+        "roughness": 101277,
+        "ao": 80969,
+        "displacement": 159036
+      },
+      "size": 687638,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "metal",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "metal_dark",
+      "path": "textures/metal_dark",
+      "maps": {
+        "color": "textures/metal_dark/Color.png",
+        "normal": "textures/metal_dark/NormalGL.png",
+        "roughness": "textures/metal_dark/Roughness.png",
+        "ao": "textures/metal_dark/AmbientOcclusion.png",
+        "displacement": "textures/metal_dark/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 240133,
+        "normal": 158806,
+        "roughness": 107232,
+        "ao": 96348,
+        "displacement": 167417
+      },
+      "size": 769936,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "metal dark",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "wood_trim",
+      "path": "textures/wood_trim",
+      "maps": {
+        "color": "textures/wood_trim/Color.png",
+        "normal": "textures/wood_trim/NormalGL.png",
+        "roughness": "textures/wood_trim/Roughness.png",
+        "ao": "textures/wood_trim/AmbientOcclusion.png",
+        "displacement": "textures/wood_trim/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 245537,
+        "normal": 230773,
+        "roughness": 104613,
+        "ao": 115097,
+        "displacement": 193997
+      },
+      "size": 890017,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "wood trim",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "paper",
+      "path": "textures/paper",
+      "maps": {
+        "color": "textures/paper/Color.png",
+        "normal": "textures/paper/NormalGL.png",
+        "roughness": "textures/paper/Roughness.png",
+        "ao": "textures/paper/AmbientOcclusion.png",
+        "displacement": "textures/paper/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 322150,
+        "normal": 184808,
+        "roughness": 115639,
+        "ao": 99617,
+        "displacement": 228641
+      },
+      "size": 950855,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "paper",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "cardboard",
+      "path": "textures/cardboard",
+      "maps": {
+        "color": "textures/cardboard/Color.png",
+        "normal": "textures/cardboard/NormalGL.png",
+        "roughness": "textures/cardboard/Roughness.png",
+        "ao": "textures/cardboard/AmbientOcclusion.png",
+        "displacement": "textures/cardboard/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 189131,
+        "normal": 215149,
+        "roughness": 80853,
+        "ao": 107637,
+        "displacement": 190552
+      },
+      "size": 783322,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "cardboard",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "leather",
+      "path": "textures/leather",
+      "maps": {
+        "color": "textures/leather/Color.png",
+        "normal": "textures/leather/NormalGL.png",
+        "roughness": "textures/leather/Roughness.png",
+        "ao": "textures/leather/AmbientOcclusion.png",
+        "displacement": "textures/leather/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 316289,
+        "normal": 543837,
+        "roughness": 133287,
+        "ao": 175355,
+        "displacement": 268623
+      },
+      "size": 1437391,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "leather",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "plastic",
+      "path": "textures/plastic",
+      "maps": {
+        "color": "textures/plastic/Color.png",
+        "normal": "textures/plastic/NormalGL.png",
+        "roughness": "textures/plastic/Roughness.png",
+        "ao": "textures/plastic/AmbientOcclusion.png",
+        "displacement": "textures/plastic/Displacement.png"
+      },
+      "mapSizes": {
+        "color": 278122,
+        "normal": 112088,
+        "roughness": 128539,
+        "ao": 91754,
+        "displacement": 201292
+      },
+      "size": 811795,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "plastic",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "leaf",
+      "path": "textures/leaf",
+      "maps": {
+        "color": "textures/leaf/Color.png",
+        "normal": "textures/leaf/NormalGL.png",
+        "roughness": "textures/leaf/Roughness.png",
+        "ao": "textures/leaf/AmbientOcclusion.png",
+        "displacement": "textures/leaf/Displacement.png",
+        "alpha": "textures/leaf/Alpha.png"
+      },
+      "mapSizes": {
+        "color": 273037,
+        "normal": 197034,
+        "roughness": 95674,
+        "ao": 102811,
+        "displacement": 198459,
+        "alpha": 372756
+      },
+      "size": 1239771,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "leaf",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
+    },
+    {
+      "id": "glass",
+      "path": "textures/glass",
+      "maps": {
+        "color": "textures/glass/Color.png",
+        "normal": "textures/glass/NormalGL.png",
+        "roughness": "textures/glass/Roughness.png",
+        "ao": "textures/glass/AmbientOcclusion.png",
+        "displacement": "textures/glass/Displacement.png",
+        "alpha": "textures/glass/Alpha.png"
+      },
+      "mapSizes": {
+        "color": 211161,
+        "normal": 63591,
+        "roughness": 79126,
+        "ao": 40872,
+        "displacement": 159629,
+        "alpha": 70938
+      },
+      "size": 625317,
+      "source": "procedural://tools/gen-textures.mjs",
+      "sourcePage": "docs/reference/assets.md",
+      "sourceAssetId": null,
+      "provider": "procedural",
+      "title": "glass",
+      "license": "CC0 1.0 (generated in-repo)",
+      "use": "Procedural fallback material"
     }
   ],
-  "hdri": [],
+  "hdri": [
+    {
+      "id": "moonless_golf_1k",
+      "path": "hdri/moonless_golf_1k.hdr",
+      "size": 41310,
+      "source": "procedural://tools/gen-textures.mjs --sky",
+      "provider": "procedural",
+      "license": "CC0 1.0 (generated in-repo)"
+    }
+  ],
   "audio": [
     {
       "id": "footsteps_grass",
@@ -68,7 +549,8 @@
       "duration": "0:23",
       "provider": "mixkit",
       "license": "Mixkit Sound Effects Free License",
-      "use": "Player footstep on outdoor grass"
+      "use": "Player footstep on outdoor grass",
+      "played": true
     },
     {
       "id": "footsteps_gravel",
@@ -82,98 +564,27 @@
       "duration": "0:15",
       "provider": "mixkit",
       "license": "Mixkit Sound Effects Free License",
-      "use": "Player footstep on gravel (surfaces: gravel)"
+      "use": "Player footstep on gravel (surfaces: gravel)",
+      "played": true
     }
   ],
   "models": [],
-  "missing": [
-    {
-      "id": "footsteps_wood",
-      "category": "footsteps",
-      "kind": "audio",
-      "reason": "mixkit publishes no wood-floor footstep recording (all 35 footstep-tagged assets inspected; none are wood, tile, concrete, carpet or gravel tagged).",
-      "proxy": "footsteps_carpet (mixkit 534, mattress) pitched down, mixed with floorboard_creak_haunted (336).",
-      "fallback": "Procedural Web Audio: filtered noise burst (bandpass 180 Hz, Q 1.4) + decaying wood body resonance at 90 Hz, rendered as a step transient."
-    },
-    {
-      "id": "footsteps_tile",
-      "category": "footsteps",
-      "kind": "audio",
-      "reason": "No ceramic-tile footstep recording available on mixkit.",
-      "proxy": "footsteps_concrete (mixkit 543, tunnel) pitch-shifted up ~1.5 semitones for a harder surface.",
-      "fallback": "Procedural: bright noise transient with a short 2.5 kHz click tail."
-    },
-    {
-      "id": "footsteps_carpet_exact",
-      "category": "footsteps",
-      "kind": "audio",
-      "reason": "No carpet footstep recording; mixkit only has a mattress loop.",
-      "proxy": "footsteps_carpet (mixkit 534) is the intended substitute.",
-      "fallback": "Procedural: heavily low-passed noise scuff."
-    },
-    {
-      "id": "footsteps_gravel_exact",
-      "category": "footsteps",
-      "kind": "audio",
-      "reason": "No gravel footstep recording; mixkit only has a stones loop.",
-      "proxy": "footsteps_gravel (mixkit 1269, walking on stones) is the intended substitute.",
-      "fallback": "Procedural: dense granular noise bursts (8 grains per step, 3-7 ms spacing)."
-    },
-    {
-      "id": "whisper",
-      "category": "voices",
-      "kind": "audio",
-      "reason": "mixkit has no whisper asset (catalogue searched for whisper, murmur, mutter, spoken and talking).",
-      "proxy": "radio_broken (mixkit 2563) heavily band-passed and gated.",
-      "fallback": "Procedural: narrow bandpass noise at 1.2-2.6 kHz with amplitude-modulated formant envelopes (Web Audio noise + gain LFO)."
-    },
-    {
-      "id": "chair_scrape",
-      "category": "props",
-      "kind": "audio",
-      "reason": "No chair, seat or furniture-drag asset exists in the mixkit catalogue.",
-      "proxy": "wood_hit (mixkit 2182) time-reversed and low-passed.",
-      "fallback": "Procedural: band-passed noise with a slow 0.35 s amplitude ramp plus a creak oscillator."
-    },
-    {
-      "id": "object_throw",
-      "category": "props",
-      "kind": "audio",
-      "reason": "No throw, toss or hurl asset exists in the mixkit catalogue.",
-      "proxy": "impact_deep (mixkit 1143) reversed for the whoosh tail.",
-      "fallback": "Procedural: noise through a bandpass sweeping 300 Hz to 2.5 kHz over 0.25 s (whoosh), then a short impact transient."
-    },
-    {
-      "id": "ball_rolling",
-      "category": "props",
-      "kind": "audio",
-      "reason": "No continuous ball-rolling loop; mixkit only has discrete ball bounces.",
-      "proxy": "ball_bounce_stop (mixkit 2089) is the intended substitute.",
-      "fallback": "Procedural: low-passed noise with a 6 Hz amplitude modulation, bandpass tracking the roll speed."
-    },
-    {
-      "id": "house_settling",
-      "category": "ambience",
-      "kind": "audio",
-      "reason": "No dedicated house-settling recording; mixkit has creaking floors but not structural settling.",
-      "proxy": "floorboard_creak_haunted (336) plus floorboard_creak_slow (178).",
-      "fallback": "Procedural: low-frequency creak oscillator (60-140 Hz FM) with slow random trigger timing."
-    },
-    {
-      "id": "body_fall",
-      "category": "impact",
-      "kind": "audio",
-      "reason": "No clean human-body-drop recording; mixkit only has generic falls.",
-      "proxy": "body_fall_heavy (mixkit 753) is the intended substitute.",
-      "fallback": "Procedural: 70 Hz sine thump with 0.12 s decay plus a broadband cloth rustle."
-    },
-    {
-      "id": "water_puddle",
-      "category": "textures",
-      "kind": "texture",
-      "reason": "Neither ambientCG nor Poly Haven publishes a photogrammetry water/puddle PBR set (both catalogues searched).",
-      "proxy": "none",
-      "fallback": "Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO."
-    }
-  ]
+  "missing": [],
+  "playback": {
+    "recordedFilesPlayedByTheGame": true,
+    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. Both audio entries exist under public/assets/audio and are played: footsteps_gravel for gravel, footsteps_grass for grass (main.ts footstepSurface maps grass to the grass recording).",
+    "recordedAudioFiles": 2,
+    "recordedAudioIds": [
+      "footsteps_grass",
+      "footsteps_gravel"
+    ],
+    "playedIds": [
+      "footsteps_grass",
+      "footsteps_gravel"
+    ],
+    "bedsAreSynthesised": true,
+    "bedNote": "The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; no recorded ambience track is published in this manifest.",
+    "recordedBedIds": [],
+    "textures": "The material library reads this manifest at runtime and matches a texture to a slot by keyword (src/game/level/materials.ts), so a texture is used when its name matches a slot: wood_floor is the floor. A texture that matches no slot is fetched but not used."
+  }
 }

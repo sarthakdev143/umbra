@@ -23,6 +23,7 @@ import type {
   FloorPlan,
   LevelData,
   PlacedRoom,
+  PropDropReason,
   Rect,
   SurfaceKind,
   WallRun,
@@ -38,8 +39,59 @@ import {
   WALL_THICKNESS,
   planBuilding,
 } from './rooms';
-import { buildDoor, buildStaircase, buildWindow, toPlacement } from './doors';
+import {
+  attachDoorLeaf,
+  buildDoor,
+  buildStaircase,
+  buildWindow,
+  toPlacement,
+  type ViewStyle,
+} from './doors';
 import { buildNavGrid, getFloorNavGrid, type NavBlocker } from './navgrid';
+import { createVanMesh, VAN_SIZE } from './van';
+import { createExterior } from './exterior';
+
+/**
+ * True when a yaw-rotated rectangle overlaps any occupied layout cell of a
+ * floor. The van's spawn sits outside on most seeds, but a corridor can wrap
+ * in front of the entrance room on a few; this is that check.
+ */
+function footprintHitsFloor(
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfX: number,
+  halfZ: number,
+  floor: FloorPlan,
+): boolean {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  // Local +X and +Z in world space.
+  const ux = { x: c, z: -s };
+  const uz = { x: s, z: c };
+  const axes = [{ x: 1, z: 0 }, { x: 0, z: 1 }, ux, uz];
+  for (let gz = 0; gz < floor.depth; gz++) {
+    for (let gx = 0; gx < floor.width; gx++) {
+      if (floor.cells[gz * floor.width + gx] === 0) continue;
+      const dx = (gx + 0.5) * CELL - cx;
+      const dz = (gz + 0.5) * CELL - cz;
+      let hit = true;
+      for (const a of axes) {
+        const dist = Math.abs(dx * a.x + dz * a.z);
+        const obbR =
+          halfX * Math.abs(ux.x * a.x + ux.z * a.z) +
+          halfZ * Math.abs(uz.x * a.x + uz.z * a.z);
+        const rectR = (CELL / 2) * (Math.abs(a.x) + Math.abs(a.z));
+        if (dist > obbR + rectR) {
+          hit = false;
+          break;
+        }
+      }
+      if (hit) return true;
+    }
+  }
+  return false;
+}
 
 const SURFACE_SLOT: Record<
   SurfaceKind,
@@ -62,6 +114,81 @@ const CONCRETE_STYLES = new Set([
   'camp',
   'farm',
 ]);
+
+/**
+ * The mood of a place.
+ *
+ * The palette of the map says what colour the plaster is; the mood says
+ * what colour the light is and what is out of the window. A hospital is
+ * colder and flatter than a farmhouse, and the player should be able to say
+ * which building they are in from the light alone.
+ */
+interface Mood {
+  /** The colour of the light in the rooms of the place. */
+  fitting: number;
+  /** The colour of the fog and of the night behind the windows. */
+  fog: number;
+  /** The colour behind everything. */
+  background: number;
+  /** What is out of the window. */
+  view: ViewStyle;
+}
+
+const MOODS: Record<MapSpec['buildingStyle'], Mood> = {
+  // A house is warm and low and the garden outside is dark and green.
+  house: { fitting: 0xffd9a8, fog: 0x0a0d14, background: 0x05070b, view: 'garden' },
+  // A mansion is warmer still, and older.
+  mansion: { fitting: 0xffcf94, fog: 0x0c0d12, background: 0x06060a, view: 'garden' },
+  // A farm is lit by the same light as the house, and looks out on a field.
+  farm: { fitting: 0xffd2a0, fog: 0x0b0d11, background: 0x05070a, view: 'field' },
+  // A school is lit by flat, cold tubes.
+  school: { fitting: 0xd8e6e8, fog: 0x0b0e14, background: 0x06080d, view: 'field' },
+  // A prison is hard and blue, and the yard outside is wire and floodlight.
+  prison: { fitting: 0xa9c4e0, fog: 0x090c12, background: 0x05070b, view: 'yard' },
+  // A camp is lit by firelight.
+  camp: { fitting: 0xffb066, fog: 0x0b0c0e, background: 0x060605, view: 'forest' },
+  // A hospital is colder and flatter than anything else.
+  hospital: { fitting: 0xe2eef4, fog: 0x0c1014, background: 0x070a0d, view: 'garden' },
+  // The lighthouse is the coldest and the loneliest of them all.
+  asylum: { fitting: 0xa6bcd2, fog: 0x090d14, background: 0x05080d, view: 'sea' },
+};
+
+/**
+ * The palette of a map, as tints.
+ *
+ * The colours are multiplied into the material of the surface they belong
+ * to, so the plaster of a hospital is the plaster of a farmhouse with the
+ * hospital's colour on it.
+ */
+interface PaletteTints {
+  wall: THREE.Color;
+  floor: THREE.Color;
+  ceiling: THREE.Color;
+  trim: THREE.Color;
+}
+
+/**
+ * A palette colour as a tint: the brightest channel full, the rest in
+ * proportion.
+ *
+ * The palette says how the place is coloured, not how bright it is, so the
+ * colour is scaled rather than used as it stands.
+ */
+function paletteTint(value: string | number): THREE.Color {
+  const color = new THREE.Color(typeof value === 'number' ? value : 0xffffff);
+  const max = Math.max(color.r, color.g, color.b, 0.0001);
+  return color.multiplyScalar(1 / max);
+}
+
+/** The palette of a map, ready to be multiplied into the surfaces. */
+function paletteOf(spec: MapSpec): PaletteTints {
+  return {
+    wall: paletteTint(spec.palette.wall),
+    floor: paletteTint(spec.palette.floor),
+    ceiling: paletteTint(spec.palette.ceiling),
+    trim: paletteTint(spec.palette.trim),
+  };
+}
 
 /** Footstep surface for a furniture prop. */
 function propSurface(kind: string): SurfaceKind {
@@ -154,7 +281,8 @@ function buildShell(
   plan: BuildingPlan,
   geo: GeoBuilder,
   corridorSurface: SurfaceKind,
-  tintOf: (floor: number, roomIndex: number) => THREE.Color,
+  palette: PaletteTints,
+  roomTintOf: (floor: number, roomIndex: number) => THREE.Color,
 ): void {
   const topFloor = plan.floors.length - 1;
 
@@ -171,7 +299,9 @@ function buildShell(
       geo.add(
         SURFACE_SLOT[patch.surface],
         slab,
-        patch.roomIndex >= 0 ? tintOf(floor.floor, patch.roomIndex) : undefined,
+        patch.roomIndex >= 0
+          ? roomTintOf(floor.floor, patch.roomIndex).clone().multiply(palette.floor)
+          : palette.floor.clone(),
       );
       geo.addCollider({
         pos: { x: cx, y: floor.baseY - FLOOR_THICKNESS / 2, z: cz },
@@ -183,7 +313,7 @@ function buildShell(
       // Ceiling slab.
       const ceil = boxGeometry(w, CEIL_THICKNESS, d);
       ceil.translate(cx, floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2, cz);
-      geo.add('ceiling', ceil);
+      geo.add('ceiling', ceil, palette.ceiling.clone());
       geo.addCollider({
         pos: { x: cx, y: floor.baseY + WALL_HEIGHT + CEIL_THICKNESS / 2, z: cz },
         half: { x: w / 2, y: CEIL_THICKNESS / 2, z: d / 2 },
@@ -213,12 +343,27 @@ function buildShell(
   for (const run of plan.walls) {
     const floor = plan.floors[run.floor];
     const room = run.roomIndex >= 0 ? floor?.rooms[run.roomIndex] : undefined;
-    buildWallRun(geo, run, new THREE.Color(room ? room.tint : 0xffffff));
+    const wall =
+      room && run.roomIndex >= 0
+        ? roomTintOf(run.floor, run.roomIndex).clone().multiply(palette.wall)
+        : palette.wall.clone();
+    buildWallRun(geo, run, wall, palette.trim.clone());
   }
 }
 
-/** Builds one wall run, cutting the openings out of it. */
-function buildWallRun(geo: GeoBuilder, run: WallRun, tint: THREE.Color): void {
+/**
+ * Builds one wall run, cutting the openings out of it.
+ *
+ * The wall takes the colour of the place and the skirting takes the colour
+ * of its trim, because a skirting board is always a different wood from the
+ * plaster it stands against.
+ */
+function buildWallRun(
+  geo: GeoBuilder,
+  run: WallRun,
+  tint: THREE.Color,
+  trimTint: THREE.Color,
+): void {
   const sorted = [...run.openings].sort((a, b) => a.offset - b.offset);
   const spans: Array<[number, number]> = [];
   let cursor = run.start;
@@ -274,7 +419,7 @@ function buildWallRun(geo: GeoBuilder, run: WallRun, tint: THREE.Color): void {
         run.axis === 'x' ? st : len,
       );
       piece.translate(x, run.baseY + sk / 2, z);
-      geo.add('trim', piece, tint);
+      geo.add('trim', piece, trimTint);
     }
   }
 
@@ -295,39 +440,88 @@ interface PlacedProp {
   blocker: NavBlocker | null;
 }
 
+/**
+ * Places the archetype's furniture, counting what it could not place.
+ *
+ * The counts go back with the props so that the building carries them (see
+ * LevelData.propDrops) and are reported once, rather than a line per item.
+ */
 function buildProps(
   plan: BuildingPlan,
   geo: GeoBuilder,
   rng: Rng,
-  density: number,
+  spec: MapSpec,
+  seed: number,
   doorways: Array<{ floor: number; roomIndex: number; pos: Vec3 }>,
-): { props: PropInstance[]; blockers: NavBlocker[] } {
+): {
+  props: PropInstance[];
+  blockers: NavBlocker[];
+  drops: Record<PropDropReason, number>;
+} {
+  const density = spec.propDensity;
   const props: PropInstance[] = [];
   const blockers: NavBlocker[] = [];
+  const drops: Record<PropDropReason, number> = {
+    'unknown-kind': 0,
+    density: 0,
+    oversized: 0,
+    doorway: 0,
+    overlap: 0,
+  };
 
   for (const floor of plan.floors) {
     for (let r = 0; r < floor.rooms.length; r++) {
       const room = floor.rooms[r];
-      const archetype = getArchetype(room.type);
-      const blueprints = archetype.layout({
-        w: room.size.x,
-        d: room.size.z,
-        rng,
-        density,
-      });
-
+      const archetype = getArchetype(room.type, spec.buildingStyle);
       const roomDoors = doorways.filter(
         (d) => d.floor === floor.floor && d.roomIndex === r,
       );
-      const taken: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> =
-        [];
+      // Every room gets its own stream of randomness, seeded from the map,
+      // the room and the night's seed. The same archetype in two places is
+      // therefore laid out differently, the two classrooms of a school are not
+      // the same room twice, the same map varies from seed to seed, and the
+      // same seed still builds the same building.
+      const roomRng = new Rng(
+        hashSeed(`${spec.id}:${room.id}:${room.type}:${seed >>> 0}`),
+      );
+      const blueprints = archetype.layout({
+        w: room.size.x,
+        d: room.size.z,
+        rng: roomRng,
+        density,
+        style: spec.buildingStyle,
+        mapId: spec.id,
+        doors: roomDoors.map((d) => ({
+          x: d.pos.x - room.pos.x,
+          z: d.pos.z - room.pos.z,
+        })),
+      });
+
+      const taken: Array<{
+        minX: number;
+        maxX: number;
+        minZ: number;
+        maxZ: number;
+        minY: number;
+        maxY: number;
+      }> = [];
       const key = `${floor.floor}:${r}`;
 
       for (const blueprint of blueprints) {
-        // Density culling: sparse maps keep only the structural furniture.
-        if (rng.next() > 0.55 + 0.45 * density) continue;
         const model = buildProp(blueprint.kind);
-        if (!model) continue;
+        if (!model) {
+          drops['unknown-kind']++;
+          continue;
+        }
+        // The furniture a room is for is always there: a kitchen keeps its
+        // sink and its table whatever the map's density is, because a kitchen
+        // without a sink is not a kitchen. Only the clutter around it is
+        // thinned out — and never the things a ghost can pick up and throw,
+        // or a room the Poltergeist hunts would hold nothing worth throwing.
+        if (blueprint.clutter && !model.throwable && rng.next() > density) {
+          drops.density++;
+          continue;
+        }
 
         const scale = blueprint.scale ?? 1;
         const localHalf = model.half;
@@ -343,7 +537,10 @@ function buildProps(
         const maxZ = room.size.z / 2 - hz - margin;
         let ox = blueprint.x;
         let oz = blueprint.z;
-        if (maxX < 0 || maxZ < 0) continue;
+        if (maxX < 0 || maxZ < 0) {
+          drops.oversized++;
+          continue;
+        }
         ox = Math.max(-maxX, Math.min(maxX, ox));
         oz = Math.max(-maxZ, Math.min(maxZ, oz));
 
@@ -352,7 +549,11 @@ function buildProps(
         const py = room.baseY + (blueprint.y ?? 0);
 
         // Do not block a doorway.
-        if (model.collide) {
+        //
+        // Only the furniture that stands in the way is kept out of the
+        // opening: a shoe by the door is what a shoe by the door looks
+        // like, and it neither collides nor blocks the way through.
+        if (model.collide && !model.throwable) {
           let blocked = false;
           for (const door of roomDoors) {
             const dx = px - door.pos.x;
@@ -363,30 +564,41 @@ function buildProps(
               break;
             }
           }
-          if (blocked) continue;
+          if (blocked) {
+            drops.doorway++;
+            continue;
+          }
         }
 
         // Do not overlap other furniture.
+        //
+        // The overlap is judged in three dimensions: a plate lying on a
+        // table shares the table's patch of floor but not its space, and
+        // only the floor of the two things is shared.
         const minX = px - hx;
         const maxXw = px + hx;
         const minZ = pz - hz;
         const maxZw = pz + hz;
-        if (model.collide) {
-          let overlap = false;
-          for (const other of taken) {
-            if (
-              minX < other.maxX + 0.04 &&
-              maxXw > other.minX - 0.04 &&
-              minZ < other.maxZ + 0.04 &&
-              maxZw > other.minZ - 0.04
-            ) {
-              overlap = true;
-              break;
-            }
-          }
-          if (overlap) continue;
-          taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw });
+        const minY = py;
+        const maxY = py + hy * 2;
+        let overlap = false;
+        for (const other of taken) {
+          if (
+            minX >= other.maxX + 0.04 ||
+            maxXw <= other.minX - 0.04 ||
+            minZ >= other.maxZ + 0.04 ||
+            maxZw <= other.minZ - 0.04
+          )
+            continue;
+          if (minY >= other.maxY - 0.01 || maxY <= other.minY + 0.01) continue;
+          overlap = true;
+          break;
         }
+        if (overlap) {
+          drops.overlap++;
+          continue;
+        }
+        taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw, minY, maxY });
 
         const id = `${key}-p${props.length}`;
 
@@ -445,7 +657,65 @@ function buildProps(
     }
   }
 
-  return { props, blockers };
+  // The ghost's ball.
+  //
+  // The ghost pushes a ball around the house and the orb follows it, and the
+  // camera has to be able to photograph that orb: so every house has one ball
+  // in it, whatever its rooms happen to be furnished with. Without it there
+  // was nothing for the camera to find in most of the buildings.
+  const ground = plan.floors[0];
+  if (ground && ground.rooms.length > 0) {
+    const ballModel = buildProp('ball');
+    const room = ground.rooms[Math.floor(rng.next() * ground.rooms.length)];
+    if (ballModel && room) {
+      const half = ballModel.half;
+      const ox = (rng.next() - 0.5) * Math.max(0.2, room.size.x - half.x * 2 - 0.6);
+      const oz = (rng.next() - 0.5) * Math.max(0.2, room.size.z - half.z * 2 - 0.6);
+      const px = room.pos.x + ox;
+      const py = room.baseY;
+      const pz = room.pos.z + oz;
+      const rotY = rng.next() * Math.PI * 2;
+      const id = `${spec.id}-ghost-ball`;
+      // A throwable keeps its own object, so the ghost can pick it up and
+      // throw it across the room.
+      geo.addLoose({
+        name: 'prop:' + id,
+        parts: ballModel.parts.map((part) => ({
+          slot: part.slot,
+          geo: part.geo.clone(),
+          color: part.color,
+        })),
+        position: new THREE.Vector3(px, py, pz),
+        rotY,
+        scale: 1,
+      });
+      props.push({
+        id,
+        kind: 'ball',
+        pos: { x: px, y: py, z: pz },
+        rotY,
+        scale: 1,
+        throwable: ballModel.throwable,
+        movable: ballModel.movable,
+      });
+    }
+  }
+
+  const dropped =
+    drops['unknown-kind'] +
+    drops.density +
+    drops.oversized +
+    drops.doorway +
+    drops.overlap;
+  if (dropped > 0) {
+    console.warn(
+      `level "${spec.id}": ${dropped} furniture placement(s) dropped — ` +
+        `unknown kind ${drops['unknown-kind']}, density ${drops.density}, ` +
+        `oversized ${drops.oversized}, doorway ${drops.doorway}, overlap ${drops.overlap}`,
+    );
+  }
+
+  return { props, blockers, drops };
 }
 
 /* ------------------------------------------------------------- lights */
@@ -479,15 +749,15 @@ interface Fitting {
 /**
  * A warm pendant over the table: the fitting a house has in every main room.
  *
- * Six candela puts the floor under the lamp at roughly the light the torch
- * throws four metres away, so the room can be read but the torch still wins
- * the detail and the far corner.
+ * Seven and a half candela at a steeper decay puts a warm pool under
+ * the lamp with dark falling off toward the corners, so the room reads
+ * before the torch comes out but is never flat.
  */
 const PENDANT: Fitting = {
   kind: 'pendant',
   color: 0xffd9a0,
-  intensity: 6,
-  distance: 8,
+  intensity: 7.5,
+  distance: 9,
   decay: 1.6,
   height: 2.25,
 };
@@ -496,9 +766,9 @@ const PENDANT: Fitting = {
 const SCONCE: Fitting = {
   kind: 'sconce',
   color: 0xffc98a,
-  intensity: 3.6,
-  distance: 5,
-  decay: 1.7,
+  intensity: 4.8,
+  distance: 6,
+  decay: 1.6,
   height: 1.95,
 };
 
@@ -506,9 +776,9 @@ const SCONCE: Fitting = {
 const BULB: Fitting = {
   kind: 'bulb',
   color: 0xffc27a,
-  intensity: 5,
-  distance: 7.5,
-  decay: 1.6,
+  intensity: 6.5,
+  distance: 8.5,
+  decay: 1.55,
   height: 2.3,
 };
 
@@ -516,9 +786,9 @@ const BULB: Fitting = {
 const LANTERN: Fitting = {
   kind: 'lantern',
   color: 0xff9a4d,
-  intensity: 3.2,
-  distance: 6.5,
-  decay: 1.7,
+  intensity: 4.4,
+  distance: 7.5,
+  decay: 1.65,
   height: 1.7,
 };
 
@@ -613,6 +883,9 @@ function buildLightRig(
   props: PropInstance[],
 ): { lights: LightInstance[]; practicals: LightInstance[] } {
   const lights: LightInstance[] = [];
+  // The light of the place: every fitting in the building is the colour of
+  // the building, so a hospital reads cold and a camp reads like a fire.
+  const mood = MOODS[spec.buildingStyle];
   // The fitting in every room, kept apart from the rig the ghost's rules
   // read. See LevelData.practicals.
   const practicals: LightInstance[] = [];
@@ -638,9 +911,19 @@ function buildLightRig(
   // Moonlight.
   const moon = new THREE.DirectionalLight(0xa8c0e6, spec.lighting.moonIntensity);
   moon.name = 'level:moon';
+  // Authored intensity remembered for RenderSystem.setTorchLit grading.
+  moon.userData.authoredIntensity = spec.lighting.moonIntensity;
   moon.position.set(centre.x + span * 0.4, span * 1.1, centre.z - span * 0.9);
   moon.target.position.set(centre.x, 0, centre.z);
-  moon.castShadow = true;
+  // The moon casts no shadow map. Level load strips castShadow from every
+  // level mesh in both the match and menu paths (main.ts: "Only the torch
+  // casts shadows"), so the only casters a moon shadow map could ever
+  // contain are the remote investigators' avatars — rendered into a
+  // building-wide 2048² map every frame, pure bandwidth on integrated
+  // GPUs. The torch spotlight remains the shadow caster; the renderer
+  // sizes this map from the quality profile if that ever changes
+  // (applyQuality in renderer.ts).
+  moon.castShadow = false;
   moon.shadow.mapSize.set(2048, 2048);
   moon.shadow.camera.left = -span * 0.8;
   moon.shadow.camera.right = span * 0.8;
@@ -676,7 +959,7 @@ function buildLightRig(
       // get the fitting their archetype calls for.
       const fitting = lamp !== null ? PENDANT : (FITTINGS[room.type] ?? PENDANT);
       const light = new THREE.PointLight(
-        fitting.color,
+        mood.fitting,
         fitting.intensity,
         fitting.distance,
         fitting.decay,
@@ -692,7 +975,7 @@ function buildLightRig(
       group.add(light);
       practicals.push({
         pos: { x: light.position.x, y: light.position.y, z: light.position.z },
-        color: fitting.color,
+        color: mood.fitting,
         intensity: fitting.intensity,
         distance: fitting.distance,
       });
@@ -736,6 +1019,7 @@ function buildLightRig(
 
     const flicker = new THREE.PointLight(0xd8e4f0, 2.2, 6.5, 1.6);
     flicker.name = 'level:flicker';
+    flicker.userData.authoredIntensity = 2.2;
     flicker.position.set(
       flickerRoom.pos.x,
       flickerRoom.baseY + WALL_HEIGHT - 0.25,
@@ -762,6 +1046,7 @@ function buildLightRig(
   if (tv) {
     const glow = new THREE.PointLight(0x7fb0e6, 1.6, 4.6, 2);
     glow.name = 'level:tv';
+    glow.userData.authoredIntensity = 1.6;
     glow.position.set(tv.pos.x, tv.pos.y + 0.6, tv.pos.z);
     group.add(glow);
     lights.push({
@@ -810,6 +1095,14 @@ function buildLightRig(
 
 /* ------------------------------------------------------------ generator */
 
+/**
+ * The seed the menu's building is built from.
+ *
+ * The menu shows a building as a preview of a place. It is not the night:
+ * a contract is played in the building its own seed names.
+ */
+export const MENU_LEVEL_SEED = 20251214;
+
 /** Builds a complete, playable level from a map spec and a seed. */
 export function generateLevel(spec: MapSpec, seed: number): LevelData {
   const rng = new Rng((hashSeed(spec.id) ^ (seed >>> 0)) >>> 0);
@@ -833,15 +1126,19 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     }
   }
 
-  const tintOf = (floorIndex: number, roomIndex: number): THREE.Color => {
+  // The colour of the room itself, before the palette of the place is
+  // multiplied into it.
+  const roomTintOf = (floorIndex: number, roomIndex: number): THREE.Color => {
     const room = plan.floors[floorIndex]?.rooms[roomIndex];
     return new THREE.Color(room ? room.tint : 0xffffff);
   };
 
+  const palette = paletteOf(spec);
+  const mood = MOODS[spec.buildingStyle];
   const corridorSurface: SurfaceKind = CONCRETE_STYLES.has(spec.buildingStyle)
     ? 'concrete'
     : 'wood';
-  buildShell(plan, geo, corridorSurface, tintOf);
+  buildShell(plan, geo, corridorSurface, palette, roomTintOf);
 
   // Staircases.
   const stairData: Array<{
@@ -862,6 +1159,14 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
 
   // Doors and windows.
   const doors: DoorDef[] = [];
+  // Every leaf of a size goes into one instanced mesh. A mesh per door put
+  // bleasdale at 234 draw calls against a budget of 200: the walls do not
+  // occlude, so 41 doors sat inside the camera's frustum at once. Instances
+  // keep the building's doors at one draw call and still swing on their own.
+  const doorLeaves = new Map<
+    THREE.BufferGeometry,
+    { doors: DoorDef[]; matrices: THREE.Matrix4[] }
+  >();
   let doorIndex = 0;
   for (const run of plan.walls) {
     for (const opening of run.openings) {
@@ -874,10 +1179,18 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
         `${spec.id}-door-${doorIndex}`,
       );
       if (opening.kind === 'window') {
-        buildWindow(geo, placement);
+        buildWindow(geo, placement, mood.view, opening.outward ?? { x: 0, z: 1 });
         continue;
       }
-      doors.push(buildDoor(geo, placement, rng));
+      const built = buildDoor(geo, placement, rng);
+      doors.push(built.door);
+      let bucket = doorLeaves.get(built.leaf);
+      if (!bucket) {
+        bucket = { doors: [], matrices: [] };
+        doorLeaves.set(built.leaf, bucket);
+      }
+      bucket.doors.push(built.door);
+      bucket.matrices.push(built.leafMatrix);
       doorIndex++;
     }
   }
@@ -909,29 +1222,157 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   }
 
   // Furniture.
-  const { props, blockers } = buildProps(
+  const { props, blockers, drops } = buildProps(
     plan,
     geo,
     rng,
-    spec.propDensity,
+    spec,
+    seed,
     doorwayMarks,
   );
+
+  // The van sits outside the front door: the room whose wall reaches
+  // furthest towards the -Z edge, and the door that is cut in that wall.
+  const ground = plan.floors[0];
+  let entrance: PlacedRoom | undefined = ground?.rooms[0];
+  for (const room of ground?.rooms ?? []) {
+    if (!entrance || room.rect.minZ < entrance.rect.minZ) entrance = room;
+  }
+  const vanSpawn: Vec3 = entrance
+    ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
+    : {
+        x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
+        y: 0,
+        z: plan.bounds.min.z - 4,
+      };
+  // The investigator's van parks where the crew spawns, nose pointed away
+  // from the entrance room, grounded on the ground floor's exterior level.
+  // Where a corridor wraps past the entrance, the first spot's footprint
+  // lands on building space and the van mesh would clip the wall: step the
+  // spawn itself outward (spawns and payout delivery all read vanSpawn, so
+  // they move together) until the footprint is clear of the building.
+  // Only if it still cannot clear does the van get a collider/nav blocker.
+  const groundY = ground?.baseY ?? vanSpawn.y;
+  const vanHalfX = VAN_SIZE.width / 2;
+  const vanHalfZ = VAN_SIZE.length / 2;
+  let vanYaw = entrance
+    ? Math.atan2(-(vanSpawn.x - entrance.pos.x), -(vanSpawn.z - entrance.pos.z))
+    : 0;
+  if (ground !== undefined) {
+    for (let step = 0; step < 12; step++) {
+      if (
+        !footprintHitsFloor(vanSpawn.x, vanSpawn.z, vanYaw, vanHalfX, vanHalfZ, ground)
+      ) {
+        break;
+      }
+      vanSpawn.z -= 0.5;
+      vanYaw = entrance
+        ? Math.atan2(-(vanSpawn.x - entrance.pos.x), -(vanSpawn.z - entrance.pos.z))
+        : 0;
+    }
+  }
+  const spawnPoints: Vec3[] = [
+    { x: vanSpawn.x - 0.8, y: 0, z: vanSpawn.z },
+    { x: vanSpawn.x + 0.8, y: 0, z: vanSpawn.z },
+    { x: vanSpawn.x, y: 0, z: vanSpawn.z - 0.7 },
+    { x: vanSpawn.x, y: 0, z: vanSpawn.z + 0.7 },
+  ];
+  const vanOnBuilding =
+    ground !== undefined &&
+    footprintHitsFloor(vanSpawn.x, vanSpawn.z, vanYaw, vanHalfX, vanHalfZ, ground);
+  if (vanOnBuilding) {
+    geo.addCollider({
+      pos: { x: vanSpawn.x, y: groundY + VAN_SIZE.height / 2, z: vanSpawn.z },
+      half: { x: vanHalfX, y: VAN_SIZE.height / 2, z: vanHalfZ },
+      rotY: vanYaw,
+      surface: 'metal',
+    });
+    const c = Math.abs(Math.cos(vanYaw));
+    const s = Math.abs(Math.sin(vanYaw));
+    const hx = c * vanHalfX + s * vanHalfZ;
+    const hz = s * vanHalfX + c * vanHalfZ;
+    blockers.push({
+      minX: vanSpawn.x - hx,
+      maxX: vanSpawn.x + hx,
+      minZ: vanSpawn.z - hz,
+      maxZ: vanSpawn.z + hz,
+      floor: ground.floor,
+    });
+  }
+  const van = createVanMesh(lib);
+  van.position.set(vanSpawn.x, groundY, vanSpawn.z);
+  van.rotation.y = vanYaw;
+  group.add(van);
+
+  // The grounds the van and the windows look out on: ground ring, path from
+  // the van to the front door, fence, bare trees, bushes and a neighbour with
+  // one lit window. Its own seeded RNG leaves the building layout untouched.
+  // The front door is cut in the entrance room's -Z wall. Only a door on that
+  // wall counts; the room's other doors are interior doorways to neighbours.
+  let entranceDoor: DoorDef | undefined;
+  if (entrance) {
+    let bestDx = Infinity;
+    for (const d of doors) {
+      if (Math.abs(d.pos.y - entrance.baseY) > 0.5) continue;
+      if (Math.abs(d.pos.z - entrance.rect.minZ) > 0.25) continue;
+      if (d.pos.x < entrance.rect.minX || d.pos.x > entrance.rect.maxX) continue;
+      const dx = Math.abs(d.pos.x - entrance.pos.x);
+      if (dx >= bestDx) continue;
+      bestDx = dx;
+      entranceDoor = d;
+    }
+  }
+  // The grounds follow the ground floor's footprint: upper rooms can overhang
+  // or stop short, and the path, ring and fence belong to the ground floor.
+  let groundBounds = {
+    min: { x: plan.bounds.min.x, y: 0, z: plan.bounds.min.z },
+    max: { x: plan.bounds.max.x, y: 0, z: plan.bounds.max.z },
+  };
+  if (ground && ground.rooms.length > 0) {
+    let gMinX = Infinity;
+    let gMinZ = Infinity;
+    let gMaxX = -Infinity;
+    let gMaxZ = -Infinity;
+    for (const room of ground.rooms) {
+      gMinX = Math.min(gMinX, room.rect.minX);
+      gMinZ = Math.min(gMinZ, room.rect.minZ);
+      gMaxX = Math.max(gMaxX, room.rect.maxX);
+      gMaxZ = Math.max(gMaxZ, room.rect.maxZ);
+    }
+    groundBounds = {
+      min: {
+        x: gMinX - WALL_THICKNESS,
+        y: 0,
+        z: gMinZ - WALL_THICKNESS,
+      },
+      max: {
+        x: gMaxX + WALL_THICKNESS,
+        y: 0,
+        z: gMaxZ + WALL_THICKNESS,
+      },
+    };
+  }
+  const exterior = createExterior({
+    mapId: spec.id,
+    seed,
+    bounds: groundBounds,
+    baseY: groundY,
+    vanSpawn,
+    entrance,
+    door: entranceDoor?.pos,
+    floor: ground,
+    lib,
+  });
+  group.add(exterior.group);
 
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
 
-  // Navigation grid. Doorway approaches are protected from furniture so a
-  // chest of drawers can never seal a room off.
-  const doorKeepClear: NavBlocker[] = plan.doorways.map((edge) => {
-    const cx = edge.axis === 'x' ? edge.along : edge.fixed;
-    const cz = edge.axis === 'x' ? edge.fixed : edge.along;
-    const pad = 0.75;
-    return { minX: cx - pad, maxX: cx + pad, minZ: cz - pad, maxZ: cz + pad };
-  });
+  // Navigation grid. Furniture already keeps clear of every doorway through
+  // buildProps, so a chest of drawers can never seal a room off.
   const nav = buildNavGrid({
     plan,
     blockers,
-    doorways: doorKeepClear,
     stairs: stairData,
   });
   // The navigation grid of every floor, so the floor plan can draw the
@@ -941,42 +1382,58 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   // Merge geometry into one mesh per material slot.
   geo.build(lib, group);
 
-  // The van sits outside the front door.
-  const ground = plan.floors[0];
-  let entrance: PlacedRoom | undefined = ground?.rooms[0];
-  for (const room of ground?.rooms ?? []) {
-    if (!entrance || room.pos.z < entrance.pos.z) entrance = room;
+  // Each leaf is an instance of its shape's mesh: the wall's doors are one
+  // draw call, and swingDoor() moves only the instance of the door it is on.
+  for (const [shape, bucket] of doorLeaves) {
+    const mesh = new THREE.InstancedMesh(
+      shape,
+      lib.get('door'),
+      bucket.matrices.length,
+    );
+    mesh.name = 'level:doorLeaves';
+    for (let i = 0; i < bucket.matrices.length; i++) {
+      mesh.setMatrixAt(i, bucket.matrices[i]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    bucket.doors.forEach((door, i) => attachDoorLeaf(door, mesh, i));
   }
-  const vanSpawn: Vec3 = entrance
-    ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
-    : {
-        x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
-        y: 0,
-        z: plan.bounds.min.z - 4,
-      };
-  const spawnPoints: Vec3[] = [
-    { x: vanSpawn.x - 0.8, y: 0, z: vanSpawn.z },
-    { x: vanSpawn.x + 0.8, y: 0, z: vanSpawn.z },
-    { x: vanSpawn.x, y: 0, z: vanSpawn.z - 0.7 },
-    { x: vanSpawn.x, y: 0, z: vanSpawn.z + 0.7 },
-  ];
 
   const atmosphere = {
-    fogColor: 0x0a0d14,
-    fogDensity: 0.026,
-    background: 0x05070b,
+    fogColor: mood.fog,
+    fogDensity: 0.05,
+    background: mood.background,
     ambientIntensity: spec.lighting.ambientIntensity,
     ambientColor: spec.lighting.ambientColor,
   };
 
   return {
+    // The building says which night it is, and which map named it.
+    seed,
+    mapId: spec.id,
     group,
+    // The group's meshes borrow these materials, so whoever tears the
+    // building down has to dispose them as well as the group.
+    materials: lib,
     colliders: geo.colliders,
     nav,
     navFloors,
+    // The flights as built, for the floor plan: floors from the shaft
+    // plan, landing centres projected to the floor plane.
+    stairs: stairData.map((s) => ({
+      fromFloor: s.plan.fromFloor,
+      toFloor: s.plan.toFloor,
+      bottom: { x: s.bottom.x, z: s.bottom.z },
+      top: { x: s.top.x, z: s.top.z },
+    })),
     spawnPoints,
     vanSpawn,
     props,
+    // What the furnishing could not place, so a check can read it from the
+    // building instead of from the warning the build printed.
+    propDrops: drops,
     doors,
     lights,
     practicals,
@@ -998,5 +1455,8 @@ export function applyLevelAtmosphere(scene: THREE.Scene, level: LevelData): void
   if (hemi instanceof THREE.HemisphereLight) {
     hemi.intensity = level.atmosphere.ambientIntensity;
     hemi.color.setHex(level.atmosphere.ambientColor);
+    // Remembered so RenderSystem.setTorchLit can grade this fill with the
+    // torch state (torch off collapses it; see renderer.ts).
+    hemi.userData.authoredIntensity = level.atmosphere.ambientIntensity;
   }
 }

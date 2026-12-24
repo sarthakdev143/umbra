@@ -1,5 +1,5 @@
 /**
- * Procedural models for the three objective items.
+ * Procedural models for the objective items.
  *
  * Every model is built from THREE geometry at runtime: no textures, no loaders, no
  * network payload. Each builder returns a THREE.Group whose origin sits on the
@@ -27,13 +27,14 @@
 
 import * as THREE from 'three';
 
-/** The three kinds of physical objective item. */
-export type ObjectiveItemKind = 'bone' | 'urn' | 'relic';
+/** The kinds of physical objective item. */
+export type ObjectiveItemKind = 'bone' | 'urn' | 'relic' | 'escape';
 
 /** Builds the model for one objective item kind. */
 export function createObjectiveMesh(kind: ObjectiveItemKind): THREE.Group {
   if (kind === 'urn') return createUrnMesh();
   if (kind === 'relic') return createRelicMesh();
+  if (kind === 'escape') return createEscapeMesh();
   return createBoneMesh();
 }
 
@@ -42,68 +43,98 @@ export function createObjectiveMesh(kind: ObjectiveItemKind): THREE.Group {
 /** The measurements of the bone, in metres. */
 const BONE = {
   /** How far the shaft reaches either side of the middle. */
-  halfLength: 0.104,
-  /** The height of the shaft's centre where it meets the ends. */
-  shaftBaseY: 0.0148,
-  /** How much the middle of the shaft lifts: a long bone is never straight. */
-  shaftArch: 0.0055,
-  /** The shaft is thinnest here and flares out towards the ends. */
-  shaftRadiusMid: 0.0098,
-  shaftRadiusEnd: 0.0128,
+  halfLength: 0.16,
+  /** The shaft is thinnest in the middle and flares out towards the ends. */
+  shaftRadiusMid: 0.0155,
+  shaftRadiusEnd: 0.025,
+  /** Sideways bow of the shaft, in Z so it reads from above as well as the side. */
+  shaftArch: 0.019,
   /** Rings along the shaft and sides around it. */
-  rings: 11,
-  sides: 8,
+  rings: 15,
+  sides: 12,
 } as const;
 
+/** The ivory palette the bone's vertex colours age through. */
+const BONE_PALE = new THREE.Color(0xf0e7d2);
+const BONE_AGED = new THREE.Color(0xc8b38a);
+const BONE_STAIN = new THREE.Color(0x9a865f);
+
+/** Ages a point on the bone: paler where it was handled, yellowed at the ends. */
+function boneColour(x: number, y: number, z: number, out: THREE.Color): void {
+  const along = Math.min(1, Math.abs(x) / 0.2);
+  const grime = 0.5 + 0.5 * Math.sin(x * 73 + z * 127 + y * 59);
+  let age = 0.12 + 0.55 * along + 0.12 * grime;
+  if (y < 0.012) age += 0.16; // dirt where it rests on the floor
+  out.copy(BONE_PALE).lerp(BONE_AGED, Math.min(1, age));
+  if (grime > 0.86) out.lerp(BONE_STAIN, 0.35);
+}
+
+const UP_Y = new THREE.Vector3(0, 1, 0);
+
 /**
- * A long bone lying flat on the floor: a bowed shaft that tapers towards the
- * middle, a big round head with a bump on one side at one end, and two flat
- * condyles with a notch between them at the other.
+ * A femoral bone lying flat on the floor: a shaft that flares towards both
+ * ends and bows sideways, a round head with a trochanter beside it at one end,
+ * and two squashed condyles with a notch between them at the other.
  *
- * The two ends are deliberately different shapes and neither of them is a
- * sphere. A shaft between two identical balls is a dumbbell, and a dumbbell
- * is not something a ghost hunter picks up.
- *
- * Roughly 28 cm long.
+ * Roughly 44 cm long, 12 cm across the knuckles and 8 cm high, so it reads as
+ * a femur from above in torchlight.
  */
 export function createBoneMesh(): THREE.Group {
   const group = new THREE.Group();
 
-  const bone = new THREE.MeshStandardMaterial({
-    color: 0xe8dfc9,
-    roughness: 0.55,
+  // The shaft was handled and is a little polished; the knuckles stay porous
+  // and chalky. Both share the vertex-colour aging palette.
+  const shaftMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.48,
     metalness: 0.02,
-    emissive: 0x6a5f47,
-    emissiveIntensity: 0.16,
+    emissive: 0x4a3d28,
+    emissiveIntensity: 0.1,
+  });
+  const jointMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.82,
+    metalness: 0.02,
+    emissive: 0x4a3d28,
+    emissiveIntensity: 0.1,
   });
 
-  // The shaft: bowed, and thinning towards the middle.
+  // The shaft: bowed sideways, and thinning towards the middle. Each ring
+  // rests on y = 0 so the bone sits on the floor instead of hovering.
   const spine: THREE.Vector3[] = [];
   const radii: number[] = [];
   for (let i = 0; i < BONE.rings; i++) {
     const t = (i / (BONE.rings - 1)) * 2 - 1; // -1 at one end, 1 at the other
-    const bow = BONE.shaftArch * (1 - t * t);
-    spine.push(new THREE.Vector3(t * BONE.halfLength, BONE.shaftBaseY + bow, 0));
-    // The flare is concentrated near the ends: a long bone widens into
-    // its head rather than swelling in the middle.
-    radii.push(
-      BONE.shaftRadiusMid + (BONE.shaftRadiusEnd - BONE.shaftRadiusMid) * t * t * t,
+    const radius =
+      BONE.shaftRadiusMid + (BONE.shaftRadiusEnd - BONE.shaftRadiusMid) * t * t;
+    spine.push(
+      new THREE.Vector3(t * BONE.halfLength, radius, BONE.shaftArch * (1 - t * t)),
     );
+    radii.push(radius);
   }
 
-  const parts = [
-    sweptTube(spine, radii, BONE.sides),
-    // The head end: a round knuckle, with a bump off to one side of it.
-    groundLump(0.03, 0.0215, 0.026, -0.113, 0),
-    groundLump(0.018, 0.0145, 0.015, -0.093, 0.018),
-    // The far end: two flat condyles with a notch between them.
-    groundLump(0.024, 0.0165, 0.016, 0.113, -0.0185),
-    groundLump(0.024, 0.0165, 0.016, 0.113, 0.0185),
-  ];
+  const shaft = new THREE.Mesh(
+    sweptTube(spine, radii, BONE.sides, UP_Y, boneColour),
+    shaftMaterial,
+  );
+  shaft.name = 'objective:bone:body';
+  group.add(shaft);
 
-  const mesh = new THREE.Mesh(mergeParts(parts), bone);
-  mesh.name = 'objective:bone:body';
-  group.add(mesh);
+  const joints = new THREE.Mesh(
+    mergeParts([
+      // The head end: a round head on one side, a trochanter beside it.
+      groundLump(0.04, 0.038, 0.036, -0.188, 0.016),
+      groundLump(0.034, 0.032, 0.028, -0.176, -0.036),
+      // The far end: two flat condyles with a notch between them.
+      groundLump(0.04, 0.034, 0.024, 0.18, -0.029),
+      groundLump(0.04, 0.034, 0.024, 0.18, 0.029),
+    ]),
+    jointMaterial,
+  );
+  joints.name = 'objective:bone:joints';
+  group.add(joints);
 
   group.name = 'objective:bone';
   return group;
@@ -193,6 +224,44 @@ export function createUrnMesh(): THREE.Group {
   mesh.name = 'objective:urn:body';
   group.add(mesh);
 
+  // The shards a shattered urn leaves: curved fragments of the belly at
+  // the foot, shown instead of the body when it breaks. World-static:
+  // shattered stays shattered, with no animation of its own.
+  const shards = new THREE.Group();
+  shards.name = 'objective:urn:shards';
+  const shardProfile = URN_PROFILE.slice(3, 9).map(
+    ([radius, height]) => new THREE.Vector2(radius, height - URN_PROFILE[3][1]),
+  );
+  const shardParts = [
+    new THREE.LatheGeometry(shardProfile, 4, 0, Math.PI * 0.62)
+      .rotateX(Math.PI / 2.3)
+      .translate(0.13, 0.015, 0.02),
+    new THREE.LatheGeometry(shardProfile, 4, 1.2, Math.PI * 0.5)
+      .rotateX(Math.PI / 1.9)
+      .rotateY(1.1)
+      .translate(-0.1, 0.012, 0.11),
+    new THREE.LatheGeometry(shardProfile, 4, 2.6, Math.PI * 0.55)
+      .rotateX(Math.PI / 2.1)
+      .rotateY(2.4)
+      .translate(-0.05, 0.018, -0.13),
+    new THREE.LatheGeometry(shardProfile, 4, 4.2, Math.PI * 0.45)
+      .rotateX(Math.PI / 2.6)
+      .rotateY(4.0)
+      .translate(0.08, 0.01, -0.1),
+  ];
+  // Rotated shells dip below the floor; each shard rests on y = 0 so the
+  // breakage lies on the floor instead of clipping through it.
+  for (const geo of shardParts) {
+    geo.computeBoundingBox();
+    geo.translate(0, -(geo.boundingBox?.min.y ?? 0), 0);
+    geo.computeBoundingSphere();
+  }
+  const shardMesh = new THREE.Mesh(mergeParts(shardParts), clay);
+  shardMesh.name = 'objective:urn:shards:body';
+  shards.add(shardMesh);
+  shards.visible = false;
+  group.add(shards);
+
   group.name = 'objective:urn';
   return group;
 }
@@ -256,6 +325,61 @@ export function createRelicMesh(): THREE.Group {
   return group;
 }
 
+/* ----------------------------------------------------------------- keys */
+
+/**
+ * The house keys: a brass ring with two keys on it.
+ *
+ * Escape is the objective that was unwinnable: the lobby offered it, the
+ * rules called for something to carry out, and the objective system had no
+ * item for it, so the contract could never be finished. The keys are that
+ * item - small, bright and unmistakably metal, so a torch sweep finds them.
+ *
+ * Roughly 12 cm across the ring.
+ */
+export function createEscapeMesh(): THREE.Group {
+  const group = new THREE.Group();
+
+  const brass = new THREE.MeshStandardMaterial({
+    color: 0xb08d3f,
+    roughness: 0.42,
+    metalness: 0.78,
+    emissive: 0x3a2a0d,
+    emissiveIntensity: 0.22,
+  });
+
+  const parts: THREE.BufferGeometry[] = [];
+
+  // The ring, lying flat on the floor.
+  parts.push(
+    new THREE.TorusGeometry(0.026, 0.0035, 8, 20)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0.0035, 0),
+  );
+
+  // Two keys hanging off it: a shaft, a bow and two teeth.
+  for (const side of [-1, 1]) {
+    parts.push(
+      new THREE.CylinderGeometry(0.0032, 0.0032, 0.058, 8)
+        .rotateZ(Math.PI / 2)
+        .translate(side * 0.055, 0.0032, 0),
+    );
+    parts.push(
+      new THREE.BoxGeometry(0.004, 0.006, 0.02).translate(side * 0.081, 0.0032, 0),
+    );
+    parts.push(
+      new THREE.BoxGeometry(0.004, 0.011, 0.008).translate(side * 0.073, 0.0055, 0.008),
+    );
+  }
+
+  const mesh = new THREE.Mesh(mergeParts(parts), brass);
+  mesh.name = 'objective:escape:keys';
+  group.add(mesh);
+
+  group.name = 'objective:escape';
+  return group;
+}
+
 /* ---------------------------------------------------------------- helpers */
 
 /** The reference direction the urn handles are swept in. */
@@ -287,6 +411,15 @@ function groundLump(
   }
   position.needsUpdate = true;
   geo.computeVertexNormals();
+  const colors = new Float32Array(position.count * 3);
+  const colour = new THREE.Color();
+  for (let i = 0; i < position.count; i++) {
+    boneColour(position.getX(i), position.getY(i), position.getZ(i), colour);
+    colors[i * 3] = colour.r;
+    colors[i * 3 + 1] = colour.g;
+    colors[i * 3 + 2] = colour.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geo;
 }
 
@@ -301,6 +434,7 @@ function sweptTube(
   radii: number[],
   sides: number,
   up: THREE.Vector3 = new THREE.Vector3(0, 1, 0),
+  tint?: (x: number, y: number, z: number, out: THREE.Color) => void,
 ): THREE.BufferGeometry {
   const rings = spine.length;
   const positions: number[] = [];
@@ -369,6 +503,18 @@ function sweptTube(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  if (tint) {
+    const vertexCount = positions.length / 3;
+    const colors = new Float32Array(vertexCount * 3);
+    const colour = new THREE.Color();
+    for (let i = 0; i < vertexCount; i++) {
+      tint(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2], colour);
+      colors[i * 3] = colour.r;
+      colors[i * 3 + 1] = colour.g;
+      colors[i * 3 + 2] = colour.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
@@ -380,24 +526,32 @@ function sweptTube(
  */
 function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const flat = parts.map((geo) => (geo.index ? geo.toNonIndexed() : geo));
+  const hasColor = flat.some((geo) => geo.getAttribute('color'));
 
   let total = 0;
   for (const geo of flat) total += geo.getAttribute('position').count;
 
   const position = new Float32Array(total * 3);
   const normal = new Float32Array(total * 3);
+  const color = hasColor ? new Float32Array(total * 3) : null;
   let offset = 0;
   for (const geo of flat) {
     const source = geo.getAttribute('position');
     const sourceNormal = geo.getAttribute('normal');
     position.set(source.array as Float32Array, offset * 3);
     normal.set(sourceNormal.array as Float32Array, offset * 3);
+    if (color) {
+      const sourceColor = geo.getAttribute('color');
+      if (sourceColor) color.set(sourceColor.array as Float32Array, offset * 3);
+      else color.fill(1, offset * 3, (offset + source.count) * 3);
+    }
     offset += source.count;
   }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  if (color) merged.setAttribute('color', new THREE.BufferAttribute(color, 3));
   merged.computeBoundingSphere();
   return merged;
 }

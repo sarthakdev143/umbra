@@ -12,6 +12,7 @@
     "format:check": "prettier --check .",
     "assets": "node tools/fetch-assets.mjs",
     "check": "node --experimental-strip-types tools/check-data.mjs",
+    "inspect": "node tools/run-all-inspect.mjs",
     "server": "node server/index.mjs",
     "preview": "vite preview --port 4173 --host",
     "test:e2e": "playwright test",

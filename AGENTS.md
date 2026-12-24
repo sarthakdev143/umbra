@@ -96,16 +96,14 @@ The browser suite is one of those validators, so a claim about the game playing
 correctly always rests on a real run on a hosted runner.
 
 The contract in `.gravitas/contracts/core-systems.json` is the shape of the
-round: every validator it declares is required, and every criterion is bound to
-one that proves it. Alongside it the repository carries its inspectors under
-`tools/`, each one runnable in node with
-`node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
+round: **50 acceptance criteria** and **44 validators**, every validator
+required and every criterion bound to one that proves it. Alongside it the
+repository carries **31 inspectors** under `tools/`, each one runnable in node
+with `node tools/run-inspect.mjs tools/inspect-<name>.ts`, and
 `node tools/run-all-inspect.mjs` runs all of them. The runner finds them by
 scanning `tools/` for `inspect-*.ts` files, so a new inspector is registered by
 being written, and the count on its screen is the count in the repository. An
-inspector is how a system proves itself without a browser — and an inspector
-that never runs is not a validator, so CI runs the whole set rather than a
-list that has to be remembered.
+inspector is how a system proves itself without a browser.
 
 ## Branches and commits
 
@@ -139,9 +137,11 @@ src/physics             Rapier world, character controller, occlusion tests
 src/net                 transports, protocol, the room ledger, voice chat
 src/audio               the audio engine, synthesis, spatialisation, footsteps, ghost voices
 src/game                session, match state, equipment, economy, objectives, ghosts, levels
+src/game/text           the text layer: every word the game shows
 src/game/rules          the tier table, the challenge rules, the payout
 src/game/audio-director the continuous layers and the world-event sounds
 src/game/objectives     the kinds of contract and the rules that finish them
+src/game/contracts      the contract generator and the four proofs it makes
 src/game/props          the props the game spawns, including the ones the ghost throws
 src/game/level          the building generator, the nav grid and the props
 src/game/player         the investigator and the ghost avatar

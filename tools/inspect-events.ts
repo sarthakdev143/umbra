@@ -39,8 +39,9 @@ import {
 } from '../src/game/audio-director/events.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import { WORLD_EVENT_KINDS } from '../src/core/types.js';
+import { REPO_ROOT } from './repo-root.js';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = REPO_ROOT;
 
 /* ------------------------------------------------------------- the events */
 

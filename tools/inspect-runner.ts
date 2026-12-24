@@ -20,7 +20,8 @@
  */
 
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { annotateFailure, failureReason } from './inspect-report.mjs';
 
 let failures = 0;
@@ -33,9 +34,11 @@ function check(label: string, ok: boolean, detail = ''): void {
 /* ------------------------------------------------------------ the bundle */
 
 console.log('\nTHE BUNDLE');
-// The inspector is running from .tmp-inspect, so the directory it is in is
-// the output of the build that produced it.
-const bundleDir = resolve('.tmp-inspect');
+// The inspector is running from its own bundle directory (the runner puts
+// it in a per-process dir under .tmp-inspect/), so the directory this
+// module lives in is the output of the build that produced it. Checking
+// the shared parent would trip on another run's leftovers.
+const bundleDir = dirname(fileURLToPath(import.meta.url));
 check(
   'the bundle carries no game assets',
   !existsSync(resolve(bundleDir, 'assets')),

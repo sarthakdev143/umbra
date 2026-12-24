@@ -14,20 +14,28 @@
  * Every ghost sound is spatial and is placed on the event position, falling
  * back to the ghost's own position.
  *
- * Each id names either a procedural generator built into the engine
- * ('emfBuzz', 'heartbeat', 'doorCreak', ...) or a recorded asset published by
- * the asset pipeline ('scream_human', 'ghost_footstep', ...). Procedural ids
- * always sound; recorded ids sound once the pipeline has published them.
+ * Each id names a procedural generator built into the engine. A sound that
+ * is only a recording is a sound nobody hears until the asset pipeline has
+ * run, and the pipeline runs on the build server, so every sound in this
+ * table is synthesised. The engine still prefers a recording when one is
+ * published, so these are the floor and not the ceiling. A sound with a
+ * recording behind it is marked 'recorded'; the engine tries the recording
+ * and falls back to the synthesiser, so the table never names silence.
  *
  * The duration is how long the sound plays. The engine keeps a spatial
  * source alive until the caller stops it, so the director uses this to
  * release every spatial one-shot it plays.
  *
- * Depends only on src/audio/index.ts and the shared Vec3 type.
+ * Depends only on src/audio/footsteps.ts, src/audio/ghost-voices.ts and the
+ * shared Vec3 type.
  */
 
-import { FOOTSTEP_SURFACES } from '../../audio/index.js';
-import type { Vec3, WorldEventKind } from '../../core/types.js';
+import { FOOTSTEP_SURFACES } from '../../audio/footsteps.js';
+import { ghostVoiceParams } from '../../audio/ghost-voices.js';
+import { getGenerator } from '../../audio/synthesis.js';
+import type { AudioSubBus } from '../../audio/index.js';
+import type { Vec3 } from '../../core/types.js';
+import { momentForEvent, voiceFor } from './voices.js';
 
 /** Where a sound is heard. */
 export type SoundSpace = 'local' | 'spatial';
@@ -48,6 +56,14 @@ export interface EventSound {
   readonly source: SoundSource;
   /** How long the sound plays, in seconds. */
   readonly duration: number;
+  /**
+   * The bus the sound plays on.
+   *
+   * The mix says that the ghost's own voice is over everything else, and
+   * that is a bus: the voice bus. Everything else is on the effects bus,
+   * with the room and its beds on the ambience bus.
+   */
+  readonly bus: AudioSubBus;
 }
 
 interface SoundOptions {
@@ -55,29 +71,24 @@ interface SoundOptions {
   gain?: number;
   rate?: number;
   duration?: number;
+  bus?: AudioSubBus;
 }
 
 /** A sound synthesised by the engine. */
 function proc(id: string, opts: SoundOptions = {}): EventSound {
+  // The registry is what the engine plays; a continuous generator has no
+  // finite length, so the engine gives a one-shot CONTINUOUS_ONE_SHOT_MS.
+  // opts.duration is ignored whenever a generator exists for the id.
+  const generator = getGenerator(id);
+  const duration = generator ? Math.min(generator.duration, 4) : (opts.duration ?? 1);
   return {
     id,
     space: opts.space ?? 'local',
     gain: opts.gain ?? 1,
     rate: opts.rate ?? 1,
     source: 'procedural',
-    duration: opts.duration ?? 1,
-  };
-}
-
-/** A sound published by the recorded-asset pipeline. */
-function rec(id: string, opts: SoundOptions = {}): EventSound {
-  return {
-    id,
-    space: opts.space ?? 'local',
-    gain: opts.gain ?? 1,
-    rate: opts.rate ?? 1,
-    source: 'recorded',
-    duration: opts.duration ?? 1.5,
+    duration,
+    bus: opts.bus ?? 'sfx',
   };
 }
 
@@ -109,6 +120,10 @@ const GHOST_EVENT_SOUNDS: Readonly<Record<string, string>> = {
  * The mapping table.
  *
  * Read it as: "when the world says X, the player hears Y".
+ *
+ * Every kind the world can raise (see WorldEventKind) is here, and so are
+ * the moments that bracket a contract: the van, the truck, the bell, and the
+ * contract starting and ending.
  */
 export const EVENT_TABLE: Record<string, EventRule> = {
   /* A footstep in the world — the ghost's, or another player's. */
@@ -118,279 +133,312 @@ export const EVENT_TABLE: Record<string, EventRule> = {
 
   /* A door. The variant picks the flavour of the movement. */
   door: {
-    sounds: [proc('doorCreak', { space: 'spatial', gain: 0.7, duration: 1.4 })],
+    sounds: [proc('doorCreak', { space: 'spatial', gain: 0.7, duration: 1.25 })],
     variants: {
       open: [
-        proc('doorCreak', { space: 'spatial', gain: 0.7, rate: 1.05, duration: 1.4 }),
+        proc('doorCreak', { space: 'spatial', gain: 0.7, rate: 1.05, duration: 1.25 }),
       ],
       close: [
-        proc('doorCreak', { space: 'spatial', gain: 0.5, rate: 0.9, duration: 1.4 }),
+        proc('doorCreak', { space: 'spatial', gain: 0.5, rate: 0.9, duration: 1.25 }),
       ],
       creak: [
-        proc('doorCreak', { space: 'spatial', gain: 0.8, rate: 0.78, duration: 1.4 }),
+        proc('doorCreak', { space: 'spatial', gain: 0.8, rate: 0.78, duration: 1.25 }),
       ],
       slam: [
-        rec('door_slam', { space: 'spatial', gain: 0.9, duration: 1.2 }),
-        proc('doorCreak', { space: 'spatial', gain: 0.85, rate: 0.7, duration: 1.4 }),
+        proc('doorSlam', { space: 'spatial', gain: 0.9, duration: 0.6 }),
+        proc('doorCreak', { space: 'spatial', gain: 0.6, rate: 0.7, duration: 1.25 }),
       ],
     },
   },
 
-  /* A thrown object — a whoosh and a landing thud. */
+  /* A thrown object — the whoosh of it going past, then the landing. */
   objectThrow: {
     sounds: [
-      rec('toy_drop', { space: 'spatial', gain: 0.6, duration: 1.2 }),
-      proc('staticBurst', { space: 'spatial', gain: 0.15, rate: 1.5, duration: 0.6 }),
+      proc('throwWhoosh', { space: 'spatial', gain: 0.5, duration: 0.45 }),
+      proc('toyDrop', { space: 'spatial', gain: 0.6, duration: 0.35 }),
     ],
   },
 
-  /* Something broken — glass and debris. */
+  /* A chair dragged across the floor — legs squealing on the boards. */
+  chairScrape: {
+    sounds: [proc('chairScrape', { space: 'spatial', gain: 0.55, duration: 0.75 })],
+  },
+
+  /* Something broken — the crack, then the pieces on the floor. */
   objectBreak: {
     sounds: [
-      rec('glass_break', { space: 'spatial', gain: 0.8, duration: 1.5 }),
-      proc('staticBurst', { space: 'spatial', gain: 0.22, rate: 1.3, duration: 0.6 }),
+      proc('glassBreak', { space: 'spatial', gain: 0.8, duration: 0.6 }),
+      proc('debrisScatter', { space: 'spatial', gain: 0.45, duration: 0.7 }),
     ],
   },
 
-  /* The lights stutter. */
+  /* The lights stutter: a mains hum that keeps being interrupted. */
   lightFlicker: {
-    sounds: [
-      rec('light_switch', { space: 'local', gain: 0.5, duration: 1 }),
-      proc('staticBurst', { space: 'local', gain: 0.1, rate: 1.4, duration: 0.6 }),
-    ],
+    sounds: [proc('flickerHum', { space: 'local', gain: 0.55, duration: 1 })],
   },
 
   /* The ghost's signature tells: the ball, the candle, the doll. */
   ghostBall: {
-    sounds: [rec('toy_drop', { space: 'spatial', gain: 0.6, duration: 1.2 })],
+    sounds: [proc('ballRoll', { space: 'spatial', gain: 0.6, duration: 1.8 })],
   },
   ghostCandle: {
-    sounds: [rec('switch_click', { space: 'spatial', gain: 0.5, duration: 0.8 })],
+    sounds: [proc('candleOut', { space: 'spatial', gain: 0.6, duration: 0.7 })],
   },
   ghostDoll: {
-    sounds: [
-      proc('staticBurst', { space: 'spatial', gain: 0.35, rate: 0.8, duration: 0.9 }),
-      rec('door_slam', { space: 'spatial', gain: 0.3, duration: 0.8 }),
-    ],
-  },
-
-  /* The investigator picked the objective up, or put it down again.
-     Both used to make no sound at all: the kinds were not in the world-event
-     vocabulary, so they found no rule here and the item the contract was
-     about moved without a word. The variant picks the sound by what it is —
-     a bone, an urn or a relic. */
-  objectivePickup: {
-    sounds: [
-      rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
-      rec('wood_hit', { space: 'spatial', gain: 0.25, duration: 0.7 }),
-    ],
-    variants: {
-      urn: [
-        rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
-        rec('fall_impact', { space: 'spatial', gain: 0.22, duration: 0.7 }),
-      ],
-      relic: [
-        rec('click_classic', { space: 'spatial', gain: 0.55, duration: 0.9 }),
-        rec('fall_impact', { space: 'spatial', gain: 0.22, duration: 0.7 }),
-      ],
-    },
-  },
-  objectiveDrop: {
-    sounds: [
-      rec('fall_impact', { space: 'spatial', gain: 0.6, duration: 1 }),
-      proc('staticBurst', { space: 'spatial', gain: 0.12, rate: 1.6, duration: 0.5 }),
-    ],
-    variants: {
-      bone: [rec('wood_hit', { space: 'spatial', gain: 0.65, duration: 0.9 })],
-      urn: [rec('glass_hit_metal', { space: 'spatial', gain: 0.55, duration: 0.9 })],
-      relic: [rec('fall_impact', { space: 'spatial', gain: 0.6, duration: 1 })],
-    },
-  },
-
-  /* The ghost broke the objective the investigator was carrying.
-     It used to make no sound at all: the event was raised with a kind that
-     was not in the world-event vocabulary, so it found no rule here and the
-     moment the contract was lost passed in silence. The variant picks the
-     sound by what was broken — a bone snaps, an urn shatters, a relic tears. */
-  objectiveDestroyed: {
-    sounds: [
-      rec('glass_break', { space: 'spatial', gain: 0.85, duration: 1.5 }),
-      proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
-    ],
-    variants: {
-      bone: [
-        rec('wood_hit', { space: 'spatial', gain: 0.9, duration: 1 }),
-        proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
-      ],
-      urn: [
-        rec('glass_break', { space: 'spatial', gain: 0.9, duration: 1.5 }),
-        rec('glass_debris', { space: 'spatial', gain: 0.5, duration: 1.2 }),
-      ],
-      relic: [
-        rec('impact_horror', { space: 'spatial', gain: 0.85, duration: 1.4 }),
-        proc('staticBurst', { space: 'spatial', gain: 0.3, rate: 0.9, duration: 0.9 }),
-      ],
-    },
+    sounds: [proc('dollAppear', { space: 'spatial', gain: 0.7, duration: 1.1 })],
   },
 
   /* An investigator raised a crucifix. */
   crucifix: {
-    sounds: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2.2 })],
+    sounds: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2 })],
   },
 
   /* The investigator is near the hidden objective. */
   objectiveHint: {
+    sounds: [proc('heartbeat_single', { space: 'local', gain: 0.8, duration: 1.2 })],
+  },
+
+  /* A sealed relic refused the pickup: a dull mechanical click. */
+  objectiveSealed: {
+    sounds: [proc('switchClick', { space: 'local', gain: 0.6, duration: 0.12 })],
+  },
+
+  /* A carried urn rattles under sustained sprinting: stop before it breaks. */
+  objectiveWarn: {
+    sounds: [proc('switchClick', { space: 'local', gain: 0.8, duration: 0.12 })],
+  },
+
+  /* The investigator picked the objective up: handled, weighty, spatial. */
+  objectivePickup: {
     sounds: [
-      rec('heartbeat_single', { space: 'local', gain: 0.9, duration: 1.2 }),
-      proc('staticBurst', { space: 'local', gain: 0.2, rate: 1.4, duration: 0.6 }),
+      proc('switchClick', { space: 'spatial', gain: 0.55, duration: 0.25 }),
+      proc('debrisScatter', { space: 'spatial', gain: 0.25, duration: 0.2 }),
     ],
+    variants: {
+      urn: [proc('glassBreak', { space: 'spatial', gain: 0.3, duration: 0.3 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.5, duration: 0.15 })],
+    },
+  },
+
+  /* The investigator put the objective down: a dull thud on the floor. */
+  objectiveDrop: {
+    sounds: [proc('toyDrop', { space: 'spatial', gain: 0.6, duration: 0.3 })],
+    variants: {
+      urn: [proc('debrisScatter', { space: 'spatial', gain: 0.65, duration: 0.35 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.6, duration: 0.15 })],
+    },
+  },
+
+  /* The ghost destroyed the objective being carried: the night is lost. */
+  objectiveDestroyed: {
+    sounds: [
+      proc('glassBreak', { space: 'spatial', gain: 0.85, duration: 0.8 }),
+      proc('staticBurst', { space: 'spatial', gain: 0.25, rate: 1.2, duration: 0.7 }),
+    ],
+    variants: {
+      bone: [proc('frostCrack', { space: 'spatial', gain: 0.8, duration: 0.4 })],
+      urn: [proc('glassBreak', { space: 'spatial', gain: 0.9, duration: 0.9 })],
+      relic: [proc('switchClick', { space: 'spatial', gain: 0.7, duration: 0.2 })],
+    },
   },
 
   /* The ghost makes a noise. Always spatial, always on the ghost. */
   ghostEvent: {
-    sounds: [proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 })],
+    sounds: [
+      proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.75 }),
+    ],
     variants: {
       whisper: [
-        proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.9 }),
+        proc('spiritBoxResponse', { space: 'spatial', gain: 0.7, duration: 0.75 }),
       ],
       footsteps: [
-        rec('ghost_footstep', { space: 'spatial', gain: 0.8, duration: 3.5 }),
+        proc('ghostFootstep', { space: 'spatial', gain: 0.8, duration: 0.45 }),
       ],
-      shout: [rec('scream_monster', { space: 'spatial', gain: 0.8, duration: 2.5 })],
+      shout: [proc('scream_monster', { space: 'spatial', gain: 0.8, duration: 2.4 })],
     },
   },
 
   /* A scare pulse. */
   heartBeat: {
-    sounds: [
-      proc('heartbeat', { space: 'local', gain: 0.5, duration: 4.5 }),
-      rec('heartbeat_single', { space: 'local', gain: 0.9, duration: 1.2 }),
-    ],
+    sounds: [proc('heartbeat', { space: 'local', gain: 0.5, duration: 4 })],
   },
 
-  /* The player died — a scream where they fell.
-     The recorded scream is not published yet, and a missing file is a silent
-     no-op, so the player died without a sound at all. The synthesised one
-     carries it, and the recorded one will take over when it lands. */
+  /* The player died — a scream where they fell, and the body hitting the floor. */
   playerDeath: {
-    sounds: [proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 })],
+    sounds: [
+      proc('scream', { space: 'spatial', gain: 0.9, duration: 1.5 }),
+      proc('bodyFall', { space: 'spatial', gain: 0.7, duration: 0.5 }),
+    ],
   },
 
   /* The ghost died — its death cry. */
   ghostDeath: {
-    sounds: [rec('scream_monster', { space: 'spatial', gain: 0.9, duration: 2.5 })],
+    sounds: [proc('scream_monster', { space: 'spatial', gain: 0.9, duration: 2.4 })],
   },
 
   /* The cold seizes the player. */
   freeze: {
-    sounds: [
-      proc('staticBurst', { space: 'local', gain: 0.35, rate: 0.85, duration: 0.6 }),
-      rec('static_noise', { space: 'local', gain: 0.45, duration: 1.2 }),
-    ],
+    sounds: [proc('frostCrack', { space: 'local', gain: 0.5, duration: 0.7 })],
   },
 
   /* A smudge stick is lit. */
   smudge: {
-    sounds: [proc('crucifixBurn', { space: 'local', gain: 0.6, duration: 2.2 })],
+    sounds: [proc('smudgeStick', { space: 'local', gain: 0.65, duration: 2.1 })],
   },
 
   /* A salt pile is broken. */
   saltBreak: {
-    sounds: [
-      proc('staticBurst', { space: 'local', gain: 0.35, rate: 1.4, duration: 0.6 }),
-      rec('static_noise', { space: 'local', gain: 0.5, duration: 1.2 }),
-    ],
+    sounds: [proc('saltShatter', { space: 'local', gain: 0.7, duration: 0.6 })],
   },
 
   /* The camera fires. */
   photograph: {
-    sounds: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.5 })],
+    sounds: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.3 })],
   },
 
   /* The thermometer reads. */
   temperature: {
-    sounds: [
-      rec('click_classic', { space: 'local', gain: 0.5, duration: 1 }),
-      proc('staticBurst', { space: 'local', gain: 0.12, rate: 1.8, duration: 0.6 }),
-    ],
+    sounds: [proc('thermometerClick', { space: 'local', gain: 0.6, duration: 0.4 })],
   },
 
   /* The spirit box answers. */
   spiritBox: {
-    sounds: [proc('spiritBoxResponse', { space: 'local', gain: 0.8, duration: 0.9 })],
+    sounds: [proc('spiritBoxResponse', { space: 'local', gain: 0.8, duration: 0.75 })],
   },
 
   /* The EMF needle ticks to a new level. */
   emfRead: {
     sounds: [
-      proc('staticBurst', { space: 'local', gain: 0.16, rate: 2.2, duration: 0.6 }),
+      proc('staticBurst', { space: 'local', gain: 0.16, rate: 2.2, duration: 0.35 }),
     ],
   },
 
   /* The player draws a breath. */
   breath: {
-    sounds: [proc('breathing', { space: 'local', gain: 0.35, duration: 4.5 })],
+    sounds: [proc('breathing', { space: 'local', gain: 0.4, duration: 4 })],
   },
 
   /* Sanity is being drained out of the player. */
   sanityDrain: {
-    sounds: [
-      proc('staticBurst', { space: 'local', gain: 0.18, rate: 0.8, duration: 0.6 }),
-    ],
+    sounds: [proc('sanityWhisper', { space: 'local', gain: 0.4, duration: 2.4 })],
+  },
+
+  /* Salt poured out on the floor. */
+  saltScatter: {
+    sounds: [proc('saltPour', { space: 'local', gain: 0.6, duration: 1 })],
+  },
+
+  /* The bell.
+   *
+   * The game rings it: the school is the only building with a bell, so the
+   * night in Brownstone High School opens with one and no other night does.
+   * It is the first thing that tells a player which building they are in.
+   *
+   * The host raises it, over the school, with a position, so it is heard
+   * once and from the tower it was rung from. */
+  bell: {
+    sounds: [proc('bellStrike', { space: 'spatial', gain: 0.6, duration: 1.8 })],
+  },
+
+  /* The van the investigators arrive in. */
+  van: {
+    sounds: [proc('vanDoor', { space: 'spatial', gain: 0.8, duration: 2.6 })],
+  },
+
+  /* The truck, and the radio in it. */
+  truck: {
+    sounds: [proc('truckRadio', { space: 'spatial', gain: 0.6, duration: 1.4 })],
+  },
+
+  /* The contract beginning and ending. */
+  contractStart: {
+    sounds: [proc('contractStart', { space: 'local', gain: 0.9, duration: 2.8 })],
+  },
+  contractEnd: {
+    sounds: [proc('contractEnd', { space: 'local', gain: 0.8, duration: 1.8 })],
   },
 };
 
 /**
- * Event kind aliases. The world spells some kinds differently from the
- * design notes ('heartbeat' vs 'heartBeat'), so both resolve to one rule.
+ * Event kind aliases.
+ *
+ * The world spells some kinds differently from the design notes ('heartbeat'
+ * vs 'heartBeat'), so both resolve to one rule.
  */
 const EVENT_ALIASES: Record<string, string> = {
   heartbeat: 'heartBeat',
   sanitydrain: 'sanityDrain',
+  saltbreak: 'saltBreak',
+  saltscatter: 'saltScatter',
+  contractstart: 'contractStart',
+  contractend: 'contractEnd',
+  ghostball: 'ghostBall',
+  ghostcandle: 'ghostCandle',
+  ghostdoll: 'ghostDoll',
+  lightflicker: 'lightFlicker',
+  playerdeath: 'playerDeath',
+  ghostdeath: 'ghostDeath',
+  objectthrow: 'objectThrow',
+  chairscrape: 'chairScrape',
+  objectbreak: 'objectBreak',
+  ghostevent: 'ghostEvent',
+  objectivehint: 'objectiveHint',
+  objectivewarn: 'objectiveWarn',
+  objectivesealed: 'objectiveSealed',
 };
 
 /** Sounds the player makes themselves, keyed by the local event kind. */
 export const LOCAL_TABLE: Record<string, readonly EventSound[]> = {
-  door: [proc('doorCreak', { space: 'local', gain: 0.6, duration: 1.4 })],
-  pickup: [rec('click_classic', { space: 'local', gain: 0.45, duration: 1 })],
-  drop: [rec('toy_drop', { space: 'local', gain: 0.5, duration: 1.2 })],
-  throw: [rec('toy_drop', { space: 'local', gain: 0.55, duration: 1.2 })],
-  scream: [rec('scream_human', { space: 'local', gain: 0.8, duration: 1.5 })],
-  flashlight: [rec('switch_click', { space: 'local', gain: 0.45, duration: 1 })],
+  door: [proc('doorCreak', { space: 'local', gain: 0.6, duration: 1.25 })],
+  pickup: [proc('switchClick', { space: 'local', gain: 0.45, duration: 0.12 })],
+  drop: [proc('toyDrop', { space: 'local', gain: 0.5, duration: 0.35 })],
+  throw: [proc('throwWhoosh', { space: 'local', gain: 0.5, duration: 0.45 })],
+  scream: [proc('scream_human', { space: 'local', gain: 0.8, duration: 1.5 })],
+  flashlight: [proc('switchClick', { space: 'local', gain: 0.5, duration: 0.12 })],
+  /* The bell is not here. It is a sound in the world and not in the
+     player's head: the host rings it over the school with a position, so it
+     is heard once, and from the tower it was rung from. A local bell would
+     be a second copy of the same ring. */
+  van: [proc('vanDoor', { space: 'local', gain: 0.8, duration: 2.6 })],
+  truck: [proc('truckRadio', { space: 'local', gain: 0.6, duration: 1.4 })],
+  contractStart: [proc('contractStart', { space: 'local', gain: 0.9, duration: 2.8 })],
+  contractEnd: [proc('contractEnd', { space: 'local', gain: 0.8, duration: 1.8 })],
+  radio: [proc('radioStatic', { space: 'local', gain: 0.5, duration: 1.1 })],
 };
 
-/** The sound a tool makes when the player uses it, keyed by tool id. */
+/**
+ * The sound a tool makes when the player uses it, keyed by tool id.
+ *
+ * These are the investigator's own hands: the click of the torch, the
+ * shutter of the camera, the rattle of the pills. The tools the roster
+ * carries are all here — including the candle, which used to be used in
+ * silence, and the radio.
+ */
 export const TOOL_TABLE: Record<string, readonly EventSound[]> = {
-  emf: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2, duration: 0.6 })],
-  spiritbox: [proc('spiritBoxResponse', { space: 'local', gain: 0.7, duration: 0.9 })],
-  camera: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.5 })],
-  thermometer: [
-    rec('click_classic', { space: 'local', gain: 0.5, duration: 1 }),
-    proc('staticBurst', { space: 'local', gain: 0.12, rate: 1.8, duration: 0.6 }),
-  ],
-  crucifix: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2.2 })],
-  smudge: [proc('crucifixBurn', { space: 'local', gain: 0.6, duration: 2.2 })],
-  salt: [proc('staticBurst', { space: 'local', gain: 0.35, rate: 1.4, duration: 0.6 })],
-  uv: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
-  dots: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
-  /* The candle is lit with a lighter and then burns. It was the one tool in
-     the catalogue with no sound at all: the shop sold it, the loadout carried
-     it, the investigator could light it, and nothing came out. */
-  candle: [
-    rec('switch_click', { space: 'local', gain: 0.4, duration: 0.8 }),
-    proc('crucifixBurn', { space: 'local', gain: 0.18, rate: 1.4, duration: 1.6 }),
-  ],
-  flashlight: [rec('switch_click', { space: 'local', gain: 0.45, duration: 1 })],
-  pills: [rec('click_classic', { space: 'local', gain: 0.4, duration: 1 })],
-  book: [rec('switch_click', { space: 'local', gain: 0.4, duration: 1 })],
+  emf: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2, duration: 0.35 })],
+  spiritbox: [proc('spiritBoxResponse', { space: 'local', gain: 0.7, duration: 0.75 })],
+  camera: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.3 })],
+  thermometer: [proc('thermometerClick', { space: 'local', gain: 0.6, duration: 0.4 })],
+  crucifix: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2 })],
+  smudge: [proc('smudgeStick', { space: 'local', gain: 0.65, duration: 2.1 })],
+  salt: [proc('saltShatter', { space: 'local', gain: 0.65, duration: 0.6 })],
+  uv: [proc('switchClick', { space: 'local', gain: 0.4, duration: 0.12 })],
+  dots: [proc('switchClick', { space: 'local', gain: 0.4, duration: 0.12 })],
+  flashlight: [proc('switchClick', { space: 'local', gain: 0.5, duration: 0.12 })],
+  pills: [proc('pillBottle', { space: 'local', gain: 0.5, duration: 0.7 })],
+  book: [proc('switchClick', { space: 'local', gain: 0.45, duration: 0.12 })],
+  candle: [proc('lighterClick', { space: 'local', gain: 0.6, duration: 0.7 })],
+  radio: [proc('radioStatic', { space: 'local', gain: 0.5, duration: 1.1 })],
 };
 
 const NO_SOUNDS: readonly EventSound[] = [];
 
 /**
  * Map a level surface onto one of the engine's footstep surfaces.
- * Stone, dirt and grass all read as a dull scuff rather than a distinct
- * footstep — the same mapping the game uses for its own steps.
+ *
+ * Stone and dirt read as a dull scuff rather than a distinct footstep;
+ * grass has its own recorded loop. The same mapping the game uses for its
+ * own steps.
  */
 export function normalizeSurface(surface: string | undefined): string {
   switch ((surface ?? '').trim().toLowerCase()) {
@@ -403,10 +451,12 @@ export function normalizeSurface(surface: string | undefined): string {
       return 'water';
     case 'carpet':
       return 'carpet';
+    case 'grass':
+      // Recorded grass loop ships; the engine resolves recordings first.
+      return 'grass';
     case 'concrete':
     case 'stone':
     case 'dirt':
-    case 'grass':
       return 'concrete';
     default:
       return FOOTSTEP_SURFACES[0];
@@ -416,13 +466,23 @@ export function normalizeSurface(surface: string | undefined): string {
 /**
  * Resolve a world event into the sounds it makes.
  *
+ * `data.sound` names the sound outright and wins over everything else.
  * `data.variant` selects a variant for ghost events, `data.state` for
- * doors. Footsteps build their id from `data.surface`.
+ * doors. A footstep that names no sound builds its id from `data.surface`.
  */
 export function resolveEventSounds(
-  kind: WorldEventKind,
+  kind: string,
   data?: Record<string, unknown>,
 ): readonly EventSound[] {
+  // An event that names its own sound makes that sound: the ghost carries the
+  // voice the roster gives it, and it travels in the event. The table is the
+  // fallback for the events that do not name one. This is read before the
+  // footstep surface below, or the ghost's own step would never be heard: it
+  // names `ghost_footstep` and a surface, and the surface won.
+  const own = typeof data?.sound === 'string' ? data.sound : null;
+  if (own) return [namedSound(own)];
+
+  // A footstep with no sound of its own is the surface's step.
   if (kind === 'footstep') {
     const surface = normalizeSurface(
       typeof data?.surface === 'string' ? data.surface : undefined,
@@ -430,28 +490,66 @@ export function resolveEventSounds(
     return [proc(`footstep:${surface}`, { space: 'spatial', gain: 0.5, duration: 1 })];
   }
 
-  // An event that names its own sound makes that sound: the ghost carries the
-  // voice the roster gives it, and it travels in the event. The table is the
-  // fallback for the events that do not name one.
-  const own = typeof data?.sound === 'string' ? data.sound : null;
-  if (own) {
-    return [
-      {
-        id: own,
-        space: 'spatial',
-        gain: 0.9,
-        rate: 1,
-        source: 'procedural',
-        duration: 1.6,
-      },
-    ];
-  }
-
   const canonical = EVENT_ALIASES[(kind ?? '').toLowerCase()] ?? kind;
   const rule = EVENT_TABLE[canonical];
   if (!rule) return NO_SOUNDS;
 
+  // The event names the ghost but not the sound - the ghost writing on the
+  // wall, the ghost teleporting. A host event names the ghost and resolves
+  // its voice via voiceFor; a wire event carries the resolved sound id in
+  // `voice` because the ghost id is stripped before it leaves the host.
+  // Which of the three voices it is comes from the kind of the event.
+  if (canonical === 'ghostEvent') {
+    if (typeof data?.voice === 'string' && data.voice) {
+      return [namedSound(data.voice)];
+    }
+    const ghost = typeof data?.ghost === 'string' ? data.ghost : null;
+    if (ghost) {
+      const voice = voiceFor(ghost, momentForEvent(String(data?.type ?? '')));
+      if (voice) return [namedSound(voice)];
+    }
+  }
+
   return rule.variants?.[variantOf(canonical, data)] ?? rule.sounds;
+}
+
+/**
+ * A sound the world named for itself.
+ *
+ * A ghost voice is placed and gained from its own parameters: the idle
+ * voice is quiet and close, the hunt cry is loud and carries, and the event
+ * voice is the thing it did in the world. The voice bus is where it goes,
+ * so that the ghost is heard over the room.
+ *
+ * A sound that is not a ghost voice — the ghost's footfall, say — takes its
+ * length from the generator that will make it, so the table and the engine
+ * cannot disagree about how long a sound is.
+ */
+function namedSound(id: string): EventSound {
+  const params = ghostVoiceParams(id);
+  if (params) {
+    const gain = params.moment === 'hunt' ? 0.9 : params.moment === 'idle' ? 0.4 : 0.6;
+    return {
+      id,
+      space: 'spatial',
+      gain,
+      rate: 1,
+      source: 'procedural',
+      duration: params.length + 0.4,
+      bus: 'voice',
+    };
+  }
+  const generator = getGenerator(id);
+  const duration = generator ? Math.min(generator.duration, 4) : 1.2;
+  return {
+    id,
+    space: 'spatial',
+    gain: 0.7,
+    rate: 1,
+    source: 'procedural',
+    duration,
+    bus: 'sfx',
+  };
 }
 
 /**
@@ -463,9 +561,6 @@ export function resolveEventSounds(
 function variantOf(kind: string, data?: Record<string, unknown>): string {
   if (typeof data?.variant === 'string') return data.variant;
   if (typeof data?.state === 'string') return data.state;
-  // What was broken: a bone, an urn and a relic do not sound alike, and the
-  // objective event carries the kind of the item in `itemKind`.
-  if (typeof data?.itemKind === 'string') return data.itemKind;
   if (kind === 'door' && typeof data?.open === 'boolean') {
     return data.open ? 'open' : 'close';
   }
@@ -486,7 +581,12 @@ export function resolveLocalSounds(kind: string): readonly EventSound[] {
     const tool = key.slice(5).replace(/[\s_-]+/g, '');
     return TOOL_TABLE[tool] ?? NO_SOUNDS;
   }
-  return LOCAL_TABLE[key] ?? NO_SOUNDS;
+  // The lookup is case-insensitive, so the table's camel-case keys are
+  // reached through the same aliases the world events use. Without this the
+  // contract beginning and the contract ending were named in the table and
+  // never heard: the night had no sound for the moment it started.
+  const canonical = EVENT_ALIASES[key] ?? key;
+  return LOCAL_TABLE[canonical] ?? LOCAL_TABLE[key] ?? NO_SOUNDS;
 }
 
 /** Position used for a spatial sound when the event carries none. */

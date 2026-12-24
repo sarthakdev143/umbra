@@ -39,6 +39,13 @@ export interface TierProfile {
   permanentHunt: boolean;
   /** True when medicine cannot restore the nerve. */
   noMedication: boolean;
+  /**
+   * How far above its own threshold the ghost may hunt, 0..1. Added by
+   * the ghost brain on every threshold path, so conditional ghosts feel
+   * the tier exactly like plain ones. Absent on tier profiles built
+   * before the field existed: reads as zero.
+   */
+  huntThresholdBonus?: number;
 }
 
 /**
@@ -54,6 +61,7 @@ export interface TierSource {
   itemDecay: number;
   permanentHunt: boolean;
   noMedication: boolean;
+  huntThresholdBonus?: number;
 }
 
 /** Take the tier numbers out of a difficulty profile. */
@@ -65,5 +73,6 @@ export function tierProfileOf(source: TierSource): TierProfile {
     itemDecay: source.itemDecay,
     permanentHunt: source.permanentHunt,
     noMedication: source.noMedication,
+    huntThresholdBonus: source.huntThresholdBonus ?? 0,
   };
 }

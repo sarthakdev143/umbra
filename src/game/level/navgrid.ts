@@ -31,8 +31,6 @@ export interface NavBuildInput {
   plan: BuildingPlan;
   /** World-space footprints of furniture that must be walked around. */
   blockers?: NavBlocker[];
-  /** Doorway approaches that furniture must never block. */
-  doorways?: NavBlocker[];
   /** Staircase geometry, used to link the floors. */
   stairs?: Array<{ plan: StairPlan; bottom: Vec3; top: Vec3; flight: Vec3[] }>;
   cell?: number;
@@ -91,6 +89,30 @@ export function isWalkable(grid: NavGrid, cx: number, cz: number): boolean {
   return grid.walkable[cz * grid.width + cx] === 1;
 }
 
+/**
+ * Nearest walkable cell to (cx, cz), scanning outward ring by ring.
+ * Positions handed in from world space often land inside a wall band or under
+ * furniture, and A* refuses those outright; this finds the cell just beside it.
+ * Returns null when nothing walkable lies within maxR rings.
+ */
+function snapWalkable(
+  grid: NavGrid,
+  cx: number,
+  cz: number,
+  maxR = 8,
+): { cx: number; cz: number } | null {
+  if (isWalkable(grid, cx, cz)) return { cx, cz };
+  for (let r = 1; r <= maxR; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        if (isWalkable(grid, cx + dx, cz + dz)) return { cx: cx + dx, cz: cz + dz };
+      }
+    }
+  }
+  return null;
+}
+
 /* -------------------------------------------------------------- rasterise */
 
 /** Layout cells of a stair shaft that are walkable on a given floor. */
@@ -115,7 +137,7 @@ function stairCellsForFloor(stair: StairPlan, floor: number): Array<[number, num
  * between floors through the staircases.
  */
 export function buildNavGrid(input: NavBuildInput): NavGrid {
-  const { plan, blockers = [], doorways = [], stairs = [] } = input;
+  const { plan, blockers = [], stairs = [] } = input;
   const cell = input.cell ?? NAV_CELL;
   const perLayout = Math.round(CELL / cell);
   if (perLayout < 1) throw new Error('nav cell size larger than the layout cell');
@@ -157,7 +179,11 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
 
     // 1. Mark the walkable region (rooms, corridors, stair landings).
     const region = new Uint8Array(width * depth);
-    const markCell = (gx: number, gz: number): void => {
+    // The landings of this floor, kept apart from the rest of the region so
+    // that furniture can be kept off them: they are the only way between the
+    // floors, so a chair over one severs the building.
+    const landing = new Uint8Array(width * depth);
+    const markCell = (target: Uint8Array, gx: number, gz: number): void => {
       const cx0 = (gx - minGx) * perLayout;
       const cz0 = (gz - minGz) * perLayout;
       for (let dz = 0; dz < perLayout; dz++) {
@@ -165,7 +191,7 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
           const cx = cx0 + dx;
           const cz = cz0 + dz;
           if (cx < 0 || cz < 0 || cx >= width || cz >= depth) continue;
-          region[cz * width + cx] = 1;
+          target[cz * width + cx] = 1;
         }
       }
     };
@@ -174,11 +200,14 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
       for (let gx = 0; gx < floor.width; gx++) {
         const idx = gz * floor.width + gx;
         if (floor.cells[idx] === 0) continue;
-        markCell(gx, gz);
+        markCell(region, gx, gz);
       }
     }
     for (const stair of plan.stairs) {
-      for (const [gx, gz] of stairCellsForFloor(stair, floor.floor)) markCell(gx, gz);
+      for (const [gx, gz] of stairCellsForFloor(stair, floor.floor)) {
+        markCell(region, gx, gz);
+        markCell(landing, gx, gz);
+      }
     }
 
     // 2. Carve the wall bands (doorways leave a gap).
@@ -250,6 +279,9 @@ export function buildNavGrid(input: NavBuildInput): NavGrid {
             wz > blocker.maxZ
           )
             continue;
+          // A landing is the only way between the floors: furniture that
+          // overlaps one would cut the building in two, so the landing wins.
+          if (landing[cz * width + cx] === 1) continue;
           blocked[cz * width + cx] = 1;
         }
       }
@@ -490,8 +522,11 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
   const index = NAV_REGISTRY.get(nav);
   if (!index) {
     // Standalone grid: plan on the ground floor only.
-    const s = worldToCell(nav, from.x, from.z);
-    const g = worldToCell(nav, to.x, to.z);
+    const fromCell = worldToCell(nav, from.x, from.z);
+    const toCell = worldToCell(nav, to.x, to.z);
+    const s = snapWalkable(nav, fromCell.cx, fromCell.cz);
+    const g = snapWalkable(nav, toCell.cx, toCell.cz);
+    if (!s || !g) return null;
     const cells = astar(nav, s.cx, s.cz, g.cx, g.cz);
     if (!cells) return null;
     return smoothPath(nav, cells).map((idx) => {
@@ -505,8 +540,11 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
 
   if (fromFloor === toFloor) {
     const grid = index.floors[fromFloor];
-    const s = worldToCell(grid, from.x, from.z);
-    const g = worldToCell(grid, to.x, to.z);
+    const fromCell = worldToCell(grid, from.x, from.z);
+    const toCell = worldToCell(grid, to.x, to.z);
+    const s = snapWalkable(grid, fromCell.cx, fromCell.cz);
+    const g = snapWalkable(grid, toCell.cx, toCell.cz);
+    if (!s || !g) return null;
     const cells = astar(grid, s.cx, s.cz, g.cx, g.cz);
     if (!cells) return null;
     return smoothPath(grid, cells).map((idx) => {
@@ -517,10 +555,10 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
 
   // Different floors: walk to the stair, ride it, then walk to the target.
   const waypoints: Vec3[] = [];
-  const gridFrom = index.floors[fromFloor];
   const gridTo = index.floors[toFloor];
-  const s = worldToCell(gridFrom, from.x, from.z);
-  const g = worldToCell(gridTo, to.x, to.z);
+  const toCell = worldToCell(gridTo, to.x, to.z);
+  const g = snapWalkable(gridTo, toCell.cx, toCell.cz);
+  if (!g) return null;
 
   const step = fromFloor < toFloor ? 1 : -1;
   let currentFloor = fromFloor;
@@ -535,8 +573,11 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
     const entry = step > 0 ? link.bottom : link.top;
     const exit = step > 0 ? link.top : link.bottom;
 
-    const a = worldToCell(grid, anchor.x, anchor.z);
-    const b = worldToCell(grid, entry.x, entry.z);
+    const anchorCell = worldToCell(grid, anchor.x, anchor.z);
+    const entryCell = worldToCell(grid, entry.x, entry.z);
+    const a = snapWalkable(grid, anchorCell.cx, anchorCell.cz);
+    const b = snapWalkable(grid, entryCell.cx, entryCell.cz);
+    if (!a || !b) return null;
     const cells = astar(grid, a.cx, a.cz, b.cx, b.cz);
     if (!cells) return null;
     const smoothed = smoothPath(grid, cells);
@@ -558,7 +599,9 @@ export function findPath(nav: NavGrid, from: Vec3, to: Vec3): Vec3[] | null {
   }
 
   const lastGrid = index.floors[toFloor];
-  const a = worldToCell(lastGrid, anchor.x, anchor.z);
+  const lastCell = worldToCell(lastGrid, anchor.x, anchor.z);
+  const a = snapWalkable(lastGrid, lastCell.cx, lastCell.cz);
+  if (!a) return null;
   const cells = astar(lastGrid, a.cx, a.cz, g.cx, g.cz);
   if (!cells) return null;
   const smoothed = smoothPath(lastGrid, cells);

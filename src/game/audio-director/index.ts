@@ -7,3 +7,14 @@
 
 export { createAudioDirector } from './director.js';
 export type { AudioDirector, DirectorContext, DirectorEvents } from './director.js';
+export {
+  LAYER_CEILINGS,
+  MIX_LAYERS,
+  HUNT_DUCK,
+  PRESENCE_DUCK,
+  PRESENCE_DISTANCE,
+  StateBed,
+} from './mix.js';
+export type { MixLayer, MixLayerId, MixState } from './mix.js';
+export { momentForEvent, voiceFor, voicesFor } from './voices.js';
+export type { GhostMoment, GhostVoices } from './voices.js';

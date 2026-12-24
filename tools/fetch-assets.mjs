@@ -569,6 +569,14 @@ async function buildOutputManifest(src, classes, outDir) {
         provider: entry.provider,
         license: entry.license,
         use: entry.use,
+        // Whether the game plays this recording, from the entry's own
+        // `played` metadata in tools/asset-manifest.json.
+        //
+        // The engine resolves a published recording FIRST (decodeAudioData,
+        // synthesis only as fallback), so an entry marked played is heard
+        // whenever the game asks for its id. Unmarked entries stay false:
+        // published-but-unheard must never read as heard.
+        played: entry.played === true,
       });
     }
   }
@@ -655,6 +663,15 @@ function buildCredits(src, manifest) {
   if (manifest.audio.length) {
     L.push('## Audio (real recorded sound effects)');
     L.push('');
+    if (manifest.playback) {
+      L.push(
+        (manifest.playback.recordedFilesPlayedByTheGame
+          ? 'The engine plays published recordings first (synthesis is the fallback): '
+          : 'These are fetched and published, and the game does not play them: ') +
+          manifest.playback.why,
+      );
+      L.push('');
+    }
     L.push('| Asset | Category | Title | Source URL | Source page | Licence | Path |');
     L.push('| --- | --- | --- | --- | --- | --- | --- |');
     for (const m of manifest.audio) {
@@ -888,11 +905,21 @@ async function main() {
   }
 
   const built = await buildOutputManifest(src, classes, outDir);
-  if (classes.tex) manifest.textures = built.textures;
-  if (classes.hdri) manifest.hdri = built.hdri;
-  if (classes.audio) manifest.audio = built.audio;
+  // Keep entries this run did not produce (the in-repo procedural sets and
+  // the generated sky): their files ship in the artifact, and replacing
+  // the arrays wholesale dropped them from the shipped manifest, leaving
+  // those slots flat in the built game even though the PNGs were present.
+  const mergeEntries = (prev, next) => [
+    ...next,
+    ...prev.filter((p) => p && !next.some((n) => n.id === p.id)),
+  ];
+  if (classes.tex) manifest.textures = mergeEntries(manifest.textures, built.textures);
+  if (classes.hdri) manifest.hdri = mergeEntries(manifest.hdri, built.hdri);
+  if (classes.audio) manifest.audio = mergeEntries(manifest.audio, built.audio);
   manifest.generated = new Date().toISOString();
   if (src.missing) manifest.missing = src.missing;
+  // What the game plays, in the manifest the game reads.
+  if (src.playback) manifest.playback = src.playback;
 
   // Track download failures so tools/gen-textures.mjs can fill the gaps.
   const prevFailed = Array.isArray(manifest.failed) ? manifest.failed : [];

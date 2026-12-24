@@ -5,6 +5,12 @@ procedural where it does not. This document is the catalogue; the machine-readab
 version is [tools/asset-manifest.json](../../tools/asset-manifest.json), and the
 shipped-assets credits are regenerated into [public/assets/CREDITS.md](../../../public/assets/CREDITS.md).
 
+The catalogue in `tools/asset-manifest.json` holds **16** texture sets, **4** HDRIs and
+**81** recorded sounds, and names the **10** assets it could not source (all audio). The
+published manifest in `public/assets/manifest.json` is what the renderer and the
+audio engine read; the full pull runs in CI, and the repository holds 20 built
+texture sets — 19 procedural plus the ambientCG wood floor.
+
 ## Pipeline
 
 ```bash
@@ -23,9 +29,11 @@ node tools/fetch-assets.mjs --out=public/assets
 
 # fill any gap that has no downloadable source
 node tools/gen-textures.mjs --all
-node tools/gen-textures.mjs --set=water_puddle --size=512 --seed=1337
+node tools/gen-textures.mjs --set=gravel --size=1024 --seed=1337
 node tools/gen-textures.mjs --out=public/assets/textures --spec=my-spec.json
 ```
+
+The `generic` and `water_puddle` definitions remain in the generator only as profile fallbacks (`generic` is the fallback profile itself); neither is a shipped set, and `--all` no longer plans either.
 
 `fetch-assets.mjs` has zero npm dependencies (global `fetch`, `node:fs`, `node:child_process`).
 It retries every request three times with exponential backoff, uses a 60s per-request
@@ -73,9 +81,11 @@ the source and must be skipped by the material builder.
 
 ## Textures
 
-Every set is a full PBR set (Color / NormalGL / Roughness / AmbientOcclusion, with
-Displacement where the source publishes it). Sources are ambientCG (CC0 photogrammetry)
-and Poly Haven (CC0 scans).
+Every catalogue set is a full PBR set (Color / NormalGL / Roughness / AmbientOcclusion, with
+Displacement where the source publishes it). The catalogue sources are ambientCG (CC0)
+and Poly Haven (CC0). The shipped build is mostly procedural, though: 19 of its 20
+texture sets are generated in-repo by `gen-textures.mjs` (provider: procedural in the
+published manifest); only `wood_floor` ships from the ambientCG download.
 
 | Asset            | Set                 | Source                 | Source URL                                                                                      | Licence           | Path                          | In-game use                                                     |
 | ---------------- | ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------- | ----------------------------- | --------------------------------------------------------------- |
@@ -100,12 +110,12 @@ and Poly Haven (CC0 scans).
 
 Used for image-based lighting of the night map (PMREM-prefiltered at load time).
 
-| Asset                   | Source            | Source URL                                                                          | Licence           | Path                                  | In-game use                               |
-| ----------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----------------- | ------------------------------------- | ----------------------------------------- |
-| Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
-| Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
-| Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
-| Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
+| Asset                   | Source                  | Source URL        | Licence                                                                             | Path              | In-game use                           |
+| ----------------------- | ----------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----------------- | ------------------------------------- |
+| moonless_golf           | Moonless Golf           | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr           | CC0 1.0 Universal | `hdri/moonless_golf_1k.hdr`           | Exterior night sky IBL for the main map   |
+| narrow_moonlit_road     | Narrow Moonlit Road     | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/narrow_moonlit_road_1k.hdr     | CC0 1.0 Universal | `hdri/narrow_moonlit_road_1k.hdr`     | Moonlit approach / driveway IBL           |
+| industrial_wooden_attic | Industrial Wooden Attic | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/industrial_wooden_attic_1k.hdr | CC0 1.0 Universal | `hdri/industrial_wooden_attic_1k.hdr` | Dark interior IBL for hallways and attic  |
+| pond_bridge_night       | Pond Bridge Night       | Poly Haven 1k HDR | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/pond_bridge_night_1k.hdr       | CC0 1.0 Universal | `hdri/pond_bridge_night_1k.hdr`       | Moonlit night ambience IBL, storm variant |
 
 ## Audio
 
@@ -198,24 +208,31 @@ Real recorded sound effects from mixkit. Files are `<category>/<name>.mp3` under
 | `toy_drop`                 | props     | Tv remote control or plastic toy drop | https://assets.mixkit.co/active_storage/sfx/3088/3088-preview.mp3 | Mixkit Sound Effects Free License | `audio/props/toy_drop.mp3`                | Toy or remote dropped on the floor                 |
 | `plastic_objects_fall`     | props     | Plastic rubbish objects falling       | https://assets.mixkit.co/active_storage/sfx/397/397-preview.mp3   | Mixkit Sound Effects Free License | `audio/props/plastic_objects_fall.mp3`    | Plastic objects falling                            |
 
+The beds are not catalogue assets. The thirteen beds the eight locations are
+made of and the three the investigator's own state drives are built in code,
+from filtered noise, the tone underneath it and the occasional event
+(`src/audio/ambience.ts`), so a build without the published assets still has a
+room to be in. The five moments that bracket a night - the van, the truck, the
+school bell, the contract beginning and the contract ending - are synthesised
+the same way (`src/audio/synthesis.ts`).
+
 ## Missing and procedurally substituted
 
 Nothing in this list makes the game fail to start. Each entry names the substitute
 that ships and the procedural fallback the audio engine synthesises at runtime.
 
-| Asset                    | Kind    | Why it is missing                                                                                                                                    | Substitute                                                                                       | Procedural fallback                                                                                                                           |
-| ------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `footsteps_wood`         | audio   | mixkit publishes no wood-floor footstep recording (all 35 footstep-tagged assets inspected; none are wood, tile, concrete, carpet or gravel tagged). | footsteps_carpet (mixkit 534, mattress) pitched down, mixed with floorboard_creak_haunted (336). | Procedural Web Audio: filtered noise burst (bandpass 180 Hz, Q 1.4) + decaying wood body resonance at 90 Hz, rendered as a step transient.    |
-| `footsteps_tile`         | audio   | No ceramic-tile footstep recording available on mixkit.                                                                                              | footsteps_concrete (mixkit 543, tunnel) pitch-shifted up ~1.5 semitones for a harder surface.    | Procedural: bright noise transient with a short 2.5 kHz click tail.                                                                           |
-| `footsteps_carpet_exact` | audio   | No carpet footstep recording; mixkit only has a mattress loop.                                                                                       | footsteps_carpet (mixkit 534) is the intended substitute.                                        | Procedural: heavily low-passed noise scuff.                                                                                                   |
-| `footsteps_gravel_exact` | audio   | No gravel footstep recording; mixkit only has a stones loop.                                                                                         | footsteps_gravel (mixkit 1269, walking on stones) is the intended substitute.                    | Procedural: dense granular noise bursts (8 grains per step, 3-7 ms spacing).                                                                  |
-| `whisper`                | audio   | mixkit has no whisper asset (catalogue searched for whisper, murmur, mutter, spoken and talking).                                                    | radio_broken (mixkit 2563) heavily band-passed and gated.                                        | Procedural: narrow bandpass noise at 1.2-2.6 kHz with amplitude-modulated formant envelopes (Web Audio noise + gain LFO).                     |
-| `chair_scrape`           | audio   | No chair, seat or furniture-drag asset exists in the mixkit catalogue.                                                                               | wood_hit (mixkit 2182) time-reversed and low-passed.                                             | Procedural: band-passed noise with a slow 0.35 s amplitude ramp plus a creak oscillator.                                                      |
-| `object_throw`           | audio   | No throw, toss or hurl asset exists in the mixkit catalogue.                                                                                         | impact_deep (mixkit 1143) reversed for the whoosh tail.                                          | Procedural: noise through a bandpass sweeping 300 Hz to 2.5 kHz over 0.25 s (whoosh), then a short impact transient.                          |
-| `ball_rolling`           | audio   | No continuous ball-rolling loop; mixkit only has discrete ball bounces.                                                                              | ball_bounce_stop (mixkit 2089) is the intended substitute.                                       | Procedural: low-passed noise with a 6 Hz amplitude modulation, bandpass tracking the roll speed.                                              |
-| `house_settling`         | audio   | No dedicated house-settling recording; mixkit has creaking floors but not structural settling.                                                       | floorboard_creak_haunted (336) plus floorboard_creak_slow (178).                                 | Procedural: low-frequency creak oscillator (60-140 Hz FM) with slow random trigger timing.                                                    |
-| `body_fall`              | audio   | No clean human-body-drop recording; mixkit only has generic falls.                                                                                   | body_fall_heavy (mixkit 753) is the intended substitute.                                         | Procedural: 70 Hz sine thump with 0.12 s decay plus a broadband cloth rustle.                                                                 |
-| `water_puddle`           | texture | Neither ambientCG nor Poly Haven publishes a photogrammetry water/puddle PBR set (both catalogues searched).                                         | none                                                                                             | Procedural gen-textures.mjs set: ripple normal map (2 octaves of directional fBm), roughness 0.04-0.12, dark blue-green base colour, plus AO. |
+| Asset                    | Kind  | Why it is missing                                                                                                                                    | Substitute                                                                                       | Procedural fallback                                                                                                                                                                                                                       |
+| ------------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `footsteps_wood`         | audio | mixkit publishes no wood-floor footstep recording (all 35 footstep-tagged assets inspected; none are wood, tile, concrete, carpet or gravel tagged). | footsteps_carpet (mixkit 534, mattress) pitched down, mixed with floorboard_creak_haunted (336). | Procedural (in-tree): `footstep` synth, wood surface spec (synthesis.ts FOOTSTEP_SURFACE_SPEC.wood) — bandpass noise at 320 Hz Q3 over a 92 Hz body thump, low-passed at 2.6 kHz.                                                         |
+| `footsteps_tile`         | audio | No ceramic-tile footstep recording available on mixkit.                                                                                              | footsteps_concrete (mixkit 543, tunnel) pitch-shifted up ~1.5 semitones for a harder surface.    | Procedural (in-tree): `footstep` synth, tile surface spec (synthesis.ts) — bright bandpass noise burst at 4.2 kHz Q6, high-passed at 1.8 kHz, 0.08 s.                                                                                     |
+| `footsteps_carpet_exact` | audio | No carpet footstep recording; mixkit only has a mattress loop.                                                                                       | footsteps_carpet (mixkit 534) is the intended substitute.                                        | Procedural: heavily low-passed noise scuff.                                                                                                                                                                                               |
+| `footsteps_gravel_exact` | audio | No gravel footstep recording; mixkit only has a stones loop.                                                                                         | footsteps_gravel (mixkit 1269, walking on stones) is the intended substitute.                    | Procedural (in-tree): `footstep` synth, gravel surface spec (synthesis.ts) — broad bandpass noise at 3.2 kHz Q0.8 with 25 Hz band jitter for the crunch, 0.22 s.                                                                          |
+| `whisper`                | audio | mixkit has no whisper asset (catalogue searched for whisper, murmur, mutter, spoken and talking).                                                    | radio_broken (mixkit 2563) heavily band-passed and gated.                                        | Procedural (in-tree): `spiritBox`/`spiritBoxResponse` synths (synthesis.ts) — bandpass noise carrier swept around 1.2 kHz with irregular whisper bursts at 700 Hz-2.2 kHz; sanity whispers use `sanityWhisper`.                           |
+| `chair_scrape`           | audio | No chair, seat or furniture-drag asset exists in the mixkit catalogue.                                                                               | wood_hit (mixkit 2182) time-reversed and low-passed.                                             | Procedural (in-tree, shipped wave 65): `chairScrape` synth (synthesis.ts) — detuned sines sweeping 820-1250 Hz through a resonant bandpass plus grit noise, 0.75 s; triggered when the ghost drags a chair (objectMove in behaviours.ts). |
+| `object_throw`           | audio | No throw, toss or hurl asset exists in the mixkit catalogue.                                                                                         | impact_deep (mixkit 1143) reversed for the whoosh tail.                                          | Procedural (in-tree): `throwWhoosh` synth (synthesis.ts) — bandpass noise sweeping 420-2200-520 Hz over 0.3 s, with `toyDrop` as the landing.                                                                                             |
+| `ball_rolling`           | audio | No continuous ball-rolling loop; mixkit only has discrete ball bounces.                                                                              | ball_bounce_stop (mixkit 2089) is the intended substitute.                                       | Procedural (in-tree): `ballRoll` synth (synthesis.ts) — brown noise through a 900 Hz lowpass with a 6 Hz gain wobble, 1.8 s on the ghostBall tell.                                                                                        |
+| `house_settling`         | audio | No dedicated house-settling recording; mixkit has creaking floors but not structural settling.                                                       | floorboard_creak_haunted (336) plus floorboard_creak_slow (178).                                 | Procedural (in-tree): `amb_house_settle` ambience bed (ambience.ts) — brown noise low-passed at 215 Hz with a 96 Hz hum, plus panned door-creak events every 9-26 s; beds start per-map from main's ambience sync.                        |
+| `body_fall`              | audio | No clean human-body-drop recording; mixkit only has generic falls.                                                                                   | body_fall_heavy (mixkit 753) is the intended substitute.                                         | Procedural (in-tree, shipped wave 65): `bodyFall` synth (synthesis.ts) — sine thud dropping 70-45 Hz with cloth bursts, layered under the death scream on playerDeath.                                                                    |
 
 ## Licences
 

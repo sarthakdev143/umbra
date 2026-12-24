@@ -16,14 +16,28 @@
  * multiplier turns into a number: the ghost brain, the evidence and the
  * equipment all go through them instead of re-deriving the formula.
  *
+ * THE AUDIT
+ * tierAudit() is the table's own conscience. It answers one question - can
+ * this tier lie? - by checking the flags against each other, the numbers
+ * against the tier below, and the description against the payout. A tier that
+ * cannot be audited is a tier the lobby cannot trust, so the inspector runs
+ * the audit over all four tiers.
+ *
+ * THE WIRING
+ * Every field below is read by a named consumer, and those consumers are
+ * declared in ./wiring.ts, so the claim "something reads this" is checked
+ * against the source instead of believed.
+ *
  * Pure data and one pure lookup: no state, no randomness, no side effects, so
  * the whole table can be asserted in a unit test.
  */
 
 import type { Difficulty } from '../../core/types.js';
-import { CHALLENGE_RULES } from './challenge.js';
+import { TOOL_DEFS } from '../data/equipment.js';
+import { CHALLENGE_FORBIDDEN_TOOLS, CHALLENGE_RULES } from './challenge.js';
 import { tierProfileOf } from './tier.js';
 import type { TierProfile } from './tier.js';
+import { t } from '../text/index.js';
 
 export interface DifficultyProfile {
   /** The tier this profile describes. */
@@ -82,6 +96,29 @@ export interface DifficultyProfile {
 }
 
 /**
+ * The kit Challenge hands out: the whole roster, minus the sanity pills.
+ *
+ * Challenge forbids medication, so the team starts with every tool it needs
+ * and no way to undo a bad sanity run.
+ */
+export const CHALLENGE_KIT: readonly string[] = CHALLENGE_RULES.loadout.filter(
+  (id) => !CHALLENGE_FORBIDDEN_TOOLS.includes(id),
+);
+
+/**
+ * True when the kit hands out every tool the shop sells, apart from the ones
+ * the rules take away.
+ */
+export function coversRoster(
+  kit: readonly string[],
+  forbidden: readonly string[] = [],
+): boolean {
+  return TOOL_DEFS.every(
+    (tool) => forbidden.includes(tool.id) || kit.includes(tool.id),
+  );
+}
+
+/**
  * The four tiers, ordered from gentlest to harshest.
  *
  * The reward multipliers match CONFIG.economy.difficultyMultiplier, and the
@@ -105,9 +142,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Easy',
+    label: t('tier.easy.label'),
     description:
-      'A forgiving contract. The ghost is timid, hunts rarely, and the evidence always tells the truth.',
+      'The ghost hunts rarely and moves 15% slower, the evidence never lies and the consumables last a third longer than they should. Contracts pay 0.7x the base award.',
   },
   medium: {
     difficulty: 'medium',
@@ -125,9 +162,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Medium',
+    label: t('tier.medium.label'),
     description:
-      'The intended experience. The ghost hunts once the team breaks, and the gear lasts about as long as it should.',
+      'The intended night. It comes on its patience, and sooner once the team breaks - one reading in twenty lies and the gear lasts exactly as long as it should. Contracts pay 1x the base award.',
   },
   insane: {
     difficulty: 'insane',
@@ -145,9 +182,9 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     startLoadout: [],
     permanentHunt: false,
     noMedication: false,
-    label: 'Insane',
+    label: t('tier.insane.label'),
     description:
-      'The ghost hunts constantly and quickly, the evidence lies, and equipment burns through fast.',
+      "The ghost comes often and moves 15% faster, sooner still once the team's nerve breaks, one reading in five lies and the consumables burn through 40% faster. Contracts pay 1.6x the base award.",
   },
   challenge: {
     difficulty: 'challenge',
@@ -163,15 +200,31 @@ export const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     // The challenge rules are the source for these: the tier table and
     // ./challenge.ts must not be able to disagree about Challenge.
     permadeath: CHALLENGE_RULES.permadeath,
-    fullLoadout: CHALLENGE_RULES.fullLoadout,
-    startLoadout: challengeKit(),
+    // The kit is the whole roster minus the medicine, so "the whole loadout"
+    // is not a second claim that can disagree with it: the flag is computed
+    // from the very list the game hands out.
+    fullLoadout: coversRoster(CHALLENGE_KIT, CHALLENGE_FORBIDDEN_TOOLS),
+    startLoadout: CHALLENGE_KIT,
     permanentHunt: CHALLENGE_RULES.permanentHunt,
     noMedication: CHALLENGE_RULES.noMedication,
-    label: 'Challenge',
+    label: t('tier.challenge.label'),
     description:
-      'Permadeath with no safety net. One death ends your contract, and the team starts with the full loadout.',
+      'One death ends your night, the medicine does nothing and the ghost hunts again moments after the last hunt ends, whatever holds the team together - sooner than its own threshold would allow. You start with the whole kit, the ghost is 30% faster and angrier, three readings in ten lie and the consumables burn through almost twice as fast. Contracts pay 2.1x the base award, and each survivor takes half the base award again.',
   },
 };
+
+/**
+ * The tiers, from gentlest to harshest.
+ *
+ * The order is a rule of its own: nothing in the game is ever easier than
+ * the tier below it, and the audit below checks that.
+ */
+export const DIFFICULTY_ORDER: readonly Difficulty[] = [
+  'easy',
+  'medium',
+  'insane',
+  'challenge',
+];
 
 /**
  * The profile of one tier. Always defined: every Difficulty has an entry.
@@ -181,7 +234,183 @@ export function getDifficultyProfile(difficulty: Difficulty): DifficultyProfile 
 }
 
 /**
- * The tier numbers of a difficulty.
+ * The kit a tier hands out.
+ *
+ * One place answers it, so the wallet, the shop and the loadout cannot be
+ * told different kits: the tier table is the source of truth, and everyone
+ * who needs the kit - the wallet above all - asks this.
+ */
+export function startLoadoutFor(difficulty: Difficulty): readonly string[] {
+  return getDifficultyProfile(difficulty).startLoadout;
+}
+
+/**
+ * Every tool any tier hands out.
+ *
+ * A tool a tier gives the team belongs to the team even when the shop does
+ * not stock it, so the saved wallet keeps it: the kit cannot be lost on the
+ * way back in.
+ */
+export function tierTools(): readonly string[] {
+  const out = new Set<string>();
+  for (const difficulty of DIFFICULTY_ORDER) {
+    for (const id of startLoadoutFor(difficulty)) out.add(id);
+  }
+  return [...out];
+}
+
+/**
+ * Every way this tier can lie, as a list of sentences.
+ *
+ * Empty means the tier is honest. The audit checks that the flags agree with
+ * each other (a tier that forbids the medicine does not hand out a pill, a
+ * tier whose ghost never rests comes as often as it can), that the numbers
+ * only ever get harder, that Challenge is the only tier without a safety net,
+ * and that the description says what the tier pays.
+ *
+ * The inspector runs this over all four tiers, so a table that starts lying
+ * fails the build instead of quietly shipping.
+ */
+export function tierAudit(difficulty: Difficulty): string[] {
+  const profile = DIFFICULTY_PROFILES[difficulty];
+  const lies: string[] = [];
+  const order = DIFFICULTY_ORDER.indexOf(difficulty);
+  const below = order > 0 ? DIFFICULTY_PROFILES[DIFFICULTY_ORDER[order - 1]] : null;
+
+  if (!profile.label.trim()) lies.push('the tier has no name');
+  if (!profile.description.trim()) lies.push('the tier has no description');
+  if (!profile.description.includes(rewardFactorText(profile.reward))) {
+    lies.push(
+      'the description does not say what the tier pays (' +
+        rewardFactorText(profile.reward) +
+        ')',
+    );
+  }
+
+  // The kit and the flag that summarises it cannot disagree.
+  const forbidden = profile.noMedication ? CHALLENGE_FORBIDDEN_TOOLS : [];
+  if (profile.fullLoadout !== coversRoster(profile.startLoadout, forbidden)) {
+    lies.push('the full loadout flag does not match the kit that is handed out');
+  }
+  if (profile.noMedication && profile.startLoadout.includes('pills')) {
+    lies.push('the tier forbids the medicine but hands the team a pill');
+  }
+
+  // A ghost that never rests has to come as often as it is allowed to.
+  if (profile.permanentHunt && profile.huntFrequency < 1) {
+    lies.push('the ghost never rests but is not allowed to come back');
+  }
+
+  // Challenge is the only tier without a safety net.
+  if (difficulty !== 'challenge') {
+    if (profile.permadeath) lies.push('permadeath outside Challenge');
+    if (profile.permanentHunt) lies.push('a permanent hunt outside Challenge');
+    if (profile.noMedication) lies.push('no medicine outside Challenge');
+    if (profile.fullLoadout) lies.push('a free loadout outside Challenge');
+  }
+
+  // Nothing is ever easier than the tier below it.
+  if (below) {
+    const harder = [
+      'aggression',
+      'ghostSpeed',
+      'huntFrequency',
+      'huntThresholdBonus',
+      'eventFrequency',
+      'sanityDrain',
+      'itemDecay',
+      'evidenceMislead',
+    ] as const;
+    for (const field of harder) {
+      if (profile[field] < below[field]) {
+        lies.push(field + ' is easier than the tier below it');
+      }
+    }
+    if (profile.reward <= below.reward) {
+      lies.push('the tier pays no more than the tier below it');
+    }
+  }
+
+  // The numbers have to be numbers a tier can actually use.
+  for (const field of [
+    'aggression',
+    'ghostSpeed',
+    'huntFrequency',
+    'eventFrequency',
+    'sanityDrain',
+    'itemDecay',
+    'reward',
+  ] as const) {
+    if (!Number.isFinite(profile[field]) || profile[field] <= 0) {
+      lies.push(field + ' is not a usable number');
+    }
+  }
+  // A hunt threshold bonus of zero is a real answer: it means the ghost
+  // hunts at its own threshold and no earlier.
+  if (!Number.isFinite(profile.huntThresholdBonus) || profile.huntThresholdBonus < 0) {
+    lies.push('huntThresholdBonus is not a usable number');
+  }
+  if (profile.evidenceMislead < 0 || profile.evidenceMislead >= 1) {
+    lies.push('the chance of a lie is outside 0..1');
+  }
+
+  return lies;
+}
+
+/**
+ * How a tier's payout reads in a sentence, e.g. '2.1x'.
+ *
+ * The description has to carry it, so the lobby can never promise a payout
+ * the rules do not pay.
+ */
+function rewardFactorText(reward: number): string {
+  return reward + 'x';
+}
+
+/**
+ * The tier's lobby text: the name and the line under it.
+ *
+ * The lobby used to carry its own hardcoded list of tier names, so this table
+ * and the menu could say different things. The parent rebuilds the dropdown
+ * from tierOptions() and writes the description into the note under it.
+ */
+export function tierLobbyText(difficulty: Difficulty): {
+  label: string;
+  description: string;
+} {
+  const profile = getDifficultyProfile(difficulty);
+  return { label: profile.label, description: profile.description };
+}
+
+/**
+ * Every tier, in order, with its lobby text.
+ */
+export function tierOptions(): readonly {
+  value: Difficulty;
+  label: string;
+  description: string;
+}[] {
+  return DIFFICULTY_ORDER.map((difficulty) => ({
+    value: difficulty,
+    ...tierLobbyText(difficulty),
+  }));
+}
+
+/**
+ * The tier profile: the handful of numbers a difficulty tier changes in the
+ * rules, and nothing else.
+ *
+ * The tiers themselves live in ./difficulty.ts, which also owns the resolvers
+ * that turn a multiplier into a number. This is the small contract that the
+ * ghost and the equipment share, so neither of them has to know about the
+ * lobby and neither of them has to import the whole tier table.
+ *
+ * It imports nothing, so every layer may depend on it without creating a
+ * cycle.
+ */
+
+/**
+ * The tier profile of one tier.
  *
  * This is the small contract the ghost layer and the equipment layer share:
  * neither of them has to know about the lobby or about the whole profile,
@@ -194,22 +423,15 @@ export function tierFor(difficulty: Difficulty): TierProfile {
 }
 
 /**
- * The kit Challenge hands out: the whole roster, minus the sanity pills.
- *
- * Challenge forbids medication, so the team starts with every tool it needs
- * and no way to undo a bad sanity run.
- */
-function challengeKit(): readonly string[] {
-  return CHALLENGE_RULES.loadout.filter((id) => id !== 'pills');
-}
-
-/**
  * The seconds between two ambient ghost events - a thrown object, a flickering
  * light - on this tier. The tier's event rate shortens the interval, so 1.8
  * means the ghost works the world over 1.8 times as often.
+ *
+ * The floor is the same one the ghost brain uses, so the number this resolves
+ * and the number the game plays with are the same number.
  */
 export function ghostEventInterval(tier: TierProfile, baseSeconds: number): number {
-  return baseSeconds / Math.max(0.05, tier.eventFrequency);
+  return baseSeconds / Math.max(0.1, tier.eventFrequency);
 }
 
 /**

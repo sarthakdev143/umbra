@@ -43,7 +43,7 @@ const TOOL_LIST = [
     id: 'spiritbox',
     name: 'Spirit Box',
     description:
-      'Ask yes/no questions of the ghost. A spoken reply is identifying evidence; the ghost only answers if the room is dark.',
+      'Ask yes/no questions of the ghost. A spoken reply is identifying evidence.',
     price: 50,
     maxCarry: 2,
     glyph: 'SB',
@@ -54,7 +54,7 @@ const TOOL_LIST = [
     id: 'thermometer',
     name: 'Thermometer',
     description:
-      'Reads the ambient room temperature. A reading of 0 C / 32 F or lower is Freezing Temperatures evidence.',
+      'Reads the ambient room temperature. A reading of 8.5 C / 47 F or lower is Freezing Temperatures evidence.',
     price: 30,
     maxCarry: 2,
     glyph: 'TC',
@@ -118,7 +118,7 @@ const TOOL_LIST = [
     id: 'crucifix',
     name: 'Crucifix',
     description:
-      'Prevents the ghost from starting a hunt while it is inside the crucifix radius. Burns down near a ghost.',
+      'Holds a hunting ghost off while it is inside the crucifix radius, whether the hunt has begun or not. Burns down near a ghost. The truck hands out one of these: the shop sells a spare.',
     price: 30,
     maxCarry: 2,
     glyph: 'CR',
@@ -128,7 +128,7 @@ const TOOL_LIST = [
     id: 'smudge',
     name: 'Smudge Sticks',
     description:
-      'The real game Incense. Burns for 60 s on an easy contract and less on a harder tier, blinds a hunting ghost for 5 s and stops the ghost hunting for the burn duration.',
+      'The real game Incense. One stick, one burn: it burns for 80 s on an easy contract and less on a harder tier, blinds a hunting ghost for 8 s and stops the ghost hunting for the burn duration.',
     price: 15,
     maxCarry: 4,
     glyph: 'SM',

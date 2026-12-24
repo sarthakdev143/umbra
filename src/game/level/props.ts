@@ -13,10 +13,19 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../core/types';
 import type { Rng } from '../../core/rng';
-import type { BoxCollider } from '../data/schema';
+import type { BoxCollider, MapSpec } from '../data/schema';
 import type { MatSlot } from './materials';
 import { ensureUv1, type MaterialLibrary } from './materials';
 import type { SurfaceKind } from './types';
+
+/**
+ * The kind of place a map is.
+ *
+ * The archetype of a room depends on it: a corridor is a corridor of lockers
+ * in a school and a corridor with a bench in a prison, and the same cell is a
+ * cell in one and a padded cell in the other.
+ */
+export type BuildingStyle = MapSpec['buildingStyle'];
 
 export const CEIL_HEIGHT = 2.8;
 
@@ -94,8 +103,8 @@ export function boxGeometry(w: number, h: number, d: number): THREE.BufferGeomet
     tri(a, c, d2);
   };
 
-  face([1, 0, 0], [hw, -hh, hd], [hw, hh, -hd], [hw, hh, hd], [hw, -hh, -hd]);
-  face([-1, 0, 0], [-hw, -hh, -hd], [-hw, hh, hd], [-hw, hh, -hd], [-hw, -hh, hd]);
+  face([1, 0, 0], [hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]);
+  face([-1, 0, 0], [-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]);
   face([0, 1, 0], [-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]);
   face([0, -1, 0], [-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]);
   face([0, 0, 1], [-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]);
@@ -149,8 +158,8 @@ export function rboxPart(
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 3,
+    bevelSegments: 1,
+    curveSegments: 2,
     steps: 1,
   });
   geo.translate(0, 0, -(d - 2 * bevel) / 2);
@@ -280,7 +289,9 @@ export function wavyPanel(
   ry = 0,
   color?: THREE.Color,
 ): PropPart {
-  const geo = new THREE.PlaneGeometry(w, h, Math.max(10, folds * 6), 4);
+  // Height segments only subdivided the wave's constant direction: the
+  // fold displacement depends on x alone, so 2 rows shade like 4.
+  const geo = new THREE.PlaneGeometry(w, h, Math.max(10, folds * 6), 2);
   const pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
@@ -339,7 +350,7 @@ const legs = (
           rTop,
           rBot,
           h,
-          8,
+          6,
           sx * (w / 2 - inset),
           h / 2,
           sz * (d / 2 - inset),
@@ -367,6 +378,64 @@ function sofaModel(): PropModel {
   p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, 0.415, 0.7, -0.19, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, -0.935, 0.5, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, 0.935, 0.5, 0, 0, C.fabric));
+  // Scatter cushions and a throw over one arm: the sofa reads as lived in
+  // under the torch from across the room.
+  p.push(
+    rboxPart(
+      'fabric',
+      0.34,
+      0.32,
+      0.14,
+      0.065,
+      -0.55,
+      0.79,
+      -0.1,
+      0.28,
+      new THREE.Color(0x7a4a36),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.32,
+      0.3,
+      0.14,
+      0.065,
+      0.52,
+      0.78,
+      -0.1,
+      -0.24,
+      new THREE.Color(0x8a7444),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.21,
+      0.05,
+      0.5,
+      0.02,
+      0.935,
+      0.75,
+      0.02,
+      0,
+      new THREE.Color(0x4a5a52),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.12,
+      0.36,
+      0.42,
+      0.03,
+      0.99,
+      0.57,
+      0.04,
+      0,
+      new THREE.Color(0x4a5a52),
+    ),
+  );
   legs(p, 1.86, 0.82, 0.15, 0.032, 0.045);
   return {
     parts: p,
@@ -482,6 +551,36 @@ function deskModel(): PropModel {
     ),
   );
   legs(p, 1.36, 0.66, 0.72, 0.03, 0.038, 'trim', 0.05);
+  // An open exercise book and a pencil, so a row of desks reads as a class.
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.38,
+      0.008,
+      0.24,
+      0.004,
+      -0.22,
+      0.787,
+      0.02,
+      0,
+      new THREE.Color(0x5a3b2a),
+    ),
+  );
+  p.push(boxPart('paper', 0.17, 0.012, 0.22, -0.31, 0.797, 0.02, 0, C.paper));
+  p.push(boxPart('paper', 0.17, 0.012, 0.22, -0.13, 0.797, 0.02, 0, C.paper));
+  p.push(
+    boxPart(
+      'trim',
+      0.17,
+      0.012,
+      0.016,
+      0.22,
+      0.792,
+      0.12,
+      0,
+      new THREE.Color(0xc79a3a),
+    ),
+  );
   return {
     parts: p,
     half: { x: 0.73, y: 0.38, z: 0.37 },
@@ -524,31 +623,61 @@ function bookshelfModel(): PropModel {
   for (const y of shelfYs) {
     p.push(rboxPart('trim', w - 0.06, 0.035, d - 0.02, 0.006, 0, y, 0, 0, C.wood));
   }
-  // Books — small blocks with a bit of colour variation so the shelf does not read as a slab.
-  const palette = [0x7a3b32, 0x3d5568, 0x5b5a3a, 0x6b4a6e, 0x8a6a34, 0x3f6350];
-  let seed = 1;
+  // Books with spines, not coloured slabs: each book gets a paler label and
+  // rule on its spine, a different depth on the shelf, and the odd gap where
+  // a book has been taken out, so the shelf has visible joins between books.
+  const palette = [
+    0x6a352c, 0x324b5c, 0x4d5034, 0x5a3d5c, 0x7a5b2e, 0x37584a, 0x2e2925, 0x7d6a48,
+  ];
+  const labelPalette = [0xcbb98d, 0xb39a63, 0xbfb4a0, 0x9c8862];
+  let seed = 17;
   for (const shelfY of shelfYs.slice(0, 4)) {
     let bx = -w / 2 + 0.07;
     let i = 0;
     while (bx < w / 2 - 0.12) {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      const bw = 0.028 + (seed % 17) * 0.0026;
-      const bh = 0.24 + ((seed >> 5) % 9) * 0.014;
+      if ((seed & 7) === 0) {
+        bx += 0.035;
+        continue;
+      }
+      const bw = 0.026 + (seed % 15) * 0.003;
+      const bh = 0.235 + ((seed >> 5) % 9) * 0.013;
       const col = new THREE.Color(palette[(seed >> 9) % palette.length]);
+      const bd = d - 0.085 - ((seed >> 13) & 3) * 0.011;
+      const bz = 0.008 + (((seed >> 17) & 3) - 1) * 0.006;
+      const cx = bx + bw / 2;
+      const base = shelfY + 0.018;
+      p.push(boxPart('paper', bw, bh, bd, cx, base + bh / 2, bz, 0, col));
+      // Spine label and a thin rule below it, a hair proud of the spine.
+      const spineZ = bz + bd / 2 + 0.0025;
+      const label = new THREE.Color(labelPalette[(seed >> 20) % labelPalette.length]);
       p.push(
         boxPart(
           'paper',
-          bw,
-          bh,
-          d - 0.09,
-          bx + bw / 2,
-          shelfY + bh / 2 + 0.018,
-          0.01,
+          bw * 0.72,
+          0.03,
+          0.005,
+          cx,
+          base + bh * 0.72,
+          spineZ,
           0,
-          col,
+          label,
         ),
       );
-      bx += bw + 0.004;
+      p.push(
+        boxPart(
+          'paper',
+          bw * 0.86,
+          0.008,
+          0.004,
+          cx,
+          base + bh * 0.24,
+          spineZ + 0.001,
+          0,
+          label,
+        ),
+      );
+      bx += bw + 0.004 + ((seed >> 23) & 1) * 0.003;
       i++;
       if (i > 24) break;
     }
@@ -741,6 +870,23 @@ function shelfModel(): PropModel {
   for (const y of [0.08, 0.55, 1.02, 1.49, 1.92]) {
     p.push(boxPart('metal', w, 0.025, d, 0, y, 0, 0, C.metal));
   }
+  // Stored boxes on the shelves, so a rack reads as storage and not as an
+  // empty frame.
+  const boxes: Array<[number, number, number, number, number, number]> = [
+    [-0.32, 0.08, 0.5, 0.26, 0.32, 0xa98358],
+    [0.28, 0.55, 0.42, 0.22, 0.3, 0x9a7b56],
+    [-0.35, 1.02, 0.3, 0.2, 0.26, 0xa98358],
+    [0.3, 1.49, 0.36, 0.18, 0.28, 0x8f7250],
+  ];
+  for (const [bx, by, bw, bh, bd, shade] of boxes) {
+    const cy = by + 0.0125 + bh / 2;
+    p.push(
+      rboxPart('cardboard', bw, bh, bd, 0.012, bx, cy, 0, 0, new THREE.Color(shade)),
+    );
+    p.push(
+      boxPart('paper', bw * 0.38, bh * 0.22, 0.006, bx, cy, bd / 2 + 0.003, 0, C.paper),
+    );
+  }
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -757,16 +903,29 @@ function bedModel(): PropModel {
   // A bed is a frame, not a slab: two side rails and a foot rail with the
   // mattress nested inside them, a headboard with a padded panel, and a
   // duvet turned back at the top so the sheet shows as a separate band.
+  const blanket = new THREE.Color(0x7c4a3f);
+  const throwCloth = new THREE.Color(0x3f5a52);
   p.push(boxPart('trim', 0.07, 0.26, 2.06, -0.785, 0.31, 0, 0, C.wood));
   p.push(boxPart('trim', 0.07, 0.26, 2.06, 0.785, 0.31, 0, 0, C.wood));
   p.push(boxPart('trim', 1.64, 0.26, 0.07, 0, 0.31, 1.0, 0, C.wood));
   p.push(boxPart('trim', 1.72, 0.74, 0.08, 0, 0.59, -1.07, 0, C.woodDark));
+  // Headboard posts with caps: a dressed bed reads from the door.
+  for (const sx of [-1, 1]) {
+    p.push(boxPart('trim', 0.08, 1.14, 0.1, sx * 0.8, 0.57, -1.08, 0, C.woodDark));
+    p.push(rboxPart('trim', 0.13, 0.06, 0.14, 0.02, sx * 0.8, 1.16, -1.08, 0, C.wood));
+  }
   p.push(rboxPart('fabric', 1.46, 0.46, 0.05, 0.02, 0, 0.62, -1.01, 0, C.fabric));
   p.push(rboxPart('fabric', 1.47, 0.24, 1.96, 0.06, 0, 0.53, 0, 0, C.paper));
-  p.push(rboxPart('fabric', 1.54, 0.16, 1.3, 0.06, 0, 0.71, 0.32, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.54, 0.16, 1.3, 0.06, 0, 0.71, 0.32, 0, blanket));
   p.push(rboxPart('fabric', 1.54, 0.07, 0.26, 0.03, 0, 0.755, -0.32, 0, C.paper));
+  // A folded throw across the foot, in a second colour.
+  p.push(rboxPart('fabric', 1.5, 0.06, 0.32, 0.025, 0, 0.762, 0.9, 0, throwCloth));
   p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, -0.34, 0.72, -0.76, 0, C.paper));
   p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, 0.34, 0.72, -0.76, 0, C.paper));
+  for (const sx of [-0.34, 0.34]) {
+    p.push(boxPart('fabric', 0.02, 0.012, 0.3, sx, 0.798, -0.76, 0, C.fabricDark));
+    p.push(boxPart('fabric', 0.5, 0.012, 0.018, sx, 0.798, -0.76, 0, C.fabricDark));
+  }
   legs(p, 1.5, 1.94, 0.18, 0.035, 0.05);
   return {
     parts: p,
@@ -1046,6 +1205,31 @@ function stoveModel(): PropModel {
     );
   }
   p.push(rboxPart('metalDark', w, 0.03, 0.05, 0.008, 0, h + 0.015, -d / 2 + 0.03));
+  // A kettle on the back burner: the silhouette that says kitchen range.
+  const enamel = new THREE.Color(0x4e6660);
+  p.push(
+    cylPart('metal', 0.075, 0.095, 0.15, 14, 0.12, h + 0.075, -0.14, 0, 0, 0, enamel),
+  );
+  p.push(
+    cylPart('metal', 0.055, 0.075, 0.025, 14, 0.12, h + 0.16, -0.14, 0, 0, 0, enamel),
+  );
+  p.push(
+    cylPart('metal', 0.015, 0.026, 0.12, 8, 0.03, h + 0.06, -0.14, 0, 0, 0.9, enamel),
+  );
+  p.push(spherePart('metal', 0.022, 0.12, h + 0.185, -0.14, 8, C.metal));
+  p.push(
+    part(
+      'metalDark',
+      new THREE.TorusGeometry(0.065, 0.012, 6, 12, Math.PI),
+      0.12,
+      h + 0.155,
+      -0.14,
+      0,
+      0,
+      0,
+      C.metal,
+    ),
+  );
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -1235,11 +1419,51 @@ function bathtubModel(): PropModel {
   const w = 1.74;
   const d = 0.78;
   const h = 0.58;
-  p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, 0.04, 0, 0, C.ceramic));
-  p.push(rboxPart('ceramic', 0.08, h, d, 0.03, -w / 2 + 0.04, h / 2, 0, 0, C.ceramic));
-  p.push(rboxPart('ceramic', 0.08, h, d, 0.03, w / 2 - 0.04, h / 2, 0, 0, C.ceramic));
+  const lift = 0.14;
+  const top = lift + h;
+  const iron = new THREE.Color(0x38342f);
+  // A freestanding roll-top tub on four claw feet, so its silhouette is not
+  // another white cabinet.
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      p.push(
+        cylPart(
+          'metalDark',
+          0.045,
+          0.075,
+          0.15,
+          8,
+          sx * (w / 2 - 0.2),
+          0.075,
+          sz * (d / 2 - 0.18),
+          0,
+          0,
+          0,
+          iron,
+        ),
+      );
+    }
+  }
+  p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, lift + 0.04, 0, 0, C.ceramic));
   p.push(
-    rboxPart('ceramic', w - 0.16, h, 0.08, 0.03, 0, h / 2, -d / 2 + 0.04, 0, C.ceramic),
+    rboxPart('ceramic', 0.08, h, d, 0.03, -w / 2 + 0.04, lift + h / 2, 0, 0, C.ceramic),
+  );
+  p.push(
+    rboxPart('ceramic', 0.08, h, d, 0.03, w / 2 - 0.04, lift + h / 2, 0, 0, C.ceramic),
+  );
+  p.push(
+    rboxPart(
+      'ceramic',
+      w - 0.16,
+      h,
+      0.08,
+      0.03,
+      0,
+      lift + h / 2,
+      -d / 2 + 0.04,
+      0,
+      C.ceramic,
+    ),
   );
   p.push(
     rboxPart(
@@ -1249,13 +1473,30 @@ function bathtubModel(): PropModel {
       0.08,
       0.03,
       0,
-      h * 0.28,
+      lift + h * 0.28,
       d / 2 - 0.04,
       0,
       C.ceramic,
     ),
   );
-  p.push(cylPart('metal', 0.018, 0.018, 0.22, 8, -w / 2 + 0.22, h + 0.08, 0));
+  // Rolled lip around the top edge.
+  for (const sz of [-1, 1]) {
+    p.push(
+      rboxPart(
+        'ceramic',
+        w,
+        0.045,
+        0.09,
+        0.02,
+        0,
+        top + 0.015,
+        sz * (d / 2 - 0.04),
+        0,
+        C.ceramic,
+      ),
+    );
+  }
+  p.push(cylPart('metal', 0.018, 0.018, 0.22, 8, -w / 2 + 0.22, top + 0.08, 0));
   p.push(
     cylPart(
       'metal',
@@ -1264,7 +1505,7 @@ function bathtubModel(): PropModel {
       0.12,
       8,
       -w / 2 + 0.22,
-      h + 0.16,
+      top + 0.16,
       0.06,
       Math.PI / 2,
       0,
@@ -1274,7 +1515,7 @@ function bathtubModel(): PropModel {
   );
   return {
     parts: p,
-    half: { x: w / 2, y: h / 2, z: d / 2 },
+    half: { x: w / 2, y: (top + 0.04) / 2, z: d / 2 },
     collide: true,
     throwable: false,
     movable: false,
@@ -1504,7 +1745,7 @@ function leafPart(
   scale: number,
   color: THREE.Color,
 ): PropPart {
-  const geo = new THREE.SphereGeometry(0.13, 8, 6);
+  const geo = new THREE.SphereGeometry(0.13, 6, 4);
   geo.scale(scale, scale * 0.12, scale * 0.45);
   geo.rotateX(pitch);
   geo.rotateY(yaw);
@@ -1527,14 +1768,14 @@ function plantModel(): PropModel {
         [0.17, 0.03],
         [0, 0.03],
       ],
-      16,
+      12,
       0,
       0,
       0,
       C.stone,
     ),
   );
-  p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 14, 0, 0.4, 0, 0, 0, 0, C.soil));
+  p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 10, 0, 0.4, 0, 0, 0, 0, C.soil));
   // Stems, fanning out of the soil.
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.5;
@@ -1608,22 +1849,41 @@ function pictureModel(): PropModel {
   const p: PropPart[] = [];
   const w = 0.58;
   const h = 0.44;
-  // A painting, not a white card. The canvas is dim and warm, so the torch
-  // does not blow it out into a bright rectangle in the middle of the wall.
-  p.push(
-    rboxPart(
-      'paper',
-      w - 0.07,
-      h - 0.07,
-      0.02,
-      0.004,
-      0,
-      0,
-      0.012,
-      0,
-      new THREE.Color(0x6a6152),
-    ),
-  );
+  // A dark oil portrait in a wooden frame, not an empty white card. The
+  // ground is a warm umber, the sitter a pale oval with dark hair and coat:
+  // under the paper slot and its map the ground stays a dark painting while
+  // the face and collar catch the torchlight.
+  const ground = new THREE.Color(0x4a4032);
+  const coat = new THREE.Color(0x2a2521);
+  const hair = new THREE.Color(0x221b16);
+  const skin = new THREE.Color(0xc2ab8e);
+  const collar = new THREE.Color(0xcfc4ad);
+  const neck = new THREE.Color(0xa48c71);
+  const feature = new THREE.Color(0x171310);
+  const brow = new THREE.Color(0x3a2c22);
+  const nose = new THREE.Color(0x9c8267);
+  const mouth = new THREE.Color(0x5a342c);
+  p.push(rboxPart('paper', w - 0.07, h - 0.07, 0.02, 0.004, 0, 0, 0.012, 0, ground));
+  // Sitter: narrower shoulders, neck, collar, an oval face with a hair mass
+  // behind it. All lie in front of the canvas (z 0.022) and behind the
+  // frame's front face (z 0.0315), in the paper slot so no draw call is added.
+  p.push(taperPart('paper', 0.3, 0.15, 0.006, 0.55, 0, -0.115, 0.023, 0, coat));
+  p.push(boxPart('paper', 0.085, 0.028, 0.004, 0, -0.048, 0.027, 0, collar));
+  p.push(boxPart('paper', 0.044, 0.042, 0.004, 0, -0.03, 0.0245, 0, neck));
+  const hairGeo = new THREE.SphereGeometry(1, 8, 6);
+  hairGeo.scale(0.066, 0.084, 0.005);
+  p.push(part('paper', hairGeo, 0, 0.038, 0.021, 0, 0, 0, hair));
+  const faceGeo = new THREE.SphereGeometry(1, 8, 6);
+  faceGeo.scale(0.05, 0.062, 0.004);
+  p.push(part('paper', faceGeo, 0, 0.02, 0.0225, 0, 0, 0, skin));
+  for (const side of [-1, 1]) {
+    p.push(
+      boxPart('paper', 0.017, 0.007, 0.003, side * 0.019, 0.032, 0.029, 0, feature),
+    );
+    p.push(boxPart('paper', 0.024, 0.004, 0.003, side * 0.019, 0.047, 0.029, 0, brow));
+  }
+  p.push(boxPart('paper', 0.009, 0.03, 0.003, 0, 0.016, 0.029, 0, nose));
+  p.push(boxPart('paper', 0.026, 0.005, 0.003, 0, -0.011, 0.029, 0, mouth));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, h / 2 - 0.025, 0.014, 0, C.woodDark));
   p.push(boxPart('trim', w, 0.05, 0.035, 0, -h / 2 + 0.025, 0.014, 0, C.woodDark));
   p.push(
@@ -1642,7 +1902,7 @@ function pictureModel(): PropModel {
 function ceilingLampModel(): PropModel {
   const p: PropPart[] = [];
   // Origin sits on the bulb: the shade and cord rise above it.
-  p.push(spherePart('emissiveWarm', 0.05, 0, 0, 0, 10, new THREE.Color(0xfff0c4)));
+  p.push(spherePart('emissiveWarm', 0.05, 0, 0, 0, 8, new THREE.Color(0xfff0c4)));
   p.push(
     lathePart(
       'metal',
@@ -1707,6 +1967,110 @@ function candlesModel(): PropModel {
   };
 }
 
+/**
+ * The small things a ghost can pick up and throw.
+ *
+ * The Poltergeist hunts by throwing things at the investigators, so every
+ * building has to hold things worth throwing: a book off a shelf, a cup off
+ * a table, a can off a workbench, a shoe by the door. They are the only
+ * props that carry no collider, because a thrown plate must not trip the
+ * people it is thrown at.
+ */
+function bookModel(): PropModel {
+  const p: PropPart[] = [];
+  // A book that has been read: a block of pages with a cover a little
+  // larger than the pages it holds.
+  p.push(rboxPart('paper', 0.15, 0.034, 0.215, 0.004, 0, 0.017, 0, 0, C.paper));
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.158,
+      0.006,
+      0.224,
+      0.003,
+      0,
+      0.037,
+      0,
+      0,
+      new THREE.Color(0x6b3f2a),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.158,
+      0.006,
+      0.224,
+      0.003,
+      0,
+      0.003,
+      0,
+      0,
+      new THREE.Color(0x6b3f2a),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: 0.08, y: 0.021, z: 0.113 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
+}
+
+function cupModel(): PropModel {
+  const p: PropPart[] = [];
+  p.push(cylPart('ceramic', 0.038, 0.03, 0.085, 10, 0, 0.0425, 0, 0, 0, 0, C.ceramic));
+  // The handle.
+  p.push(
+    part(
+      'ceramic',
+      new THREE.TorusGeometry(0.026, 0.007, 4, 8),
+      0.04,
+      0.05,
+      0,
+      0,
+      Math.PI / 2,
+      0,
+      C.ceramic,
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: 0.075, y: 0.043, z: 0.04 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
+}
+
+function shoeModel(): PropModel {
+  const p: PropPart[] = [];
+  // A sole with a toe and a heel on it.
+  p.push(rboxPart('leather', 0.26, 0.028, 0.1, 0.012, 0, 0.014, 0, 0, C.leather));
+  p.push(rboxPart('leather', 0.13, 0.055, 0.095, 0.02, -0.055, 0.055, 0, 0, C.leather));
+  return {
+    parts: p,
+    half: { x: 0.13, y: 0.04, z: 0.05 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
+}
+
+function panModel(): PropModel {
+  const p: PropPart[] = [];
+  p.push(cylPart('metalDark', 0.11, 0.09, 0.05, 16, 0, 0.025, 0, 0, 0, 0, C.metal));
+  p.push(boxPart('metalDark', 0.16, 0.022, 0.032, 0.15, 0.028, 0, 0, C.metal));
+  return {
+    parts: p,
+    half: { x: 0.23, y: 0.03, z: 0.11 },
+    collide: true,
+    throwable: true,
+    movable: true,
+  };
+}
+
 function urnModel(): PropModel {
   const p: PropPart[] = [];
   p.push(
@@ -1727,7 +2091,7 @@ function urnModel(): PropModel {
         [0.12, 0.66],
         [0, 0.66],
       ],
-      18,
+      12,
       0,
       0,
       0,
@@ -1740,7 +2104,7 @@ function urnModel(): PropModel {
       0.13,
       0.13,
       0.02,
-      16,
+      10,
       0,
       0.64,
       0,
@@ -1851,14 +2215,14 @@ function bottleModel(): PropModel {
         [0.014, 0.29],
         [0, 0.29],
       ],
-      14,
+      10,
       0,
       0,
       0,
       new THREE.Color(0x6f8a4a),
     ),
   );
-  p.push(cylPart('metalDark', 0.016, 0.016, 0.02, 10, 0, 0.29, 0, 0, 0, 0, C.metal));
+  p.push(cylPart('metalDark', 0.016, 0.016, 0.02, 8, 0, 0.29, 0, 0, 0, 0, C.metal));
   return {
     parts: p,
     half: { x: 0.04, y: 0.15, z: 0.04 },
@@ -1896,7 +2260,7 @@ function plateModel(): PropModel {
         [0.09, 0.006],
         [0, 0.006],
       ],
-      18,
+      12,
       0,
       0,
       0,
@@ -2002,6 +2366,401 @@ function benchModel(): PropModel {
   };
 }
 
+/* --- signature room props --- */
+
+function sideTableModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.58;
+  const d = 0.44;
+  const h = 0.58;
+  p.push(rboxPart('trim', w, 0.045, d, 0.015, 0, h - 0.0225, 0, 0, C.wood));
+  p.push(
+    rboxPart('trim', w - 0.04, 0.03, d - 0.04, 0.01, 0, h - 0.06, 0, 0, C.woodDark),
+  );
+  p.push(rboxPart('trim', w - 0.1, 0.025, d - 0.1, 0.008, 0, 0.2, 0, 0, C.wood));
+  legs(p, w - 0.08, d - 0.08, h - 0.05, 0.024, 0.032, 'trim', 0.04);
+  // A stack of books left on the lamp table.
+  p.push(
+    boxPart(
+      'cardboard',
+      0.24,
+      0.03,
+      0.17,
+      -0.06,
+      h + 0.015,
+      0.01,
+      0.18,
+      new THREE.Color(0x6b3f2a),
+    ),
+  );
+  p.push(boxPart('paper', 0.22, 0.02, 0.15, -0.06, h + 0.04, 0.01, 0.18, C.paper));
+  p.push(
+    boxPart(
+      'cardboard',
+      0.2,
+      0.028,
+      0.14,
+      -0.05,
+      h + 0.064,
+      -0.01,
+      -0.12,
+      new THREE.Color(0x3f4e5a),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: 0.33, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function counterModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.78;
+  const h = 0.92;
+  const d = 0.62;
+  p.push(
+    rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', w - 0.06, 0.12, d - 0.08, 0.006, 0, 0.06, -0.03, 0, C.woodDark),
+  );
+  p.push(
+    rboxPart('stone', w + 0.02, 0.05, d + 0.02, 0.012, 0, h - 0.025, 0, 0, C.stone),
+  );
+  for (const sx of [-1, 1]) {
+    p.push(
+      rboxPart(
+        'trim',
+        0.36,
+        0.62,
+        0.03,
+        0.008,
+        sx * 0.19,
+        0.47,
+        d / 2 - 0.01,
+        0,
+        C.woodDark,
+      ),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.013,
+        0.017,
+        0.026,
+        8,
+        sx * 0.19,
+        0.47,
+        d / 2 + 0.014,
+        Math.PI / 2,
+        0,
+        0,
+        C.metal,
+      ),
+    );
+  }
+  // The worktop is in use: a chopping board and a lidded pot.
+  p.push(rboxPart('trim', 0.32, 0.025, 0.22, 0.01, -0.1, h + 0.0125, 0, 0, C.woodDark));
+  p.push(
+    cylPart(
+      'metal',
+      0.1,
+      0.11,
+      0.12,
+      14,
+      0.15,
+      h + 0.06,
+      0,
+      0,
+      0,
+      0,
+      new THREE.Color(0x4a5158),
+    ),
+  );
+  p.push(
+    cylPart('metalDark', 0.105, 0.105, 0.02, 14, 0.15, h + 0.13, 0, 0, 0, 0, C.metal),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: (h + 0.14) / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function mirrorModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.74;
+  const h = 1.0;
+  p.push(rboxPart('trim', w, h, 0.035, 0.012, 0, 0, 0, 0, C.woodDark));
+  p.push(rboxPart('trim', w, 0.07, 0.05, 0.012, 0, h / 2 - 0.035, 0.005, 0, C.wood));
+  p.push(rboxPart('trim', w, 0.07, 0.05, 0.012, 0, -h / 2 + 0.035, 0.005, 0, C.wood));
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.05, 0.012, -w / 2 + 0.035, 0, 0.005, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.05, 0.012, w / 2 - 0.035, 0, 0.005, 0, C.wood),
+  );
+  p.push(
+    rboxPart(
+      'glass',
+      w - 0.16,
+      h - 0.16,
+      0.014,
+      0.006,
+      0,
+      0,
+      0.022,
+      0,
+      new THREE.Color(0xb9cdd4),
+    ),
+  );
+  p.push(
+    part(
+      'glass',
+      boxGeometry(0.035, 0.66, 0.006),
+      -0.11,
+      0.02,
+      0.031,
+      0,
+      0,
+      -0.55,
+      new THREE.Color(0xdbe8ea),
+    ),
+  );
+  p.push(
+    part(
+      'glass',
+      boxGeometry(0.02, 0.5, 0.006),
+      0.03,
+      0.02,
+      0.031,
+      0,
+      0,
+      -0.55,
+      new THREE.Color(0xdbe8ea),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: 0.04 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function blackboardModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 2.06;
+  const h = 1.08;
+  const slate = new THREE.Color(0x232a28);
+  const chalk = new THREE.Color(0xc8c8bc);
+  p.push(rboxPart('trim', w, h, 0.04, 0.012, 0, 0, 0, 0, C.woodDark));
+  p.push(rboxPart('paper', w - 0.18, h - 0.18, 0.02, 0.006, 0, 0, 0.022, 0, slate));
+  p.push(rboxPart('trim', w, 0.07, 0.06, 0.015, 0, h / 2 - 0.035, 0.01, 0, C.wood));
+  p.push(rboxPart('trim', w, 0.07, 0.06, 0.015, 0, -h / 2 + 0.035, 0.01, 0, C.wood));
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.06, 0.015, -w / 2 + 0.035, 0, 0.01, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.06, 0.015, w / 2 - 0.035, 0, 0.01, 0, C.wood),
+  );
+  // Chalk tray, two sticks of chalk and the eraser.
+  p.push(
+    rboxPart('trim', w - 0.2, 0.035, 0.08, 0.01, 0, -h / 2 - 0.005, 0.04, 0, C.wood),
+  );
+  p.push(
+    boxPart(
+      'paper',
+      0.08,
+      0.018,
+      0.018,
+      -0.4,
+      -h / 2 + 0.022,
+      0.045,
+      0,
+      new THREE.Color(0xe2e0d6),
+    ),
+  );
+  p.push(
+    boxPart(
+      'paper',
+      0.06,
+      0.018,
+      0.018,
+      -0.28,
+      -h / 2 + 0.022,
+      0.05,
+      0,
+      new THREE.Color(0xe2e0d6),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.14,
+      0.04,
+      0.055,
+      0.012,
+      0.45,
+      -h / 2 + 0.022,
+      0.045,
+      0,
+      new THREE.Color(0x6a5a4c),
+    ),
+  );
+  // Chalked working lines on the board.
+  p.push(boxPart('paper', 0.62, 0.012, 0.004, -0.42, 0.25, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.46, 0.012, 0.004, -0.5, 0.16, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.52, 0.012, 0.004, -0.47, 0.07, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.38, 0.012, 0.004, 0.42, 0.25, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.28, 0.012, 0.004, 0.47, 0.13, 0.034, 0, chalk));
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: 0.06 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function runnerModel(): PropModel {
+  const p: PropPart[] = [];
+  const length = 4.4;
+  const width = 1.1;
+  const border = new THREE.Color(0x4a2624);
+  const field = new THREE.Color(0x6f5340);
+  const gold = new THREE.Color(0xb59a6c);
+  const ink = new THREE.Color(0x3d3a34);
+  p.push(rboxPart('fabric', length, 0.024, width, 0.015, 0, 0.012, 0, 0, border));
+  p.push(
+    rboxPart('fabric', length - 0.36, 0.012, width - 0.34, 0.01, 0, 0.026, 0, 0, field),
+  );
+  for (const sx of [-1, 1]) {
+    p.push(
+      rboxPart('fabric', 0.18, 0.014, width - 0.34, 0.004, sx * 1.85, 0.029, 0, 0, ink),
+    );
+  }
+  for (let i = -2; i <= 2; i++) {
+    p.push(
+      rboxPart('fabric', 0.24, 0.014, 0.24, 0.02, i * 0.72, 0.03, 0, Math.PI / 4, gold),
+    );
+  }
+  return {
+    parts: p,
+    half: { x: length / 2, y: 0.04, z: width / 2 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function barrelModel(): PropModel {
+  const p: PropPart[] = [];
+  const wood = new THREE.Color(0x765234);
+  const woodDark = new THREE.Color(0x5a3d27);
+  p.push(
+    lathePart(
+      'trim',
+      [
+        [0, 0],
+        [0.25, 0],
+        [0.29, 0.1],
+        [0.32, 0.34],
+        [0.29, 0.58],
+        [0.24, 0.66],
+        [0, 0.66],
+      ],
+      16,
+      0,
+      0,
+      0,
+      wood,
+    ),
+  );
+  // Iron hoops around the staves.
+  p.push(cylPart('metalDark', 0.292, 0.3, 0.04, 16, 0, 0.07, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('metalDark', 0.326, 0.328, 0.045, 16, 0, 0.34, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('metalDark', 0.298, 0.306, 0.04, 16, 0, 0.59, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('trim', 0.22, 0.22, 0.02, 16, 0, 0.668, 0, 0, 0, 0, woodDark));
+  p.push(cylPart('metalDark', 0.026, 0.026, 0.03, 8, 0.08, 0.685, 0, 0, 0, 0, C.dark));
+  return {
+    parts: p,
+    half: { x: 0.33, y: 0.34, z: 0.33 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function coatStandModel(): PropModel {
+  const p: PropPart[] = [];
+  const coat = new THREE.Color(0x3b4654);
+  const coatDark = new THREE.Color(0x2b333d);
+  const scarf = new THREE.Color(0x8a3f34);
+  const hat = new THREE.Color(0x2e2a26);
+  p.push(cylPart('trim', 0.022, 0.028, 1.72, 8, 0, 0.86, 0, 0, 0, 0, C.woodDark));
+  // Tripod feet splayed to the floor.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.4;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    p.push(
+      cylPart(
+        'trim',
+        0.018,
+        0.036,
+        0.36,
+        6,
+        dx * 0.12,
+        0.16,
+        dz * 0.12,
+        -dz * 0.42,
+        0,
+        dx * 0.42,
+        C.woodDark,
+      ),
+    );
+  }
+  // Pegs around the crown.
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.2;
+    p.push(
+      boxPart(
+        'metal',
+        0.16,
+        0.022,
+        0.022,
+        Math.cos(a) * 0.1,
+        1.57 + (i % 2) * 0.07,
+        Math.sin(a) * 0.1,
+        -a,
+        C.metal,
+      ),
+    );
+  }
+  // A coat left hanging, a scarf and a hat on the pole.
+  p.push(wavyPanel('fabric', 0.46, 1.0, 4, 0.045, 0.15, 1.08, 0.06, 0.35, coat));
+  p.push(rboxPart('fabric', 0.48, 0.16, 0.22, 0.06, 0.06, 1.56, 0.03, 0.35, coatDark));
+  p.push(rboxPart('fabric', 0.06, 0.82, 0.025, 0.01, 0.16, 1.04, 0.17, 0.35, scarf));
+  p.push(cylPart('fabric', 0.19, 0.19, 0.025, 14, 0.02, 1.7, 0, 0.12, 0, 0, hat));
+  p.push(
+    cylPart('fabric', 0.105, 0.115, 0.13, 12, 0.02, 1.775, 0.008, 0.12, 0, 0, hat),
+  );
+  return {
+    parts: p,
+    half: { x: 0.4, y: 0.95, z: 0.4 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
 /* ------------------------------------------------------------- model registry */
 
 type ModelFactory = () => PropModel;
@@ -2040,12 +2799,23 @@ const MODELS: Record<string, ModelFactory> = {
   urn: urnModel,
   bone: boneModel,
   ball: ballModel,
+  book: bookModel,
+  cup: cupModel,
+  shoe: shoeModel,
+  pan: panModel,
   bottle: bottleModel,
   can: canModel,
   plate: plateModel,
   crate: crateModel,
   workbench: workbenchModel,
   bench: benchModel,
+  side_table: sideTableModel,
+  counter: counterModel,
+  mirror: mirrorModel,
+  blackboard: blackboardModel,
+  runner: runnerModel,
+  barrel: barrelModel,
+  coat_stand: coatStandModel,
 };
 
 const modelCache = new Map<string, PropModel>();
@@ -2081,6 +2851,15 @@ export interface PropBlueprint {
   scale?: number;
   /** Height above the room floor, metres. */
   y?: number;
+  /**
+   * Clutter.
+   *
+   * The furniture a room is *for* is always there: a kitchen always has its
+   * sink and its table, a bathroom always has its bath. The clutter around it
+   * — the cans, the bottles, the plates — is what a sparse map loses, so the
+   * room still reads as the room it is even when it is nearly empty.
+   */
+  clutter?: boolean;
 }
 
 export interface RoomLayoutCtx {
@@ -2091,12 +2870,524 @@ export interface RoomLayoutCtx {
   rng: Rng;
   /** 0..1 prop density multiplier. */
   density: number;
+  /** The kind of place the room belongs to. */
+  style: BuildingStyle;
+  /** The map the room belongs to. */
+  mapId: string;
+  /**
+   * The doors of the room, as offsets from its centre.
+   *
+   * The small things that lie about belong where people walk: a shoe by the
+   * door is by the door, not in the middle of the floor.
+   */
+  doors: Array<{ x: number; z: number }>;
 }
 
 export interface RoomArchetype {
   name: string;
   surface: SurfaceKind;
+  /**
+   * What the room is for, in a sentence.
+   *
+   * The game can read it: the floor plan names the room, and the reason the
+   * room holds what it holds is written down here rather than being a list of
+   * coordinates nobody can check.
+   */
+  purpose: string;
   layout: (ctx: RoomLayoutCtx) => PropBlueprint[];
+}
+
+/* --------------------------------------------------------------- furnishing */
+
+/** Which wall of the room a run of furniture stands against. */
+export type WallSide = 'north' | 'south' | 'west' | 'east';
+
+/** One thing standing against a wall. */
+export interface WallItem {
+  kind: string;
+  scale?: number;
+  /** Height above the room floor, metres. */
+  y?: number;
+  /** Turn away from the wall, radians. */
+  turn?: number;
+  clutter?: boolean;
+}
+
+/** A run of furniture against one wall. */
+export interface WallRun {
+  side: WallSide;
+  items: WallItem[];
+}
+
+/**
+ * A small thing that lies about, or lies on, the furniture of the room.
+ *
+ * These are the things a ghost picks up and throws, so they belong where
+ * people leave them: the book on the shelf, the cup on the table, the can
+ * on the workbench, the shoe by the door.
+ */
+export interface ClutterItem {
+  kind: string;
+  /** The furniture it lies on: the first of that kind in the room. */
+  on?: string;
+  /** Offset from the host, in metres. */
+  dx?: number;
+  dz?: number;
+  /** Height above the room floor. The top of the host when it lies on one. */
+  y?: number;
+  /** How many of them. */
+  count?: number;
+  /** Lying by a door of the room, where people take their shoes off. */
+  byDoor?: boolean;
+  rotY?: number;
+}
+
+/** A thing standing in the middle of the room. */
+export interface CentreItem {
+  kind: string;
+  x?: number;
+  z?: number;
+  rotY?: number;
+  scale?: number;
+  y?: number;
+  clutter?: boolean;
+}
+
+/**
+ * A grid of the same thing: desks in a classroom, beds in a ward.
+ *
+ * The grid is what makes a room read as an institution rather than as a
+ * house: the desks are in rows and every row faces the same way.
+ */
+export interface GridSpec {
+  kind: string;
+  cols: number;
+  rows: number;
+  scale?: number;
+  /** What goes with each cell of the grid. */
+  with?: {
+    kind: string;
+    dx?: number;
+    dz?: number;
+    rotY?: number;
+    scale?: number;
+    clutter?: boolean;
+  };
+  /** Where the grid sits: -1 is one side of the room, +1 the other. */
+  at?: { x?: number; z?: number };
+}
+
+/**
+ * What a room is for, and what stands in it.
+ *
+ * A furnishing is the recipe of a room: the work surfaces along one wall,
+ * the bed against another, the grid in the middle. The generator reads the
+ * recipe and puts the furniture where the recipe says it goes, so the
+ * furniture sits against the walls instead of floating in the middle.
+ */
+export interface Furnishing {
+  /** The name the floor plan uses. */
+  name: string;
+  /** What the room is for, in a sentence. */
+  purpose: string;
+  /** The floor of the room. */
+  surface: SurfaceKind;
+  /** Runs of furniture against the walls. */
+  walls?: WallRun[];
+  /** Furniture standing in the middle of the room. */
+  centre?: CentreItem[];
+  /** A grid of the same thing. */
+  grid?: GridSpec;
+  /** The small things that lie about in the room. */
+  clutter?: ClutterItem[];
+  /** Where the fitting of the room hangs. */
+  lamp?: { x?: number; z?: number };
+}
+
+/** A furnishing that depends on the kind of place the room belongs to. */
+export type PlaceFurnishing = Furnishing | ((style: BuildingStyle) => Furnishing);
+
+/**
+ * How each wall of the room lies and which way a thing against it faces.
+ *
+ * North is the far side of the room (-Z) and a thing against it faces back
+ * into the room, so the models are turned the same way the room is.
+ */
+const WALL_GEOMETRY: Record<WallSide, { along: 'x' | 'z'; rotY: number }> = {
+  north: { along: 'x', rotY: 0 },
+  south: { along: 'x', rotY: Math.PI },
+  west: { along: 'z', rotY: Math.PI / 2 },
+  east: { along: 'z', rotY: -Math.PI / 2 },
+};
+
+/** The half extents of a model, or a guess when the kind is unknown. */
+function halfOf(kind: string): Vec3 {
+  const model = buildProp(kind);
+  return model ? model.half : { x: 0.3, y: 0.3, z: 0.3 };
+}
+
+/**
+ * Places the furniture of a room.
+ *
+ * Wall furniture is pushed against the wall it belongs to and spaced along
+ * it; a run that is longer than its wall keeps the furniture that fits and
+ * loses the rest, because a chest of drawers standing in the middle of a
+ * room is worse than a room without one.
+ */
+function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
+  const out: PropBlueprint[] = [];
+  const { w, d, rng } = ctx;
+  // The furniture that has been placed, so that the small things can lie on
+  // it: a book on the shelf, a cup on the table.
+  const placed: Array<{
+    kind: string;
+    x: number;
+    z: number;
+    rotY: number;
+    y0: number;
+    scale: number;
+    top: number;
+  }> = [];
+
+  for (const run of spec.walls ?? []) {
+    const geometry = WALL_GEOMETRY[run.side];
+    const span = geometry.along === 'x' ? w : d;
+    const items = run.items.filter((item) => item.kind.length > 0);
+    if (items.length === 0) continue;
+
+    const measured = items.map((item) => {
+      const half = halfOf(item.kind);
+      return {
+        item,
+        along: (geometry.along === 'x' ? half.x : half.z) * 2,
+        depth: geometry.along === 'x' ? half.z : half.x,
+      };
+    });
+
+    const room = span - 0.5;
+    const sum = measured.reduce((a, m) => a + m.along, 0);
+    let kept = measured;
+    if (sum > room) {
+      // Too long for the wall: keep what fits, from the left.
+      let used = 0;
+      kept = [];
+      for (const m of measured) {
+        if (used + m.along > room) break;
+        kept.push(m);
+        used += m.along;
+      }
+      if (kept.length === 0) kept = [measured[0]];
+    }
+
+    const keptSum = kept.reduce((a, m) => a + m.along, 0);
+    const gaps = Math.max(0, kept.length - 1);
+    const gap = gaps > 0 ? Math.max(0.08, Math.min(0.4, (room - keptSum) / gaps)) : 0;
+
+    let cursor = -keptSum / 2;
+    for (const m of kept) {
+      const centre = cursor + m.along / 2 + rng.float(-0.06, 0.06);
+      cursor += m.along + gap;
+      const depth = m.depth + 0.05;
+      let x = 0;
+      let z = 0;
+      if (geometry.along === 'x') {
+        x = centre;
+        z = run.side === 'north' ? -d / 2 + depth : d / 2 - depth;
+      } else {
+        x = run.side === 'west' ? -w / 2 + depth : w / 2 - depth;
+        z = centre;
+      }
+      out.push({
+        kind: m.item.kind,
+        x,
+        z,
+        rotY: geometry.rotY + (m.item.turn ?? 0),
+        scale: m.item.scale,
+        y: m.item.y,
+        clutter: m.item.clutter,
+      });
+      placed.push({
+        kind: m.item.kind,
+        x,
+        z,
+        rotY: geometry.rotY + (m.item.turn ?? 0),
+        y0: m.item.y ?? 0,
+        scale: m.item.scale ?? 1,
+        top: halfOf(m.item.kind).y * 2 * (m.item.scale ?? 1),
+      });
+    }
+  }
+
+  for (const item of spec.centre ?? []) {
+    const x = (item.x ?? 0) + rng.float(-0.12, 0.12);
+    const z = (item.z ?? 0) + rng.float(-0.12, 0.12);
+    const rotY = item.rotY ?? rng.float(-0.22, 0.22);
+    out.push({
+      kind: item.kind,
+      x,
+      z,
+      rotY,
+      scale: item.scale,
+      y: item.y,
+      clutter: item.clutter,
+    });
+    placed.push({
+      kind: item.kind,
+      x,
+      z,
+      rotY,
+      y0: item.y ?? 0,
+      scale: item.scale ?? 1,
+      top: halfOf(item.kind).y * 2 * (item.scale ?? 1),
+    });
+  }
+
+  const grid = spec.grid;
+  if (grid) {
+    const areaW = w * 0.6;
+    const areaD = d * 0.58;
+    const ox = (grid.at?.x ?? 0) * Math.max(0, w / 2 - areaW / 2);
+    const oz = (grid.at?.z ?? 0) * Math.max(0, d / 2 - areaD / 2);
+    const stepX = grid.cols > 1 ? areaW / (grid.cols - 1) : 0;
+    const stepZ = grid.rows > 1 ? areaD / (grid.rows - 1) : 0;
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        const x = ox + (grid.cols > 1 ? -areaW / 2 + c * stepX : 0);
+        const z = oz + (grid.rows > 1 ? -areaD / 2 + r * stepZ : 0);
+        out.push({
+          kind: grid.kind,
+          x,
+          z,
+          rotY: 0,
+          scale: grid.scale,
+        });
+        placed.push({
+          kind: grid.kind,
+          x,
+          z,
+          rotY: 0,
+          y0: 0,
+          scale: grid.scale ?? 1,
+          top: halfOf(grid.kind).y * 2 * (grid.scale ?? 1),
+        });
+        if (grid.with) {
+          out.push({
+            kind: grid.with.kind,
+            x: x + (grid.with.dx ?? 0),
+            z: z + (grid.with.dz ?? 0),
+            rotY: grid.with.rotY ?? 0,
+            scale: grid.with.scale,
+            clutter: grid.with.clutter,
+          });
+        }
+      }
+    }
+  }
+
+  // Whether a placed piece of furniture survives downstream placement.
+  // buildProps (generator) drops what is oversized for the room, what
+  // blocks a doorway and what overlaps something placed before it; hero
+  // furniture is never density-thinned and throwables are exempt, so
+  // those three checks are the whole story. Anything that hosts small
+  // things must pass here first, or the small things are left floating
+  // at the top of a host that was dropped after furnish() returned.
+  const survives = (p: (typeof placed)[number]): boolean => {
+    const half = halfOf(p.kind);
+    const cos = Math.abs(Math.cos(p.rotY));
+    const sin = Math.abs(Math.sin(p.rotY));
+    const hx = (cos * half.x + sin * half.z) * p.scale;
+    const hz = (sin * half.x + cos * half.z) * p.scale;
+    if (hx > w / 2 - 0.12 || hz > d / 2 - 0.12) return false;
+    const cx = Math.max(-(w / 2 - hx - 0.12), Math.min(w / 2 - hx - 0.12, p.x));
+    const cz = Math.max(-(d / 2 - hz - 0.12), Math.min(d / 2 - hz - 0.12, p.z));
+    if (ctx.doors.some((door) => Math.hypot(door.x - cx, door.z - cz) < hx + 0.85))
+      return false;
+    const before = placed.indexOf(p);
+    for (let i = 0; i < before; i++) {
+      const o = placed[i];
+      const oh = halfOf(o.kind);
+      const oc = Math.abs(Math.cos(o.rotY));
+      const os = Math.abs(Math.sin(o.rotY));
+      const ohx = (oc * oh.x + os * oh.z) * o.scale;
+      const ohz = (os * oh.x + oc * oh.z) * o.scale;
+      if (Math.abs(cx - o.x) >= hx + ohx + 0.04) continue;
+      if (Math.abs(cz - o.z) >= hz + ohz + 0.04) continue;
+      if (p.y0 >= o.y0 + o.top - 0.01 || o.y0 >= p.y0 + p.top - 0.01) continue;
+      return false;
+    }
+    return true;
+  };
+
+  // The small things that lie about.
+  //
+  // These are what a ghost picks up and throws, so they are never thinned
+  // out: a room the Poltergeist hunts has to hold something worth throwing.
+  for (const item of spec.clutter ?? []) {
+    const count = Math.max(1, Math.floor(item.count ?? 1));
+    for (let n = 0; n < count; n++) {
+      let x = item.dx ?? 0;
+      let z = item.dz ?? 0;
+      let y = item.y;
+      if (item.byDoor && ctx.doors.length > 0) {
+        const door = ctx.doors[n % ctx.doors.length];
+        x = door.x + rng.float(-0.35, 0.35);
+        z = door.z + rng.float(-0.35, 0.35);
+        y = 0;
+      } else if (item.on) {
+        const host = placed.find((p) => p.kind === item.on && survives(p));
+        if (!host) continue;
+        x = host.x + (item.dx ?? 0);
+        z = host.z + (item.dz ?? 0);
+        if (y === undefined) y = host.top;
+      }
+      if (y === undefined) y = 0;
+      out.push({
+        kind: item.kind,
+        x: x + (item.on ? 0 : rng.float(-0.06, 0.06)),
+        z: z + (item.on ? 0 : rng.float(-0.06, 0.06)),
+        rotY: item.rotY ?? rng.float(0, 6.28),
+        y,
+        clutter: true,
+      });
+    }
+  }
+
+  // The scatter: small things on the furniture and along the walls, so a room
+  // reads lived-in at eye level and not as hero pieces in a void. Placement
+  // reuses the placed-furniture list above: surface items snap to a host's
+  // top inside a conservative radius (the hosts are rotated), floor items
+  // keep clear of every footprint and doorway. Anything that cannot be
+  // placed cleanly after a few tries is simply left out.
+  const SURFACE_HOSTS = [
+    'coffee_table',
+    'dining_table',
+    'desk',
+    'bookshelf',
+    'dresser',
+    'nightstand',
+    'workbench',
+  ];
+  const SURFACE_KINDS = ['book', 'cup', 'plate', 'bottle', 'can'];
+  const FLOOR_KINDS = ['shoe', 'book', 'can', 'bottle'];
+  const SIDES = ['north', 'south', 'east', 'west'] as const;
+  const clearOfDoors = (x: number, z: number, dist: number): boolean =>
+    ctx.doors.every((door) => Math.hypot(door.x - x, door.z - z) > dist);
+  const hosts = placed.filter((p) => SURFACE_HOSTS.includes(p.kind) && survives(p));
+  const onTop: Array<{ x: number; z: number; r: number; top: number }> = [];
+  const onFloor: Array<{ x: number; z: number; r: number }> = [];
+  // Per-map scatter targets, capped by draw calls: every scattered thing is
+  // its own draw call, so calls are the binding budget, not triangles.
+  // Measured worst-seed maxima (3 seeds): brownstone 180 calls / 235,260
+  // tris at target 4 (triangle headroom allowed 4; calls bound it there,
+  // one more per room breaches), sunny_meadows 177 calls at its unchanged
+  // target 3 (bound at baseline, before any raise), maple_lodge 175 at the
+  // default 6. The rule held throughout: at least 10% call headroom
+  // (180 of 200) and 21% triangle headroom on every map.
+  const SCATTER_BY_MAP: Record<string, number> = {
+    brownstone: 4,
+    sunny_meadows: 3,
+    prison: 4,
+    bleasdale: 4,
+    tanglewood: 7,
+    grafton: 7,
+    point_hope: 7,
+  };
+  const target = Math.max(1, (SCATTER_BY_MAP[ctx.mapId] ?? 6) + rng.int(-1, 1));
+  let scattered = 0;
+  for (let attempt = 0; attempt < target * 4 && scattered < target; attempt++) {
+    if (hosts.length > 0 && rng.float() < 0.6) {
+      const host = hosts[rng.int(0, hosts.length - 1)];
+      const kind = SURFACE_KINDS[rng.int(0, SURFACE_KINDS.length - 1)];
+      const itemHalf = halfOf(kind);
+      const itemR = Math.max(itemHalf.x, itemHalf.z);
+      const hostHalf = halfOf(host.kind);
+      const reach = Math.min(hostHalf.x, hostHalf.z) - itemR - 0.03;
+      if (reach < 0) continue;
+      const x = host.x + rng.float(-reach, reach);
+      const z = host.z + rng.float(-reach, reach);
+      const blocked = onTop.some(
+        (o) =>
+          Math.abs(o.top - host.top) < 0.02 &&
+          Math.hypot(o.x - x, o.z - z) < o.r + itemR + 0.03,
+      );
+      if (blocked) continue;
+      out.push({ kind, x, z, rotY: rng.float(0, 6.28), y: host.top, clutter: true });
+      onTop.push({ x, z, r: itemR, top: host.top });
+      scattered++;
+    } else {
+      const side = SIDES[rng.int(0, 3)];
+      const geometry = WALL_GEOMETRY[side];
+      const span = geometry.along === 'x' ? w : d;
+      const kind = FLOOR_KINDS[rng.int(0, FLOOR_KINDS.length - 1)];
+      const itemHalf = halfOf(kind);
+      const itemR = Math.max(itemHalf.x, itemHalf.z);
+      const along = rng.float(-span / 2 + 0.45, span / 2 - 0.45);
+      const x =
+        geometry.along === 'x'
+          ? along
+          : (side === 'west' ? -w / 2 : w / 2) +
+            (side === 'west' ? itemR + 0.05 : -itemR - 0.05);
+      const z =
+        geometry.along === 'x'
+          ? (side === 'north' ? -d / 2 : d / 2) +
+            (side === 'north' ? itemR + 0.05 : -itemR - 0.05)
+          : along;
+      if (!clearOfDoors(x, z, 0.75)) continue;
+      const blocked =
+        placed.some((p) => {
+          const ph = halfOf(p.kind);
+          return Math.hypot(p.x - x, p.z - z) < Math.max(ph.x, ph.z) + itemR + 0.04;
+        }) || onFloor.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + itemR + 0.04);
+      if (blocked) continue;
+      out.push({ kind, x, z, rotY: rng.float(0, 6.28), y: 0, clutter: true });
+      onFloor.push({ x, z, r: itemR });
+      scattered++;
+    }
+  }
+
+  // One picture on a wall the doors leave alone, where the layout did not
+  // already hang one.
+  const hasPicture = (spec.walls ?? []).some((run) =>
+    run.items.some(
+      (i) => i.kind === 'picture' || i.kind === 'mirror' || i.kind === 'blackboard',
+    ),
+  );
+  if (!hasPicture) {
+    const picHalf = halfOf('picture');
+    const start = rng.int(0, 3);
+    let hung = false;
+    for (let s = 0; s < 4 && !hung; s++) {
+      const side = SIDES[(start + s) % 4];
+      const geometry = WALL_GEOMETRY[side];
+      const span = geometry.along === 'x' ? w : d;
+      const inset = (geometry.along === 'x' ? picHalf.z : picHalf.x) + 0.03;
+      for (
+        let a = -span / 2 + 0.9 + rng.float(0, 0.5);
+        a <= span / 2 - 0.9;
+        a += 0.55
+      ) {
+        const x =
+          geometry.along === 'x' ? a : side === 'west' ? -w / 2 + inset : w / 2 - inset;
+        const z =
+          geometry.along === 'x'
+            ? side === 'north'
+              ? -d / 2 + inset
+              : d / 2 - inset
+            : a;
+        if (!clearOfDoors(x, z, 1.4)) continue;
+        const behindTall = placed.some(
+          (p) => p.top > 1.45 && Math.hypot(p.x - x, p.z - z) < 0.85,
+        );
+        if (behindTall) continue;
+        out.push({ kind: 'picture', x, z, rotY: geometry.rotY, y: 1.65 });
+        hung = true;
+        break;
+      }
+    }
+  }
+
+  out.push(lamp(spec.lamp?.x ?? 0, spec.lamp?.z ?? 0));
+  return out;
 }
 
 const lampY = CEIL_HEIGHT - 0.55;
@@ -2105,578 +3396,931 @@ function lamp(x: number, z: number): PropBlueprint {
   return { kind: 'ceiling_lamp', x, z, rotY: 0, y: lampY };
 }
 
-/** Keeps a blueprint inside the room (used by the generator as a final clamp). */
-export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
+/**
+ * The recipes of the rooms.
+ *
+ * Every archetype the maps use is here, and each one says what the room is
+ * for and what stands in it. The rooms a place shares with another place —
+ * the corridor, the bathroom, the cell — change with the place: a school
+ * corridor is a corridor of lockers and a prison cell has a bunk and a
+ * toilet, while the same cell in an institution is padded.
+ */
+export const FURNISHINGS: Record<string, PlaceFurnishing> = {
+  /* --- the house and the rooms of a home --- */
   foyer: {
     name: 'Foyer',
+    purpose: 'The way in: a bench, a coat stand and the door to the street.',
     surface: 'tile',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'rug', x: 0, z: 0.3, rotY: 0 });
-      out.push({ kind: 'dresser', x: -w / 2 + 0.35, z: -d / 2 + 0.3, rotY: 0 });
-      out.push({
-        kind: 'picture',
-        x: -w / 2 + 0.35,
-        z: -d / 2 + 0.07,
-        rotY: 0,
-        y: 1.65,
-      });
-      out.push({
-        kind: 'candles',
-        x: -w / 2 + 0.35,
-        z: -d / 2 + 0.3,
-        rotY: 0,
-        y: 0.84,
-      });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.45,
-        z: -d / 2 + 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.45,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'west', items: [{ kind: 'dresser' }, { kind: 'plant' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'bench', z: -1.25, rotY: 0 },
+      { kind: 'coat_stand', x: 0.55, z: -0.2, rotY: 0 },
+      { kind: 'rug', z: 1.2, scale: 0.6, rotY: 0 },
+    ],
+    clutter: [{ kind: 'shoe', byDoor: true }],
   },
-  hallway: {
+  hallway: (style) => ({
     name: 'Hallway',
-    surface: 'wood',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'rug', x: 0, z: 0, rotY: 0, scale: 0.6 });
-      out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.6 });
-      out.push({ kind: 'picture', x: 0, z: d / 2 - 0.06, rotY: Math.PI, y: 1.6 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.4,
-        z: -d / 2 + 0.45,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
+    purpose:
+      style === 'school'
+        ? 'A school corridor: a bank of lockers and a notice board.'
+        : style === 'hospital'
+          ? 'A ward corridor: a trolley, a bench and painted walls.'
+          : style === 'prison'
+            ? 'A prison corridor: a bench, a gate and a strip light.'
+            : 'The spine of the house: a long runner and pictures.',
+    surface:
+      style === 'school' || style === 'hospital' || style === 'prison'
+        ? 'tile'
+        : 'wood',
+    walls:
+      style === 'school'
+        ? [
+            {
+              side: 'north',
+              items: [{ kind: 'locker' }, { kind: 'locker' }, { kind: 'locker' }],
+            },
+            { side: 'south', items: [{ kind: 'picture', y: 1.6 }] },
+          ]
+        : style === 'hospital'
+          ? [
+              { side: 'north', items: [{ kind: 'shelf' }] },
+              { side: 'south', items: [{ kind: 'bench' }] },
+            ]
+          : style === 'prison'
+            ? [
+                { side: 'north', items: [{ kind: 'bench' }] },
+                { side: 'south', items: [{ kind: 'locker' }] },
+              ]
+            : [
+                {
+                  side: 'north',
+                  items: [
+                    { kind: 'picture', y: 1.6 },
+                    { kind: 'picture', y: 1.6 },
+                  ],
+                },
+              ],
+    centre: [{ kind: 'runner', rotY: 0 }],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  }),
   living_room: {
     name: 'Living Room',
+    purpose:
+      'Where the household sits: a sofa facing the fire, chairs and a low table.',
     surface: 'carpet',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'rug', x: 0, z: 0.35, rotY: 0, scale: 1.15 });
-      out.push({ kind: 'sofa', x: 0, z: -d / 2 + 0.55, rotY: 0 });
-      out.push({ kind: 'coffee_table', x: 0, z: -d / 2 + 1.55, rotY: 0 });
-      out.push({
-        kind: 'armchair',
-        x: -w / 2 + 0.65,
-        z: 0.5,
-        rotY: Math.PI / 2 + 0.35,
-      });
-      out.push({ kind: 'television', x: w / 2 - 0.22, z: 0.1, rotY: -Math.PI / 2 });
-      out.push({
-        kind: 'bookshelf',
-        x: -w / 2 + 0.22,
-        z: d / 2 - 0.6,
-        rotY: Math.PI / 2,
-      });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'north', items: [{ kind: 'plant' }] },
+      { side: 'east', items: [{ kind: 'television' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'rug', z: 0.8, scale: 1.1, rotY: 0 },
+      { kind: 'coffee_table', z: 0.5 },
+      { kind: 'armchair', x: -1.5, z: 0.7, rotY: 0.9 },
+      { kind: 'sofa', z: -1.2, rotY: 0 },
+      { kind: 'side_table', x: 1.7, z: -1.2, rotY: 0 },
+    ],
+    clutter: [
+      { kind: 'cup', on: 'coffee_table', dx: 0.12, dz: 0.05 },
+      { kind: 'book', on: 'bookshelf', dx: 0.15, dz: 0.2 },
+    ],
   },
   dining_room: {
     name: 'Dining Room',
+    purpose: 'Where the family eats: a long table and chairs around it.',
     surface: 'wood',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'dining_table', x: 0, z: 0, rotY: 0 });
-      const seats = 6;
-      for (let i = 0; i < seats; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const idx = Math.floor(i / 2);
-        out.push({
-          kind: 'chair',
-          x: side * 0.68,
-          z: -0.62 + idx * 0.62,
-          rotY: side > 0 ? Math.PI : 0,
-        });
-      }
-      out.push({ kind: 'dresser', x: -w / 2 + 0.32, z: -d / 2 + 0.3, rotY: 0 });
-      out.push({ kind: 'plate', x: -0.3, z: -0.12, rotY: rng.float(0, 6.28), y: 0.76 });
-      out.push({ kind: 'plate', x: 0.34, z: 0.16, rotY: rng.float(0, 6.28), y: 0.76 });
-      out.push({ kind: 'candles', x: 0, z: 0, rotY: 0, y: 0.76 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.45,
-        z: d / 2 - 0.45,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'north', items: [{ kind: 'dresser' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'dining_table' },
+      { kind: 'chair', x: -1.35, z: -0.6, rotY: Math.PI },
+      { kind: 'chair', x: 1.35, z: -0.6, rotY: Math.PI },
+      { kind: 'chair', x: -1.35, z: 0.6, rotY: 0 },
+      { kind: 'chair', x: 1.35, z: 0.6, rotY: 0 },
+    ],
+    clutter: [
+      { kind: 'plate', on: 'dining_table', dx: -0.28, dz: 0.08 },
+      { kind: 'cup', on: 'dining_table', dx: 0.32, dz: -0.08 },
+    ],
   },
-  kitchen: {
+  kitchen: (style) => ({
     name: 'Kitchen',
+    purpose:
+      style === 'school'
+        ? 'The kitchen behind the canteen: ranges, sinks and a serving counter.'
+        : 'Where the food is made: a run of work surfaces, a sink, a range and a table.',
     surface: 'tile',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'sink', x: -w / 2 + 0.45, z: -d / 2 + 0.35, rotY: 0 });
-      out.push({ kind: 'stove', x: 0, z: -d / 2 + 0.35, rotY: 0 });
-      out.push({ kind: 'fridge', x: w / 2 - 0.4, z: -d / 2 + 0.38, rotY: 0 });
-      out.push({ kind: 'dresser', x: w / 2 - 0.3, z: d / 2 - 0.3, rotY: Math.PI });
-      out.push({ kind: 'dining_table', x: -w / 4, z: d / 4, rotY: 0, scale: 0.66 });
-      out.push({ kind: 'chair', x: -w / 4 - 0.52, z: d / 4, rotY: Math.PI / 2 });
-      out.push({ kind: 'chair', x: -w / 4 + 0.52, z: d / 4, rotY: -Math.PI / 2 });
-      out.push({ kind: 'can', x: w / 4, z: -d / 2 + 0.3, rotY: 0, y: 0.94 });
-      out.push({
-        kind: 'plate',
-        x: -w / 4,
-        z: d / 4,
-        rotY: rng.float(0, 6.28),
-        y: 0.51,
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
+    walls:
+      style === 'school'
+        ? [
+            {
+              side: 'north',
+              items: [
+                { kind: 'sink' },
+                { kind: 'shelf' },
+                { kind: 'counter' },
+                { kind: 'stove' },
+              ],
+            },
+            { side: 'east', items: [{ kind: 'dresser' }] },
+          ]
+        : [
+            {
+              side: 'north',
+              items: [
+                { kind: 'sink' },
+                { kind: 'stove' },
+                { kind: 'counter' },
+                { kind: 'fridge' },
+              ],
+            },
+            { side: 'east', items: [{ kind: 'dresser' }] },
+            { side: 'west', items: [{ kind: 'shelf' }] },
+          ],
+    centre: [
+      { kind: 'dining_table', x: -0.7, z: 0.9, scale: 0.7 },
+      { kind: 'chair', x: -1.35, z: 0.9, rotY: Math.PI / 2 },
+      { kind: 'chair', x: -0.05, z: 0.9, rotY: -Math.PI / 2 },
+    ],
+    clutter: [
+      { kind: 'can', on: 'dresser', dx: 0.2, dz: 0.05 },
+      { kind: 'bottle', on: 'sink', dx: 0.12, dz: 0 },
+    ],
+  }),
   bedroom: {
     name: 'Bedroom',
+    purpose: 'Where someone sleeps: a bed, a wardrobe and a lamp beside it.',
     surface: 'wood',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'bed', x: 0, z: -d / 2 + 1.15, rotY: 0 });
-      out.push({ kind: 'nightstand', x: -1.05, z: -d / 2 + 0.3, rotY: 0 });
-      out.push({ kind: 'nightstand', x: 1.05, z: -d / 2 + 0.3, rotY: 0 });
-      out.push({ kind: 'candles', x: -1.05, z: -d / 2 + 0.3, rotY: 0, y: 0.58 });
-      out.push({ kind: 'wardrobe', x: w / 2 - 0.35, z: d / 4, rotY: -Math.PI / 2 });
-      out.push({ kind: 'dresser', x: -w / 2 + 0.3, z: d / 2 - 0.3, rotY: Math.PI });
-      out.push({ kind: 'rug', x: 0, z: d / 2 - 0.9, rotY: 0, scale: 0.8 });
-      out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.9 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.5,
-        z: d / 2 - 0.45,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'bed' }, { kind: 'nightstand' }, { kind: 'nightstand' }],
+      },
+      { side: 'east', items: [{ kind: 'wardrobe' }] },
+      { side: 'west', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'rug', z: 1.3, scale: 0.8 }],
+    clutter: [
+      { kind: 'shoe', byDoor: true },
+      { kind: 'book', on: 'nightstand', dx: 0, dz: 0.12 },
+    ],
   },
-  bathroom: {
+  master_bedroom: {
+    name: 'Master Bedroom',
+    purpose: 'The best room in the house: a wide bed, a wardrobe and a dressing table.',
+    surface: 'wood',
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'bed', scale: 1.05 }, { kind: 'nightstand' }],
+      },
+      { side: 'east', items: [{ kind: 'wardrobe' }] },
+      { side: 'west', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [
+      { kind: 'rug', z: 1.4, scale: 1 },
+      { kind: 'armchair', x: 1.4, z: 0.8, rotY: -0.8 },
+    ],
+    clutter: [
+      { kind: 'book', on: 'nightstand', dx: 0, dz: 0.1 },
+      { kind: 'shoe', byDoor: true },
+    ],
+  },
+  bathroom: (style) => ({
     name: 'Bathroom',
+    purpose:
+      style === 'prison'
+        ? 'Where they wash: a shower, a basin and a toilet.'
+        : style === 'school'
+          ? 'A school washroom: rows of basins and cubicles.'
+          : style === 'hospital'
+            ? 'A ward washroom: tiled basins and a row of toilets.'
+            : 'Where someone washes: a bath, a basin and a mirror.',
     surface: 'tile',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'bathtub', x: 0, z: -d / 2 + 0.45, rotY: 0 });
-      out.push({ kind: 'toilet', x: w / 2 - 0.5, z: -d / 2 + 0.5, rotY: Math.PI });
-      out.push({ kind: 'sink_basin', x: -w / 2 + 0.4, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'shower', x: w / 2 - 0.55, z: d / 2 - 0.55, rotY: Math.PI });
-      out.push({ kind: 'picture', x: -w / 2 + 0.06, z: 0, rotY: Math.PI / 2, y: 1.55 });
-      out.push({ kind: 'candles', x: -w / 2 + 0.4, z: 0, rotY: 0, y: 0.9 });
-      out.push({ kind: 'rug', x: -w / 2 + 0.4, z: 0.8, rotY: 0, scale: 0.45 });
-      if (rng.bool(0.4))
-        out.push({ kind: 'bottle', x: w / 2 - 0.5, z: -d / 2 + 0.5, rotY: 0, y: 0.9 });
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
+    walls:
+      style === 'prison'
+        ? [
+            { side: 'north', items: [{ kind: 'shower' }] },
+            { side: 'east', items: [{ kind: 'toilet' }] },
+            { side: 'west', items: [{ kind: 'sink_basin' }] },
+            { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
+          ]
+        : style === 'school' || style === 'hospital'
+          ? [
+              {
+                side: 'north',
+                items: [
+                  { kind: 'sink_basin' },
+                  { kind: 'sink_basin' },
+                  { kind: 'toilet' },
+                ],
+              },
+              { side: 'east', items: [{ kind: 'toilet' }] },
+              { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
+            ]
+          : [
+              { side: 'east', items: [{ kind: 'toilet' }] },
+              { side: 'west', items: [{ kind: 'sink_basin' }] },
+              { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
+            ],
+    centre:
+      style === 'prison' || style === 'school' || style === 'hospital'
+        ? [{ kind: 'rug', clutter: true }]
+        : [{ kind: 'bathtub', rotY: 0 }],
+    clutter: [{ kind: 'bottle', on: 'sink_basin' }],
+  }),
   study: {
     name: 'Study',
+    purpose: 'Where someone reads and writes: a desk, a chair and books.',
     surface: 'wood',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'desk', x: -w / 2 + 0.55, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'chair', x: -w / 2 + 1.25, z: 0, rotY: -Math.PI / 2 });
-      out.push({
-        kind: 'bookshelf',
-        x: w / 2 - 0.2,
-        z: -d / 2 + 0.4,
-        rotY: -Math.PI / 2,
-      });
-      out.push({
-        kind: 'bookshelf',
-        x: w / 2 - 0.2,
-        z: d / 2 - 0.4,
-        rotY: -Math.PI / 2,
-      });
-      out.push({ kind: 'armchair', x: w / 4, z: d / 4, rotY: Math.PI * 0.75 });
-      out.push({ kind: 'coffee_table', x: w / 4 - 0.7, z: d / 4 - 0.3, rotY: 0.2 });
-      out.push({ kind: 'rug', x: w / 4, z: d / 4, rotY: 0, scale: 0.75 });
-      out.push({
-        kind: 'plant',
-        x: -w / 2 + 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }, { kind: 'bookshelf' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'chair', x: -0.2, z: 1.3, rotY: Math.PI },
+      { kind: 'armchair', x: 1.3, z: 1.1, rotY: 2.4 },
+    ],
+    clutter: [
+      { kind: 'book', on: 'desk', dx: 0.22, dz: 0.08 },
+      { kind: 'cup', on: 'desk', dx: -0.34, dz: -0.1 },
+    ],
   },
   library: {
     name: 'Library',
+    purpose: 'Where the books are: shelves on three walls and a chair to read in.',
     surface: 'carpet',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({
-        kind: 'bookshelf',
-        x: -w / 2 + 0.2,
-        z: -d / 2 + 0.5,
-        rotY: Math.PI / 2,
-      });
-      out.push({
-        kind: 'bookshelf',
-        x: -w / 2 + 0.2,
-        z: d / 2 - 0.5,
-        rotY: Math.PI / 2,
-      });
-      out.push({ kind: 'bookshelf', x: w / 2 - 0.2, z: 0, rotY: -Math.PI / 2 });
-      out.push({ kind: 'armchair', x: -0.6, z: 0, rotY: Math.PI * 0.25 });
-      out.push({ kind: 'armchair', x: 0.6, z: 0, rotY: -Math.PI * 0.75 });
-      out.push({ kind: 'coffee_table', x: 0, z: 0, rotY: 0 });
-      out.push({ kind: 'rug', x: 0, z: 0, rotY: 0, scale: 0.9 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.45,
-        z: -d / 2 + 0.45,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+      { side: 'north', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'armchair', x: -0.8, z: 0, rotY: 0.9 },
+      { kind: 'armchair', x: 0.8, z: 0, rotY: -0.9 },
+      { kind: 'coffee_table' },
+    ],
+    clutter: [{ kind: 'book', on: 'bookshelf', count: 2 }],
   },
-  office: {
-    name: 'Office',
-    surface: 'carpet',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'desk', x: 0, z: -d / 2 + 0.5, rotY: 0 });
-      out.push({ kind: 'chair', x: 0, z: -d / 2 + 1.25, rotY: Math.PI });
-      out.push({ kind: 'bookshelf', x: -w / 2 + 0.2, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'dresser', x: w / 2 - 0.3, z: 0, rotY: -Math.PI / 2 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+  hobby_room: {
+    name: 'Hobby Room',
+    purpose:
+      'Where something is made: a bench, tools and a job that was never finished.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }, { kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'crate', clutter: true },
+      { kind: 'chair', x: 0.9, z: 0.6, rotY: 2.2 },
+    ],
+    clutter: [{ kind: 'can', on: 'workbench', dx: 0.2, dz: 0 }],
   },
-  garage: {
-    name: 'Garage',
-    surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'workbench', x: -w / 2 + 0.5, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'shelf', x: w / 2 - 0.25, z: -d / 2 + 0.4, rotY: -Math.PI / 2 });
-      out.push({ kind: 'crate', x: w / 4, z: d / 2 - 0.6, rotY: rng.float(0, 1.57) });
-      out.push({
-        kind: 'crate',
-        x: w / 4 + 0.7,
-        z: d / 2 - 0.6,
-        rotY: rng.float(0, 1.57),
-      });
-      out.push({ kind: 'ball', x: -w / 4, z: d / 2 - 0.5, rotY: 0 });
-      out.push({ kind: 'can', x: w / 4 + 0.2, z: d / 2 - 0.9, rotY: 0 });
-      out.push({ kind: 'bottle', x: w / 4 + 0.36, z: d / 2 - 0.9, rotY: 0 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+  work_room: {
+    name: 'Work Room',
+    purpose: 'Where the work gets done: a long bench, tools and plans.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }, { kind: 'shelf' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'desk', x: 1.2, z: 0.7, rotY: 0.5 },
+      { kind: 'chair', x: 1.2, z: 1.5, rotY: Math.PI + 0.5 },
+    ],
+    clutter: [
+      { kind: 'bottle', on: 'workbench', dx: -0.2, dz: 0 },
+      { kind: 'can', on: 'workbench', dx: 0.35, dz: 0.1 },
+    ],
+  },
+  attic: {
+    name: 'Attic',
+    purpose: 'Where the house keeps what it does not use: boxes and an old trunk.',
+    surface: 'wood',
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'shelf' }, { kind: 'crate' }, { kind: 'crate' }],
+      },
+      { side: 'west', items: [{ kind: 'wardrobe' }] },
+      { side: 'east', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [
+      { kind: 'barrel', x: 1.3, z: 0.3 },
+      { kind: 'crate', clutter: true },
+    ],
+    clutter: [{ kind: 'book', on: 'crate', dx: 0.1, dz: 0 }],
   },
   basement: {
     name: 'Basement',
+    purpose: 'Where the house keeps its cold things: shelves, crates and the boiler.',
     surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'shelf', x: -w / 2 + 0.25, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'crate', x: w / 4, z: -d / 2 + 0.6, rotY: rng.float(0, 1.57) });
-      out.push({
-        kind: 'crate',
-        x: w / 4 + 0.75,
-        z: -d / 2 + 0.6,
-        rotY: rng.float(0, 1.57),
-      });
-      out.push({ kind: 'crate', x: w / 4, z: -d / 2 + 1.35, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'urn', x: -w / 2 + 0.7, z: d / 2 - 0.7, rotY: 0 });
-      out.push({ kind: 'bone', x: 0.2, z: d / 2 - 0.4, rotY: rng.float(0, 6.28) });
-      out.push({ kind: 'bottle', x: -w / 2 + 0.5, z: d / 2 - 0.3, rotY: 0 });
-      out.push({ kind: 'can', x: -w / 2 + 0.7, z: d / 2 - 0.35, rotY: 0 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }, { kind: 'shelf' }] },
+      { side: 'west', items: [{ kind: 'boiler' }] },
+    ],
+    centre: [
+      { kind: 'barrel' },
+      { kind: 'crate', x: -1.3, clutter: true },
+      { kind: 'urn', x: 1.3, clutter: true },
+    ],
+    clutter: [{ kind: 'can', on: 'shelf', dx: 0.2, dz: 0 }],
   },
-  utility: {
+  garage: {
+    name: 'Garage',
+    purpose: 'Where the car stands: a bench, a workbench and a chest of tools.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'can', on: 'workbench', dx: 0.25, dz: 0 }],
+  },
+  utility_room: {
     name: 'Utility Room',
+    purpose: 'Where the hot water comes from: a boiler, a sink and shelves.',
     surface: 'tile',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'washer', x: -w / 2 + 0.4, z: -d / 2 + 0.4, rotY: 0 });
-      out.push({ kind: 'sink', x: w / 2 - 0.5, z: -d / 2 + 0.35, rotY: 0 });
-      out.push({ kind: 'shelf', x: w / 2 - 0.25, z: d / 2 - 0.4, rotY: -Math.PI / 2 });
-      out.push({ kind: 'crate', x: -w / 4, z: d / 2 - 0.5, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'bottle', x: w / 2 - 0.4, z: -d / 2 + 0.35, rotY: 0, y: 0.92 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'north', items: [{ kind: 'boiler' }, { kind: 'sink' }] },
+      { side: 'east', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'bottle', on: 'shelf', dx: 0.15, dz: 0 }],
   },
-  workshop: {
-    name: 'Workshop',
-    surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'workbench', x: 0, z: -d / 2 + 0.45, rotY: 0 });
-      out.push({ kind: 'shelf', x: -w / 2 + 0.25, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'crate', x: w / 3, z: d / 2 - 0.6, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'can', x: -w / 4, z: d / 2 - 0.4, rotY: 0 });
-      out.push({ kind: 'can', x: -w / 4 + 0.2, z: d / 2 - 0.45, rotY: 0 });
-      out.push({ kind: 'bottle', x: w / 3 + 0.4, z: d / 2 - 0.4, rotY: 0 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+  laundry_room: {
+    name: 'Laundry Room',
+    purpose: 'Where the washing happens: a washer, a sink and a basket.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'washer' }, { kind: 'sink' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'bottle', on: 'washer', dx: 0.12, dz: 0 }],
   },
+  pantry: {
+    name: 'Pantry',
+    purpose: 'Where the food is kept: shelves, a sack and the cold of the room.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }, { kind: 'shelf' }] },
+      { side: 'west', items: [{ kind: 'crate' }] },
+      { side: 'east', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'can', clutter: true }],
+    clutter: [
+      { kind: 'can', on: 'shelf', dx: 0.15, dz: 0 },
+      { kind: 'bottle', on: 'shelf', dx: 0.5, dz: 0.1 },
+    ],
+  },
+  stairwell: {
+    name: 'Stairwell',
+    purpose: 'The way up: a landing, a banister and a tall window.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'picture', y: 1.8 }] },
+      { side: 'west', items: [{ kind: 'plant' }] },
+    ],
+    centre: [{ kind: 'rug', scale: 0.7 }],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  },
+
+  /* --- the school --- */
   classroom: {
     name: 'Classroom',
+    purpose: 'Where they are taught: desks in rows, every row facing the board.',
     surface: 'tile',
-    layout: ({ w, d }) => {
-      const out: PropBlueprint[] = [];
-      const cols = Math.max(2, Math.floor(w / 2.2));
-      const rows = Math.max(2, Math.floor(d / 2.4));
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const x = -w / 2 + 1.1 + c * ((w - 2.2) / Math.max(1, cols - 1));
-          const z = -d / 2 + 1.2 + r * ((d - 2.4) / Math.max(1, rows - 1));
-          out.push({ kind: 'desk', x, z, rotY: 0, scale: 0.82 });
-          out.push({ kind: 'chair', x, z: z + 0.65, rotY: Math.PI, scale: 0.92 });
-        }
-      }
-      out.push({
-        kind: 'picture',
-        x: 0,
-        z: -d / 2 + 0.06,
-        rotY: 0,
-        y: 1.75,
-        scale: 1.8,
-      });
-      out.push({
-        kind: 'bookshelf',
-        x: w / 2 - 0.2,
-        z: d / 2 - 0.4,
-        rotY: -Math.PI / 2,
-      });
-      out.push(lamp(0, 0));
-      out.push(lamp(-w / 3, d / 3));
-      return out;
+    grid: {
+      kind: 'desk',
+      cols: 4,
+      rows: 3,
+      scale: 0.82,
+      with: { kind: 'chair', dz: 0.62, rotY: Math.PI, scale: 0.92 },
+      at: { z: 0.3 },
     },
+    walls: [
+      { side: 'north', items: [{ kind: 'blackboard', y: 1.55 }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    clutter: [{ kind: 'book', on: 'desk', dx: 0.18, dz: 0.05 }],
   },
-  cell: {
-    name: 'Cell',
-    surface: 'concrete',
-    layout: ({ w, d }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'bed', x: 0, z: -d / 2 + 1.0, rotY: 0, scale: 0.85 });
-      out.push({ kind: 'toilet', x: w / 2 - 0.4, z: d / 2 - 0.45, rotY: Math.PI });
-      out.push({
-        kind: 'sink_basin',
-        x: -w / 2 + 0.35,
-        z: d / 2 - 0.4,
-        rotY: Math.PI / 2,
-      });
-      out.push({
-        kind: 'shelf',
-        x: w / 2 - 0.2,
-        z: -d / 2 + 0.4,
-        rotY: -Math.PI / 2,
-        scale: 0.8,
-      });
-      out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.7 });
-      return out;
-    },
-  },
-  warehouse: {
-    name: 'Warehouse',
-    surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      for (let i = 0; i < 2; i++) {
-        out.push({
-          kind: 'shelf',
-          x: -w / 4 + i * (w / 2),
-          z: -d / 2 + 0.3,
-          rotY: 0,
-          scale: 0.9,
-        });
-        out.push({
-          kind: 'shelf',
-          x: -w / 4 + i * (w / 2),
-          z: d / 2 - 0.3,
-          rotY: 0,
-          scale: 0.9,
-        });
-      }
-      for (let i = 0; i < 4; i++) {
-        out.push({
-          kind: 'crate',
-          x: -w / 3 + (i % 2) * 0.8,
-          z: -d / 4 + Math.floor(i / 2) * 0.8,
-          rotY: rng.float(0, 1.57),
-        });
-      }
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
-  lobby: {
-    name: 'Lobby',
+  science_lab: {
+    name: 'Science Lab',
+    purpose: 'Where they experiment: benches with sinks, stools and glassware.',
     surface: 'tile',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'sofa', x: -w / 4, z: -d / 2 + 0.55, rotY: 0 });
-      out.push({ kind: 'armchair', x: w / 4, z: -d / 2 + 0.6, rotY: 0 });
-      out.push({ kind: 'coffee_table', x: 0, z: -d / 2 + 1.5, rotY: 0 });
-      out.push({ kind: 'rug', x: 0, z: -d / 2 + 1.5, rotY: 0 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push({
-        kind: 'plant',
-        x: -w / 2 + 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push({ kind: 'picture', x: 0, z: d / 2 - 0.07, rotY: Math.PI, y: 1.7 });
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
-  restaurant: {
-    name: 'Restaurant',
-    surface: 'tile',
-    layout: ({ w, d }) => {
-      const out: PropBlueprint[] = [];
-      for (let i = 0; i < 2; i++) {
-        const z = -d / 4 + i * (d / 2);
-        out.push({ kind: 'dining_table', x: -w / 4, z, rotY: 0, scale: 0.85 });
-        out.push({ kind: 'chair', x: -w / 4 - 0.6, z, rotY: Math.PI / 2 });
-        out.push({ kind: 'chair', x: -w / 4 + 0.6, z, rotY: -Math.PI / 2 });
-      }
-      out.push({ kind: 'dresser', x: w / 2 - 0.3, z: 0, rotY: -Math.PI / 2 });
-      out.push(lamp(-w / 4, -d / 4));
-      out.push(lamp(-w / 4, d / 4));
-      return out;
-    },
-  },
-  nursery: {
-    name: 'Nursery',
-    surface: 'carpet',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'crib', x: -w / 4, z: -d / 4, rotY: 0 });
-      out.push({
-        kind: 'dresser',
-        x: w / 2 - 0.3,
-        z: -d / 2 + 0.3,
-        rotY: -Math.PI / 2,
-      });
-      out.push({ kind: 'rug', x: 0, z: d / 4, rotY: 0, scale: 0.8 });
-      out.push({ kind: 'chair', x: -w / 4 + 0.7, z: -d / 4 + 0.6, rotY: 0.5 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.45,
-        z: d / 2 - 0.45,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
-  },
-  shower_room: {
-    name: 'Shower Room',
-    surface: 'tile',
-    layout: ({ w, d }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'shower', x: -w / 2 + 0.55, z: -d / 2 + 0.55, rotY: 0 });
-      out.push({ kind: 'shower', x: w / 2 - 0.55, z: -d / 2 + 0.55, rotY: 0 });
-      out.push({ kind: 'toilet', x: w / 2 - 0.45, z: d / 2 - 0.45, rotY: Math.PI });
-      out.push({
-        kind: 'sink_basin',
-        x: -w / 2 + 0.4,
-        z: d / 2 - 0.4,
-        rotY: Math.PI / 2,
-      });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'workbench' }, { kind: 'sink' }],
+      },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [
+      { kind: 'bottle', clutter: true },
+      { kind: 'bottle', clutter: true },
+      { kind: 'chair', x: 1.1, z: 0.8, rotY: 2.6 },
+    ],
+    clutter: [{ kind: 'bottle', on: 'workbench', dx: 0.2, dz: 0 }],
   },
   gym: {
     name: 'Gym',
+    purpose: 'For games: a bench, the balls and the smell of the floor.',
     surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'bench', x: -w / 4, z: -d / 5, rotY: 0 });
-      out.push({ kind: 'ball', x: w / 4, z: d / 4, rotY: 0 });
-      out.push({ kind: 'ball', x: w / 4, z: -d / 4, rotY: 0 });
-      out.push({ kind: 'shelf', x: -w / 2 + 0.25, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'crate', x: w / 3, z: d / 3, rotY: rng.float(0, 1.57) });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'west', items: [{ kind: 'bench' }] },
+      { side: 'north', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [
+      { kind: 'ball' },
+      { kind: 'ball', x: 0.9, z: 0.8 },
+      { kind: 'crate', clutter: true },
+    ],
+    clutter: [{ kind: 'ball', dx: 0.9, dz: 0.8 }],
+  },
+  principal_office: {
+    name: "Headmaster's Office",
+    purpose: 'Where the school is run: a desk, a chair and the files of the school.',
+    surface: 'carpet',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+      { side: 'west', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: -0.3, dz: 0.1 }],
+  },
+  cafeteria: {
+    name: 'Cafeteria',
+    purpose: 'Where the school eats: long tables and a serving counter.',
+    surface: 'tile',
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'dresser' }, { kind: 'dresser' }],
+      },
+      { side: 'east', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [
+      { kind: 'dining_table', x: -1.4, z: -0.7, scale: 0.85 },
+      { kind: 'dining_table', x: 1.4, z: 0.7, scale: 0.85 },
+      { kind: 'chair', x: -2.2, z: -0.7, rotY: Math.PI / 2 },
+      { kind: 'chair', x: 2.2, z: 0.7, rotY: -Math.PI / 2 },
+    ],
+    clutter: [
+      { kind: 'plate', on: 'dining_table', dx: -0.24, dz: 0.06 },
+      { kind: 'cup', on: 'dining_table', dx: 0.28, dz: -0.06 },
+    ],
+  },
+  locker_room: {
+    name: 'Locker Room',
+    purpose: 'Where the school keeps its kit: banks of lockers and a bench.',
+    surface: 'concrete',
+    walls: [
+      {
+        side: 'north',
+        items: [{ kind: 'locker' }, { kind: 'locker' }, { kind: 'locker' }],
+      },
+      { side: 'west', items: [{ kind: 'bench' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  },
+
+  /* --- the prison --- */
+  cell_block: {
+    name: 'Cell Block',
+    purpose: 'The wing of cells: a landing, a gate and a bench in the middle.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'bench' }, { kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'locker' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  },
+  cell: (style) => ({
+    name: style === 'prison' ? 'Cell' : 'Padded Cell',
+    purpose:
+      style === 'prison'
+        ? 'A cell: a bunk, a toilet and a basin.'
+        : 'A padded cell: a bed, a basin and walls that give.',
+    surface: 'concrete',
+    walls:
+      style === 'prison'
+        ? [
+            { side: 'north', items: [{ kind: 'bed', scale: 0.85 }] },
+            { side: 'east', items: [{ kind: 'toilet' }] },
+            { side: 'west', items: [{ kind: 'sink_basin' }] },
+          ]
+        : [
+            { side: 'north', items: [{ kind: 'bed', scale: 0.9 }] },
+            { side: 'west', items: [{ kind: 'sink_basin' }] },
+          ],
+    centre: [{ kind: 'picture', y: 1.7, clutter: true }],
+    clutter: [{ kind: 'cup', on: 'sink_basin' }],
+  }),
+  guard_office: {
+    name: "Guard's Office",
+    purpose: "The guard's desk: a desk, a chair and a board of keys.",
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'east', items: [{ kind: 'locker' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: 0.3, dz: 0.1 }],
+  },
+  warden_office: {
+    name: "Warden's Office",
+    purpose: "The warden's room: a desk, a filing cabinet and the keys of the prison.",
+    surface: 'carpet',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+      { side: 'east', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: -0.25, dz: 0.12 }],
+  },
+  visitation_room: {
+    name: 'Visitation Room',
+    purpose:
+      'Where families meet: a table with chairs on both sides and a wire between.',
+    surface: 'tile',
+    walls: [{ side: 'north', items: [{ kind: 'shelf' }] }],
+    centre: [
+      { kind: 'dining_table', scale: 0.8 },
+      { kind: 'chair', x: -1.1, z: -0.5, rotY: Math.PI },
+      { kind: 'chair', x: -1.1, z: 0.5, rotY: Math.PI },
+      { kind: 'chair', x: 1.1, z: -0.5, rotY: 0 },
+      { kind: 'chair', x: 1.1, z: 0.5, rotY: 0 },
+    ],
+    clutter: [{ kind: 'cup', on: 'dining_table', dx: 0.3, dz: 0.1 }],
+  },
+  infirmary: {
+    name: 'Infirmary',
+    purpose: 'Where the sick are treated: beds, a trolley and a screen.',
+    surface: 'tile',
+    walls: [
+      { side: 'west', items: [{ kind: 'bed' }, { kind: 'bed' }] },
+      { side: 'north', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'chair', x: 1.2, z: 0.6, rotY: 2.4 }],
+    clutter: [{ kind: 'bottle', on: 'shelf', dx: 0.15, dz: 0 }],
+  },
+  security_office: {
+    name: 'Security Office',
+    purpose: 'The control room: a bank of screens and a chair that never rests.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'east', items: [{ kind: 'television' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: 0.28, dz: -0.1 }],
+  },
+  yard: {
+    name: 'Yard',
+    purpose: 'The open yard: a bench, a crate and the light of the moon.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'bench' }] },
+      { side: 'west', items: [{ kind: 'crate' }] },
+    ],
+    centre: [{ kind: 'plant', clutter: true }],
+    clutter: [{ kind: 'ball', dx: 1.1, dz: 1.0 }],
+  },
+
+  /* --- the farm --- */
+  barn: {
+    name: 'Barn',
+    purpose: 'The big shed: hay, a bench and the smell of the animals.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'crate' }, { kind: 'crate' }] },
+      { side: 'west', items: [{ kind: 'workbench' }] },
+      { side: 'east', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'urn', clutter: true }],
+    clutter: [{ kind: 'can', on: 'workbench', dx: 0.22, dz: 0 }],
+  },
+  stable: {
+    name: 'Stable',
+    purpose: 'Where the animals stand: stalls, a tack bench and a lantern.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'workbench' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'can', on: 'workbench', dx: 0.18, dz: 0.1 }],
+  },
+  greenhouse: {
+    name: 'Greenhouse',
+    purpose: 'Where the plants grow: benches of pots and a water butt.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }, { kind: 'shelf' }] },
+      { side: 'west', items: [{ kind: 'plant' }, { kind: 'plant' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'bottle', on: 'shelf', dx: 0.16, dz: 0 }],
+  },
+  chicken_coop: {
+    name: 'Chicken Coop',
+    purpose: 'Where the hens live: nesting boxes and a perch.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }] },
+      { side: 'east', items: [{ kind: 'crate' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'can', on: 'shelf', dx: 0.15, dz: 0 }],
+  },
+  hayloft: {
+    name: 'Hayloft',
+    purpose: 'Where the hay is kept: bales and a hatch to the loft.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'crate' }, { kind: 'crate' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'book', on: 'shelf', dx: 0.12, dz: 0.1 }],
+  },
+
+  /* --- the camp --- */
+  campsite: {
+    name: 'Campsite',
+    purpose: 'A pitch: a fire ring, a tent and a log to sit on.',
+    surface: 'gravel',
+    walls: [
+      { side: 'north', items: [{ kind: 'tent' }] },
+      { side: 'east', items: [{ kind: 'bench' }] },
+    ],
+    centre: [{ kind: 'campfire', clutter: false }],
+    clutter: [{ kind: 'can', on: 'bench', dx: 0.15, dz: 0 }],
+  },
+  campfire: {
+    name: 'Fire Pit',
+    purpose: 'The fire: stones, logs and the kettle that never comes off.',
+    surface: 'gravel',
+    walls: [
+      { side: 'north', items: [{ kind: 'crate' }] },
+      { side: 'west', items: [{ kind: 'bench' }] },
+    ],
+    centre: [{ kind: 'candles', y: 0.06 }],
+    clutter: [{ kind: 'can', on: 'crate', dx: 0.1, dz: 0 }],
+  },
+  cabin: {
+    name: 'Cabin',
+    purpose: 'The cabin: a stove, a bed and a table with the map on it.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'bed' }] },
+      { side: 'east', items: [{ kind: 'stove' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [{ kind: 'dining_table', scale: 0.8 }],
+    clutter: [{ kind: 'cup', on: 'dining_table', dx: 0.25, dz: 0.1 }],
+  },
+  tent: {
+    name: 'Tent',
+    purpose: 'A tent: a bedroll, a pack and a lantern that is still lit.',
+    surface: 'gravel',
+    walls: [
+      { side: 'north', items: [{ kind: 'bed', scale: 0.8 }] },
+      { side: 'east', items: [{ kind: 'crate' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'can', on: 'crate', dx: 0.1, dz: 0.05 }],
+  },
+  reception: {
+    name: 'Reception',
+    purpose: 'The desk at the gate: a counter, a rack of leaflets and a chair.',
+    surface: 'wood',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+      { side: 'west', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'book', on: 'desk', dx: 0.2, dz: 0.1 }],
+  },
+  path: {
+    name: 'Path',
+    purpose: 'The path through the trees: a signpost and a bench to rest on.',
+    surface: 'gravel',
+    walls: [
+      { side: 'north', items: [{ kind: 'bench' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'plant', clutter: true }],
+    clutter: [{ kind: 'can', on: 'bench', dx: 0.18, dz: 0 }],
+  },
+
+  /* --- the institution --- */
+  ward: {
+    name: 'Ward',
+    purpose: 'Where they are cared for: beds along the wall and a trolley.',
+    surface: 'tile',
+    walls: [
+      { side: 'west', items: [{ kind: 'bed' }, { kind: 'bed' }] },
+      { side: 'north', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [
+      { kind: 'chair', x: 1.3, z: 0.6, rotY: 2.4 },
+      { kind: 'rug', clutter: true },
+    ],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  },
+  dormitory: {
+    name: 'Dormitory',
+    purpose: 'Where they sleep in rows: beds along the wall and their lockers.',
+    surface: 'tile',
+    walls: [
+      { side: 'west', items: [{ kind: 'bed' }, { kind: 'bed' }] },
+      { side: 'east', items: [{ kind: 'locker' }, { kind: 'locker' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'shoe', byDoor: true }],
+  },
+  day_room: {
+    name: 'Day Room',
+    purpose:
+      'Where they spend the day: chairs around a table and a room that is watched.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'bookshelf' }] },
+      { side: 'east', items: [{ kind: 'television' }] },
+    ],
+    centre: [
+      { kind: 'dining_table', scale: 0.8 },
+      { kind: 'chair', x: -1.1, z: -0.5, rotY: Math.PI },
+      { kind: 'chair', x: 1.1, z: -0.5, rotY: 0 },
+      { kind: 'armchair', x: 0, z: 1.3, rotY: Math.PI },
+    ],
+    clutter: [{ kind: 'ball', dx: 1.2, dz: 1.1 }],
+  },
+  operating_room: {
+    name: 'Operating Room',
+    purpose: 'Where they operate: a table, a trolley and a lamp that never goes out.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }] },
+      { side: 'east', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [
+      { kind: 'dining_table', scale: 0.9 },
+      { kind: 'crate', clutter: true },
+    ],
+    clutter: [{ kind: 'bottle', on: 'shelf', dx: 0.14, dz: 0 }],
+  },
+  morgue: {
+    name: 'Mortuary',
+    purpose: 'Where they keep the dead: a slab, a drawer and a room that is cold.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'urn', clutter: true }],
+    clutter: [{ kind: 'bottle', on: 'workbench', dx: 0.2, dz: 0 }],
+  },
+  courtyard: {
+    name: 'Courtyard',
+    purpose: 'The open court: benches, a tree and the one place the sun reaches.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'bench' }] },
+      { side: 'west', items: [{ kind: 'plant' }, { kind: 'plant' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'ball', dx: 1.4, dz: 1.3 }],
+  },
+  nurse_station: {
+    name: 'Nurse Station',
+    purpose: 'The desk where the ward is run: a counter, a chart rack and a chair.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'east', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: 0.26, dz: 0.1 }],
+  },
+
+  /* --- rooms of the vocabulary the maps do not use yet --- */
+  office: {
+    name: 'Office',
+    purpose: 'Where the work is done: a desk, a chair and the files.',
+    surface: 'carpet',
+    walls: [
+      { side: 'north', items: [{ kind: 'desk' }] },
+      { side: 'west', items: [{ kind: 'bookshelf' }] },
+    ],
+    centre: [{ kind: 'chair', z: 1.1, rotY: Math.PI }],
+    clutter: [{ kind: 'cup', on: 'desk', dx: -0.3, dz: 0.1 }],
+  },
+  warehouse: {
+    name: 'Warehouse',
+    purpose: 'Where the stock is: shelving and crates.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'shelf' }, { kind: 'shelf' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
+    clutter: [{ kind: 'can', on: 'shelf', dx: 0.16, dz: 0 }],
+  },
+  lobby: {
+    name: 'Lobby',
+    purpose: 'Where people arrive: a sofa, a table and a plant by the door.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'sofa' }] },
+      { side: 'east', items: [{ kind: 'plant' }] },
+    ],
+    centre: [{ kind: 'rug' }, { kind: 'coffee_table' }],
+    clutter: [{ kind: 'book', on: 'bookshelf', dx: 0.15, dz: 0.1 }],
+  },
+  restaurant: {
+    name: 'Restaurant',
+    purpose: 'Where people eat: tables laid out and chairs pushed in.',
+    surface: 'tile',
+    walls: [{ side: 'east', items: [{ kind: 'dresser' }] }],
+    centre: [
+      { kind: 'dining_table', x: -2.2, z: -1.6, scale: 0.85 },
+      { kind: 'dining_table', x: -2.2, z: 1.6, scale: 0.85 },
+    ],
+  },
+  nursery: {
+    name: 'Nursery',
+    purpose: 'Where the children sleep: a crib, a chair and a rug.',
+    surface: 'carpet',
+    walls: [
+      { side: 'north', items: [{ kind: 'crib' }] },
+      { side: 'east', items: [{ kind: 'dresser' }] },
+    ],
+    centre: [{ kind: 'rug', scale: 0.8 }],
+    clutter: [{ kind: 'ball', dx: 1.0, dz: 0.9 }],
+  },
+  shower_room: {
+    name: 'Shower Room',
+    purpose: 'Where they shower: a row of cubicles and a basin.',
+    surface: 'tile',
+    walls: [
+      { side: 'north', items: [{ kind: 'shower' }, { kind: 'shower' }] },
+      { side: 'east', items: [{ kind: 'toilet' }] },
+    ],
+    centre: [],
+    clutter: [{ kind: 'plate', on: 'dining_table', dx: 0.2, dz: 0.1 }],
   },
   balcony: {
     name: 'Balcony',
+    purpose: 'A balcony: a chair, a plant and the drop.',
     surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'chair', x: -w / 4, z: 0, rotY: 0.4 });
-      out.push({ kind: 'rug', x: -w / 4, z: 0, rotY: 0, scale: 0.6 });
-      out.push({
-        kind: 'plant',
-        x: w / 2 - 0.5,
-        z: d / 2 - 0.5,
-        rotY: rng.float(0, 6.28),
-      });
-      out.push({ kind: 'crate', x: w / 3, z: -d / 3, rotY: rng.float(0, 1.57) });
-      return out;
-    },
+    walls: [{ side: 'east', items: [{ kind: 'plant' }] }],
+    centre: [{ kind: 'chair', x: -1.6, rotY: 0.4 }],
   },
   shrine: {
     name: 'Shrine',
+    purpose: 'A shrine: an urn, two candles and a picture.',
     surface: 'tile',
-    layout: ({ w, d }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'urn', x: 0, z: -d / 2 + 0.6, rotY: 0 });
-      out.push({ kind: 'candles', x: -0.5, z: -d / 2 + 0.4, rotY: 0 });
-      out.push({ kind: 'candles', x: 0.5, z: -d / 2 + 0.4, rotY: 0 });
-      out.push({ kind: 'picture', x: 0, z: -d / 2 + 0.06, rotY: 0, y: 1.8 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [{ side: 'north', items: [{ kind: 'urn' }, { kind: 'candles' }] }],
+    centre: [],
   },
   storage: {
     name: 'Storage',
+    purpose: 'Where things are stored: shelving and crates.',
     surface: 'concrete',
-    layout: ({ w, d, rng }) => {
-      const out: PropBlueprint[] = [];
-      out.push({ kind: 'shelf', x: -w / 2 + 0.25, z: 0, rotY: Math.PI / 2 });
-      out.push({ kind: 'crate', x: 0, z: 0, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'crate', x: 0.7, z: 0.1, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'crate', x: 0.35, z: 0.75, rotY: rng.float(0, 1.57) });
-      out.push({ kind: 'urn', x: w / 2 - 0.5, z: d / 2 - 0.5, rotY: 0 });
-      out.push(lamp(0, 0));
-      return out;
-    },
+    walls: [
+      { side: 'west', items: [{ kind: 'shelf' }] },
+      { side: 'north', items: [{ kind: 'crate' }] },
+    ],
+    centre: [{ kind: 'barrel' }, { kind: 'crate', x: 1.2, z: 0.4, clutter: true }],
+    clutter: [{ kind: 'can', on: 'shelf', dx: 0.15, dz: 0 }],
+  },
+  workshop: {
+    name: 'Workshop',
+    purpose: 'A workshop: a bench, tools and a bench that is in the way.',
+    surface: 'concrete',
+    walls: [
+      { side: 'north', items: [{ kind: 'workbench' }] },
+      { side: 'west', items: [{ kind: 'shelf' }] },
+    ],
+    centre: [{ kind: 'crate', clutter: true }],
   },
 };
 
@@ -2684,30 +4328,44 @@ export const ROOM_ARCHETYPES: Record<string, RoomArchetype> = {
 export const FALLBACK_ARCHETYPE: RoomArchetype = {
   name: 'Room',
   surface: 'wood',
-  layout: ({ w, d, rng }) => {
-    const out: PropBlueprint[] = [];
-    out.push({ kind: 'dresser', x: -w / 2 + 0.3, z: -d / 2 + 0.3, rotY: 0 });
-    out.push({
-      kind: 'bookshelf',
-      x: w / 2 - 0.2,
-      z: -d / 2 + 0.4,
-      rotY: -Math.PI / 2,
-    });
-    out.push({ kind: 'crate', x: w / 4, z: d / 4, rotY: rng.float(0, 1.57) });
-    out.push({
-      kind: 'plant',
-      x: w / 2 - 0.5,
-      z: d / 2 - 0.5,
-      rotY: rng.float(0, 6.28),
-    });
-    out.push(lamp(0, 0));
-    return out;
-  },
+  purpose: 'A room with nothing yet to say what it is for.',
+  layout: (ctx) =>
+    furnish(
+      {
+        name: 'Room',
+        purpose: 'A room with nothing yet to say what it is for.',
+        surface: 'wood',
+        walls: [
+          { side: 'north', items: [{ kind: 'dresser' }] },
+          { side: 'east', items: [{ kind: 'bookshelf' }] },
+        ],
+        centre: [{ kind: 'crate', clutter: true }],
+      },
+      ctx,
+    ),
 };
 
-/** Looks up a room archetype, falling back to a generic layout. */
-export function getArchetype(type: string): RoomArchetype {
-  return ROOM_ARCHETYPES[type] ?? FALLBACK_ARCHETYPE;
+/**
+ * Looks up a room archetype.
+ *
+ * The style decides the name and the recipe: a cell is a cell in a prison and
+ * a padded cell in an institution, and the floor plan says so.
+ */
+export function getArchetype(
+  type: string,
+  style: BuildingStyle = 'house',
+): RoomArchetype {
+  const spec = FURNISHINGS[type];
+  if (spec) {
+    const resolved = typeof spec === 'function' ? spec(style) : spec;
+    return {
+      name: resolved.name,
+      surface: resolved.surface,
+      purpose: resolved.purpose,
+      layout: (ctx) => furnish(resolved, ctx),
+    };
+  }
+  return FALLBACK_ARCHETYPE;
 }
 
 /* ------------------------------------------------------------ geo builder */
@@ -2876,11 +4534,15 @@ export class GeoBuilder {
       group.position.copy(obj.position);
       group.rotation.y = obj.rotY;
       group.scale.setScalar(obj.scale);
+      const bySlot = new Map<MatSlot, GeoItem[]>();
       for (const part of obj.parts) {
-        const mesh = new THREE.Mesh(
-          mergeWorldGeometries([{ geo: part.geo, color: part.color }]),
-          lib.get(part.slot),
-        );
+        const item = { geo: part.geo, color: part.color };
+        const list = bySlot.get(part.slot);
+        if (list) list.push(item);
+        else bySlot.set(part.slot, [item]);
+      }
+      for (const [slot, items] of bySlot) {
+        const mesh = new THREE.Mesh(mergeWorldGeometries(items), lib.get(slot));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         group.add(mesh);

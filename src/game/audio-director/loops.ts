@@ -2,8 +2,8 @@
  * Umbra — the audio director's continuous layers.
  *
  * These are the sounds that last: the EMF needle that rises as the ghost
- * closes in, the spirit box carrier, the heartbeat that quickens with fear,
- * the breathing and the sanity drone.
+ * closes in, the spirit box carrier, the UV lamp's hum, the heartbeat that
+ * quickens with fear, the breathing and the sanity drone.
  *
  * Rules this module obeys:
  *
@@ -13,24 +13,31 @@
  *  - The engine only hands out a long-lived handle through `playSpatial()`,
  *    so the player's own layers live on the player and follow them around.
  *    The engine's per-emitter distance model keeps them at unity gain.
+ *  - Every layer plays on the bus its place in the mix says it does: the
+ *    tools and the investigator's own body on the effects bus, the sanity
+ *    drone on the ambience bus, where it is a bed under the room.
  *  - Every layer releases its handle in `dispose()`, so the engine's live
  *    source count returns to whatever it was before the director existed.
  *
- * Depends only on src/audio/index.ts, the shared Vec3 type and the director
- * context type.
+ * Depends only on src/audio/index.ts, the shared Vec3 type, the mix table
+ * and the director context type.
  */
 
-import type { AudioEngine, AudioHandle } from '../../audio/index.js';
+import type { AudioEngine, AudioHandle, AudioSubBus } from '../../audio/index.js';
 import type { Vec3 } from '../../core/types.js';
+import { LAYER_CEILINGS, type MixLayerId } from './mix.js';
 import type { DirectorContext } from './director.js';
 
 /** The continuous layers the director owns. */
-export type LoopId = 'emf' | 'spiritbox' | 'heartbeat' | 'breathing' | 'drone';
+export type LoopId =
+  'emf' | 'spiritbox' | 'uv' | 'dots' | 'heartbeat' | 'breathing' | 'drone';
 
 /** Every loop id, in HUD order. */
 export const LOOP_IDS: readonly LoopId[] = [
   'emf',
   'spiritbox',
+  'uv',
+  'dots',
   'heartbeat',
   'breathing',
   'drone',
@@ -46,13 +53,13 @@ const EMF_MAX_DISTANCE = 3;
 const EMF_FAR_DISTANCE = 18;
 
 /** Sanity at which the heartbeat is at full urgency. */
-const SANITY_HEARTBEAT_URGENT = 40;
+export const SANITY_HEARTBEAT_URGENT = 40;
 
 /** Sanity below which breathing becomes audible. */
-const SANITY_BREATHING_ON = 45;
+export const SANITY_BREATHING_ON = 45;
 
 /** Sanity below which the sanity drone fades in. */
-const SANITY_DRONE_ON = 30;
+export const SANITY_DRONE_ON = 30;
 
 /** How far (m) the player may drift before a personal layer is re-placed. */
 const FOLLOW_EPSILON = 0.08;
@@ -61,9 +68,40 @@ const FOLLOW_EPSILON = 0.08;
 const LOOP_SOUND: Record<LoopId, string> = {
   emf: 'emfBuzz',
   spiritbox: 'spiritBox',
+  uv: 'uvHum',
+  dots: 'dotsProjector',
   heartbeat: 'heartbeat',
   breathing: 'breathing',
   drone: 'sanityDrone',
+};
+
+/**
+ * The bus each loop plays on.
+ *
+ * The tools and the investigator's own body are the effects bus. The sanity
+ * drone is on the ambience bus, because it is a bed: it is pushed down with
+ * the room when the ghost starts hunting, and it sits low enough that the
+ * investigator's own footstep is always heard over it.
+ */
+const LOOP_BUS: Record<LoopId, AudioSubBus> = {
+  emf: 'sfx',
+  spiritbox: 'sfx',
+  uv: 'sfx',
+  dots: 'sfx',
+  heartbeat: 'sfx',
+  breathing: 'sfx',
+  drone: 'ambience',
+};
+
+/** The layer of the mix each loop belongs to. */
+const LOOP_LAYER: Record<LoopId, MixLayerId> = {
+  emf: 'player',
+  spiritbox: 'player',
+  uv: 'player',
+  dots: 'player',
+  heartbeat: 'player',
+  breathing: 'player',
+  drone: 'drone',
 };
 
 function clamp01(v: number): number {
@@ -128,10 +166,12 @@ export class LoopManager {
     if (ctx.active && carrying === 'emf') {
       const level = emfLevelFor(ctx.ghost ? ctx.ghost.distance : null);
       const handle = this.ensure('emf', player.pos, 0.2);
-      handle?.setLevel?.(level);
       // Level 5 must read as clearly different from level 1: the generator
       // raises pitch, tremolo rate and brightness, this adds the weight.
-      handle?.setGain(0.2 + 0.8 * (level / 5));
+      handle?.setLevel?.(level);
+      handle?.setGain(
+        Math.min(LAYER_CEILINGS[LOOP_LAYER.emf], 0.2 + 0.8 * (level / 5)),
+      );
       this.follow('emf', player.pos);
     } else {
       this.release('emf');
@@ -148,12 +188,35 @@ export class LoopManager {
       this.release('spiritbox');
     }
 
+    /* ---------------------------------------------------------- UV lamp */
+    // The lamp hums whenever it is on, and it is the one instrument that
+    // tells you the ghost was here a moment ago.
+    if (ctx.active && carrying === 'uv') {
+      const handle = this.ensure('uv', player.pos, 0.35);
+      handle?.setLevel?.(1);
+      this.follow('uv', player.pos);
+    } else {
+      this.release('uv');
+    }
+
+    /* ----------------------------------------------------- D.O.T.S. */
+    if (ctx.active && carrying === 'dots') {
+      const handle = this.ensure('dots', player.pos, 0.35);
+      handle?.setLevel?.(1);
+      this.follow('dots', player.pos);
+    } else {
+      this.release('dots');
+    }
+
     /* ------------------------------------------------------- heartbeat */
     const ghostNear =
       ctx.active && ctx.ghost !== null && ctx.ghost.distance <= GHOST_NEAR_DISTANCE;
     if (ghostNear) {
       const urgency = clamp01((100 - player.sanity) / (100 - SANITY_HEARTBEAT_URGENT));
-      const gain = 0.02 + 0.98 * Math.pow(urgency, 1.6);
+      const gain = Math.min(
+        LAYER_CEILINGS[LOOP_LAYER.heartbeat],
+        0.02 + 0.98 * Math.pow(urgency, 1.6),
+      );
       const handle = this.ensure('heartbeat', player.pos, gain);
       // setLevel drives both the tempo (52 -> 128 bpm) and the weight of the
       // thump; the handle gain keeps it inaudible at full sanity.
@@ -165,12 +228,23 @@ export class LoopManager {
     }
 
     /* ------------------------------------------------------- breathing */
+    // The investigator's own breath: it comes up as their nerve goes, and
+    // it catches when the ghost is close. It is never in the world — it is
+    // in their head.
     const breath = clamp01((SANITY_BREATHING_ON - player.sanity) / SANITY_BREATHING_ON);
-    if (ctx.active && breath > 0) {
-      const handle = this.ensure('breathing', player.pos, 0.6 * breath);
+    const near =
+      ctx.active && ctx.ghost !== null
+        ? clamp01(1 - ctx.ghost.distance / GHOST_NEAR_DISTANCE)
+        : 0;
+    const breathGain = Math.min(
+      LAYER_CEILINGS[LOOP_LAYER.breathing],
+      0.6 * Math.max(breath, near * 0.7),
+    );
+    if (ctx.active && breathGain > 0.01) {
+      const handle = this.ensure('breathing', player.pos, breathGain);
       // Level drives the depth of the inhale and how fast the cycle runs.
-      handle?.setLevel?.(breath);
-      handle?.setGain(0.6 * breath);
+      handle?.setLevel?.(Math.max(breath, near * 0.7));
+      handle?.setGain(breathGain);
       this.follow('breathing', player.pos);
     } else {
       this.release('breathing');
@@ -179,11 +253,13 @@ export class LoopManager {
     /* ----------------------------------------------------- sanity drone */
     const drone = clamp01((SANITY_DRONE_ON - player.sanity) / SANITY_DRONE_ON);
     if (ctx.active && drone > 0) {
-      const handle = this.ensure('drone', player.pos, 0.9);
+      // The drone is a bed, so it plays on the ambience bus and it plays
+      // low: the investigator's own footstep has to be heard over it.
+      const handle = this.ensure('drone', player.pos, LAYER_CEILINGS[LOOP_LAYER.drone]);
       // The generator fades itself in with the level; the handle gain stays
       // constant so the fade is smooth.
       handle?.setLevel?.(drone);
-      handle?.setGain(0.9);
+      handle?.setGain(LAYER_CEILINGS[LOOP_LAYER.drone]);
       this.follow('drone', player.pos);
     } else {
       this.release('drone');
@@ -210,7 +286,10 @@ export class LoopManager {
 
     let handle: AudioHandle;
     try {
-      handle = audio.playSpatial(LOOP_SOUND[id], pos, { gain });
+      handle = audio.playSpatial(LOOP_SOUND[id], pos, {
+        gain,
+        bus: LOOP_BUS[id],
+      });
     } catch {
       return null;
     }
