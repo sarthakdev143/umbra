@@ -757,3 +757,59 @@ profiling, Gameplay proximity swing).
   AMD — darkness, UI, equipment, placement; free — ghosts deduction,
   van (new lane: van has NO 3D mesh today, only vanSpawn + plan box;
   building parked truck in level/van.ts + generator placement).
+
+## Round 103 — seam campaign continues, relay/audio/social landed (2026-12-24)
+
+- CI truth (supersedes the Round 102 baseline above): `51547694585` on
+  `13b3ff1` SUCCESS (proof 60/60 PASS). `51557621515` on `772fd74`
+  SUCCESS. `51566285418` on `7fd9fcc`: verify SUCCESS, proof VERIFIED
+  60/60, shots FAIL only on `17-two-investigators` (guest-inventory 30s
+  ask timeout; fixed `8240e96` by polling). `51574649399` on `8240e96`:
+  assets/lint/build SUCCESS, shots FAIL on 09 (6s game budget expired
+  in hunt hold-out), 14 (luma 9.44 vs ratio ceiling printed 9.43),
+  16 (crouch waitForFunction 30s default); verify still running at
+  this writing. Fixes committed locally `783d6c3` (12s budget, ceiled
+  printed ceiling, 120s crouch waits) — awaiting next CI verdict.
+- VAL-042/044: CLOSED by CI — `51566285418` verify passed with proof
+  VERIFIED, so the two-human payout/crucifix proofs are green on CI.
+  The Round 102 "latest CI red" line is the pre-fix baseline, kept as
+  history; the "resolved" note above is now CI-confirmed.
+- Inspectors: 38/38 pass locally (coordinator run-all), including the
+  relay pong-flood proof made deterministic (`5996bb2`: in-process
+  drive at fixed socket absorption + batched pong writes; root cause
+  was harness timing, not the relay).
+- main.ts seams landed this round (coordinator-reviewed, lanes +
+  salvage): physics-load `9472946`, audio-load `cef2e12`,
+  boot-renderer/boot-input/objective-placement `6278c91`,
+  boot-ui/start-session-wiring/enter-match-tail `9ea4053` (+ beds pin
+  retarget `7fd9fcc`), boot-sequence/start-session-build/
+  enter-match-head `1e788cc`. Remaining host functions: boot,
+  startSession, startMatch, enterMatch (head/tail placed, late-join +
+  doors still inline), frame (head/tail placed), plus thin leaveRoom/
+  ensurePhysics/cueSound-style wrappers.
+- Audio truth: repo `public/assets/audio` holds 2 mp3s; CI assets job
+  fetches 83 recordings into dist. Engine is recorded-first but cue ids
+  never matched manifest ids, so only footsteps grass/gravel played.
+  `b3ef296` adds `RECORDED_ALIASES` casting 8 more cues (door creak/
+  slam, glass break, switch click, toy drop, body fall, ghost
+  footstep, radio static) — 10 played, pinned in inspect-audio.
+  Ghost voice registers, spirit-box responses and ambience beds remain
+  synthesised by design (manifest playback block says so honestly).
+- Social beat (`25aea33`): journal chips are the team ballot; host
+  tallies one roster-validated vote per player (`ghostVote` act),
+  publishes in state; results debrief shows every vote and the team
+  pick vs the true ghost. Solo uses the same path.
+- Shots framing (`818c3a0`): 09 aims at the held ghost's floating body
+  from farther radii; 16 crouch-holds KeyC and re-aims at the candle
+  flame; 18 menu-hero pose raised/drifted onto the building wing.
+  Pixel proof rides the next CI shots run.
+- Still open: floor-plan ghost sighting is computed from host-view
+  snapshot and silently dropped in `map.ts` (needs client-local rule
+  or deletion); lobby map/difficulty/objective still native selects
+  (custom UI must keep selectOption-compatible selects); ship-blocker
+  5 real-GPU HD 4000 datum (no GPU here or on CI); ship-blocker 3
+  remainder (voices/beds synthesized — owner decision or recordings).
+- Dead lanes this round (quota/connection): boot-sequence (salvaged
+  by coordinator, pins retargeted), floor-plan, lobby selects,
+  audio inventory (done personally), evidenceNext (done personally,
+  `133e5a8`), STATE.md (this entry).
