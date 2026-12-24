@@ -984,18 +984,18 @@ section("The bot kit, wired like a player's.");
   // ghost reads both (sprintNear speed, carrying reactions), so a
   // hardcoded false/null here would make every bot walk unarmed in the
   // snapshot while it sprints and works in the world.
-  const mainSource = readFileSync('src/main.ts', 'utf8');
-  const botAt = mainSource.indexOf('The AI investigators are part of the room');
-  const botRegion = botAt >= 0 ? mainSource.slice(botAt, botAt + 700) : '';
+  const playerStatesSrc = readFileSync('src/game/player-states.ts', 'utf8');
+  const botAt = playerStatesSrc.indexOf('The AI investigators are part of the room');
+  const botRegion = botAt >= 0 ? playerStatesSrc.slice(botAt, botAt + 700) : '';
   check(
     'the bot snapshot carries the bot sprint state',
     botRegion.includes('sprint: bot.state.sprint'),
-    'collectPlayerStates bot block in main.ts',
+    'collectPlayerStates bot block in player-states.ts',
   );
   check(
     'the bot snapshot carries the bot held tool',
     botRegion.includes('carrying: bot.state.carrying'),
-    'collectPlayerStates bot block in main.ts',
+    'collectPlayerStates bot block in player-states.ts',
   );
 }
 

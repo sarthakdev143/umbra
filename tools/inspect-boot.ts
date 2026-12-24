@@ -277,6 +277,44 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(teardownSrc),
 );
 
+/* ------------------------------------- the extracted player-states seam stays out */
+
+const playerStates = await import('../src/game/player-states.js');
+const playerStatesSrc = readFileSync(
+  repoPath('src', 'game', 'player-states.ts'),
+  'utf8',
+);
+check(
+  'the player-states seam is its own module, imported by the host, with no path back',
+  typeof playerStates.collectPlayerStates === 'function' &&
+    /from ['"]\.\/game\/player-states(?:\.js)?['"]/.test(source) &&
+    !/function collectPlayerStates\b/.test(source) &&
+    /\bcollectPlayerStatesFrom\(playerStatesView\)/.test(source) &&
+    !/\bG\./.test(playerStatesSrc) &&
+    playerStatesSrc.includes('const poses = view.remotePoses()') &&
+    playerStatesSrc.includes('carrying: p.carryingTool ?? null') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(playerStatesSrc),
+);
+
+/* ------------------------------------- the extracted match-end seam stays out */
+
+const matchEnd = await import('../src/game/match-end.js');
+const matchEndSrc = readFileSync(repoPath('src', 'game', 'match-end.ts'), 'utf8');
+check(
+  'the match-end seam is its own module, imported by the host, with no path back',
+  typeof matchEnd.applyPayout === 'function' &&
+    typeof matchEnd.buildPayoutFromReward === 'function' &&
+    typeof matchEnd.buildResultsReport === 'function' &&
+    typeof matchEnd.recordContractNight === 'function' &&
+    /from ['"]\.\/game\/match-end(?:\.js)?['"]/.test(source) &&
+    /applyPayout\(G,/.test(source) &&
+    /recordContractNight\(G,/.test(source) &&
+    /buildResultsReport\(\{/.test(source) &&
+    !/function (?:applyPayout|buildResultsReport|recordContractNight)\b/.test(source) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(matchEndSrc) &&
+    !/\bG\./.test(matchEndSrc),
+);
+
 /* --------------------------------------------- the teardown exits keep their order */
 
 console.log('\nTHE TEARDOWN ORDER');
@@ -420,6 +458,149 @@ function teardownRig(phase = 'post_game') {
     ended.calls.slice(-3).join('|') === 'showHud:false|hide:lobby|hide:pause' &&
       !ended.calls.includes('showMenu'),
     ended.calls.slice(-3).join('|'),
+  );
+}
+
+/* ------------------------------------------- the match-end money keeps its order */
+
+console.log('\nTHE MATCH-END MONEY ORDER');
+
+{
+  const calls: string[] = [];
+  const payout = {
+    total: 100,
+    shares: { me: 100 },
+    contractId: 'night-1',
+    breakdown: { base: 60, difficulty: 0, objective: 10, ghost: 20, survival: 10 },
+  };
+  type View = Parameters<typeof matchEnd.applyPayout>[0];
+  const box: { view?: View } = {};
+  const view: View = {
+    economy: {
+      get money() {
+        calls.push('money:paid=' + box.view?.paidContractId);
+        return 250;
+      },
+      applyPayout: (p, id) => {
+        calls.push(
+          'credit:' +
+            id +
+            ':' +
+            p.contractId +
+            ':before=' +
+            box.view?.walletBeforePayout +
+            ':payout=' +
+            (box.view?.payout?.contractId ?? 'none'),
+        );
+        return 100;
+      },
+    },
+    selfId: 'me',
+    paidContractId: null,
+    payout: null,
+    walletBeforePayout: null,
+    ui: { toast: (text) => calls.push('toast:' + text) },
+  };
+  box.view = view;
+  const callbacks = { saveWallet: () => calls.push('save') };
+  matchEnd.applyPayout(view, callbacks, payout);
+  check(
+    'the payout captures the wallet before credit, credits once, saves, then toasts',
+    calls.join('|') ===
+      'money:paid=night-1|credit:me:night-1:before=250:payout=night-1|save|toast:' +
+        t('toast.contractPaid', { amount: 100 }) &&
+      view.walletBeforePayout === 250 &&
+      view.payout === payout &&
+      view.paidContractId === 'night-1',
+    calls.join('|'),
+  );
+  calls.length = 0;
+  matchEnd.applyPayout(view, callbacks, payout);
+  check(
+    'the same contract id is not paid, saved or toasted twice',
+    calls.length === 0 && view.walletBeforePayout === 250,
+    calls.join('|') || 'no calls',
+  );
+}
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof matchEnd.applyPayout>[0];
+  const view: View = {
+    economy: {
+      get money() {
+        calls.push('money');
+        return 100;
+      },
+      applyPayout: () => {
+        calls.push('credit');
+        return 0;
+      },
+    },
+    selfId: 'me',
+    paidContractId: null,
+    payout: null,
+    walletBeforePayout: 50,
+    ui: { toast: () => calls.push('toast') },
+  };
+  matchEnd.applyPayout(
+    view,
+    { saveWallet: () => calls.push('save') },
+    { total: 100, shares: { me: 100 }, contractId: 'night-refused' },
+  );
+  check(
+    'a refused payout still saves the wallet and skips the toast, keeping the captured before',
+    calls.join('|') === 'credit|save' &&
+      view.paidContractId === 'night-refused' &&
+      view.walletBeforePayout === 50,
+    calls.join('|'),
+  );
+}
+{
+  const calls: string[] = [];
+  type CareerView = Parameters<typeof matchEnd.recordContractNight>[0];
+  const view: CareerView = {
+    career: {
+      record: (entry) => {
+        calls.push(
+          'record:' + entry.contractId + ':' + entry.objective + ':' + entry.identified,
+        );
+        return true;
+      },
+    },
+  };
+  matchEnd.recordContractNight(
+    view,
+    { saveCareer: () => calls.push('save') },
+    {
+      contractId: 'night-1',
+      ghostId: 'demon',
+      ghostName: 'Demon',
+      difficulty: 'medium',
+      objectiveKind: 'identify',
+      outcome: 'win',
+      paid: 100,
+      seconds: 120,
+      teamSize: 2,
+      survivors: 2,
+      place: 'Browns Point',
+    },
+  );
+  check(
+    'the career night is recorded once with identify-on-win, then saved',
+    calls.join('|') === 'record:night-1:identify:true|save',
+    calls.join('|'),
+  );
+}
+{
+  const finishAt = source.indexOf('async function finishMatch(');
+  const finish = finishAt >= 0 ? source.slice(finishAt) : '';
+  const appliedAt = finish.indexOf('applyPayout(G,');
+  const careerAt = finish.indexOf('recordContractNight(');
+  const reportAt = finish.indexOf('showReport(');
+  check(
+    'finishMatch applies the money, records the night, then shows the report',
+    appliedAt > 0 && careerAt > appliedAt && reportAt > careerAt,
+    'apply ' + appliedAt + ', record ' + careerAt + ', report ' + reportAt,
   );
 }
 
@@ -666,6 +847,108 @@ function crosshairView(
   check(
     'a carried objective names the carrier sub-line',
     carryingRig.models[0]?.objectiveSub === t('hud.objective.carrying'),
+  );
+}
+
+/* -------------------------------------- the player snapshot keeps its order */
+
+console.log('\nTHE PLAYER SNAPSHOT');
+
+{
+  const view = {
+    player: () => ({
+      frame: () => ({
+        pos: { x: 1, y: 0, z: 2 },
+        yaw: 0.5,
+        pitch: 0.25,
+        crouch: true,
+        sprint: false,
+        sanity: 80,
+        stamina: 90,
+        flashlightOn: true,
+      }),
+      dead: false,
+      carrying: 'emf',
+    }),
+    bots: () => [
+      {
+        id: 'bot-1',
+        state: {
+          pos: { x: 3, y: 0, z: 4 },
+          yaw: 1.5,
+          sprint: true,
+          sanity: 70,
+          stamina: 60,
+          flashlightOn: false,
+          dead: false,
+          carrying: 'camera',
+        },
+      },
+    ],
+    remotePoses: () => ({
+      self: {
+        x: 9,
+        y: 0,
+        z: 9,
+        yaw: 0,
+        pitch: 0,
+        crouch: false,
+        sprint: false,
+        sanity: 100,
+        stamina: 100,
+        dead: false,
+        flashlightOn: true,
+        carryingTool: 'salt',
+        age: 1,
+      },
+      r1: {
+        x: 5,
+        y: 0,
+        z: 6,
+        yaw: 2,
+        pitch: 0.1,
+        crouch: false,
+        sprint: true,
+        sanity: 50,
+        stamina: 40,
+        dead: true,
+        flashlightOn: true,
+        age: 2,
+      },
+      r2: {
+        x: 7,
+        y: 0,
+        z: 8,
+        yaw: 0,
+        pitch: 0,
+        crouch: false,
+        sprint: false,
+        sanity: 100,
+        stamina: 100,
+        dead: false,
+        flashlightOn: false,
+        carryingTool: 'dots',
+        age: 3,
+      },
+    }),
+    selfId: () => 'self',
+  };
+  const states = playerStates.collectPlayerStates(view);
+  check(
+    'the player snapshot lists the local player, then bots, then other remote poses',
+    states.map((s) => s.id).join(',') === 'self,bot-1,r1,r2',
+    states.map((s) => s.id).join(','),
+  );
+  check(
+    'the bot block keeps its defaults, and a remote pose without a tool reads as bare hands',
+    states[1]?.pitch === 0 &&
+      states[1]?.crouch === false &&
+      states[1]?.sprint === true &&
+      states[1]?.carrying === 'camera' &&
+      states[2]?.carrying === null &&
+      states[2]?.pos.x === 5 &&
+      states[3]?.carrying === 'dots',
+    `bot carrying=${states[1]?.carrying}, remote carrying=${states[2]?.carrying}`,
   );
 }
 

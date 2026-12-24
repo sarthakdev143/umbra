@@ -46,12 +46,23 @@ import {
   type EquipmentContextView,
 } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
+import {
+  collectPlayerStates as collectPlayerStatesFrom,
+  type PlayerStatesView,
+} from './game/player-states';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
 import { syncHeldTool } from './game/held-tool';
 import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
 import { leaveRoom, returnToTruck } from './game/teardown';
+import {
+  applyPayout,
+  buildPayoutFromReward,
+  buildResultsReport,
+  recordContractNight,
+  type PayoutPayload,
+} from './game/match-end';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -759,27 +770,9 @@ interface Pose {
  *
  * The wallet is personal - every machine keeps its own - so the host cannot
  * credit everybody's balance out of its own game. It publishes the split, and
- * every machine takes the share that belongs to it.
+ * every machine takes the share that belongs to it. The payload shape lives
+ * with the match-end seam.
  */
-interface PayoutPayload {
-  /** The whole award, before it was split. */
-  total: number;
-  /** Player id -> the dollars that player takes. */
-  shares: Record<string, number>;
-  /**
-   * The contract the payout belongs to, so a payout left over from an
-   * earlier contract is ignored instead of paid twice.
-   */
-  contractId: string;
-  /** Where the award came from, so the results screen can show the parts. */
-  breakdown?: {
-    base: number;
-    difficulty: number;
-    objective: number;
-    ghost: number;
-    survival: number;
-  };
-}
 
 const G = {
   render: null as RenderSystem | null,
@@ -1572,7 +1565,7 @@ function startSession(transport: Transport): void {
           // so a machine that hears one and not the other is still paid once.
           if (state.payout) {
             G.payout = state.payout;
-            applyPayout(state.payout);
+            applyPayout(G, payoutCallbacks, state.payout);
           }
           void finishMatch(
             state.outcome ?? 'loss',
@@ -1588,7 +1581,7 @@ function startSession(transport: Transport): void {
         // belongs to it and nobody else's. A payout left over from an earlier
         // contract is not this night's, so it is not kept as this night's.
         if (payout.contractId === contractIdOf()) G.payout = payout;
-        applyPayout(payout);
+        applyPayout(G, payoutCallbacks, payout);
       },
       onEvent: (event) => {
         if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
@@ -3554,68 +3547,21 @@ function nearLightAtGhost(): boolean {
   return false;
 }
 
-function collectPlayerStates(): PlayerState[] {
-  const states: PlayerState[] = [];
-  const local = G.player?.frame();
-  if (local) {
-    states.push({
-      id: G.selfId,
-      pos: local.pos,
-      yaw: local.yaw,
-      pitch: local.pitch,
-      crouch: local.crouch,
-      sprint: local.sprint,
-      sanity: local.sanity,
-      stamina: local.stamina,
-      flashlightOn: local.flashlightOn,
-      dead: G.player!.dead,
-      carrying: G.player!.carrying,
-    });
-  }
+/**
+ * The host state the player snapshot reads: each field is a live read, so the
+ * snapshot sees current state at call time, the same reads the assembly made
+ * directly before. The assembly itself lives in src/game/player-states.ts.
+ */
+const playerStatesView: PlayerStatesView = {
+  player: () => G.player,
+  bots: () => G.bots,
+  remotePoses: () => G.session?.remotePoses() ?? {},
+  selfId: () => G.selfId,
+};
 
-  // The AI investigators are part of the room, so they appear in the snapshot
-  // and every client renders them.
-  for (const bot of G.bots) {
-    states.push({
-      id: bot.id,
-      pos: bot.state.pos,
-      yaw: bot.state.yaw,
-      pitch: 0,
-      crouch: false,
-      sprint: bot.state.sprint,
-      sanity: bot.state.sanity,
-      stamina: bot.state.stamina,
-      // The bot's own torch, as the host set it. It used to be a constant
-      // true here, which put a permanent beam in the room and held any
-      // ghost that cannot move in light wherever the bot was looking.
-      flashlightOn: bot.state.flashlightOn,
-      dead: bot.state.dead,
-      carrying: bot.state.carrying,
-    });
-  }
-
-  const poses = G.session?.remotePoses() ?? {};
-  for (const id in poses) {
-    if (id === G.selfId) continue;
-    const p = poses[id] as Pose;
-    states.push({
-      id,
-      pos: { x: p.x, y: p.y, z: p.z },
-      yaw: p.yaw,
-      pitch: p.pitch,
-      crouch: p.crouch,
-      sprint: p.sprint,
-      sanity: p.sanity,
-      stamina: p.stamina,
-      // Their own torch, as their pose says it is: a remote investigator
-      // with the torch off is not lighting the room.
-      flashlightOn: p.flashlightOn,
-      dead: p.dead,
-      carrying: p.carryingTool ?? null,
-    });
-  }
-  return states;
-}
+/** One fresh snapshot per call, assembled from the live view above. */
+const collectPlayerStates = (): PlayerState[] =>
+  collectPlayerStatesFrom(playerStatesView);
 
 /**
  * The host state the ghost context view reads: every field is a live read or
@@ -4913,71 +4859,14 @@ function buildPayout(
     playersAlive,
   );
   if (reward && !reward.paid) return null;
-  // No award, no payout: a build missing the rules layer or the economy has
-  // no honest number to pay, and a made-up one is worse than none.
-  const economy = G.economyModule;
-  if (!reward || !economy?.publishPayout) {
-    console.error('[main] no payout: rules or economy unavailable', outcome);
-    return null;
-  }
-  const breakdown = reward.breakdown;
-  // Per investigator, not a pot: every living player takes the whole
-  // breakdown; a dead player loses only the survival component.
-  const split = economy.publishPayout(
-    breakdown.total,
-    players.map((p) => ({ id: p.id, alive: p.alive })),
+  // The split and the breakdown are assembled by the match-end seam.
+  return buildPayoutFromReward({
+    reward,
+    players,
     contractId,
-    breakdown.survival,
-  );
-  return {
-    total: split.total,
-    shares: split.shares,
-    contractId,
-    breakdown: {
-      base: breakdown.base,
-      difficulty: breakdown.difficulty,
-      objective: breakdown.objective,
-      ghost: breakdown.ghost,
-      survival: breakdown.survival,
-    },
-  };
-}
-
-/**
- * Take this machine's share of the contract's money.
- *
- * The wallet is personal, so every machine credits itself and nobody else.
- * The wallet is also the only authority on whether a night has been paid: it
- * remembers the contracts it has paid, so a payout that arrives again — the
- * state is published again and again — is paid once.
- *
- * The application used to keep its own list of paid contracts on top of the
- * wallet's. That was two authorities and one of them wrong: it compared the
- * contract ids as they came, so every payout that carried no id collapsed
- * onto the empty string and every night after the first was dropped here,
- * before the wallet ever saw it.
- */
-function applyPayout(payout: PayoutPayload): void {
-  if (!G.economy) return;
-  if (G.paidContractId === payout.contractId) return;
-  G.paidContractId = payout.contractId;
-  // Every machine keeps the payout it was handed, so every results screen
-  // shows the same award and the same share. The client used to show
-  // neither: it had no payout of its own, so its report said how much was
-  // in the wallet and nothing about what the contract paid.
-  G.payout = payout;
-  // The wallet before this night's money lands, for the report's
-  // before→after line. Captured once, before applyPayout credits it.
-  G.walletBeforePayout ??= G.economy.money;
-  const share = G.economy.applyPayout(payout, G.selfId);
-  // The wallet is written down whether the night was paid or refused. A
-  // refusal is still a night the wallet has been shown, and the guard that
-  // stops the same night being paid a second time has to survive a reload:
-  // a wallet that recorded the night and did not persist it would pay it
-  // again after the page came back.
-  saveWallet();
-  if (share <= 0) return;
-  G.ui?.toast(t('toast.contractPaid', { amount: share }));
+    economy: G.economyModule,
+    outcome,
+  });
 }
 
 /**
@@ -5045,17 +4934,8 @@ async function finishMatch(
   // The night is over, so its placement is over with it: the next contract
   // publishes its own, and nothing stands an item where the last one stood.
   if (G.session) G.session.match.contract = null;
-  if (G.payout) applyPayout(G.payout);
+  if (G.payout) applyPayout(G, payoutCallbacks, G.payout);
   const money = G.economy?.money ?? 0;
-  const title =
-    outcome === 'win'
-      ? t('results.title.win')
-      : outcome === 'abort'
-        ? t('results.title.abort')
-        : t('results.title.loss');
-  // The report the player reads after the night: what the ghost was, what
-  // the team found, what it cost, and how long it took. It used to print the
-  // ghost's id in lower case and nothing else.
   const ghostName =
     G.ghostRoster.find((g) => g.id === G.session?.match.ghostId)?.name ??
     t('results.fact.unknownGhost');
@@ -5088,143 +4968,51 @@ async function finishMatch(
   const teamSize = Object.keys(G.session?.match.players ?? {}).length;
   const minutes = Math.floor(G.contractElapsed / 60);
   const seconds = Math.floor(G.contractElapsed % 60);
-  const tier = G.difficulty.charAt(0).toUpperCase() + G.difficulty.slice(1);
+  const ghostRating = G.ghostRoster.find(
+    (g) => g.id === G.session?.match.ghostId,
+  )?.difficulty;
 
-  // The night goes on the career record, whatever its ending: a lost night
-  // is still a night played, and the record dedupes on the contract id, so
-  // a finishMatch that runs twice (or a payout that arrives twice) cannot
-  // write the same night twice.
-  if (G.career) {
-    G.career.record({
-      contractId,
-      ghostId: G.session?.match.ghostId ?? '',
-      ghostName,
-      difficulty: G.difficulty,
-      objective: G.objectiveKind,
-      outcome,
-      paid: G.payout?.shares[G.selfId] ?? 0,
-      seconds: G.contractElapsed,
-      // An identify contract is won only by naming the ghost, so the night a
-      // machine was in says whether it was named without reading the sentence
-      // the report happens to lead with.
-      identified: outcome === 'win' && G.objectiveKind === 'identify',
-      teamSize,
-      survivors,
-      place: G.maps?.find((m) => m.id === G.mapId)?.name ?? G.mapId,
-    });
-    saveCareerRecord();
-  }
+  recordContractNight(G, careerCallbacks, {
+    contractId,
+    ghostId: G.session?.match.ghostId ?? '',
+    ghostName,
+    difficulty: G.difficulty,
+    objectiveKind: G.objectiveKind,
+    outcome,
+    paid: G.payout?.shares[G.selfId] ?? 0,
+    seconds: G.contractElapsed,
+    teamSize,
+    survivors,
+    place: G.maps?.find((m) => m.id === G.mapId)?.name ?? G.mapId,
+  });
 
   // Where the money came from. The report used to show a wallet total and
   // nothing else, so the player had no idea what the night was worth or
   // which part of it they earned.
-  const payout = G.payout;
-  const ghostRating = G.ghostRoster.find(
-    (g) => g.id === G.session?.match.ghostId,
-  )?.difficulty;
-  const parts = payout?.breakdown;
-  G.ui?.showReport({
-    title,
-    eyebrow: outcome === 'win' ? t('results.eyebrow.win') : t('results.eyebrow.loss'),
-    lead: reason,
-    outcome,
-    verdict:
-      outcome === 'win'
-        ? t('results.verdict.win')
-        : outcome === 'abort'
-          ? t('results.verdict.abort')
-          : t('results.verdict.loss'),
-    ghostId: G.session?.match.ghostId ?? undefined,
-    walletBefore: G.walletBeforePayout ?? undefined,
-    survivors: survivorNames,
-    dead: deadNames,
-    facts: [
-      { label: t('results.fact.ghost'), value: ghostName },
-      {
-        label: t('results.fact.objective'),
-        value: OBJECTIVE_LABELS[G.objectiveKind] ?? G.objective,
-      },
-      { label: t('results.fact.difficulty'), value: tier },
-      {
-        label: t('results.fact.time'),
-        value: t('results.fact.timeValue', { minutes, seconds }),
-      },
-      {
-        label: t('results.fact.survivors'),
-        value: t('results.fact.survivorsValue', { survivors, team: teamSize }),
-      },
-      {
-        label: t('results.fact.wallet'),
-        value: t('results.fact.moneyValue', { amount: money }),
-      },
-      // A night that paid nothing says so, rather than leaving the player to
-      // wonder whether the contract was worth anything.
-      ...(payout
-        ? []
-        : [{ label: t('results.fact.payout'), value: t('results.payout.nothing') }]),
-    ],
-    payout: parts
-      ? [
-          {
-            label: t('results.payout.baseAward'),
-            value: t('results.fact.moneyValue', { amount: parts.base }),
-          },
-          {
-            label: t('results.payout.difficultyAward'),
-            // A difficulty the night makes harder can owe money back.
-            value:
-              parts.difficulty < 0
-                ? t('results.fact.moneyNegative', { amount: -parts.difficulty })
-                : t('results.fact.moneyValue', { amount: parts.difficulty }),
-          },
-          {
-            label: t('results.payout.objectiveAward'),
-            value: t('results.fact.moneyValue', { amount: parts.objective }),
-          },
-          {
-            label:
-              t('results.payout.ghostRating') +
-              (ghostRating ? ' (' + ghostRating + '/5)' : ''),
-            value: t('results.fact.moneyValue', { amount: parts.ghost }),
-          },
-          {
-            label: t('results.payout.survivorAward'),
-            value: t('results.fact.moneyValue', { amount: parts.survival }),
-          },
-        ]
-      : undefined,
-    // What the ghost was, in a line the player reads at the end of the
-    // night. The lore is shown only now: before the contract is over it
-    // would tell the team which ghost is in the building.
-    note: ghostLore || undefined,
-    // The breakdown rows above are one living investigator's award, so
-    // Total is their sum; Your share below is what this player actually
-    // took (a dead player took it without the survival component).
-    total: payout
-      ? {
-          label: t('results.payout.total'),
-          value: t('results.fact.moneyValue', {
-            amount: parts
-              ? parts.base +
-                parts.difficulty +
-                parts.objective +
-                parts.ghost +
-                parts.survival
-              : payout.total,
-          }),
-        }
-      : undefined,
-    share: payout
-      ? {
-          label: t('results.payout.yourShare'),
-          value: t('results.fact.moneyValue', {
-            amount: payout.shares[G.selfId] ?? 0,
-          }),
-        }
-      : null,
-    evidence: readings,
-    evidenceEmpty: t('results.evidence.empty'),
-  });
+  G.ui?.showReport(
+    buildResultsReport({
+      outcome,
+      reason,
+      money,
+      ghostId: G.session?.match.ghostId ?? undefined,
+      walletBefore: G.walletBeforePayout,
+      ghostName,
+      ghostLore,
+      ghostRating,
+      objectiveKind: G.objectiveKind,
+      objective: G.objective,
+      difficulty: G.difficulty,
+      minutes,
+      seconds,
+      survivors,
+      teamSize,
+      survivorNames,
+      deadNames,
+      readings,
+      payout: G.payout,
+      selfId: G.selfId,
+    }),
+  );
 }
 
 /**
@@ -5471,6 +5259,10 @@ const teardownCallbacks = {
   restoreMenuScene: restoreMenu,
   refreshLobby,
 };
+
+const payoutCallbacks = { saveWallet };
+
+const careerCallbacks = { saveCareer: saveCareerRecord };
 
 /**
  * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
