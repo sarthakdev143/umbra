@@ -265,6 +265,11 @@ const DEFAULT_QUALITY: Quality = INTERNAL_TOKENS.defaultQuality;
 /** The prefix the board puts in front of the id of a ghost. */
 const GHOST_ID_PREFIX = 'ghost:';
 
+/** The tag of a lobby picker pill button. */
+const PILL_TAG = 'button';
+/** The event a picker pill fires on its select after writing the value. */
+const PILL_CHANGE_EVENT = 'change';
+
 /** The kinds of block the how-to-play panel is made of. */
 const HOWTO_KIND = {
   paragraph: 'paragraph',
@@ -1061,14 +1066,14 @@ export class UIController {
       if (!sel || !group) return;
       group.innerHTML = '';
       for (const option of Array.from(sel.options)) {
-        const pill = document.createElement('button');
-        pill.type = 'button';
+        const pill = document.createElement(PILL_TAG);
+        pill.type = PILL_TAG;
         pill.className = 'pick' + (option.value === sel.value ? ' on' : '');
         pill.textContent = option.textContent ?? option.value;
         pill.disabled = sel.disabled;
         pill.addEventListener('click', () => {
           sel.value = option.value;
-          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          sel.dispatchEvent(new Event(PILL_CHANGE_EVENT, { bubbles: true }));
           this.syncLobbyPicks();
         });
         group.appendChild(pill);

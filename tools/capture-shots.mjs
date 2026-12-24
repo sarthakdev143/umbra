@@ -34,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  * patience runs on: a ghost that the beam is holding still is let go after a
  * moment of game time, and the capture has to outlast that moment.
  */
-const GHOST_GAME_SECONDS = 12;
+const GHOST_GAME_SECONDS = 20;
 
 /**
  * The wall-clock backstop for that wait.
@@ -1616,9 +1616,17 @@ await ask('force the hunt', () => {
 });
 
 await ensurePointerLock('09-ghost');
+// The beam must be off for the forced hunt to manifest: while the beam
+// holds the ghost it sits frozen (resumeMode hunt, resolveVisibility 1
+// only once released into hunt). Torch state was only ever dropped for
+// cannotMoveInLight ghosts; other ghosts pinned in the beam froze the
+// same way and timed out at 12s (CI 51585874377). The picture is lit by
+// the room either way once the ghost manifests.
+await setTorch(false);
 // The wait is in the game's own seconds, and the log says what the ghost was
 // doing while it was waited for.
 await waitForGhost('09-ghost', GHOST_GAME_SECONDS, GHOST_WALL_MS);
+await setTorch(true);
 await wait(4000);
 await diagnose('at the ghost');
 await shot('ghost');

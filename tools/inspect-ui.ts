@@ -114,7 +114,7 @@ row('page ids the interface never touches', String(orphaned.length));
     ui.includes("syncOne('lobby-map', 'lobby-map-picks')") &&
     ui.includes("syncOne('lobby-diff', 'lobby-diff-picks')") &&
     ui.includes("syncOne('lobby-objective', 'lobby-objective-picks')") &&
-    ui.includes("sel.dispatchEvent(new Event('change'") &&
+    ui.includes('sel.dispatchEvent(new Event(PILL_CHANGE_EVENT') &&
     /select\.pick-hidden/.test(html) &&
     ['lobby-map', 'lobby-diff', 'lobby-objective'].every((id) =>
       html.includes(`id="${id}" class="pick-hidden"`),

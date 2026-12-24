@@ -434,7 +434,18 @@
          still driven by tests and lobby refreshes); the pills write its
          value and fire its change, so every existing handler runs. */
       .field select.pick-hidden {
-        display: none;
+        /* Visually hidden but still actionable: Playwright's selectOption
+           waits for the element to be actionable, and display:none is not.
+           The pill group is the presentation; this select is the holder. */
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
       }
       .picks {
         display: flex;
