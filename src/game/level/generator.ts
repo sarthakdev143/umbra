@@ -911,6 +911,8 @@ function buildLightRig(
   // Moonlight.
   const moon = new THREE.DirectionalLight(0xa8c0e6, spec.lighting.moonIntensity);
   moon.name = 'level:moon';
+  // Authored intensity remembered for RenderSystem.setTorchLit grading.
+  moon.userData.authoredIntensity = spec.lighting.moonIntensity;
   moon.position.set(centre.x + span * 0.4, span * 1.1, centre.z - span * 0.9);
   moon.target.position.set(centre.x, 0, centre.z);
   // The moon casts no shadow map. Level load strips castShadow from every
@@ -1017,6 +1019,7 @@ function buildLightRig(
 
     const flicker = new THREE.PointLight(0xd8e4f0, 2.2, 6.5, 1.6);
     flicker.name = 'level:flicker';
+    flicker.userData.authoredIntensity = 2.2;
     flicker.position.set(
       flickerRoom.pos.x,
       flickerRoom.baseY + WALL_HEIGHT - 0.25,
@@ -1043,6 +1046,7 @@ function buildLightRig(
   if (tv) {
     const glow = new THREE.PointLight(0x7fb0e6, 1.6, 4.6, 2);
     glow.name = 'level:tv';
+    glow.userData.authoredIntensity = 1.6;
     glow.position.set(tv.pos.x, tv.pos.y + 0.6, tv.pos.z);
     group.add(glow);
     lights.push({

@@ -154,6 +154,15 @@ export const BEAM_OPACITY = 0.06;
 export const TORCH_OFF_AMBIENT_SCALE = 0.04;
 
 /**
+ * Torch-off grades for the level's own lights (measured on CI capture
+ * 51483017334: hemi-only grading left mean luma 32 vs 39 torch-on).
+ * Moonlight through glass survives at a quarter; room practicals and the
+ * flicker/TV points drop to 0.12 — dim hall glow, never a reading light.
+ */
+export const TORCH_OFF_MOON_SCALE = 0.25;
+export const TORCH_OFF_PRACTICAL_SCALE = 0.12;
+
+/**
  * The alpha the beam's shader computes, as the expression it computes it with.
  *
  * The shader is built from this string and beamAlpha computes the same
@@ -564,13 +573,43 @@ export class RenderSystem {
     this.torchLit = lit;
     this.ambientFill.intensity =
       this.ambientFillAuthored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
-    const levelHemi = this.scene.getObjectByName('level:hemi');
-    if (levelHemi instanceof THREE.HemisphereLight) {
-      const authored = levelHemi.userData.authoredIntensity as number | undefined;
-      if (authored !== undefined) {
-        levelHemi.intensity = authored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
+    // CI capture 51483017334 measured the truth: with hemi collapsed the
+    // torch-off room still averaged luma 32/255 vs 39 torch-on, because the
+    // room's practicals + moon carried it. Grade them too (authored stamps
+    // in generator.ts; nothing rewrites these intensities per frame, and
+    // the light cull only toggles `visible`, so restore is exact):
+    // moon keeps a quarter (light through glass), practicals/flicker/TV
+    // drop to an eighth-ish ember level — lamps read as dim hall glow,
+    // not a reading light, and the beam becomes the player's light again.
+    const grade = (obj: THREE.Object3D): void => {
+      if (!obj || !(obj instanceof THREE.Light)) return;
+      const name = obj.name;
+      let scale = 1;
+      if (name === 'level:hemi') {
+        scale = lit ? 1 : TORCH_OFF_AMBIENT_SCALE;
+      } else if (name === 'level:moon') {
+        scale = lit ? 1 : TORCH_OFF_MOON_SCALE;
+      } else if (
+        name.startsWith('level:practical:') ||
+        name === 'level:flicker' ||
+        name === 'level:tv'
+      ) {
+        scale = lit ? 1 : TORCH_OFF_PRACTICAL_SCALE;
+      } else {
+        return;
       }
-    }
+      const authored =
+        (obj.userData.authoredIntensity as number | undefined) ??
+        (obj.userData.baseIntensity as number | undefined);
+      if (authored !== undefined) obj.intensity = authored * scale;
+    };
+    grade(this.scene.getObjectByName('level:hemi') as THREE.Object3D);
+    grade(this.scene.getObjectByName('level:moon') as THREE.Object3D);
+    grade(this.scene.getObjectByName('level:flicker') as THREE.Object3D);
+    grade(this.scene.getObjectByName('level:tv') as THREE.Object3D);
+    this.scene.traverse((obj) => {
+      if (obj.name.startsWith('level:practical:')) grade(obj);
+    });
   }
 
   /** Whether the torch is currently grading the ambient fill. */
