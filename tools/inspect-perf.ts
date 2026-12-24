@@ -2453,11 +2453,17 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
       updateSlice.includes('botTeammates.length = 0'),
     `${collectCalls} collectPlayerStates() call(s) in the bot loop, scratch context reused`,
   );
+  // The host ghost beat moved to src/game/ghost-beat.ts (seam extraction);
+  // the ghost snapshot reuse pin follows it there, and main stays pinned to
+  // CALL it inside the host gate.
+  const ghostBeatSrc = readFileSync(repoPath('src', 'game', 'ghost-beat.ts'), 'utf8');
   check(
     'the sanity light read reuses its list and the ghost reuses the host snapshot',
     !frameSlice.includes('...(G.level?.practicals') &&
       frameSlice.includes('lightScratch.length = 0') &&
-      frameSlice.includes('ghostContext(ghostView, players)'),
+      frameSlice.includes('updateHostGhost(ghostBeatView, dt)') &&
+      ghostBeatSrc.includes('ghostContext(ghostView, players)') &&
+      ghostBeatSrc.includes('const players = view.collectPlayers()'),
     'no per-frame lights spread; ghostContext receives the already-collected players',
   );
 

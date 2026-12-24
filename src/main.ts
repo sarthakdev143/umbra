@@ -43,6 +43,11 @@ import { ghostContext, type GhostContextView } from './game/ghost-context';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
 import { updateBotFrame, type BotFrameView } from './game/bot-frame';
 import {
+  updateGhostAvatar,
+  updateHostGhost,
+  type GhostBeatView,
+} from './game/ghost-beat';
+import {
   collectPlayerStates as collectPlayerStatesFrom,
   type PlayerStatesView,
 } from './game/player-states';
@@ -703,14 +708,6 @@ interface DataApi {
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 
 const POSE_KEY = 'pose';
-
-/**
- * How far the ghost is heard, in metres.
- *
- * The bots do not track the ghost, they hear it, and its voice carries twelve
- * metres — the same range the presence mix and the rules table give it.
- */
-const GHOST_EARSHOT = 12;
 
 interface Pose {
   x: number;
@@ -3473,6 +3470,31 @@ const botFrameView: BotFrameView = {
   chat: (text, playerId) => G.session?.chat(text, playerId),
 };
 
+/** The host ghost beat reads: live reads, state sinks and the body holder. */
+const ghostBeatView: GhostBeatView = {
+  ghost: () => G.ghost,
+  ghostView: () => ghostView,
+  collectPlayers: collectPlayerStates,
+  ghostState: () => G.ghostState,
+  setGhostState: (state) => {
+    G.ghostState = state;
+  },
+  setLastGhostPos: (pos) => {
+    G.lastGhostPos = pos;
+  },
+  frozenGhostFrame: () => G.frozenGhostFrame,
+  cameraVisible: cameraCanSeeGhost,
+  publishSnapshot: (players, ghost) => G.session?.publishSnapshot(players, ghost),
+  ghostAvatar: () => G.ghostAvatar,
+  setGhostAvatar: (avatar) => {
+    G.ghostAvatar = avatar;
+  },
+  scene: () => G.render?.scene,
+  wantedGhostId: () =>
+    G.session?.match.ghostId ?? G.ghost?.state.id ?? G.ghostState?.id,
+  playerPosition: () => G.player?.position,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3619,44 +3641,7 @@ function frame(now: number): void {
     // Host simulates the ghost and publishes the frame. A host without a
     // ghost still publishes, with no ghost in the frame, so the others keep
     // receiving the players and the events instead of freezing.
-    if (G.transport?.isHost) {
-      const players = collectPlayerStates();
-      if (G.ghost) {
-        const ctx = ghostContext(ghostView, players);
-        ctx.dt = dt;
-        ctx.players = players;
-        G.ghost.update(dt, ctx);
-        // The host never receives its own snapshot, so it must read the ghost's state
-        // directly. Without this the host cannot see its own ghost, photograph it, or
-        // play its sounds in the right place.
-        G.ghostState = G.ghost.state;
-        // The bots hear the ghost rather than track it: its voice carries twelve
-        // metres, so the team only learns where it was while somebody alive is
-        // that close, and the last place they heard it is where they look.
-        const ghostAt = G.ghostState.pos;
-        for (const state of ctx.players) {
-          if (state.dead) continue;
-          if (
-            Math.hypot(state.pos.x - ghostAt.x, state.pos.z - ghostAt.z) <=
-            GHOST_EARSHOT
-          ) {
-            G.lastGhostPos = { x: ghostAt.x, y: ghostAt.y, z: ghostAt.z };
-            break;
-          }
-        }
-      }
-      // The host is the only machine that knows whether a camera can see
-      // the ghost, so the answer travels with the snapshot.
-      const ghost = G.ghost;
-      G.session?.publishSnapshot(
-        players,
-        ghost
-          ? { ...ghost.state, cameraVisible: cameraCanSeeGhost() }
-          : G.frozenGhostFrame
-            ? { ...G.frozenGhostFrame, cameraVisible: false }
-            : null,
-      );
-    }
+    if (G.transport?.isHost) updateHostGhost(ghostBeatView, dt);
 
     // Equipment keeps running so the EMF needle and the thermometer stay live.
     // The frame the other players receive says what this one is holding, so a
@@ -3726,30 +3711,8 @@ function frame(now: number): void {
 
     updateRemoteAvatars(dt);
 
-    // The ghost's body follows its simulation. The silhouette is baked at
-    // construction, so when the match's ghost id differs from the body's —
-    // a later contract, or the id arriving after the body was built — the
-    // old body is disposed and rebuilt for the ghost that is actually here.
-    if (G.ghostAvatar && G.ghostState && G.render) {
-      const wantedGhostId =
-        G.session?.match.ghostId ?? G.ghost?.state.id ?? G.ghostState.id;
-      if (wantedGhostId && G.ghostAvatar.ghostId !== wantedGhostId) {
-        G.render.scene.remove(G.ghostAvatar.group);
-        G.ghostAvatar.dispose();
-        G.ghostAvatar = new GhostAvatar(wantedGhostId);
-        G.render.scene.add(G.ghostAvatar.group);
-      }
-    }
-    if (G.ghostAvatar && G.ghostState) {
-      G.ghostAvatar.update(
-        G.ghostState.pos,
-        G.ghostState.mode,
-        G.ghostState.visible,
-        dt,
-        // The ghost turns to face whoever is looking at it.
-        G.player?.position,
-      );
-    }
+    // The ghost's body follows its simulation.
+    updateGhostAvatar(ghostBeatView, dt);
   }
 
   // The HUD is a readout of the game, not part of it, so it is written while

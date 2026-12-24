@@ -289,6 +289,165 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(ghostContextSrc),
 );
 
+/* ------------------------------------- the extracted ghost-beat seam stays out */
+
+const ghostBeat = await import('../src/game/ghost-beat.js');
+const ghostBeatSrc = readFileSync(repoPath('src', 'game', 'ghost-beat.ts'), 'utf8');
+check(
+  'the ghost-beat seam is its own module, imported by the host, with no path back',
+  typeof ghostBeat.updateHostGhost === 'function' &&
+    typeof ghostBeat.updateGhostAvatar === 'function' &&
+    /from ['"]\.\/game\/ghost-beat(?:\.js)?['"]/.test(source) &&
+    /updateHostGhost\(ghostBeatView, dt\)/.test(source) &&
+    /updateGhostAvatar\(ghostBeatView, dt\)/.test(source) &&
+    !/function (?:updateHostGhost|updateGhostAvatar)\b/.test(source) &&
+    !/\bGHOST_EARSHOT\b/.test(source) &&
+    !/\bG\./.test(ghostBeatSrc) &&
+    ghostBeatSrc.includes('const GHOST_EARSHOT = 12') &&
+    ghostBeatSrc.includes('ghostContext(ghostView, players)') &&
+    ghostBeatSrc.includes('new GhostAvatar(wantedGhostId)') &&
+    ghostBeatSrc.includes('frozen') &&
+    ghostBeatSrc.includes('cameraVisible: false') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(ghostBeatSrc),
+);
+
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof ghostBeat.updateHostGhost>[0];
+  const players = [
+    { id: 'dead', pos: { x: 1, y: 0, z: 0 }, dead: true },
+    { id: 'far', pos: { x: 20, y: 0, z: 0 }, dead: false },
+    { id: 'near', pos: { x: 0, y: 0, z: 12 }, dead: false },
+  ] as unknown as Parameters<View['publishSnapshot']>[0];
+  const state: NonNullable<ReturnType<View['ghostState']>> = {
+    id: 'spirit',
+    mode: 'roam',
+    pos: { x: 0, y: 0, z: 5 },
+    yaw: 0,
+    visible: true,
+    activity: 0,
+    targetId: null,
+  };
+  const ghostCtxView: ReturnType<View['ghostView']> = {
+    collectPlayers: () => players,
+    level: () => ({}) as never,
+    findPath: () => null,
+    emit: () => undefined,
+    random: () => 0.5,
+    equipment: () => null,
+    botEquipment: () => new Map(),
+    remoteSalt: () => [],
+    remoteCrucifix: () => [],
+    voicePeers: () => [],
+    player: () => null,
+    torchOnGhost: () => false,
+    nearLight: () => false,
+    scatterSalt: () => undefined,
+  };
+  const controller = {
+    state,
+    update: (dt: number, ctx: unknown) => {
+      calls.push('update:' + dt + ':' + (ctx as { players: unknown[] }).players.length);
+    },
+  };
+  let ghost: ReturnType<View['ghost']> = controller;
+  let ghostState: ReturnType<View['ghostState']> = state;
+  let frozen: ReturnType<View['frozenGhostFrame']> = null;
+  let lastGhostPos: { x: number; y: number; z: number } | null = null;
+  let avatar: ReturnType<View['ghostAvatar']> = null;
+  let wanted: string | undefined = 'spirit';
+  const playerPos: { x: number; y: number; z: number } | undefined = {
+    x: 5,
+    y: 0,
+    z: 5,
+  };
+  let scene: ReturnType<View['scene']> = null;
+  const view: View = {
+    ghost: () => ghost,
+    ghostView: () => ghostCtxView,
+    collectPlayers: () => players,
+    ghostState: () => ghostState,
+    setGhostState: (next) => {
+      ghostState = next;
+      calls.push('state:' + next.id);
+    },
+    setLastGhostPos: (pos) => {
+      lastGhostPos = pos;
+      calls.push('heard:' + pos.z);
+    },
+    frozenGhostFrame: () => frozen,
+    cameraVisible: () => true,
+    publishSnapshot: (_list, snapshot) => {
+      calls.push(
+        'publish:' + (snapshot ? snapshot.id + ':' + snapshot.cameraVisible : 'null'),
+      );
+    },
+    ghostAvatar: () => avatar,
+    setGhostAvatar: (next) => {
+      avatar = next;
+    },
+    scene: () => scene,
+    wantedGhostId: () => wanted,
+    playerPosition: () => playerPos,
+  };
+
+  ghostBeat.updateHostGhost(view, 0.5);
+  check(
+    'the host ghost beat updates, remembers only an alive earshot, then publishes',
+    calls.join('|') === 'update:0.5:3|state:spirit|heard:5|publish:spirit:true' &&
+      lastGhostPos?.z === 5 &&
+      ghostState === state,
+    calls.join('|'),
+  );
+
+  ghost = null;
+  frozen = { ...state, id: 'frozen' };
+  calls.length = 0;
+  ghostBeat.updateHostGhost(view, 0.5);
+  const frozenPublished = calls.join('|') === 'publish:frozen:false';
+  frozen = null;
+  calls.length = 0;
+  ghostBeat.updateHostGhost(view, 0.5);
+  check(
+    'a host without a ghost publishes the frozen frame, or no ghost at all',
+    frozenPublished && calls.join('|') === 'publish:null',
+    calls.join('|'),
+  );
+
+  const oldAvatar = {
+    ghostId: 'spirit',
+    group: { name: 'old' },
+    dispose: () => calls.push('dispose'),
+    update: (_pos: unknown, _mode: unknown, _visible: unknown, dt: number) => {
+      calls.push('update:avatar:' + dt);
+    },
+  };
+  const sceneLog = {
+    remove: (group: { name?: string }) => calls.push('remove:' + group.name),
+    add: () => calls.push('add'),
+  };
+  avatar = oldAvatar as unknown as ReturnType<View['ghostAvatar']>;
+  scene = sceneLog as unknown as ReturnType<View['scene']>;
+  wanted = 'spirit';
+  calls.length = 0;
+  ghostBeat.updateGhostAvatar(view, 0.25);
+  const sameIdUpdated =
+    calls.join('|') === 'update:avatar:0.25' && avatar === oldAvatar;
+  calls.length = 0;
+  wanted = 'demon';
+  ghostBeat.updateGhostAvatar(view, 0.25);
+  const rebuilt =
+    calls.join('|') === 'remove:old|dispose|add' &&
+    avatar !== oldAvatar &&
+    avatar?.ghostId === 'demon';
+  avatar?.dispose();
+  check(
+    'the ghost body is rebuilt only when the contract ghost id changes',
+    sameIdUpdated && rebuilt,
+    calls.join('|'),
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
