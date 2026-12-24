@@ -180,6 +180,18 @@ interface VoiceProfile {
    * who is losing their mind cannot read a thermometer.
    */
   pillSanity: number;
+  /**
+   * Pills one investigator may draw from the shared team supplies in a
+   * contract. The wallet holds 4 pills for the whole team, so a bot that
+   * pills earlier (nervy) still stops before it drains the team's share.
+   */
+  pillBudget: number;
+  /**
+   * Smudge sticks one investigator may draw from the shared team supplies
+   * in a contract. A wide defend range spends sticks sooner, so nervy gets
+   * a tighter budget even though it still defends from further away.
+   */
+  smudgeBudget: number;
   /** Distance (m) within which the bot stops trying to rejoin the team. */
   groupRadius: number;
   /** Distance (m) beyond which the bot turns back to the team. */
@@ -203,6 +215,8 @@ const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
     defendRange: 8,
     defenceCooldown: 12,
     pillSanity: 35,
+    pillBudget: 2,
+    smudgeBudget: 2,
     groupRadius: 6,
     groupLeash: 22,
     explore: {
@@ -221,6 +235,8 @@ const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
     defendRange: 7.5,
     defenceCooldown: 11,
     pillSanity: 38,
+    pillBudget: 2,
+    smudgeBudget: 2,
     groupRadius: 7,
     groupLeash: 24,
     explore: {
@@ -239,6 +255,8 @@ const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
     defendRange: 10,
     defenceCooldown: 10,
     pillSanity: 45,
+    pillBudget: 2,
+    smudgeBudget: 1,
     groupRadius: 4,
     groupLeash: 16,
     explore: {
@@ -257,6 +275,8 @@ const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
     defendRange: 6.5,
     defenceCooldown: 14,
     pillSanity: 28,
+    pillBudget: 1,
+    smudgeBudget: 1,
     groupRadius: 9,
     groupLeash: 28,
     explore: {
@@ -544,6 +564,10 @@ export class BotBehaviourEngine implements BotBehaviour {
   private toolTimer = 0;
   /** Seconds until this investigator may use the smoke again. */
   private defenceTimer = 0;
+  /** Pills this investigator may still draw from the shared supplies. */
+  private pillsLeft: number;
+  /** Smudge sticks this investigator may still draw from the shared supplies. */
+  private smudgesLeft: number;
   /**
    * Where the ghost stood when the last stick was burned. While it has
    * not moved off that spot it is already smoked out (blinded ghosts
@@ -591,6 +615,8 @@ export class BotBehaviourEngine implements BotBehaviour {
     this.carrying = tool ?? null;
     this.voice = voiceFor(name);
     this.profile = VOICE_PROFILE[this.voice];
+    this.pillsLeft = this.profile.pillBudget;
+    this.smudgesLeft = this.profile.smudgeBudget;
     this.lastVisit.x = spawn.x;
     this.lastVisit.z = spawn.z;
   }
@@ -965,8 +991,15 @@ export class BotBehaviourEngine implements BotBehaviour {
     if (this.toolTimer > 0) return;
 
     // A ghost this close is met with the smoke, which drives it out of the
-    // room. The team shares its supplies, so the stick is the team's.
-    if (ghostDist <= this.profile.defendRange && this.defenceTimer <= 0) {
+    // room. The team shares its supplies, so the stick is the team's: each
+    // investigator spends at most its temperament budget and leaves the
+    // rest for the team (a refused spend also uses the attempt, so an empty
+    // wallet cannot loop the bot on smudge).
+    if (
+      ghostDist <= this.profile.defendRange &&
+      this.defenceTimer <= 0 &&
+      this.smudgesLeft > 0
+    ) {
       if (ctx.tools?.includes('smudge')) {
         const anchor = this.smudgeAnchor;
         // Precise when the host says: a blinded ghost needs no second
@@ -979,6 +1012,7 @@ export class BotBehaviourEngine implements BotBehaviour {
             ctx.ghostPos !== null &&
             dist2(ctx.ghostPos, anchor) < 1);
         if (!stillSmokedOut) {
+          this.smudgesLeft--;
           use('smudge');
           this.smudgeAnchor = ctx.ghostPos ? { ...ctx.ghostPos } : null;
           this.defenceTimer = this.profile.defenceCooldown;
@@ -992,12 +1026,17 @@ export class BotBehaviourEngine implements BotBehaviour {
     // Nerve first: an investigator who cannot hold their nerve cannot read
     // a thermometer. On a tier that forbids medicine a pill does nothing
     // at all, so burning one would loop forever at low sanity and never
-    // reach the reading tools below — skip it and read instead.
+    // reach the reading tools below — skip it and read instead. The team
+    // shares 4 pills, so each temperament has a per-contract attempt
+    // budget: once spent (or refused by an empty wallet) the bot stops
+    // trying and goes back to reading instead of looping on a dead pill.
     if (
       this.sanity <= this.profile.pillSanity &&
+      this.pillsLeft > 0 &&
       ctx.noMedication !== true &&
       ctx.tools?.includes('pills')
     ) {
+      this.pillsLeft--;
       use('pills');
       this.toolTimer = TOOL_COOLDOWN;
       return;

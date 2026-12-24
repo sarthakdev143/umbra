@@ -21,6 +21,7 @@ import { applyUpgrades, createEquipmentSystem } from '../src/game/equipment/inde
 import { createBotBehaviour } from '../src/bot/behaviour.ts';
 import type { BotContext } from '../src/bot/behaviour.ts';
 import { createBot } from '../src/bot/index.ts';
+import { createEconomy } from '../src/game/economy/index.ts';
 import type { EquipmentContext } from '../src/game/equipment/types.ts';
 import type { LevelData } from '../src/game/level/types.ts';
 import type { ToolId } from '../src/core/types.ts';
@@ -350,9 +351,9 @@ section('The investigators.');
 
   const ordinary = pillRun(false, 20, 5);
   check(
-    'off that tier, low sanity still takes cooldown-spaced pills',
-    ordinary.pills >= 3 && ordinary.pills <= 5,
-    `${ordinary.pills} pills in 5s at sanity 20`,
+    'off that tier, low sanity pills up to the per-contract budget then stops',
+    ordinary.pills === 2 && ordinary.readings > 0,
+    `${ordinary.pills} pills, ${ordinary.readings} readings in 5s at sanity 20`,
   );
 
   const fullNerve = pillRun(false, 100, 3);
@@ -681,6 +682,336 @@ const NAMED = ['Riley', 'Morgan', 'Casey', 'Rowan'];
       (n, i) =>
         `${n}=${outcomes[i].smudge ? 'smoke' : '-'}/${outcomes[i].read ? 'read' : '-'}`,
     ).join(', '),
+  );
+}
+
+section('The shared supply budget.');
+
+{
+  // A shared wallet holds at most 4 pills and 4 smudge sticks, one use per
+  // container, for the whole team. This runs the real bot controller with
+  // its own kit and a shared wallet through a small contract simulation,
+  // mirroring main's host path: useTool returns false for a successful
+  // smudge (null reading) or pill (negative reading), a smudge burns from
+  // the wallet and freezes the ghost for its blind duration, and a pill
+  // spends through the bot's spendPill hook before restoring sanity.
+  const KIT: ToolId[] = [
+    'flashlight',
+    'emf',
+    'spiritbox',
+    'thermometer',
+    'salt',
+    'uv',
+    'camera',
+    'dots',
+    'book',
+    'smudge',
+    'pills',
+  ];
+  type SupplyTool = 'pills' | 'smudge' | 'salt';
+  interface SupplyRun {
+    spends: Record<SupplyTool, number>;
+    attempts: Record<SupplyTool, number>;
+    reads: number;
+    lateReads: number;
+    walletLeft: Record<string, number>;
+    sanity: number;
+  }
+  const runContract = (opts: {
+    name: string;
+    seconds: number;
+    ghostAt: (t: number) => { x: number; y: number; z: number } | null;
+    hold?: boolean;
+    uses?: Record<SupplyTool, number>;
+  }): SupplyRun => {
+    const level = makeLevel();
+    const eq = createEquipmentSystem();
+    eq.setLoadout(KIT);
+    const economy = createEconomy({
+      money: 0,
+      owned: { pills: 4, smudge: 4, salt: 3 },
+      uses: opts.uses ?? { pills: 4, smudge: 4, salt: 6 },
+      upgrades: {},
+      paidContracts: [],
+    });
+    const bot = createBot({
+      id: 'bot-0',
+      name: opts.name,
+      color: 0xffffff,
+      spawn: { x: 0, y: 0, z: 0 },
+      tool: 'emf',
+      spendPill: () => economy.spend('pills'),
+    });
+    const spends: Record<SupplyTool, number> = { pills: 0, smudge: 0, salt: 0 };
+    const attempts: Record<SupplyTool, number> = { pills: 0, smudge: 0, salt: 0 };
+    const blame = (id: SupplyTool, ok: boolean): boolean => {
+      attempts[id]++;
+      if (ok) spends[id]++;
+      return ok;
+    };
+    let clock = 0;
+    let frozenUntil = -1;
+    let reads = 0;
+    let lateReads = 0;
+    let seed = 12345;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const ctx: BotContext = {
+      level,
+      dt: 1 / 30,
+      ghostPos: null,
+      ghostBlinded: false,
+      ghostMode: 'roam',
+      ghostVisible: false,
+      lastGhostPos: null,
+      contractComplete: false,
+      vanPos: { x: 0, y: 0, z: 0 },
+      findPath: () => null,
+      random,
+      carrying: 'emf',
+      tools: eq.inventory,
+      teammatePositions: [],
+      say: () => {},
+      useTool: (tool) => {
+        const reading = eq.use(tool, {
+          playerId: 'bot-0',
+          position: bot.state.pos,
+          forward: { x: 0, y: 0, z: -1 },
+          dt: 1 / 30,
+          time: clock,
+          ghostPos: ctx.ghostPos,
+          ghostDistance: ctx.ghostPos
+            ? Math.hypot(
+                ctx.ghostPos.x - bot.state.pos.x,
+                ctx.ghostPos.z - bot.state.pos.z,
+              )
+            : Infinity,
+          ghostVisible: false,
+          flashlightOn: true,
+          signals: new Map<string, number>(),
+          sanity: bot.state.sanity,
+          lineOfSight: () => true,
+          distanceToProp: () => Infinity,
+          nearestProp: () => null,
+          random,
+          emit: () => {},
+          spend: (id: string) => blame(id as SupplyTool, economy.spend(id)),
+          deploySalt: () => blame('salt', economy.spend('salt')),
+          burnSmudge: (_pos, seconds) => {
+            const ok = blame('smudge', economy.spend('smudge'));
+            if (ok) frozenUntil = clock + seconds;
+            return ok;
+          },
+          restoreSanity: (amount: number) => {
+            attempts.pills++;
+            const before = economy.usesLeft('pills');
+            const restored = bot.restoreSanity(amount);
+            if (restored && economy.usesLeft('pills') === before - 1) spends.pills++;
+            return restored;
+          },
+          extinguishCandle: () => {},
+        } as EquipmentContext);
+        if (tool !== 'pills' && tool !== 'smudge' && tool !== 'salt') {
+          reads++;
+          if (clock >= opts.seconds - 60) lateReads++;
+        }
+        if (!reading || reading.negative) return false;
+        return {
+          evidence: reading.evidence,
+          tool: reading.tool,
+          value: reading.value,
+          recorded: true,
+        };
+      },
+    };
+    for (let i = 0; i < Math.round(opts.seconds * 30); i++) {
+      clock = i / 30;
+      if (opts.hold) {
+        bot.state.pos.x = 0;
+        bot.state.pos.y = 0;
+        bot.state.pos.z = 0;
+      }
+      const ghost = opts.ghostAt(clock);
+      ctx.ghostPos = ghost;
+      ctx.ghostBlinded = ghost !== null && clock < frozenUntil;
+      ctx.ghostMode = ctx.ghostBlinded ? 'frozen' : 'roam';
+      eq.tick(1 / 30, {
+        playerId: 'bot-0',
+        position: bot.state.pos,
+        forward: { x: 0, y: 0, z: -1 },
+        dt: 1 / 30,
+        time: clock,
+        ghostPos: ghost,
+        ghostDistance: ghost
+          ? Math.hypot(ghost.x - bot.state.pos.x, ghost.z - bot.state.pos.z)
+          : Infinity,
+        ghostVisible: false,
+        flashlightOn: true,
+        signals: new Map<string, number>(),
+        sanity: bot.state.sanity,
+        lineOfSight: () => true,
+        distanceToProp: () => Infinity,
+        nearestProp: () => null,
+        random,
+        emit: () => {},
+        deploySalt: () => true,
+        burnSmudge: () => true,
+        extinguishCandle: () => {},
+      } as EquipmentContext);
+      bot.update(1 / 30, ctx);
+    }
+    return {
+      spends,
+      attempts,
+      reads,
+      lateReads,
+      walletLeft: { ...economy.uses },
+      sanity: bot.state.sanity,
+    };
+  };
+
+  const BUDGETS: Readonly<Record<string, { pills: number; smudge: number }>> = {
+    Riley: { pills: 2, smudge: 2 },
+    Morgan: { pills: 2, smudge: 2 },
+    Casey: { pills: 2, smudge: 1 },
+    Rowan: { pills: 1, smudge: 1 },
+  };
+
+  // Far ghost, 5 dark minutes: the old behaviour burned 3 pills for
+  // steady/sharp/dry and 4 for nervy (the whole team wallet) in one night.
+  const longNight = NAMED.map((name) => {
+    const r = runContract({
+      name,
+      seconds: 300,
+      ghostAt: () => ({ x: 40, y: 0, z: 0 }),
+    });
+    return { name, r };
+  });
+  check(
+    'each temperament stops pilling at its budget instead of draining the wallet',
+    longNight.every(
+      ({ name, r }) =>
+        r.spends.pills === BUDGETS[name]!.pills &&
+        r.spends.smudge === 0 &&
+        r.spends.salt === 0 &&
+        r.reads > 200,
+    ),
+    longNight
+      .map(
+        ({ name, r }) =>
+          `${name} pills ${r.spends.pills}/${BUDGETS[name]!.pills} smudge ${r.spends.smudge} salt ${r.spends.salt} reads ${r.reads} sanity ${r.sanity.toFixed(0)}`,
+      )
+      .join(' | '),
+  );
+
+  // Stationary ghost 7m away, held 60s: previously steady, sharp and nervy
+  // each burned all 4 sticks from the shared wallet in under a minute.
+  const closeGhost = NAMED.map((name) => {
+    const r = runContract({
+      name,
+      seconds: 60,
+      hold: true,
+      ghostAt: () => ({ x: 7, y: 0, z: 0 }),
+    });
+    return { name, r };
+  });
+  check(
+    'smudge stays within each temperament stick budget at 7m',
+    closeGhost.every(
+      ({ name, r }) =>
+        r.spends.smudge <= BUDGETS[name]!.smudge &&
+        r.spends.smudge === BUDGETS[name]!.smudge - (name === 'Rowan' ? 1 : 0) &&
+        r.spends.salt === 0 &&
+        r.reads > 20,
+    ),
+    closeGhost
+      .map(
+        ({ name, r }) =>
+          `${name} smudge ${r.spends.smudge}/${BUDGETS[name]!.smudge} (tries ${r.attempts.smudge}) reads ${r.reads}`,
+      )
+      .join(' | '),
+  );
+
+  // 9m: only nervy reaches; it used to burn all 4 sticks there and now
+  // spends its single budgeted stick and goes back to reading.
+  const atNine = NAMED.map((name) => {
+    const r = runContract({
+      name,
+      seconds: 60,
+      hold: true,
+      ghostAt: () => ({ x: 9, y: 0, z: 0 }),
+    });
+    return { name, r };
+  });
+  check(
+    'nervy spends one stick at 9m and leaves the rest of the wallet',
+    atNine[2]!.r.spends.smudge === 1 &&
+      atNine[2]!.r.attempts.smudge === 1 &&
+      atNine[0]!.r.spends.smudge === 0 &&
+      atNine[1]!.r.spends.smudge === 0 &&
+      atNine[3]!.r.spends.smudge === 0,
+    atNine.map(({ name, r }) => `${name} smudge ${r.spends.smudge}`).join(', '),
+  );
+
+  // Empty wallet: previously a bot at low sanity retried a refused pill
+  // every cooldown (130-170 tries in 5 min) and never read again. Now the
+  // attempt budget bounds the retries and the late reads stay alive.
+  const emptyPills = NAMED.map((name) => {
+    const r = runContract({
+      name,
+      seconds: 300,
+      ghostAt: () => ({ x: 40, y: 0, z: 0 }),
+      uses: { pills: 0, smudge: 0, salt: 0 },
+    });
+    return { name, r };
+  });
+  check(
+    'a refused pill stops at the budget and the bot keeps reading',
+    emptyPills.every(
+      ({ name, r }) =>
+        r.attempts.pills === BUDGETS[name]!.pills &&
+        r.spends.pills === 0 &&
+        r.lateReads > 30,
+    ),
+    emptyPills
+      .map(
+        ({ name, r }) =>
+          `${name} pill tries ${r.attempts.pills}/${BUDGETS[name]!.pills} late reads ${r.lateReads}`,
+      )
+      .join(' | '),
+  );
+
+  // Empty smudge wallet at 7m: the smudge retries are bounded too and the
+  // bot keeps reading instead of stalling on smudge.
+  const emptySmudge = NAMED.map((name) => {
+    const r = runContract({
+      name,
+      seconds: 60,
+      hold: true,
+      ghostAt: () => ({ x: 7, y: 0, z: 0 }),
+      uses: { pills: 4, smudge: 0, salt: 6 },
+    });
+    return { name, r };
+  });
+  check(
+    'a refused smudge stops at the budget and the bot keeps reading',
+    emptySmudge.every(
+      ({ name, r }) =>
+        r.attempts.smudge <= BUDGETS[name]!.smudge &&
+        (name === 'Rowan'
+          ? r.attempts.smudge === 0
+          : r.attempts.smudge === BUDGETS[name]!.smudge) &&
+        r.spends.smudge === 0 &&
+        r.reads > 20,
+    ),
+    emptySmudge
+      .map(
+        ({ name, r }) =>
+          `${name} smudge tries ${r.attempts.smudge}/${BUDGETS[name]!.smudge} reads ${r.reads}`,
+      )
+      .join(' | '),
   );
 }
 
