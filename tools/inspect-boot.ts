@@ -506,6 +506,236 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(ghostBeatSrc),
 );
 
+/* ------------------------------------- the ghost-senses seam stays out */
+
+const ghostSenses = await import('../src/game/ghost-senses.js');
+const ghostSensesSrc = readFileSync(repoPath('src', 'game', 'ghost-senses.ts'), 'utf8');
+check(
+  'the ghost-senses seam is its own module, imported by the host, with no path back',
+  typeof ghostSenses.bellPosition === 'function' &&
+    typeof ghostSenses.speakingIds === 'function' &&
+    typeof ghostSenses.torchOnGhost === 'function' &&
+    typeof ghostSenses.nearLightAtGhost === 'function' &&
+    /from ['"]\.\/game\/ghost-senses(?:\.js)?['"]/.test(source) &&
+    /const ghostSensesView: GhostSensesView = \{/.test(source) &&
+    /bellPosition\(ghostSensesView\)/.test(source) &&
+    /torchOnGhost\(ghostSensesView\)/.test(source) &&
+    /nearLightAtGhost\(ghostSensesView\)/.test(source) &&
+    !/function (?:bellPosition|speakingIds|torchOnGhost|nearLightAtGhost)\b/.test(
+      source,
+    ) &&
+    !/\bG\./.test(ghostSensesSrc) &&
+    ghostSensesSrc.includes('const van = level.vanSpawn ?? level.spawnPoints[0]') &&
+    ghostSensesSrc.includes(
+      'const distance = Math.hypot(room.pos.x - van.x, room.pos.z - van.z)',
+    ) &&
+    ghostSensesSrc.includes(
+      'return { x: hall.pos.x, y: level.bounds.max.y, z: hall.pos.z }',
+    ) &&
+    ghostSensesSrc.includes('if (!p || !g || !p.flashlightOn) return false') &&
+    ghostSensesSrc.includes('const len = Math.hypot(dx, dz)') &&
+    ghostSensesSrc.includes('if (len < 0.001) return true') &&
+    ghostSensesSrc.includes(
+      'const fx = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x)',
+    ) &&
+    ghostSensesSrc.includes(
+      'const fz = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x)',
+    ) &&
+    ghostSensesSrc.includes('return dot > 0.9 && len < 18') &&
+    ghostSensesSrc.includes('if (light.intensity <= 0) continue') &&
+    ghostSensesSrc.includes(
+      'const d = Math.hypot(light.pos.x - g.pos.x, light.pos.z - g.pos.z)',
+    ) &&
+    ghostSensesSrc.includes('if (d < 4) return true') &&
+    ghostSensesSrc.includes('.voicePeers()') &&
+    ghostSensesSrc.includes('.filter((p) => p.talking)') &&
+    ghostSensesSrc.includes('.map((p) => p.id)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(ghostSensesSrc),
+);
+
+{
+  type View = Parameters<typeof ghostSenses.bellPosition>[0];
+  type Level = NonNullable<ReturnType<View['level']>>;
+  type Camera = NonNullable<ReturnType<View['camera']>>;
+  let level: Level | null = null;
+  let ghost: ReturnType<View['ghostState']> = null;
+  let camera: Camera | null = null;
+  let player: ReturnType<View['player']> = null;
+  let peers: ReturnType<View['voicePeers']> = [];
+  const view: View = {
+    level: () => level,
+    ghostState: () => ghost,
+    camera: () => camera,
+    player: () => player,
+    voicePeers: () => peers,
+  };
+  const baseLevel: Level = {
+    vanSpawn: { x: 0, y: 0, z: 0 },
+    spawnPoints: [{ x: 30, y: 0, z: 0 }],
+    rooms: [
+      { pos: { x: 3, y: 0, z: 4 } },
+      { pos: { x: 1, y: 0, z: 0 } },
+      { pos: { x: -8, y: 0, z: 0 } },
+    ],
+    bounds: { max: { x: 10, y: 12, z: 10 } },
+    lights: [],
+  };
+
+  // Bell: nearest room to the van, at the top of the building; the spawn
+  // point stands in when the van is missing, and no building or room is null.
+  level = baseLevel;
+  const bell = ghostSenses.bellPosition(view);
+  level = {
+    ...baseLevel,
+    vanSpawn: undefined,
+    spawnPoints: [{ x: 3, y: 0, z: 4 }],
+  };
+  const fallbackBell = ghostSenses.bellPosition(view);
+  level = null;
+  const noLevelBell = ghostSenses.bellPosition(view);
+  level = { ...baseLevel, vanSpawn: undefined, spawnPoints: [] };
+  const noVanBell = ghostSenses.bellPosition(view);
+  level = { ...baseLevel, rooms: [] };
+  const noRoomBell = ghostSenses.bellPosition(view);
+  check(
+    'bell position picks the room nearest the van at the building top, or null without one',
+    bell !== null &&
+      bell.x === 1 &&
+      bell.y === 12 &&
+      bell.z === 0 &&
+      fallbackBell !== null &&
+      fallbackBell.x === 3 &&
+      fallbackBell.y === 12 &&
+      fallbackBell.z === 4 &&
+      noLevelBell === null &&
+      noVanBell === null &&
+      noRoomBell === null,
+    [bell, fallbackBell, noLevelBell, noVanBell, noRoomBell]
+      .map((b) => (b ? `${b.x},${b.y},${b.z}` : 'null'))
+      .join(' / '),
+  );
+
+  // Near light: unlit lamps do not count, the radius is strictly under 4 m,
+  // the height is ignored, and no ghost is false.
+  ghost = { pos: { x: 0, y: 0, z: 0 } };
+  level = {
+    ...baseLevel,
+    lights: [{ pos: { x: 0, y: 99, z: 0 }, intensity: 0 }],
+  };
+  const darkLight = ghostSenses.nearLightAtGhost(view);
+  level = {
+    ...baseLevel,
+    lights: [{ pos: { x: 3.99, y: 99, z: 0 }, intensity: 0.1 }],
+  };
+  const nearLight = ghostSenses.nearLightAtGhost(view);
+  level = {
+    ...baseLevel,
+    lights: [{ pos: { x: 4, y: 0, z: 0 }, intensity: 1 }],
+  };
+  const edgeLight = ghostSenses.nearLightAtGhost(view);
+  ghost = null;
+  const noGhostLight = ghostSenses.nearLightAtGhost(view);
+  check(
+    'near light sees only a lit lamp strictly inside 4 m of the ghost, ignoring height',
+    darkLight === false &&
+      nearLight === true &&
+      edgeLight === false &&
+      noGhostLight === false,
+    [darkLight, nearLight, edgeLight, noGhostLight].join(' / '),
+  );
+
+  // Torch: the beam is the camera forward on the XZ plane, within 18 m and a
+  // dot above 0.9; at the camera it catches, and every missing piece is false.
+  ghost = { pos: { x: 0, y: 0, z: -5 } };
+  camera = {
+    position: { x: 0, y: 1.7, z: 0 },
+    rotation: { x: 0, y: 0 },
+  };
+  player = { flashlightOn: true };
+  const ahead = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 5, y: 0, z: 0 } };
+  const side = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 0, y: 0, z: 5 } };
+  const behind = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 0, y: 0, z: -17.99 } };
+  const inRange = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 0, y: 0, z: -18 } };
+  const outOfRange = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 0, y: 0, z: 0 } };
+  const atCamera = ghostSenses.torchOnGhost(view);
+  camera = {
+    position: { x: 0, y: 1.7, z: 0 },
+    rotation: { x: 0, y: Math.PI / 2 },
+  };
+  ghost = { pos: { x: -5, y: 0, z: 0 } };
+  const turned = ghostSenses.torchOnGhost(view);
+  ghost = { pos: { x: 5, y: 0, z: 0 } };
+  const turnedAway = ghostSenses.torchOnGhost(view);
+  player = { flashlightOn: false };
+  const torchOff = ghostSenses.torchOnGhost(view);
+  player = { flashlightOn: true };
+  camera = null;
+  const noCamera = ghostSenses.torchOnGhost(view);
+  camera = {
+    position: { x: 0, y: 1.7, z: 0 },
+    rotation: { x: 0, y: 0 },
+  };
+  ghost = null;
+  const noGhostTorch = ghostSenses.torchOnGhost(view);
+  player = null;
+  const noPlayer = ghostSenses.torchOnGhost(view);
+  check(
+    'torch on ghost follows the camera cone within 18 m and rejects off, missing or out-of-cone cases',
+    ahead === true &&
+      side === false &&
+      behind === false &&
+      inRange === true &&
+      outOfRange === false &&
+      atCamera === true &&
+      turned === true &&
+      turnedAway === false &&
+      torchOff === false &&
+      noCamera === false &&
+      noGhostTorch === false &&
+      noPlayer === false,
+    [
+      ahead,
+      side,
+      behind,
+      inRange,
+      outOfRange,
+      atCamera,
+      turned,
+      turnedAway,
+      torchOff,
+      noCamera,
+      noGhostTorch,
+      noPlayer,
+    ].join(' / '),
+  );
+
+  // Speaking: only talking peers, a fresh set each call.
+  peers = [
+    { id: 'a', talking: true },
+    { id: 'b', talking: false },
+    { id: 'c', talking: true },
+  ];
+  const speaking = ghostSenses.speakingIds(view);
+  const speakingAgain = ghostSenses.speakingIds(view);
+  peers = [];
+  const nobody = ghostSenses.speakingIds(view);
+  check(
+    'speaking ids collect only talking peers into a fresh set each call',
+    speaking.size === 2 &&
+      speaking.has('a') &&
+      speaking.has('c') &&
+      !speaking.has('b') &&
+      speaking !== speakingAgain &&
+      nobody.size === 0,
+    [...speaking].join(',') + ' / ' + nobody.size,
+  );
+}
+
 {
   const calls: string[] = [];
   type View = Parameters<typeof ghostBeat.updateHostGhost>[0];
@@ -3582,7 +3812,8 @@ check(
     !/function buildPayout\b/.test(source) &&
     !/async function finishMatch\b/.test(source) &&
     !/\bG\./.test(finishMatchSrc) &&
-    finishMatchSrc.includes('buildPayoutFromReward({') &&
+    finishMatchSrc.includes('buildPayout(view, callbacks, outcome, contractId)') &&
+    matchEndSrc.includes('buildPayoutFromReward({') &&
     finishMatchSrc.includes('applyPayout(view, callbacks, view.payout)') &&
     finishMatchSrc.includes('recordContractNight(view, callbacks, {') &&
     finishMatchSrc.includes('buildResultsReport({') &&
@@ -6091,6 +6322,514 @@ check(
     clearedCalls + ' / ' + calls.join('|') + ' / ' + warns.join('|'),
   );
   console.warn = oldWarn;
+}
+
+/* ------------------------------------- the judgement seam stays out */
+
+const judgement = await import('../src/game/judgement.js');
+const judgementSrc = readFileSync(repoPath('src', 'game', 'judgement.ts'), 'utf8');
+check(
+  'the judgement seam is its own module, imported by the host, with no path back',
+  typeof judgement.currentGhostEvidence === 'function' &&
+    typeof judgement.cameraCanSeeGhost === 'function' &&
+    typeof judgement.contractIdOf === 'function' &&
+    typeof judgement.investigators === 'function' &&
+    typeof judgement.survivorsCount === 'function' &&
+    /from ['"]\.\/game\/judgement(?:\.js)?['"]/.test(source) &&
+    /const judgementView: JudgementView = \{/.test(source) &&
+    /currentGhostEvidence\(judgementView\)/.test(source) &&
+    /cameraCanSeeGhost\(judgementView\)/.test(source) &&
+    /contractIdOf\(judgementView\)/.test(source) &&
+    /investigators\(judgementView\)/.test(source) &&
+    /survivorsCount\(judgementView\)/.test(source) &&
+    !/function (?:currentGhostEvidence|cameraCanSeeGhost|contractIdOf|investigators|survivorsCount)\b/.test(
+      source,
+    ) &&
+    !/\bG\./.test(judgementSrc) &&
+    judgementSrc.includes('const state = view.ghostState()') &&
+    judgementSrc.includes('if (state?.evidence) return state.evidence') &&
+    judgementSrc.includes('view.session()?.match.ghostId') &&
+    judgementSrc.includes('view.ghostRoster().find((g) => g.id === id)?.evidence') &&
+    judgementSrc.includes('view.transport()?.isHost && view.ghost()') &&
+    judgementSrc.includes(
+      'view.ghostFactory()?.isVisibleToCamera?.(view.ghost()) ?? true',
+    ) &&
+    judgementSrc.includes('view.ghostState()?.cameraVisible ?? true') &&
+    judgementSrc.includes('match?.mapId ?? view.mapId()') &&
+    judgementSrc.includes('match?.seed ?? 0') &&
+    judgementSrc.includes('match?.startedAt ?? 0') &&
+    judgementSrc.includes('if (info?.isBot) continue;') &&
+    judgementSrc.includes('view.deadPlayers().has(id)') &&
+    judgementSrc.includes('view.player()?.dead === true') &&
+    judgementSrc.includes('view.player()?.dead !== true') &&
+    judgementSrc.includes('if (!out.some((p) => p.id === view.selfId()))') &&
+    judgementSrc.includes('for (const id of Object.keys(roster))') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(judgementSrc),
+);
+
+{
+  type View = Parameters<typeof judgement.currentGhostEvidence>[0];
+  type State = NonNullable<ReturnType<View['ghostState']>>;
+  type Session = NonNullable<ReturnType<View['session']>>;
+  type Factory = NonNullable<ReturnType<View['ghostFactory']>>;
+  const calls: string[] = [];
+  let ghostState: State | null = null;
+  let session: Session | null = null;
+  let roster: ReturnType<View['ghostRoster']> = [];
+  let transport: { isHost?: boolean } | null = null;
+  let ghost: unknown = null;
+  let factory: Factory | null = null;
+  const mapIdValue = 'mansion';
+  let deadPlayers = new Set<string>();
+  const selfIdValue = 'me';
+  let player: { dead?: boolean } | null = null;
+  const view: View = {
+    ghostState: () => {
+      calls.push('ghostState');
+      return ghostState;
+    },
+    session: () => {
+      calls.push('session');
+      return session;
+    },
+    ghostRoster: () => {
+      calls.push('ghostRoster');
+      return roster;
+    },
+    transport: () => {
+      calls.push('transport');
+      return transport;
+    },
+    ghost: () => {
+      calls.push('ghost');
+      return ghost;
+    },
+    ghostFactory: () => {
+      calls.push('ghostFactory');
+      return factory;
+    },
+    mapId: () => {
+      calls.push('mapId');
+      return mapIdValue;
+    },
+    deadPlayers: () => {
+      calls.push('deadPlayers');
+      return deadPlayers;
+    },
+    selfId: () => {
+      calls.push('selfId');
+      return selfIdValue;
+    },
+    player: () => {
+      calls.push('player');
+      return player;
+    },
+  };
+
+  // Evidence: the published snapshot list wins; otherwise the session ghost
+  // id names the roster entry. An empty snapshot list is still truthy.
+  const snapshotEvidence = ['emf5'];
+  ghostState = { evidence: snapshotEvidence };
+  session = { match: { ghostId: 'oni' } };
+  roster = [{ id: 'oni', evidence: ['orb'] }];
+  calls.length = 0;
+  const primaryEvidence = judgement.currentGhostEvidence(view);
+  const primaryEvidenceCalls = calls.slice();
+  calls.length = 0;
+  ghostState = {};
+  const fallbackEvidence = judgement.currentGhostEvidence(view);
+  const fallbackEvidenceCalls = calls.slice();
+  check(
+    'ghost evidence reads the snapshot first and falls back to the roster only without it',
+    primaryEvidence === snapshotEvidence &&
+      primaryEvidenceCalls.join('|') === 'ghostState' &&
+      fallbackEvidence === roster[0]?.evidence &&
+      fallbackEvidenceCalls.join('|') === 'ghostState|session|ghostRoster',
+    primaryEvidenceCalls.join('|') +
+      ' / ' +
+      fallbackEvidenceCalls.join('|') +
+      ' / ' +
+      String(fallbackEvidence),
+  );
+
+  calls.length = 0;
+  const emptySnapshot: State = { evidence: [] };
+  ghostState = emptySnapshot;
+  const emptyEvidence = judgement.currentGhostEvidence(view);
+  const emptyEvidenceCalls = calls.slice();
+  calls.length = 0;
+  ghostState = null;
+  session = null;
+  const noSessionEvidence = judgement.currentGhostEvidence(view);
+  const noSessionCalls = calls.slice();
+  calls.length = 0;
+  session = { match: {} };
+  const noGhostIdEvidence = judgement.currentGhostEvidence(view);
+  const noGhostIdCalls = calls.slice();
+  calls.length = 0;
+  session = { match: { ghostId: 'missing' } };
+  const missingRosterEvidence = judgement.currentGhostEvidence(view);
+  const missingRosterCalls = calls.slice();
+  check(
+    'empty evidence stays primary and a missing session or roster entry yields no evidence',
+    emptyEvidence === emptySnapshot.evidence &&
+      Array.isArray(emptyEvidence) &&
+      emptyEvidence.length === 0 &&
+      emptyEvidenceCalls.join('|') === 'ghostState' &&
+      noSessionEvidence === undefined &&
+      noSessionCalls.join('|') === 'ghostState|session' &&
+      noGhostIdEvidence === undefined &&
+      noGhostIdCalls.join('|') === 'ghostState|session' &&
+      missingRosterEvidence === undefined &&
+      missingRosterCalls.join('|') === 'ghostState|session|ghostRoster',
+    [emptyEvidenceCalls, noSessionCalls, noGhostIdCalls, missingRosterCalls]
+      .map((c) => c.join('|'))
+      .join(' / '),
+  );
+
+  // Camera visibility: the host asks the ghost module when it has a ghost;
+  // a non-host reads the snapshot's answer. Both default to visible.
+  const liveGhost = { id: 'oni' };
+  let hostVisible = false;
+  let seenController: unknown = null;
+  factory = {
+    isVisibleToCamera: (controller) => {
+      calls.push('isVisible');
+      seenController = controller;
+      return hostVisible;
+    },
+  };
+  transport = { isHost: true };
+  ghost = liveGhost;
+  ghostState = { cameraVisible: false };
+  calls.length = 0;
+  const hostHidden = judgement.cameraCanSeeGhost(view);
+  const hostHiddenCalls = calls.slice();
+  calls.length = 0;
+  hostVisible = true;
+  const hostSeen = judgement.cameraCanSeeGhost(view);
+  const hostSeenCalls = calls.slice();
+  check(
+    'a host asks the ghost module about the live ghost and lets it decide',
+    hostHidden === false &&
+      hostSeen === true &&
+      seenController === liveGhost &&
+      hostHiddenCalls.join('|') === 'transport|ghost|ghostFactory|ghost|isVisible' &&
+      hostSeenCalls.join('|') === 'transport|ghost|ghostFactory|ghost|isVisible',
+    hostHiddenCalls.join('|') + ' / ' + hostSeenCalls.join('|'),
+  );
+
+  calls.length = 0;
+  factory = null;
+  const noFactory = judgement.cameraCanSeeGhost(view);
+  const noFactoryCalls = calls.slice();
+  calls.length = 0;
+  ghost = null;
+  ghostState = { cameraVisible: false };
+  const hostNoGhost = judgement.cameraCanSeeGhost(view);
+  const hostNoGhostCalls = calls.slice();
+  calls.length = 0;
+  ghostState = {};
+  const snapshotDefault = judgement.cameraCanSeeGhost(view);
+  const snapshotDefaultCalls = calls.slice();
+  check(
+    'a host without a factory or ghost falls back to the snapshot camera answer, defaulting visible',
+    noFactory === true &&
+      noFactoryCalls.join('|') === 'transport|ghost|ghostFactory' &&
+      hostNoGhost === false &&
+      hostNoGhostCalls.join('|') === 'transport|ghost|ghostState' &&
+      snapshotDefault === true &&
+      snapshotDefaultCalls.join('|') === 'transport|ghost|ghostState',
+    [noFactoryCalls, hostNoGhostCalls, snapshotDefaultCalls]
+      .map((c) => c.join('|'))
+      .join(' / '),
+  );
+
+  calls.length = 0;
+  transport = { isHost: false };
+  ghost = liveGhost;
+  ghostState = { cameraVisible: false };
+  const clientHidden = judgement.cameraCanSeeGhost(view);
+  const clientHiddenCalls = calls.slice();
+  calls.length = 0;
+  ghostState = {};
+  const clientDefault = judgement.cameraCanSeeGhost(view);
+  const clientDefaultCalls = calls.slice();
+  check(
+    'a non-host ignores its local ghost and reads the snapshot, defaulting visible',
+    clientHidden === false &&
+      clientDefault === true &&
+      clientHiddenCalls.join('|') === 'transport|ghostState' &&
+      clientDefaultCalls.join('|') === 'transport|ghostState',
+    clientHiddenCalls.join('|') + ' / ' + clientDefaultCalls.join('|'),
+  );
+
+  // Contract id: match map, seed and start time, falling back per field
+  // without treating zero or an empty map id as missing.
+  session = { match: { mapId: 'school', seed: 41, startedAt: 900 } };
+  calls.length = 0;
+  const matchId = judgement.contractIdOf(view);
+  const matchIdCalls = calls.slice();
+  calls.length = 0;
+  session = null;
+  const bareId = judgement.contractIdOf(view);
+  const bareIdCalls = calls.slice();
+  calls.length = 0;
+  session = { match: { mapId: null, seed: 0, startedAt: 0 } };
+  const nullMapId = judgement.contractIdOf(view);
+  const nullMapIdCalls = calls.slice();
+  calls.length = 0;
+  session = { match: { mapId: '', seed: 0, startedAt: 0 } };
+  const emptyMapId = judgement.contractIdOf(view);
+  const emptyMapIdCalls = calls.slice();
+  check(
+    'the contract id joins match map, seed and start time with nullish fallbacks per field',
+    matchId === 'school:41:900' &&
+      matchIdCalls.join('|') === 'session' &&
+      bareId === 'mansion:0:0' &&
+      bareIdCalls.join('|') === 'session|mapId' &&
+      nullMapId === 'mansion:0:0' &&
+      nullMapIdCalls.join('|') === 'session|mapId' &&
+      emptyMapId === ':0:0' &&
+      emptyMapIdCalls.join('|') === 'session',
+    [
+      matchId,
+      bareId,
+      nullMapId,
+      emptyMapId,
+      matchIdCalls.join('|'),
+      bareIdCalls.join('|'),
+    ].join(' / '),
+  );
+
+  // Investigators: bots get no wallet share, dead players are marked not
+  // alive, and the local machine is always in the payout list.
+  session = {
+    match: {
+      players: {
+        me: { isBot: false },
+        bot: { isBot: true },
+        gone: { isBot: false },
+      },
+    },
+  };
+  deadPlayers = new Set(['gone']);
+  player = { dead: false };
+  const split = judgement.investigators(view);
+  const splitJson = JSON.stringify(split);
+  calls.length = 0;
+  player = { dead: true };
+  deadPlayers = new Set();
+  const selfDead = judgement.investigators(view);
+  const selfDeadJson = JSON.stringify(selfDead);
+  calls.length = 0;
+  session = { match: { players: { other: { isBot: false }, bot: { isBot: true } } } };
+  player = { dead: false };
+  const appendedAlive = judgement.investigators(view);
+  const appendedAliveJson = JSON.stringify(appendedAlive);
+  calls.length = 0;
+  player = null;
+  const appendedAbsent = judgement.investigators(view);
+  const appendedAbsentJson = JSON.stringify(appendedAbsent);
+  calls.length = 0;
+  player = { dead: true };
+  const appendedDead = judgement.investigators(view);
+  const appendedDeadJson = JSON.stringify(appendedDead);
+  const investigatorCalls = calls.slice();
+  check(
+    'the payout roster skips bots, marks the dead, and always appends the local machine',
+    splitJson === '[{"id":"me","alive":true},{"id":"gone","alive":false}]' &&
+      selfDeadJson === '[{"id":"me","alive":false},{"id":"gone","alive":true}]' &&
+      appendedAliveJson === '[{"id":"other","alive":true},{"id":"me","alive":true}]' &&
+      appendedAbsentJson === '[{"id":"other","alive":true},{"id":"me","alive":true}]' &&
+      appendedDeadJson === '[{"id":"other","alive":true},{"id":"me","alive":false}]' &&
+      investigatorCalls.length > 0,
+    [
+      splitJson,
+      selfDeadJson,
+      appendedAliveJson,
+      appendedAbsentJson,
+      appendedDeadJson,
+    ].join(' / '),
+  );
+
+  // Survivors: every roster entry counts, bots included; the dead and a dead
+  // local player do not. There is no fallback append for an absent self.
+  session = { match: { players: { me: { isBot: false }, bot: { isBot: true } } } };
+  deadPlayers = new Set();
+  player = { dead: true };
+  const selfDeadSurvivors = judgement.survivorsCount(view);
+  calls.length = 0;
+  player = { dead: false };
+  const allAlive = judgement.survivorsCount(view);
+  calls.length = 0;
+  session = { match: { players: { a: { isBot: false }, b: { isBot: true } } } };
+  deadPlayers = new Set(['a']);
+  player = { dead: true };
+  const rosterOnly = judgement.survivorsCount(view);
+  calls.length = 0;
+  session = null;
+  const emptySurvivors = judgement.survivorsCount(view);
+  const survivorsCalls = calls.slice();
+  check(
+    'survivors count bots, exclude the dead and a dead local player, and do not append an absent self',
+    selfDeadSurvivors === 1 &&
+      allAlive === 2 &&
+      rosterOnly === 1 &&
+      emptySurvivors === 0 &&
+      survivorsCalls.join('|') === 'session',
+    [
+      selfDeadSurvivors,
+      allAlive,
+      rosterOnly,
+      emptySurvivors,
+      survivorsCalls.join('|'),
+    ].join(' / '),
+  );
+}
+
+/* ------------------------------------- the settings-apply seam stays out */
+
+const settingsApply = await import('../src/game/settings-apply.js');
+const settingsApplySrc = readFileSync(
+  repoPath('src', 'game', 'settings-apply.ts'),
+  'utf8',
+);
+check(
+  'the settings-apply seam is its own module, imported by the host, with no path back',
+  typeof settingsApply.applySettings === 'function' &&
+    /from ['"]\.\/game\/settings-apply(?:\.js)?['"]/.test(source) &&
+    /applySettings\(settingsApplyView, s\)/.test(source) &&
+    !/function applySettings\b/.test(source) &&
+    !/\bG\./.test(settingsApplySrc) &&
+    settingsApplySrc.includes('setQuality(') &&
+    settingsApplySrc.includes('updateProjectionMatrix()') &&
+    settingsApplySrc.includes('setMasterVolume') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(settingsApplySrc),
+);
+
+{
+  type View = Parameters<typeof settingsApply.applySettings>[0];
+  type Settings = Parameters<typeof settingsApply.applySettings>[1];
+  type Render = NonNullable<ReturnType<View['render']>>;
+  type Audio = NonNullable<ReturnType<View['audio']>>;
+  const calls: string[] = [];
+  const camera = {
+    fov: 72,
+    updateProjectionMatrix: () => calls.push('projection'),
+  };
+  const render: Render = {
+    setQuality: (quality) => calls.push('quality:' + quality),
+    camera,
+  };
+  const audio: Audio = {
+    setMasterVolume: (volume) => calls.push('volume:' + volume),
+  };
+  let renderNow: Render | null = render;
+  let audioNow: Audio | null = audio;
+  const view: View = {
+    render: () => {
+      calls.push('readRender');
+      return renderNow;
+    },
+    audio: () => {
+      calls.push('readAudio');
+      return audioNow;
+    },
+  };
+  const settings: Settings = {
+    quality: 'high',
+    volume: 0.6,
+    sensitivity: 1,
+    fov: 95,
+  };
+
+  calls.length = 0;
+  camera.fov = 72;
+  settingsApply.applySettings(view, settings);
+  const applied = calls.join('|');
+  check(
+    'settings apply quality, then the camera field of view and projection, then master volume',
+    applied === 'readRender|quality:high|projection|readAudio|volume:0.6' &&
+      camera.fov === 95,
+    applied + ' / fov ' + camera.fov,
+  );
+
+  renderNow = null;
+  calls.length = 0;
+  camera.fov = 72;
+  settingsApply.applySettings(view, { ...settings, volume: 0.25 });
+  const noRender = calls.join('|');
+  check(
+    'without a renderer, settings still set the master volume and skip the camera',
+    noRender === 'readRender|readAudio|volume:0.25' && camera.fov === 72,
+    noRender + ' / fov ' + camera.fov,
+  );
+
+  renderNow = render;
+  audioNow = null;
+  calls.length = 0;
+  settingsApply.applySettings(view, settings);
+  const noAudio = calls.join('|');
+  audioNow = {};
+  calls.length = 0;
+  settingsApply.applySettings(view, settings);
+  const noVolumeFn = calls.join('|');
+  check(
+    'without an audio engine or its volume method, the picture still changes',
+    noAudio === 'readRender|quality:high|projection|readAudio' &&
+      noVolumeFn === 'readRender|quality:high|projection|readAudio' &&
+      camera.fov === 95,
+    noAudio + ' / ' + noVolumeFn,
+  );
+}
+
+/* ------------------------------------- the crucifix-drop seam stays out */
+
+const crucifixDrop = await import('../src/game/crucifix-drop.js');
+const crucifixDropSrc = readFileSync(
+  repoPath('src', 'game', 'crucifix-drop.ts'),
+  'utf8',
+);
+check(
+  'the crucifix-drop seam is its own module, imported by the host, with no path back',
+  typeof crucifixDrop.dropRemoteCrucifix === 'function' &&
+    /from ['"]\.\/game\/crucifix-drop(?:\.js)?['"]/.test(source) &&
+    /const crucifixDropView: CrucifixDropView = \{/.test(source) &&
+    /dropRemoteCrucifix\(crucifixDropView, playerId\)/.test(source) &&
+    !/function dropRemoteCrucifix\b/.test(source) &&
+    !/\bG\./.test(crucifixDropSrc) &&
+    crucifixDropSrc.includes('for (let i = list.length - 1; i >= 0; i--)') &&
+    crucifixDropSrc.includes('if (list[i].by === playerId) list.splice(i, 1)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(crucifixDropSrc),
+);
+
+{
+  type View = Parameters<typeof crucifixDrop.dropRemoteCrucifix>[0];
+  const list: ReturnType<View['remoteCrucifix']> = [];
+  let reads = 0;
+  const view: View = {
+    remoteCrucifix: () => {
+      reads++;
+      return list;
+    },
+  };
+  list.push(
+    { pos: { x: 1, y: 0, z: 2 }, radius: 4, by: 'a' },
+    { pos: { x: 3, y: 0, z: 4 }, radius: 5, by: 'b' },
+    { pos: { x: 5, y: 0, z: 6 }, radius: 7, by: 'a' },
+  );
+  crucifixDrop.dropRemoteCrucifix(view, 'a');
+  const dropped = reads === 1 && list.length === 1 && list[0]?.by === 'b';
+  crucifixDrop.dropRemoteCrucifix(view, 'a');
+  const again = reads === 2 && list.length === 1 && list[0]?.by === 'b';
+  crucifixDrop.dropRemoteCrucifix(view, 'b');
+  const all = list.length === 0;
+  check(
+    'crucifix drop removes every raise by that player once, idempotently, leaving others',
+    dropped && again && all,
+    list.map((c) => c.by).join('|') || 'empty',
+  );
 }
 
 /** Every method the host calls on a system, read out of the host's own source. */

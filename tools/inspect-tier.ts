@@ -1400,17 +1400,20 @@ check(
 );
 
 // The host builds its payout from the outcome model, and it publishes
-// nothing for a night that was not won.
+// nothing for a night that was not won. buildPayout moved with the
+// payout-build seam into match-end.ts (finish-match consumes it).
 const finishMatchSource = sourceOf('src/game/finish-match.ts');
+const matchEndSource = sourceOf('src/game/match-end.ts');
 const mainSource = sourceOf('src/main.ts');
 const rewardSource = sourceOf('src/game/rules/reward.ts');
 check(
   'the host builds its payout from the outcome model',
-  finishMatchSource.includes('contractOutcomeReward('),
+  matchEndSource.includes('contractOutcomeReward(') &&
+    finishMatchSource.includes('buildPayout(view, callbacks, outcome, contractId)'),
 );
 check(
   'the host publishes nothing for a night that was not won',
-  finishMatchSource.includes('if (reward && !reward.paid) return null;'),
+  matchEndSource.includes('if (reward && !reward.paid) return null;'),
 );
 check(
   'the survival bonus is paid by the rules layer and nowhere else',

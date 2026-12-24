@@ -21,6 +21,12 @@ import {
 } from './game/deduction';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
+import {
+  bellPosition,
+  nearLightAtGhost,
+  torchOnGhost,
+  type GhostSensesView,
+} from './game/ghost-senses';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
 import { footstepSurface, updateAudio, type FrameAudioView } from './game/frame-audio';
 import { updateBotFrame, type BotFrameView } from './game/bot-frame';
@@ -57,6 +63,16 @@ import {
   type DifficultyProfileView,
   type TierProfileLike,
 } from './game/difficulty-profile';
+import { applySettings, type SettingsApplyView } from './game/settings-apply';
+import { dropRemoteCrucifix, type CrucifixDropView } from './game/crucifix-drop';
+import {
+  cameraCanSeeGhost,
+  contractIdOf,
+  currentGhostEvidence,
+  investigators,
+  survivorsCount,
+  type JudgementView,
+} from './game/judgement';
 import {
   buildLevel,
   faceIntoTheBuilding,
@@ -982,7 +998,7 @@ async function boot(): Promise<void> {
       );
       if (solved) G.ui?.toast(t('toast.identifiedGhost', { name: solved.name }));
     },
-    onSettings: (s: Settings) => applySettings(s),
+    onSettings: (s: Settings) => applySettings(settingsApplyView, s),
     onCopyCode: () => {
       const code = G.transport?.roomId ?? '';
       void navigator.clipboard?.writeText(code);
@@ -1112,6 +1128,12 @@ const persistenceView: PersistenceView = {
   ui: () => G.ui,
 };
 
+/** The host state and sinks applying the player's settings read or call. */
+const settingsApplyView: SettingsApplyView = {
+  render: () => G.render,
+  audio: () => G.audio,
+};
+
 /** The host state and sinks the difficulty profile refresh reads or writes. */
 const difficultyProfileView: DifficultyProfileView = {
   rulesModule: () => G.rulesModule,
@@ -1122,6 +1144,20 @@ const difficultyProfileView: DifficultyProfileView = {
   setProfile: (profile) => {
     G.profile = profile;
   },
+};
+
+/** The host state the judgement helpers read. */
+const judgementView: JudgementView = {
+  ghostState: () => G.ghostState,
+  session: () => G.session,
+  ghostRoster: () => G.ghostRoster,
+  transport: () => G.transport,
+  ghost: () => G.ghost,
+  ghostFactory: () => G.ghostFactory,
+  mapId: () => G.mapId,
+  deadPlayers: () => G.deadPlayers,
+  selfId: () => G.selfId,
+  player: () => G.player,
 };
 
 /** The host state and sinks the match-start loadout setup reads or calls. */
@@ -1240,7 +1276,7 @@ const presenceView: PresenceView = {
   ui: () => G.ui,
   refreshLobby: () => refreshLobby(lobbyRefreshView),
   takeOver: (id) => takeOverContract(G, takeoverCallbacks, id),
-  dropRemoteCrucifix,
+  dropRemoteCrucifix: dropCrucifix,
   ensureAvatar: (id) => {
     ensureAvatar(remoteAvatarsView, id);
   },
@@ -1439,7 +1475,7 @@ function startSession(transport: Transport): void {
     transport,
     {
       ...sessionHostCallbacks(G, {
-        contractIdOf,
+        contractIdOf: () => contractIdOf(judgementView),
         applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
         throwProp: (event) => throwProp(deathThrowView, event),
         ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
@@ -1506,7 +1542,7 @@ function startSession(transport: Transport): void {
       ...sessionActsCallbacks(sessionActsView, {
         finishMatch,
         objectiveWonText: () => objectiveWonText(objectiveReportView),
-        dropRemoteCrucifix,
+        dropRemoteCrucifix: dropCrucifix,
         currentTier: () => currentTier(difficultyProfileView),
       }),
     },
@@ -1564,7 +1600,7 @@ const contractPublishView: ContractPublishView = {
   session: () => G.session,
   difficulty: () => G.difficulty,
   objectiveKind: () => G.objectiveKind,
-  survivors: () => survivorsCount(),
+  survivors: () => survivorsCount(judgementView),
   contract: () => G.contract,
   objectives: () => G.objectives,
 };
@@ -1678,7 +1714,7 @@ async function startMatch(): Promise<void> {
         mapId: G.mapId,
         ghostId: def?.id ?? undefined,
         objective: G.objectiveKind,
-        survivors: Math.max(1, survivorsCount()),
+        survivors: Math.max(1, survivorsCount(judgementView)),
       })
     : null;
   if (contract && !contract.ok) {
@@ -1928,43 +1964,13 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // world event with a position, not a cue in the player's head. The host
   // rings it, so it is rung once, and everybody hears it where it was rung.
   if (G.mapId === 'brownstone' && G.transport?.isHost) {
-    const bell = bellPosition();
+    const bell = bellPosition(ghostSensesView);
     // The bell is a world event with a position, and the director's table is
     // what says what a kind sounds like.
     if (bell) G.session?.emit({ kind: 'bell', pos: bell });
   }
   cueSound('contractStart');
   return true;
-}
-
-/**
- * Where the school bell is.
- *
- * The bell hangs over the school's door, at the top of the tower, and it is
- * rung from there: a player at the other end of the building hears it
- * faintly and a player in another building hears nothing at all.
- *
- * The room nearest the truck is the entrance hall - the investigators start
- * in it - and the top of the building is the tower.
- *
- * @returns where the bell is, or null when the building has no room for it
- */
-function bellPosition(): Vec3 | null {
-  const level = G.level;
-  if (!level) return null;
-  const van = level.vanSpawn ?? level.spawnPoints[0];
-  if (!van) return null;
-  let hall: { pos: Vec3 } | null = null;
-  let nearest = Infinity;
-  for (const room of level.rooms) {
-    const distance = Math.hypot(room.pos.x - van.x, room.pos.z - van.z);
-    if (distance < nearest) {
-      nearest = distance;
-      hall = room;
-    }
-  }
-  if (!hall) return null;
-  return { x: hall.pos.x, y: level.bounds.max.y, z: hall.pos.z };
 }
 
 /**
@@ -2013,61 +2019,14 @@ const spawnBotsView: SpawnBotsView = {
   },
 };
 
-/**
- * Take an investigator's raised crucifix off the host's list.
- *
- * The list holds what the investigators are holding right now. A crucifix
- * that was put away, or that burned down near the ghost, is not on it any
- * more, and the ghost must not be held off by it.
- *
- * @param playerId the investigator whose crucifix is no longer raised
- */
-function dropRemoteCrucifix(playerId: string): void {
-  for (let i = G.remoteCrucifix.length - 1; i >= 0; i--) {
-    if (G.remoteCrucifix[i].by === playerId) G.remoteCrucifix.splice(i, 1);
-  }
-}
+/** The host state the crucifix drop reads: the live raised-crucifix registry. */
+const crucifixDropView: CrucifixDropView = {
+  remoteCrucifix: () => G.remoteCrucifix,
+};
 
-/**
- * The investigators who are talking right now.
- *
- * The voice controller knows who is speaking; the ghost cannot hear it on its
- * own, so the set is handed to it.
- */
-function speakingIds(): Set<string> {
-  return new Set((G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id));
-}
-
-/**
- * True when the player's torch is pointed at the ghost: the beam catches it.
- */
-function torchOnGhost(): boolean {
-  const p = G.player;
-  const g = G.ghostState;
-  if (!p || !g || !p.flashlightOn) return false;
-  const cam = G.render?.camera;
-  if (!cam) return false;
-  const dx = g.pos.x - cam.position.x;
-  const dz = g.pos.z - cam.position.z;
-  const len = Math.hypot(dx, dz);
-  if (len < 0.001) return true;
-  const fx = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
-  const fz = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
-  const dot = (dx / len) * fx + (dz / len) * fz;
-  // Roughly the width of the torch cone.
-  return dot > 0.9 && len < 18;
-}
-
-/** True when a lit lamp or candle is close to the ghost. */
-function nearLightAtGhost(): boolean {
-  const g = G.ghostState;
-  if (!g) return false;
-  for (const light of G.level?.lights ?? []) {
-    if (light.intensity <= 0) continue;
-    const d = Math.hypot(light.pos.x - g.pos.x, light.pos.z - g.pos.z);
-    if (d < 4) return true;
-  }
-  return false;
+/** The host callbacks' drop: the registry stays main-owned, passed by view. */
+function dropCrucifix(playerId: string): void {
+  dropRemoteCrucifix(crucifixDropView, playerId);
 }
 
 /**
@@ -2098,11 +2057,20 @@ const remoteAvatarsView: RemoteAvatarsView = {
   scene: () => G.render?.scene,
 };
 
+/** The host state the ghost senses read: live reads, the same probes main made directly before. */
+const ghostSensesView: GhostSensesView = {
+  level: () => G.level,
+  ghostState: () => G.ghostState,
+  camera: () => G.render?.camera,
+  player: () => G.player,
+  voicePeers: () => G.voice?.peers ?? [],
+};
+
 /**
  * The host state the ghost context view reads: every field is a live read or
  * callback, so the reused scratch context sees current state at call time,
  * the same reads the scratch literals made directly before. The torch and
- * near-light probes stay in main and are handed over as callbacks.
+ * near-light probes live in ghost-senses.ts behind the ghost senses view.
  */
 const ghostView: GhostContextView = {
   collectPlayers: collectPlayerStates,
@@ -2116,8 +2084,8 @@ const ghostView: GhostContextView = {
   remoteCrucifix: () => G.remoteCrucifix,
   voicePeers: () => G.voice?.peers ?? [],
   player: () => G.player,
-  torchOnGhost,
-  nearLight: nearLightAtGhost,
+  torchOnGhost: () => torchOnGhost(ghostSensesView),
+  nearLight: () => nearLightAtGhost(ghostSensesView),
   scatterSalt: (pos: Vec3) => {
     // The host is the one that knows which pile the ghost walked over, and it
     // takes the pile off its own list, or the ghost is slowed by it forever.
@@ -2283,7 +2251,7 @@ const ghostBeatView: GhostBeatView = {
     G.lastGhostPos = pos;
   },
   frozenGhostFrame: () => G.frozenGhostFrame,
-  cameraVisible: cameraCanSeeGhost,
+  cameraVisible: () => cameraCanSeeGhost(judgementView),
   publishSnapshot: (players, ghost) => G.session?.publishSnapshot(players, ghost),
   ghostAvatar: () => G.ghostAvatar,
   setGhostAvatar: (avatar) => {
@@ -2548,92 +2516,13 @@ function frame(now: number): void {
 }
 
 /**
- * The evidence the ghost in the building leaves behind.
- *
- * The ghost publishes every field over a fixed range, so a field at zero
- * means either that the ghost is too far away or that this ghost leaves no
- * such evidence. Only the evidence list tells the two apart, and a tool
- * that reaches further than the published field needs to know.
+ * The host callbacks the end of a contract invokes.
  */
-function currentGhostEvidence(): readonly string[] | undefined {
-  if (G.ghostState?.evidence) return G.ghostState.evidence;
-  const id = G.session?.match.ghostId;
-  if (!id) return undefined;
-  return G.ghostRoster.find((g) => g.id === id)?.evidence;
-}
-
-/**
- * Whether a camera can see the ghost right now.
- *
- * The ghost lives on the host, so the host is the one that knows: a client
- * reads the answer off the snapshot the host publishes.
- */
-function cameraCanSeeGhost(): boolean {
-  if (G.transport?.isHost && G.ghost) {
-    return G.ghostFactory?.isVisibleToCamera?.(G.ghost) ?? true;
-  }
-  return G.ghostState?.cameraVisible ?? true;
-}
-
-/**
- * The id of the contract being played.
- *
- * A payout belongs to one night only, so the guard that stops a machine
- * paying twice can tell this contract from the last one.
- */
-function contractIdOf(): string {
-  const match = G.session?.match;
-  return [match?.mapId ?? G.mapId, match?.seed ?? 0, match?.startedAt ?? 0].join(':');
-}
-
-/**
- * The people in the room, and whether they were still standing.
- *
- * The AI investigators are the game's stand-ins, not people: they count for
- * the survival bonus, but they take no share of the money, because there is
- * no wallet behind them and their cut would simply vanish.
- *
- * The host is the only machine that hears every death, so it is the only one
- * that can say who survived, and the award is split by that.
- */
-function investigators(): { id: string; alive: boolean }[] {
-  const roster = G.session?.match.players ?? {};
-  const out: { id: string; alive: boolean }[] = [];
-  for (const [id, info] of Object.entries(roster)) {
-    if (info?.isBot) continue;
-    const dead = G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true);
-    out.push({ id, alive: !dead });
-  }
-  // The machine playing is always part of the team, even before the lobby
-  // has said so.
-  if (!out.some((p) => p.id === G.selfId)) {
-    out.push({ id: G.selfId, alive: G.player?.dead !== true });
-  }
-  return out;
-}
-
-/**
- * How many investigators were still standing, the AI ones included.
- *
- * The survival bonus is about the team that came out of the building, so the
- * AI investigators count towards it even though they take no money.
- */
-function survivorsCount(): number {
-  const roster = G.session?.match.players ?? {};
-  let alive = 0;
-  for (const id of Object.keys(roster)) {
-    const dead = G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true);
-    if (!dead) alive++;
-  }
-  return alive;
-}
-
-/** The host callbacks the end of a contract invokes. */
 const finishMatchCallbacks: FinishMatchCallbacks = {
-  contractIdOf,
+  contractIdOf: () => contractIdOf(judgementView),
   cueSound,
-  investigators,
-  survivors: survivorsCount,
+  investigators: () => investigators(judgementView),
+  survivors: () => survivorsCount(judgementView),
   saveWallet: () => saveWallet(persistenceView),
   saveCareer: () => saveCareerRecord(persistenceView),
 };
@@ -2655,8 +2544,8 @@ const equipmentView: EquipmentContextView = {
   selfId: () => G.selfId,
   camera: () => G.render?.camera ?? null,
   ghostPos: () => G.ghostState?.pos ?? null,
-  ghostVisibleToCamera: cameraCanSeeGhost,
-  ghostEvidence: currentGhostEvidence,
+  ghostVisibleToCamera: () => cameraCanSeeGhost(judgementView),
+  ghostEvidence: () => currentGhostEvidence(judgementView),
   player: () => G.player,
   signalsFor: (playerId) =>
     G.ghost?.evidenceSignalsFor?.(playerId) ?? G.ghost?.evidenceSignals,
@@ -2717,18 +2606,6 @@ const carriedToolsView: CarriedToolsView = {
     G.localSound = { kind };
   },
 };
-
-function applySettings(s: Settings): void {
-  const r = G.render;
-  r?.setQuality(s.quality);
-  if (r) {
-    r.camera.fov = s.fov;
-    r.camera.updateProjectionMatrix();
-  }
-  (G.audio as { setMasterVolume?: (v: number) => void } | null)?.setMasterVolume?.(
-    s.volume,
-  );
-}
 
 /** Put the menu's building and the menu's world back behind the menu. */
 function restoreMenu(): void {

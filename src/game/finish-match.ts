@@ -15,13 +15,13 @@ import { loreFor } from './data/lore';
 import type { ObjectiveKind } from './match';
 import {
   applyPayout,
-  buildPayoutFromReward,
+  buildPayout,
   buildResultsReport,
   recordContractNight,
   type CareerCallbacks,
   type CareerRecordView,
-  type OutcomeRewardLike,
   type PayoutApplyView,
+  type PayoutBuildRules,
   type PayoutCallbacks,
   type PayoutPayload,
   type PayoutPublisher,
@@ -57,25 +57,12 @@ export interface FinishMatchSession {
     resultReason?: string;
     endedAt?: number;
     contract?: unknown | null;
-    players: Record<string, { name: string }>;
+    players: Record<
+      string,
+      { name: string; readonly id?: string; readonly isBot?: boolean }
+    >;
   };
   publishState(): void;
-}
-
-/** The rules layer's verdict on what the night was worth. */
-export interface FinishMatchReward extends OutcomeRewardLike {
-  readonly paid: boolean;
-}
-
-/** The rules slice the payout shell asks for the award. */
-export interface FinishMatchRules {
-  contractOutcomeReward(
-    outcome: 'win' | 'loss' | 'abort',
-    difficulty: string,
-    objective: string,
-    ghostDifficulty: number,
-    playersAlive: number,
-  ): FinishMatchReward | null | undefined;
 }
 
 /** One ghost in the roster the payout and results read. */
@@ -96,7 +83,7 @@ export interface FinishMatchView extends PayoutApplyView, CareerRecordView {
   ui: FinishMatchUi | null | undefined;
   economy: PayoutWallet | null | undefined;
   economyModule: PayoutPublisher | null | undefined;
-  rulesModule: FinishMatchRules | null | undefined;
+  rulesModule: PayoutBuildRules | null | undefined;
   ghostRoster: readonly FinishMatchGhost[];
   difficulty: Difficulty;
   objectiveKind: ObjectiveKind;
@@ -120,48 +107,6 @@ export interface FinishMatchCallbacks extends PayoutCallbacks, CareerCallbacks {
   investigators(): { id: string; alive: boolean }[];
   /** How many investigators were still standing, the AI ones included. */
   survivors(): number;
-}
-
-/**
- * The award for a contract that was won, paid per investigator: every
- * living player receives the whole breakdown, and a dead player receives
- * it without the survival component. Party size changes neither amount.
- *
- * The numbers are real: the ghost's own difficulty rating. The results
- * screen used to pay a rating of three whatever happened, so a hard ghost
- * paid the same as a shy one.
- */
-function buildPayout(
-  view: FinishMatchView,
-  callbacks: FinishMatchCallbacks,
-  outcome: 'win' | 'loss' | 'abort',
-  contractId: string,
-): PayoutPayload | null {
-  const ghostDef = view.ghostRoster.find(
-    (g) => g.id === view.session?.match.ghostId,
-  );
-  const players = callbacks.investigators();
-  const playersAlive = callbacks.survivors();
-  // The rules layer owns the money. It decides what the night was worth from
-  // the way the night ended, so the host, the report and the wallet all read
-  // one model and cannot disagree about it. A night that was not won is paid
-  // nothing at all.
-  const reward = view.rulesModule?.contractOutcomeReward(
-    outcome,
-    view.difficulty,
-    view.objectiveKind,
-    ghostDef?.difficulty ?? 2,
-    playersAlive,
-  );
-  if (reward && !reward.paid) return null;
-  // The split and the breakdown are assembled by the match-end seam.
-  return buildPayoutFromReward({
-    reward,
-    players,
-    contractId,
-    economy: view.economyModule,
-    outcome,
-  });
 }
 
 /**
@@ -235,12 +180,15 @@ export async function finishMatch(
   const rosterEntries = Object.entries(view.session?.match.players ?? {});
   const survivorNames = rosterEntries
     .filter(
-      ([id]) => !view.deadPlayers.has(id) && !(id === view.selfId && view.player?.dead === true),
+      ([id]) =>
+        !view.deadPlayers.has(id) &&
+        !(id === view.selfId && view.player?.dead === true),
     )
     .map(([, info]) => info.name);
   const deadNames = rosterEntries
     .filter(
-      ([id]) => view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true),
+      ([id]) =>
+        view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true),
     )
     .map(([, info]) => info.name);
   const teamSize = Object.keys(view.session?.match.players ?? {}).length;

@@ -119,6 +119,139 @@ export function buildPayoutFromReward(input: {
   };
 }
 
+/** The rules slice the payout build asks for the award. */
+export interface PayoutBuildRules {
+  contractOutcomeReward(
+    outcome: 'win' | 'loss' | 'abort',
+    difficulty: string,
+    objective: string,
+    ghostDifficulty: number,
+    playersAlive: number,
+  ): (OutcomeRewardLike & { readonly paid: boolean }) | null | undefined;
+}
+
+/** The host state the payout build reads. G satisfies this. */
+export interface PayoutBuildView {
+  /** The room roster and the ghost the night is about. */
+  session:
+    | {
+        match: {
+          players: Record<string, { readonly id?: string; readonly isBot?: boolean }>;
+          ghostId?: string | null;
+        };
+      }
+    | null
+    | undefined;
+  /** The investigators the host has seen die this night. */
+  deadPlayers: ReadonlySet<string>;
+  /** This machine's id. */
+  selfId: string;
+  /** The local player body, when there is one. */
+  player: { readonly dead?: boolean } | null | undefined;
+  /** The whole roster, for the ghost's own rating. */
+  ghostRoster: readonly { readonly id: string; readonly difficulty: number }[];
+  /** The tier rules module. */
+  rulesModule: PayoutBuildRules | null | undefined;
+  /** The difficulty the night is played on. */
+  difficulty: Difficulty;
+  /** The objective the night was about. */
+  objectiveKind: ObjectiveKind;
+  /** The economy module that splits the award. */
+  economyModule: PayoutPublisher | null | undefined;
+}
+
+/** The investigators and the survival count the payout build asks for. */
+export interface PayoutBuildCallbacks {
+  /** The people in the room and whether they were still standing. */
+  investigators(): { id: string; alive: boolean }[];
+  /** How many investigators were still standing, the AI ones included. */
+  survivors(): number;
+}
+
+/**
+ * The people in the room, and whether they were still standing.
+ *
+ * The AI investigators are the game's stand-ins, not people: they count for
+ * the survival bonus, but they take no share of the money, because there is
+ * no wallet behind them and their cut would simply vanish.
+ *
+ * The host is the only machine that hears every death, so it is the only one
+ * that can say who survived, and the award is split by that.
+ */
+export function investigators(view: PayoutBuildView): { id: string; alive: boolean }[] {
+  const roster = view.session?.match.players ?? {};
+  const out: { id: string; alive: boolean }[] = [];
+  for (const [id, info] of Object.entries(roster)) {
+    if (info?.isBot) continue;
+    const dead =
+      view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true);
+    out.push({ id, alive: !dead });
+  }
+  // The machine playing is always part of the team, even before the lobby
+  // has said so.
+  if (!out.some((p) => p.id === view.selfId)) {
+    out.push({ id: view.selfId, alive: view.player?.dead !== true });
+  }
+  return out;
+}
+
+/**
+ * How many investigators were still standing, the AI ones included.
+ *
+ * The survival bonus is about the team that came out of the building, so the
+ * AI investigators count towards it even though they take no money.
+ */
+export function survivorsCount(view: PayoutBuildView): number {
+  const roster = view.session?.match.players ?? {};
+  let alive = 0;
+  for (const id of Object.keys(roster)) {
+    const dead =
+      view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true);
+    if (!dead) alive++;
+  }
+  return alive;
+}
+
+/**
+ * The award for a contract that was won, paid per investigator: every
+ * living player receives the whole breakdown, and a dead player receives
+ * it without the survival component. Party size changes neither amount.
+ *
+ * The numbers are real: the ghost's own difficulty rating. The results
+ * screen used to pay a rating of three whatever happened, so a hard ghost
+ * paid the same as a shy one.
+ */
+export function buildPayout(
+  view: PayoutBuildView,
+  callbacks: PayoutBuildCallbacks,
+  outcome: 'win' | 'loss' | 'abort',
+  contractId: string,
+): PayoutPayload | null {
+  const ghostDef = view.ghostRoster.find((g) => g.id === view.session?.match.ghostId);
+  const players = callbacks.investigators();
+  const playersAlive = callbacks.survivors();
+  // The rules layer owns the money. It decides what the night was worth from
+  // the way the night ended, so the host, the report and the wallet all read
+  // one model and cannot disagree about it. A night that was not won is paid
+  // nothing at all.
+  const reward = view.rulesModule?.contractOutcomeReward(
+    outcome,
+    view.difficulty,
+    view.objectiveKind,
+    ghostDef?.difficulty ?? 2,
+    playersAlive,
+  );
+  if (reward && !reward.paid) return null;
+  // The split and the breakdown are assembled here.
+  return buildPayoutFromReward({
+    reward,
+    players,
+    contractId,
+    economy: view.economyModule,
+    outcome,
+  });
+}
+
 /**
  * Take this machine's share of the contract's money.
  *
