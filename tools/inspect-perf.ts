@@ -2438,7 +2438,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   const botStart = frameSlice.indexOf('// AI investigators.');
   const botSlice = frameSlice.slice(
     botStart,
-    frameSlice.indexOf('updateRemoteAvatars(dt);', botStart),
+    frameSlice.indexOf('updateRemoteAvatars(remoteAvatarsView, dt);', botStart),
   );
   const botFrameSrc = readFileSync(repoPath('src', 'game', 'bot-frame.ts'), 'utf8');
   const updateAt = botFrameSrc.indexOf('export function updateBotFrame(');

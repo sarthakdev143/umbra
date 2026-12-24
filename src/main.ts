@@ -41,6 +41,14 @@ import { DEFAULT_LOADOUT } from './game/equipment';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
+import {
+  clearRespawn,
+  footstepSurface,
+  RESPAWN_MS,
+  startRespawn,
+  updateAudio,
+  type FrameAudioView,
+} from './game/frame-audio';
 import { updateBotFrame, type BotFrameView } from './game/bot-frame';
 import {
   updateGhostAvatar,
@@ -3454,6 +3462,16 @@ const framePartsView: FramePartsView = {
   reportObjective,
 };
 
+/** The host state the per-frame audio beat reads: live reads and the respawn sink. */
+const frameAudioView: FrameAudioView = {
+  audio: () => G.audio,
+  camera: () => G.render?.camera,
+  player: () => G.player,
+  surfaceAt: (pos) => G.physics?.surfaceAt(pos),
+  difficulty: () => G.difficulty,
+  respawnPlayer,
+};
+
 /** The host state the bot loop reads: live reads and session sinks. */
 const botFrameView: BotFrameView = {
   bots: () => G.bots,
@@ -3587,7 +3605,7 @@ function frame(now: number): void {
     }
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
-    updateAudio(dt);
+    updateAudio(frameAudioView, dt);
     handleActions({
       input: G.input,
       player: G.player,
@@ -3747,65 +3765,6 @@ function frame(now: number): void {
   // overlay prints and decide what the next frame should cost.
   governQuality();
   G.input.endFrame();
-}
-
-/**
- * Per-frame audio: the listener follows the camera, footsteps are triggered by distance
- * travelled (not by a timer) so they always match the movement, and the ambience bed is
- * tied to the map.
- */
-let stepAccum = 0;
-let lastFoot = { x: 0, y: 0, z: 0 };
-/** Wall-clock time at which a dead investigator returns, or 0 when they are up. */
-let respawnAt = 0;
-/** How long an investigator stays down before returning to the truck. */
-const RESPAWN_MS = 8000;
-
-function updateAudio(dt: number): void {
-  const audio = G.audio;
-  const cam = G.render?.camera;
-  if (!audio || !cam) return;
-
-  const p = G.player?.position;
-  if (p) {
-    const fwd = {
-      x: -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x),
-      y: -Math.sin(cam.rotation.x),
-      z: -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x),
-    };
-    const up = { x: 0, y: 1, z: 0 };
-    audio.setListener(
-      { x: cam.position.x, y: cam.position.y, z: cam.position.z },
-      fwd,
-      up,
-    );
-
-    const travelled = Math.hypot(p.x - lastFoot.x, p.z - lastFoot.z);
-    stepAccum += travelled;
-    const stride = G.player?.sprint ? 1.05 : 0.78;
-    if (stepAccum >= stride) {
-      stepAccum = 0;
-      lastFoot = { x: p.x, y: p.y, z: p.z };
-      const surface = footstepSurface(G.physics?.surfaceAt(p));
-      audio.playOneShot('footstep:' + surface, {
-        gain: 0.42 + Math.random() * 0.14,
-        rate: 0.88 + Math.random() * 0.24,
-      });
-    }
-  }
-
-  // Respawn timer: dead players come back at the van unless this is challenge mode.
-  // It runs on the wall clock: on a slow machine a frame-clamped timer would keep the
-  // investigator dead for minutes.
-  if (G.player?.dead && G.difficulty !== 'challenge') {
-    if (respawnAt === 0) respawnAt = performance.now() + RESPAWN_MS;
-    if (performance.now() >= respawnAt) {
-      respawnAt = 0;
-      respawnPlayer();
-    }
-  } else {
-    respawnAt = 0;
-  }
 }
 
 /**
@@ -4146,42 +4105,12 @@ async function finishMatch(
   );
 }
 
-/**
- * Map a level surface onto one of the audio engine's footstep surfaces.
- * Stone and dirt read as a dull scuff; grass has its own recorded loop.
- */
-function footstepSurface(surface: string | undefined): string {
-  switch (surface) {
-    case 'tile':
-    case 'metal':
-      return 'tile';
-    case 'gravel':
-      return 'gravel';
-    case 'water':
-      return 'water';
-    case 'carpet':
-      return 'carpet';
-    case 'grass':
-      // A recorded grass loop ships (footsteps_grass) and the engine plays
-      // recorded files first, so outdoor steps sound like grass.
-      return 'grass';
-    case 'concrete':
-    case 'stone':
-    case 'dirt':
-      return 'concrete';
-    default:
-      return 'wood';
-  }
-}
-
 /** The local player was caught by the ghost. */
 function killLocalPlayer(): void {
   if (!G.player || G.player.dead) return;
   G.player.dead = true;
-  respawnAt =
-    G.difficulty === 'challenge' || G.profile?.permadeath
-      ? 0
-      : performance.now() + RESPAWN_MS;
+  if (G.difficulty === 'challenge' || G.profile?.permadeath) clearRespawn();
+  else startRespawn(RESPAWN_MS);
   G.ui?.toast(t('toast.ghostTookYou'));
   if (G.profile?.permadeath) {
     // Permadeath: one death ends the contract. The host owns the outcome,
@@ -4196,7 +4125,6 @@ function killLocalPlayer(): void {
 
 function respawnPlayer(): void {
   if (!G.player || !G.level) return;
-  respawnAt = 0;
   const spawn = G.spawnPoint ?? G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
   G.player.dead = false;
   G.player.sanity = 100;

@@ -563,6 +563,115 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted frame-audio seam stays out */
+
+const frameAudio = await import('../src/game/frame-audio.js');
+const frameAudioSrc = readFileSync(repoPath('src', 'game', 'frame-audio.ts'), 'utf8');
+check(
+  'the frame-audio seam is its own module, imported by the host, with no path back',
+  typeof frameAudio.updateAudio === 'function' &&
+    typeof frameAudio.footstepSurface === 'function' &&
+    typeof frameAudio.startRespawn === 'function' &&
+    typeof frameAudio.clearRespawn === 'function' &&
+    /from ['"]\.\/game\/frame-audio(?:\.js)?['"]/.test(source) &&
+    /updateAudio\(frameAudioView, dt\)/.test(source) &&
+    !/function updateAudio\b/.test(source) &&
+    !/function footstepSurface\b/.test(source) &&
+    !/\bstepAccum\b/.test(source) &&
+    !/\blastFoot\b/.test(source) &&
+    !/\bG\./.test(frameAudioSrc) &&
+    frameAudioSrc.includes('let stepAccum = 0') &&
+    frameAudioSrc.includes('let lastFoot =') &&
+    frameAudioSrc.includes("'footstep:' + surface") &&
+    frameAudio.footstepSurface('metal') === 'tile' &&
+    frameAudio.footstepSurface(undefined) === 'wood' &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(frameAudioSrc),
+);
+
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof frameAudio.updateAudio>[0];
+  let player = {
+    position: { x: 0, y: 0, z: 0 },
+    sprint: false,
+    dead: false,
+  };
+  let difficulty = 'medium';
+  let respawns = 0;
+  const surface = 'grass';
+  const camera = { position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0 } };
+  const audio = {
+    setListener: (
+      pos: { x: number; y: number; z: number },
+      fwd: { x: number; y: number; z: number },
+      up: { x: number; y: number; z: number },
+    ) =>
+      calls.push(
+        'listener:' +
+          [pos.x, pos.y, pos.z].join(',') +
+          ':' +
+          [fwd.x.toFixed(3), fwd.y.toFixed(3), fwd.z.toFixed(3)].join(',') +
+          ':' +
+          up.y,
+      ),
+    playOneShot: (id: string, opts?: { gain?: number; rate?: number }) =>
+      calls.push('sound:' + id + ':' + (opts?.rate !== undefined)),
+  };
+  const view: View = {
+    audio: () => audio,
+    camera: () => camera,
+    player: () => player,
+    surfaceAt: () => surface,
+    difficulty: () => difficulty,
+    respawnPlayer: () => {
+      respawns++;
+      player = { ...player, dead: false };
+    },
+  };
+
+  frameAudio.updateAudio(view, 1 / 60);
+  const first = calls.join('|');
+  check(
+    'updateAudio points the listener from the camera and waits for a stride',
+    first === 'listener:1,2,3:0.000,0.000,-1.000:1' && respawns === 0,
+    first,
+  );
+
+  calls.length = 0;
+  player.position = { x: 0.5, y: 0, z: 0 };
+  frameAudio.updateAudio(view, 1 / 60);
+  const half = calls.join('|');
+  calls.length = 0;
+  player.position = { x: 0.8, y: 0, z: 0 };
+  frameAudio.updateAudio(view, 1 / 60);
+  const stepped = calls.join('|');
+  check(
+    'a footstep fires at the walking stride on the mapped surface',
+    half.startsWith('listener:') &&
+      !half.includes('sound:') &&
+      stepped.startsWith('listener:') &&
+      stepped.includes('sound:footstep:grass:true'),
+    stepped,
+  );
+
+  calls.length = 0;
+  frameAudio.clearRespawn();
+  player.dead = true;
+  frameAudio.startRespawn(0);
+  frameAudio.updateAudio(view, 1 / 60);
+  const respawned = respawns === 1 && !player.dead;
+  calls.length = 0;
+  difficulty = 'challenge';
+  player.dead = true;
+  frameAudio.startRespawn(0);
+  frameAudio.updateAudio(view, 1 / 60);
+  check(
+    'a dead investigator returns when the respawn timer elapses, never in challenge mode',
+    respawned && respawns === 1 && player.dead,
+    'respawns ' + respawns + ', dead ' + player.dead,
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
