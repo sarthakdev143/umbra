@@ -242,37 +242,33 @@ These are open, and each one is written down rather than glossed over:
 - The upgrade catalogue is written twice, once for the shop and once for the tools. The two are
   checked against each other now (`catalogueMismatches()`), and the inspector fails if they
   drift, so a tool whose upgrade is in one and not the other cannot be sold.
-- The catalogue names 81 recorded sounds and the full pull publishes them, but the shipped
-  manifest publishes no audio and the repository itself holds two of them, because the pull
-  runs in CI. A missing file is a silent no-op, so the ghost announced its hunt, its footfall
-  and the things it threw in silence until they were synthesised. The engine is
-  procedural-first (the manifest's `playback.recordedFilesPlayedByTheGame` is false), so the
-  synthesised sounds are what the game plays.
-- A departing host ends the contract rather than migrating authority to another player. The
-  reason it is not closed yet: a direct room cannot be handed over at all, because the host
-  owns the room itself, so the handover would only be real on the relay — and the takeover
-  has to rebuild the ghost, the bots and the outcome, not just move a flag. The room says
-  so rather than sitting there with no way to begin the contract and no reason why.
-- The frame rate on real GPU hardware has been measured once: 40 fps, 25 ms a frame, 21 draw
-  calls and 55.7 thousand triangles, with the renderer at a 0.45 render scale on the low
-  preset. It was taken on an earlier build, so it is the floor and not the ceiling — this one
-  gives every room a lamp of its own. Every other number this repository has produced comes
-  from software rendering on a hosted runner, which is not the game. The F3 overlay reports
-  the same figures from inside the game.
+- The catalogue names 83 recorded sounds and the full pull fetches them in CI; the repository
+  itself holds two of them (`footsteps_grass`, `footsteps_gravel`). The engine is recorded-first
+  (`playback.recordedFilesPlayedByTheGame` is true): ten recordings are cast to cues (the eight
+  `RECORDED_ALIASES` in `src/audio/engine.ts` plus the two footstep surfaces), and synthesis is
+  the fallback only when a file is absent or fails to load. The rest of the catalogue — ghost
+  voices, spirit-box responses and ambience beds — stays synthesised by design.
+- The frame rate on real hardware has been measured on the target class: an Intel HD Graphics
+  4000 at 720p on the low preset (seed 20251214). In-game averaged 31.4 fps (31.9 ms a frame,
+  p95 35.1 ms) over 300 frames; the menu averaged ~39.9 fps; render stats in-game low were
+  68 draw calls, 64,024 triangles and 119 textures. `STATE.md` Round 104 records the run and
+  supersedes the stale 40 fps @0.45 datum. Every other number this repository has produced comes
+  from software rendering on a hosted runner, which is not the game. The F3 overlay reports the
+  live frame time and the scene's draw calls and triangles from inside the game.
 
 ---
 
 ## Architecture
 
-| Layer     | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 sets. Six sets are generated procedurally and tracked in the repo (brick, carpet, ceiling_plaster, concrete, plaster_wall, wood_wall_panel); wood_floor comes from ambientCG through the CI asset pull. The pull downloads only and generates nothing: the procedural sets are made by a manual `node tools/gen-textures.mjs` run and committed by hand. `water_puddle` is still `missing[]` — no photogrammetry set exists and none is tracked — so a puddle surface falls back to a flat colour and a hand-tuned roughness |
-| Audio     | Web Audio engine — procedural synthesis first (EMF, spirit box, heartbeat, breathing, drone); the shipped manifest publishes no recorded audio (`recordedFilesPlayedByTheGame: false`), HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                                                                                                                                                                                                                                                                            |
-| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. An earlier build drew in 35 calls and 56 thousand triangles on the runner, and ran at 40 fps and 25 ms a frame on real hardware, on the low preset                                                                                                                                                                                                                                                 |
+| Layer     | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering | Three.js 0.187 — ACES tone mapping, SSAO, bloom, a night environment, a grade pass that reacts to sanity                                                                                                                                                                                                                                                                                                                                          |
+| Physics   | Rapier 0.21 (WASM) — kinematic character controller, rigid-body throwables, colliders tagged with surface types                                                                                                                                                                                                                                                                                                                                   |
+| Textures  | ambientCG and Poly Haven PBR — the catalogue names 16 texture sets; the repository ships 20 built sets (19 procedural plus the ambientCG `wood_floor`). The pull downloads only and generates nothing: the procedural sets are made by a manual `node tools/gen-textures.mjs` run and committed by hand. The manifest's `missing[]` lists 10 audio assets and no textures; `water_puddle` is a generator-only profile fallback, not a shipped set |
+| Audio     | Web Audio engine — recorded-first with synthesis fallback (`recordedFilesPlayedByTheGame: true`): 10 of 83 manifest recordings are played (8 alias cues plus 2 footstep surfaces); ghost voices, spirit-box responses and ambience beds are synthesised by design, with HRTF panning, per-emitter occlusion and a per-ghost voice reach                                                                                                           |
+| Netcode   | Trystero 0.27 over Nostr — host authority verified by the `roles` plugin, with a dependency-free WebSocket relay as fallback                                                                                                                                                                                                                                                                                                                      |
+| Levels    | BSP building generator — 43 furniture archetypes, 61 room layouts, cut door and window openings, stairs, 0.4 m nav grid with A* across floors                                                                                                                                                                                                                                                                                                     |
+| Cost      | A frame is held to a budget: 200 draw calls, 300,000 triangles, 2 shadow casters, 5 passes and 8 ms of JavaScript, checked against all eight maps by the performance inspector. The latest real-hardware run (Intel HD 4000 at 720p low, `STATE.md` Round 104) averaged ~31.4 fps (31.9 ms, p95 35.1 ms) in game and ~39.9 fps in the menu, with 68 draw calls, 64,024 triangles and 119 textures                                                 |
 
 ---
 
@@ -446,10 +442,10 @@ git checkout main && git reset --hard origin/main
 
 No asset from the commercial game is used. Textures come from ambientCG and Poly Haven (CC0),
 audio from mixkit under the Mixkit Sound Effects Free Licence, and every source URL is
-recorded in `public/assets/CREDITS.md` and `docs/reference/assets.md`. The surfaces listed in
-the manifest's `missing[]` are filled by a procedural PNG generator (`tools/gen-textures.mjs`);
-six of those sets are generated and tracked in the repository, and `water_puddle` — still
-listed in `missing[]` — is not among them.
+recorded in `public/assets/CREDITS.md` and `docs/reference/assets.md`. The repository ships 20
+built texture sets — 19 generated in-repo by `tools/gen-textures.mjs` and `wood_floor` pulled
+from ambientCG in CI. The manifest's `missing[]` lists 10 audio assets and no textures;
+`water_puddle` remains a generator-only profile fallback, not a shipped set.
 
 The [Gravitas](https://github.com/udaysharmadev/Gravitas) skill is vendored under
 `.agents/skills/gravitas` under the MIT licence; the runtime itself is installed from

@@ -12,36 +12,26 @@ laptops. The reference bar is Phasmophobia. Nothing in this repository is
 "done" because the code compiles; it is done when the game plays like a studio
 made it, and a claim is only made when the evidence was observed.
 
-## The current state (2026-12-23)
+## The current state (2026-12-25)
 
-- `main` = `75b23e3` (Dec 16) — stale. All real work lives in the branch below.
-- `feat/studio-round` = `1d5c886` + the just-committed fix wave. This is the
-  working line: 303+ commits, the studio round, CRITIQUE.md (Volumes 1-12),
-  STATE.md, and now the fixes for the failing gate. **PR #28** is open against
-  main and is **blocked by failing CI**.
-- `arena/4e1141ff-umbra` = the parallel fix branch by the arena agent. **PR #29**
-  is open, all checks green, mergeable clean. It fixes real defects in the old
-  main (world-event audio, relay membership, payout channels, objectives, the
-  gate harness) that studio-round also needed. The two branches overlap in
-  ~24 files and must be reconciled, not blind-merged.
+- `origin/main` = `d88d2e2` (PR #29 merged, Dec 23); PR #29's fixes were
+  reconciled into the studio round (`85464f4`, STATE Rounds 99-101). The local
+  `main` ref may still read `75b23e3` until fetched; `origin/main` is trunk truth.
+- `feat/studio-round` = local HEAD `29c09ea`; the pushed PR #28 head is
+  `870af4e` (local is one commit ahead). This is the working line: the studio
+  round, CRITIQUE.md (Volumes 1-12), STATE.md through Round 104, and the fix
+  wave. **PR #28** is open against main and **MERGEABLE**.
+- **PR #29** is merged to main (`d88d2e2`) — no longer open.
 
 ## What CI says right now
 
-## What CI says right now
-
-Run `51287735153` (the wave): VAL-005 and VAL-006 now PASS — challenge medicine,
-payout, camera shutter and tool selection all green. VAL-042 (multiplayer payout)
-and VAL-044 (ghost-rules/deep) still red. The `main` (PR 29) reconciliation is
-committed (`54dda17`) and CI run `51335213211` is queued on it — **do not push
-while it is in flight** (cancel-in-progress kills its browser legs). PR 28 is
-mergeable; it lands on main the moment the five required checks pass.
-
-The wave: `wallet-storage.ts` (first-win payout), `frozenBy` state + capture-
-shots game-time waits (the ghost now appears in shot 09), camera shutter dedupe
-in the audio director, room-code normalisation, pause pointer-lock resume. With
-the fixed seed, VAL-042's guest payout and VAL-044's deep 606/955 + ghost-rules
-378 are the remaining unknowns — check their verdicts this run before claiming
-anything.
+Run `51669301127` on PR #28 head `870af4e` is **in flight at writing**
+(verified with `gh run view` this session): assets, lint, build and shots PASS;
+verify pending. The previous run `51589377033` on `46f4e54` had verify SUCCESS
+and shots FAIL. Older run `51287735153` had VAL-005/006 passing with
+VAL-042/044 red (pre-fix). **Do not push while a run is in flight**
+(cancel-in-progress kills its browser legs). Check `STATE.md` head for the
+verdict.
 
 ## The single most important defect
 
@@ -90,15 +80,14 @@ in order:
 
 ## The immediate next moves
 
-1. ~~Re-run CI on `feat/studio-round` with the wave~~ — done: VAL-005/006 green,
-   VAL-042/044 still red (run `51287735153`, pre-reconciliation).
-2. ~~Reconcile PR #29 into the studio round~~ — done (`54dda17`): studio keeps
-   its architecture (session owner/handover, paidUnknown wallet guard,
-   `BASE_REWARD` 240, objectives table, signed relay); PR 29's genuinely-new
-   pieces folded in (world-event vocabulary + sound rules, relay membership,
-   inspector runner/binding/LF/runtime checks, the merged contract's AC-051..054).
-   All 33 inspectors pass locally; CI `51335213211` is queued on the tip.
-3. Land PR #28 on `main` when run `51335213211` (or its successor) is green on
-   all five required checks.
+1. ~~Re-run CI on `feat/studio-round` with the wave~~ — historical: VAL-005/006
+   green, VAL-042/044 red in run `51287735153` (pre-reconciliation).
+2. ~~Reconcile PR #29 into the studio round~~ — done (`54dda17`); STATE Rounds
+   99-101 record the merged contract and subsequent CI. The older 33-inspector
+   / run `51335213211` note is historical.
+3. Watch run `51669301127` on PR #28 head `870af4e` (verify pending at writing;
+   assets/lint/build/shots pass). When all five required checks are green, land
+   PR #28 on `main`; push only after the in-flight run concludes.
 4. Then start the seven ship-blockers, in order, each proven by a CI screenshot
-   you have actually looked at.
+   you have actually looked at. Ship-blocker 5's HD 4000 datum is measured
+   (STATE.md Round 104).

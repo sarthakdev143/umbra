@@ -126,8 +126,10 @@ set; everything browser/full-suite happens on GitHub Actions.
   witnessed-tell paths must be genuinely fixed or CI stays red.
 - CI verify job takes ~60 min; iterate via the failing validator legs, not
   full re-runs, where the harness allows.
-- Real-GPU frame rate measured once, on an older build (40fps low preset);
-  software-render numbers are not player truth.
+- Real-GPU frame rate is measured on the target class (Round 104: Intel HD 4000, 720p low,
+  seed 20251214 — ~31.4 fps avg in game, 31.9 ms frame, p95 35.1 ms; menu ~39.9 fps;
+  68 draw calls / 64,024 triangles / 119 textures); software-render numbers are not
+  player truth.
 
 ## R2/R3 lane synthesis (2026-12-18, 25-lane audits; DeepSeek→Qwen fallback after free-quota death)
 
@@ -807,7 +809,7 @@ profiling, Gameplay proximity swing).
   snapshot and silently dropped in `map.ts` (needs client-local rule
   or deletion); lobby map/difficulty/objective still native selects
   (custom UI must keep selectOption-compatible selects); ship-blocker
-  5 real-GPU HD 4000 datum (no GPU here or on CI); ship-blocker 3
+  5 real-GPU HD 4000 datum (no GPU here or on CI) — superseded by Round 104 below; ship-blocker 3
   remainder (voices/beds synthesized — owner decision or recordings).
 - Dead lanes this round (quota/connection): boot-sequence (salvaged
   by coordinator, pins retargeted), floor-plan, lobby selects,
