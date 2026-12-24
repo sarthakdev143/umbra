@@ -317,8 +317,8 @@ class AudioDirectorImpl implements AudioDirector {
    * The ghost's presence. Its idle voice is spaced out so it never becomes
    * wallpaper, and its hunt cry is on its own, tighter cooldown.
    *
-   * The voice is the ghost's own — the roster's `ghost_<id>_idle` and
-   * `ghost_<id>_hunt` — so that the thing hunting the investigator is the
+   * The voice is the ghost's own — the roster's `<token>-idle` and
+   * `<token>-hunt` — so that the thing hunting the investigator is the
    * thing they heard wandering the house a minute ago.
    */
   private updatePresence(ctx: DirectorContext, dt: number): void {

@@ -31,6 +31,7 @@ import { readFileSync } from 'node:fs';
 import { repoPath } from './repo-root.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
 import { createEconomy, TRUCK_KIT } from '../src/game/economy/index.js';
+import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 
 /* -------------------------------------------------------------- the harness */
 
@@ -3136,7 +3137,7 @@ console.log('\nTHE GHOST ON THE WIRE');
   );
   check(
     'a published ghost event carries the resolved voice and range, not the id',
-    wireEvents[1]?.data?.voice === 'ghost_myling_idle' &&
+    wireEvents[1]?.data?.voice === 'voice-f5goc3-idle' &&
       wireEvents[1]?.data?.voiceRange === 12 &&
       wireEvents[1]?.data?.ghost === undefined,
     JSON.stringify(wireEvents[1]),
@@ -3145,7 +3146,7 @@ console.log('\nTHE GHOST ON THE WIRE');
     'a published mimic event drops copies and names its own voice',
     wireEvents[2]?.data?.copies === undefined &&
       wireEvents[2]?.data?.ghost === undefined &&
-      wireEvents[2]?.data?.voice === 'ghost_the_mimic_event',
+      wireEvents[2]?.data?.voice === 'voice-1u4e6ka-event',
     JSON.stringify(wireEvents[2]),
   );
   check(
@@ -3159,6 +3160,17 @@ console.log('\nTHE GHOST ON THE WIRE');
     'a non-ghost event passes through the publish boundary untouched',
     wireEvents[0] === plainEvent,
     JSON.stringify(wireEvents[0]),
+  );
+  const snapshotText = JSON.stringify(published[0]);
+  const leakedRosterIds = GHOST_ROSTER.map((ghost) => ghost.id).filter((id) =>
+    snapshotText.includes(id),
+  );
+  check(
+    'the serialized snapshot and events contain no roster id substring',
+    published.length === 1 && leakedRosterIds.length === 0,
+    leakedRosterIds.length
+      ? leakedRosterIds.join(', ')
+      : 'none of the ' + GHOST_ROSTER.length + ' ids appear',
   );
 
   ghostSession.dispose();

@@ -42,6 +42,8 @@ import { FootstepMachine, parseFootstepSurface } from '../src/audio/footsteps.js
 import {
   GHOST_MOMENTS,
   GHOST_VOICE_PROFILES,
+  GHOST_VOICE_TOKENS,
+  encodeGhostVoiceCue,
   ghostVoiceParams,
   parseGhostVoiceId,
 } from '../src/audio/ghost-voices.js';
@@ -638,14 +640,77 @@ check(
   sameMoment.length ? sameMoment.join(', ') : roster.length + ' ghosts',
 );
 
-const wrongShape = roster.filter((ghost) => {
-  const parsed = parseGhostVoiceId(ghost.sound.hunt);
-  return !parsed || parsed.ghostId !== ghost.id || parsed.moment !== 'hunt';
+const wrongShape = roster.filter((ghost) =>
+  GHOST_MOMENTS.some((moment) => {
+    const id = ghost.sound[moment];
+    const parsed = parseGhostVoiceId(id);
+    return (
+      !parsed ||
+      parsed.ghostId !== ghost.id ||
+      parsed.moment !== moment ||
+      id !== GHOST_VOICE_TOKENS[ghost.id] + '-' + moment
+    );
+  }),
+);
+check(
+  'the voice ids are the ghost token and the moment',
+  wrongShape.length === 0,
+  wrongShape.length ? wrongShape.map((g) => g.id).join(', ') : 'voice-<hash>-<moment>',
+);
+
+const allTokens = roster.flatMap((ghost) =>
+  GHOST_MOMENTS.map((moment) => ghost.sound[moment]),
+);
+const leakedTokens = allTokens.filter((id) =>
+  roster.some((ghost) => id.includes(ghost.id)),
+);
+check(
+  'no voice token contains any roster id',
+  leakedTokens.length === 0,
+  leakedTokens.length
+    ? leakedTokens.slice(0, 5).join(', ')
+    : allTokens.length + ' tokens',
+);
+check(
+  'the ninety voice tokens are ninety distinct tokens',
+  new Set(allTokens).size === allTokens.length,
+  new Set(allTokens).size + ' distinct tokens',
+);
+
+const pickCue = (cue: ReturnType<typeof encodeGhostVoiceCue>) => ({
+  moment: cue.moment,
+  register: cue.register,
+  noise: cue.noise,
+  decay: cue.decay,
+  timbre: cue.timbre,
+  attack: cue.attack,
+  peak: cue.peak,
+  sweep: cue.sweep,
+  f1: cue.f1,
+  f2: cue.f2,
+  growl: cue.growl,
+  hits: cue.hits,
+  length: cue.length,
+});
+const drift = roster.filter((ghost) => {
+  const profile = GHOST_VOICE_PROFILES[ghost.id];
+  if (!profile) return true;
+  return GHOST_MOMENTS.some((moment) => {
+    const params = ghostVoiceParams(ghost.sound[moment]);
+    const direct = encodeGhostVoiceCue(moment, profile);
+    return (
+      !params ||
+      params.ghostId !== ghost.id ||
+      JSON.stringify(pickCue(params)) !== JSON.stringify(pickCue(direct))
+    );
+  });
 });
 check(
-  'the voice ids name the ghost and the moment',
-  wrongShape.length === 0,
-  wrongShape.length ? wrongShape.map((g) => g.id).join(', ') : 'ghost_<id>_<moment>',
+  'every voice token synthesises its roster profile unchanged',
+  drift.length === 0,
+  drift.length
+    ? drift.map((g) => g.id).join(', ')
+    : '90 tokens -> GHOST_VOICE_PROFILES by roster id',
 );
 
 /* ------------------------------------------------------------------ */
@@ -1174,8 +1239,7 @@ check(
 );
 noIdDirector.dispose();
 
-// The event path resolves the range from the event's own ghost data, so
-// it carries even where the snapshot id does not.
+const mylingHunt = GHOST_VOICE_TOKENS.myling + '-hunt';
 const eventEngine = new RangeEngine();
 const eventDirector = createAudioDirector(eventEngine as unknown as AudioEngine);
 eventDirector.update({
@@ -1184,9 +1248,12 @@ eventDirector.update({
     events: [{ kind: 'ghostEvent', data: { ghost: 'myling', type: 'scream' } }],
   },
 } as never);
+const hostMyling = eventEngine.spatial.find(
+  (s) => s.id === mylingHunt && s.maxDistance === 12,
+);
 check(
   'a ghost voice event carries its rule range from the event ghost',
-  eventEngine.spatial.some((s) => s.maxDistance === 12),
+  hostMyling !== undefined,
   JSON.stringify(eventEngine.spatial),
 );
 eventDirector.dispose();
@@ -1195,12 +1262,12 @@ eventDirector.dispose();
 // id and carries the resolved sound id and rule range instead.
 const wireVoiceSounds = resolveEventSounds('ghostEvent', {
   type: 'scream',
-  voice: 'ghost_myling_hunt',
+  voice: mylingHunt,
 });
 check(
   'a wire ghost event resolves its named voice without a ghost id',
   wireVoiceSounds.length === 1 &&
-    wireVoiceSounds[0]?.id === 'ghost_myling_hunt' &&
+    wireVoiceSounds[0]?.id === mylingHunt &&
     wireVoiceSounds[0]?.bus === 'voice',
   JSON.stringify(wireVoiceSounds),
 );
@@ -1213,15 +1280,24 @@ wireDirector.update({
     events: [
       {
         kind: 'ghostEvent',
-        data: { type: 'scream', voice: 'ghost_myling_hunt', voiceRange: 12 },
+        data: { type: 'scream', voice: mylingHunt, voiceRange: 12 },
       },
     ],
   },
 } as never);
+const wireMyling = wireEngine.spatial.find(
+  (s) => s.id === mylingHunt && s.maxDistance === 12,
+);
 check(
   'a wire ghost voice event carries its numeric range with no ghost id',
-  wireEngine.spatial.some((s) => s.id === 'ghost_myling_hunt' && s.maxDistance === 12),
+  wireMyling !== undefined,
   JSON.stringify(wireEngine.spatial),
+);
+check(
+  'the host ghost path and wire voice path resolve the same Myling voice at 12 m',
+  hostMyling?.id === wireMyling?.id &&
+    hostMyling?.maxDistance === wireMyling?.maxDistance,
+  JSON.stringify({ host: hostMyling, wire: wireMyling }),
 );
 wireDirector.dispose();
 

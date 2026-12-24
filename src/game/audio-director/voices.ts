@@ -8,7 +8,7 @@
  * of the three a given moment wants.
  *
  * The world already names the ghost's voice in the events it raises — a hunt
- * carries `sound: ghost_<id>_hunt` — but not in all of them. The ghost
+ * carries `sound: <voice-token>-hunt` — but not in all of them. The ghost
  * writing on the wall names the ghost and nothing else, so the moment has to
  * be read from the kind of the event.
  *

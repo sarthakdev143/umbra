@@ -16,6 +16,7 @@ import { EVENT_TABLE } from '../src/game/audio-director/events.js';
 import { LOOP_IDS } from '../src/game/audio-director/loops.js';
 import { getGenerator } from '../src/audio/synthesis.js';
 import { parseFootstepSurface } from '../src/audio/footsteps.js';
+import { parseGhostVoiceId } from '../src/audio/ghost-voices.js';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 
 interface Manifest {
@@ -70,8 +71,35 @@ for (const id of [...ghostVoices].sort()) {
   console.log('  ' + (has ? 'ok   ' : 'SILENT') + '  ' + id);
 }
 
+const rosterIds = GHOST_ROSTER.map((ghost) => ghost.id);
+const badTokens: string[] = [];
+const leakedIds: string[] = [];
+const wrongGhost: string[] = [];
+for (const ghost of GHOST_ROSTER) {
+  for (const moment of ['idle', 'hunt', 'event'] as const) {
+    const id = ghost.sound[moment];
+    if (!/^voice-[0-9a-z]+-(idle|hunt|event)$/.test(id)) badTokens.push(id);
+    if (rosterIds.some((g) => id.includes(g))) leakedIds.push(id);
+    const parsed = parseGhostVoiceId(id);
+    if (!parsed || parsed.ghostId !== ghost.id || parsed.moment !== moment) {
+      wrongGhost.push(ghost.id + ' ' + moment + ' -> ' + id);
+    }
+  }
+}
+const uniqueVoices = new Set(ghostVoices).size === ghostVoices.size;
+console.log('\nTHE VOICE TOKENS');
+console.log('  opaque tokens:          ' + ghostVoices.size);
+console.log('  unique across roster:   ' + (uniqueVoices ? 'yes' : 'NO'));
+console.log('  roster ids in a token:  ' + leakedIds.length);
+if (badTokens.length) console.log('BAD TOKENS: ' + badTokens.join(', '));
+if (leakedIds.length) console.log('LEAKED ROSTER IDS: ' + leakedIds.join(', '));
+if (wrongGhost.length)
+  console.log('UNRESOLVED TOKENS: ' + wrongGhost.slice(0, 5).join(', '));
+const tokenProblems =
+  badTokens.length + leakedIds.length + wrongGhost.length + (uniqueVoices ? 0 : 1);
+
 console.log('');
-if (missing.length === 0 && silentVoices === 0) {
+if (missing.length === 0 && silentVoices === 0 && tokenProblems === 0) {
   console.log('Every sound the game asks for exists.\n');
 } else {
   if (missing.length) {
@@ -82,6 +110,9 @@ if (missing.length === 0 && silentVoices === 0) {
     console.log(
       'MISSING: ' + silentVoices + " of the ghosts' own voices resolve to nothing.",
     );
+  }
+  if (tokenProblems) {
+    console.log('MISSING: the ghost voice tokens are not opaque and stable.');
   }
   console.log('');
   process.exitCode = 1;

@@ -3,9 +3,10 @@
  *
  * Thirty ghosts, ninety voices: every ghost has an idle voice (the sound it
  * makes when it is around), a hunt voice (the cry it comes with) and an event
- * voice (the thing it does in the world). The roster names them
- * ghost_<id>_idle|hunt|event and the engine has to answer with something
- * that belongs to that ghost and not to the other twenty-nine.
+ * voice (the thing it does in the world). The roster names them with an
+ * opaque token, voice-<hash>-idle|hunt|event, and the engine has to answer
+ * with something that belongs to that ghost and not to the other twenty-nine.
+ * The token table lives here so a voice on the wire never names its ghost.
  *
  * Before this table every ghost voice was the same cry pitched a little
  * differently, so the thirty of them were one sound in thirty costumes.
@@ -39,6 +40,50 @@ import { GHOST_NOISES, type NoiseKind } from './synthesis.js';
 
 /** The three moments a ghost has a voice for. */
 export const GHOST_MOMENTS: readonly GhostMoment[] = ['idle', 'hunt', 'event'];
+
+/**
+ * The opaque token base of each roster ghost's voices.
+ *
+ * A voice id is `<token>-<moment>`. The base is a hash of the roster id
+ * rather than the id itself, so a voice carried on the wire names a sound
+ * and never the ghost it belongs to; the moment is behaviour, not identity.
+ */
+export const GHOST_VOICE_TOKENS: Readonly<Record<string, string>> = {
+  aswang: 'voice-uajia2',
+  banshee: 'voice-1h5t0tb',
+  dayan: 'voice-c4g87i',
+  deildegast: 'voice-llk7mn',
+  demon: 'voice-1lvp8co',
+  deogen: 'voice-1iap037',
+  gallu: 'voice-ejs53k',
+  goryo: 'voice-1bhkqaz',
+  hantu: 'voice-1qeuyn',
+  jinn: 'voice-1hb5zc8',
+  kormos: 'voice-2n7i0w',
+  mare: 'voice-1n8e9be',
+  moroi: 'voice-vztpzp',
+  myling: 'voice-f5goc3',
+  obake: 'voice-1rjce3v',
+  obambo: 'voice-1aaxjqx',
+  oni: 'voice-1grdt8b',
+  onryo: 'voice-12nj4py',
+  phantom: 'voice-18qvj1e',
+  poltergeist: 'voice-1vfaumt',
+  raiju: 'voice-reg5pa',
+  revenant: 'voice-1o2z9ru',
+  shade: 'voice-1c5rb0q',
+  spirit: 'voice-1izmrxk',
+  thaye: 'voice-15f4mi',
+  the_mimic: 'voice-1u4e6ka',
+  the_twins: 'voice-15stin8',
+  wraith: 'voice-r0tndy',
+  yokai: 'voice-199cc',
+  yurei: 'voice-165nidt',
+};
+
+const TOKEN_GHOSTS: ReadonlyMap<string, string> = new Map(
+  Object.entries(GHOST_VOICE_TOKENS).map(([ghostId, token]) => [token, ghostId]),
+);
 
 /** One of the three moments. */
 export type GhostMoment = GhostVoiceMoment;
@@ -468,11 +513,11 @@ export function ghostVoiceParams(voiceId: string): GhostVoiceParams | null {
 /**
  * The three voices of a ghost, read off its roster entry.
  *
- * The roster names a ghost's voices ghost_<id>_<moment>, and the moment in
- * the name is the last word in it: the name is read once, here on the host,
- * and what comes out is the numbers. Nothing downstream is told which ghost
- * it is. Returns null when the sound ids are not the three ghost voices of
- * one ghost, so the caller keeps the id it already had.
+ * The roster names a ghost's voices with opaque tokens and the moment at
+ * the end; the token resolves back to the ghost here on the host, and what
+ * comes out is the numbers. Nothing downstream is told which ghost it is.
+ * Returns null when the sound ids are not the three ghost voices of one
+ * ghost, so the caller keeps the id it already had.
  */
 export function ghostAudioView(sound: {
   idle: string;
@@ -496,15 +541,15 @@ function cueOfMoment(voiceId: string, moment: GhostMoment): GhostAudioCue | null
 /**
  * Split a ghost voice id into the ghost and the moment.
  *
- * The ghost's own id may contain underscores ("the_twins"), so the moment is
- * taken from the end rather than the middle.
+ * The token base resolves through the table owned here; a token that is not
+ * in the table is not a ghost voice. The moment is the trailing word.
  */
 export function parseGhostVoiceId(
   voiceId: string,
 ): { ghostId: string; moment: GhostMoment } | null {
-  const m = /^ghost_(.+)_([a-z]+)$/i.exec((voiceId ?? '').trim());
+  const m = /^(voice-[0-9a-z]+)-(idle|hunt|event)$/i.exec((voiceId ?? '').trim());
   if (!m) return null;
-  const moment = m[2].toLowerCase();
-  if (!GHOST_MOMENTS.includes(moment as GhostMoment)) return null;
-  return { ghostId: m[1].toLowerCase(), moment: moment as GhostMoment };
+  const ghostId = TOKEN_GHOSTS.get(m[1].toLowerCase());
+  if (!ghostId) return null;
+  return { ghostId, moment: m[2].toLowerCase() as GhostMoment };
 }
