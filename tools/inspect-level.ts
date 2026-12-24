@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import {
   findPath,
   generateLevel,
@@ -8,7 +8,7 @@ import {
 import type { LevelData, PlacedRoom } from '../src/game/level/index.js';
 import type { DoorDef } from '../src/game/data/schema.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
-import { FLOOR_HEIGHT } from '../src/game/level/rooms.js';
+import { CELL, FLOOR_HEIGHT, WALL_THICKNESS } from '../src/game/level/rooms.js';
 
 const failures: string[] = [];
 
@@ -735,6 +735,322 @@ if (!spawnRoom) {
     `${vansChecked} map-seed combinations`,
   );
 
+  /* ------------------------------------------------------------ exterior */
+
+  // The grounds the van and the windows look out on: every map at the same
+  // three seeds carries the exterior group, finite and inside its budget, the
+  // props clear of the building and its walkable cells, and the path joining
+  // the van to the entrance front door. Ground is terrain 5 cm below the
+  // floor, not a prop, so it is exempt from the outside-bounds test.
+  const EXT_TRI_BUDGET = 15_000;
+  const EXT_DRAW_BUDGET = 12;
+  const EXT_MESHES = ['ground', 'path', 'wood', 'foliage', 'window'];
+  let exteriorsChecked = 0;
+  let missingFrontDoors = 0;
+  for (const mapSpec of MAP_SPECS) {
+    for (const extSeed of VAN_SEEDS) {
+      const label = `EXT [${mapSpec.id}/${extSeed}]`;
+      const lv = generateLevel(mapSpec, extSeed);
+      const ext = lv.group.getObjectByName('level:exterior');
+      const problems: string[] = [];
+      let doorDetail = '';
+      if (!ext) {
+        problems.push('no level:exterior in the level group');
+      } else {
+        lv.group.updateMatrixWorld(true);
+        const meshes: THREE.Mesh[] = [];
+        let lights = 0;
+        ext.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+          if ((obj as THREE.Light).isLight) lights++;
+        });
+        if (meshes.length === 0) problems.push('exterior has no meshes');
+        if (meshes.length > EXT_DRAW_BUDGET) {
+          problems.push(`${meshes.length} meshes (budget ${EXT_DRAW_BUDGET})`);
+        }
+        if (lights > 0) problems.push(`${lights} light(s) added by exterior`);
+        for (const name of EXT_MESHES) {
+          if (!meshes.some((m) => m.name === `level:exterior:${name}`)) {
+            problems.push(`no level:exterior:${name} mesh`);
+          }
+        }
+        const pathMesh = meshes.find((m) => m.name === 'level:exterior:path');
+        const groundMesh = meshes.find((m) => m.name === 'level:exterior:ground');
+        const windowMesh = meshes.find((m) => m.name === 'level:exterior:window');
+        if (windowMesh) {
+          const wm = windowMesh.material as THREE.MeshStandardMaterial;
+          if (
+            !wm.emissive ||
+            wm.emissive.getHex() === 0 ||
+            !(wm.emissiveIntensity > 0)
+          ) {
+            problems.push('neighbour window material is not emissive');
+          }
+        }
+        const navWalkable = (x: number, z: number): boolean => {
+          const cx = Math.floor((x - lv.nav.origin.x) / lv.nav.cell);
+          const cz = Math.floor((z - lv.nav.origin.z) / lv.nav.cell);
+          return isWalkable(lv.nav, cx, cz);
+        };
+        let tris = 0;
+        let nonFinite = 0;
+        const p = new THREE.Vector3();
+        let pathVertices = 0;
+        let propWalkableHits = 0;
+
+        // The entrance room is the ground room reaching furthest to -Z; its
+        // front door is cut in that room's -Z wall by rooms.ts.
+        let entranceRoom: PlacedRoom | undefined;
+        for (const room of lv.rooms) {
+          if (room.floor !== 0) continue;
+          if (!entranceRoom || room.rect.minZ < entranceRoom.rect.minZ) {
+            entranceRoom = room;
+          }
+        }
+        const baseY = entranceRoom?.baseY ?? 0;
+        // Ground-floor footprint: the ground rooms plus their wall thickness.
+        let footMinX = Infinity;
+        let footMaxX = -Infinity;
+        let footMinZ = Infinity;
+        let footMaxZ = -Infinity;
+        for (const room of lv.rooms) {
+          if (room.floor !== 0) continue;
+          footMinX = Math.min(footMinX, room.rect.minX - WALL_THICKNESS);
+          footMaxX = Math.max(footMaxX, room.rect.maxX + WALL_THICKNESS);
+          footMinZ = Math.min(footMinZ, room.rect.minZ - WALL_THICKNESS);
+          footMaxZ = Math.max(footMaxZ, room.rect.maxZ + WALL_THICKNESS);
+        }
+        let frontDoor: DoorDef | undefined;
+        let intendedDoor = { x: lv.vanSpawn.x, z: footMinZ };
+        if (entranceRoom) {
+          let bestDx = Infinity;
+          for (const d of lv.doors) {
+            if (Math.abs(d.pos.y - entranceRoom.baseY) > 0.5) continue;
+            if (Math.abs(d.pos.z - entranceRoom.rect.minZ) > 0.25) continue;
+            if (d.pos.x < entranceRoom.rect.minX) continue;
+            if (d.pos.x > entranceRoom.rect.maxX) continue;
+            const dx = Math.abs(d.pos.x - entranceRoom.pos.x);
+            if (dx >= bestDx) continue;
+            bestDx = dx;
+            frontDoor = d;
+          }
+          // The wall midpoint where rooms.ts cuts the front door. It can be
+          // dropped upstream when a corridor sits in front of the room.
+          const rect = entranceRoom.rect;
+          const gx0 = Math.round(rect.minX / CELL);
+          const gx1 = Math.round(rect.maxX / CELL) - 1;
+          const wallMidX =
+            gx1 >= gx0
+              ? (Math.floor((gx0 + gx1) / 2) + 0.5) * CELL
+              : entranceRoom.pos.x;
+          intendedDoor = frontDoor
+            ? { x: frontDoor.pos.x, z: frontDoor.pos.z }
+            : { x: wallMidX, z: rect.minZ };
+        }
+
+        for (const mesh of meshes) {
+          const posAttr = mesh.geometry.getAttribute('position');
+          for (const name of ['position', 'normal', 'uv', 'color']) {
+            const attr = mesh.geometry.getAttribute(name);
+            if (!attr) {
+              problems.push(`${mesh.name} has no ${name}`);
+              continue;
+            }
+            for (let i = 0; i < attr.array.length; i++) {
+              if (!Number.isFinite(attr.array[i] as number)) nonFinite++;
+            }
+          }
+          tris += mesh.geometry.index
+            ? mesh.geometry.index.count / 3
+            : posAttr.count / 3;
+          if (mesh === pathMesh) pathVertices += posAttr.count;
+          // Terrain lies under the building at 5 cm below the floor; every
+          // prop has to clear the room bounds, the rooms and walkable cells.
+          // The path is ground dressing too: it legitimately crosses the
+          // corridor strip in front of the entrance room on its last metres
+          // to reach the front door (it blocks nothing).
+          if (mesh === groundMesh || mesh === pathMesh) continue;
+          for (let i = 0; i < posAttr.count; i++) {
+            p.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+            const inFootprint =
+              p.x > footMinX - 0.01 &&
+              p.x < footMaxX + 0.01 &&
+              p.z > footMinZ - 0.01 &&
+              p.z < footMaxZ + 0.01;
+            if (inFootprint) {
+              problems.push(`${mesh.name} vertex inside building footprint`);
+              break;
+            }
+            let inRoom = '';
+            for (const room of lv.rooms) {
+              if (room.floor !== 0) continue;
+              if (
+                p.x > room.rect.minX + 0.01 &&
+                p.x < room.rect.maxX - 0.01 &&
+                p.z > room.rect.minZ + 0.01 &&
+                p.z < room.rect.maxZ - 0.01
+              ) {
+                inRoom = room.name;
+                break;
+              }
+            }
+            if (inRoom) {
+              problems.push(`${mesh.name} vertex inside room ${inRoom}`);
+              break;
+            }
+            if (navWalkable(p.x, p.z)) propWalkableHits++;
+          }
+        }
+        if (propWalkableHits > 0) {
+          problems.push(`${propWalkableHits} prop vertices on walkable nav cells`);
+        }
+        if (nonFinite > 0) problems.push(`${nonFinite} non-finite attribute values`);
+        if (tris <= 0 || tris > EXT_TRI_BUDGET) {
+          problems.push(`${Math.round(tris)} triangles (budget ${EXT_TRI_BUDGET})`);
+        }
+        // Ground surrounds the building and sits at the ground floor's level.
+        if (groundMesh) {
+          const gb = new THREE.Box3().setFromObject(groundMesh);
+          if (
+            gb.min.x > footMinX - 20 ||
+            gb.max.x < footMaxX + 20 ||
+            gb.min.z > footMinZ - 20 ||
+            gb.max.z < footMaxZ + 20
+          ) {
+            problems.push('exterior ground does not surround the building');
+          }
+          if (gb.max.y > baseY - 0.04 || gb.min.y < baseY - 0.1) {
+            problems.push(
+              `ground y ${gb.min.y.toFixed(2)}..${gb.max.y.toFixed(2)} not below baseY ${baseY.toFixed(2)}`,
+            );
+          }
+        }
+        // Path from the van spawn to the entrance front: measure the closest
+        // point on the ribbon (its triangle edges) to each.
+        let pathNearVan = Infinity;
+        let pathNearDoor = Infinity;
+        if (pathMesh) {
+          const segDist = (
+            px: number,
+            pz: number,
+            ax: number,
+            az: number,
+            bx: number,
+            bz: number,
+          ): number => {
+            const dx = bx - ax;
+            const dz = bz - az;
+            const len2 = dx * dx + dz * dz;
+            const t =
+              len2 > 1e-9
+                ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2))
+                : 0;
+            return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+          };
+          const pathPos = pathMesh.geometry.getAttribute('position');
+          const vtx = (idx: number): { x: number; z: number } => {
+            p.fromBufferAttribute(pathPos, idx).applyMatrix4(pathMesh.matrixWorld);
+            return { x: p.x, z: p.z };
+          };
+          for (let i = 0; i + 2 < pathPos.count; i += 3) {
+            const a = vtx(i);
+            const b = vtx(i + 1);
+            const c = vtx(i + 2);
+            for (const [q, r] of [
+              [a, b],
+              [b, c],
+              [c, a],
+            ]) {
+              pathNearVan = Math.min(
+                pathNearVan,
+                segDist(lv.vanSpawn.x, lv.vanSpawn.z, q.x, q.z, r.x, r.z),
+              );
+              pathNearDoor = Math.min(
+                pathNearDoor,
+                segDist(intendedDoor.x, intendedDoor.z, q.x, q.z, r.x, r.z),
+              );
+            }
+          }
+          if (pathVertices < 12) problems.push('path has no ribbon geometry');
+          if (pathNearVan > 0.25) {
+            problems.push(`path starts ${pathNearVan.toFixed(2)} m from vanSpawn`);
+          }
+          // With a front door the ribbon edge reaches within ~0.4 m of it.
+          // Without one (rooms.ts dropped it behind a wrapped corridor) the
+          // path must still reach the building's front wall on that column.
+          let allowedDoorGap = 1.3;
+          if (!frontDoor && entranceRoom) {
+            // Frontmost walkable nav cell on the door column: one 0.4 m wall
+            // band lies in front of it, which is the layout's outer edge.
+            const cx = Math.floor((intendedDoor.x - lv.nav.origin.x) / lv.nav.cell);
+            const maxCz = Math.floor(
+              (intendedDoor.z - 0.01 - lv.nav.origin.z) / lv.nav.cell,
+            );
+            let frontEdge = intendedDoor.z;
+            for (let cz = 0; cz <= maxCz; cz++) {
+              if (isWalkable(lv.nav, cx, cz)) {
+                frontEdge = lv.nav.origin.z + cz * lv.nav.cell - 0.4;
+                break;
+              }
+            }
+            allowedDoorGap = intendedDoor.z - frontEdge + 1.3;
+          }
+          if (!entranceRoom) {
+            problems.push('no ground-floor entrance room');
+          } else if (pathNearDoor > allowedDoorGap) {
+            problems.push(
+              `path ends ${pathNearDoor.toFixed(2)} m from entrance front ` +
+                `(${frontDoor ? 'door' : 'no door generated; wall'} at ` +
+                `${intendedDoor.x.toFixed(1)},${intendedDoor.z.toFixed(1)}, ` +
+                `allowed ${allowedDoorGap.toFixed(2)} m)`,
+            );
+          }
+          doorDetail = frontDoor
+            ? `door ${pathNearDoor.toFixed(2)} m`
+            : `front wall, no door ${pathNearDoor.toFixed(2)} m`;
+        }
+        if (!frontDoor) {
+          missingFrontDoors++;
+          // A building with no front door is sealed: spawns sit outside and
+          // payout delivery at the van can never be reached by walking in.
+          // Regression pin (rooms.ts front-doorway indexing, 2026-12-24):
+          // bleasdale/sunny_meadows @20251214 shipped exactly this.
+          problems.push(
+            `sealed building: no door in entrance room ${entranceRoom?.name ?? '?'} front wall`,
+          );
+          doorDetail = `SEALED ${pathNearDoor.toFixed(2)} m`;
+        }
+        const detail =
+          ext === undefined
+            ? ''
+            : `${meshes.length} meshes, ${Math.round(tris)} tris, ` +
+              `path van ${pathNearVan.toFixed(2)} m / ${doorDetail}`;
+        if (ext !== undefined) {
+          exteriorsChecked++;
+          check(
+            `${label} exterior grounds at baseY, finite, in budget, props outside building and nav, path joins van to front door`,
+            problems.length === 0,
+            problems.length ? problems.join('; ') : detail,
+          );
+          continue;
+        }
+      }
+      exteriorsChecked++;
+      check(
+        `${label} exterior grounds at baseY, finite, in budget, props outside building and nav, path joins van to front door`,
+        false,
+        problems.join('; '),
+      );
+    }
+  }
+  check(
+    'EXT every map at three seeds was checked',
+    exteriorsChecked === MAP_SPECS.length * VAN_SEEDS.length,
+    `${exteriorsChecked} map-seed combinations, caps ${EXT_DRAW_BUDGET} meshes / ${EXT_TRI_BUDGET} tris` +
+      (missingFrontDoors > 0
+        ? `, ${missingFrontDoors} without a generated front door (path ends at the front wall)`
+        : ''),
+  );
   console.log(
     JSON.stringify(
       {

@@ -49,6 +49,7 @@ import {
 } from './doors';
 import { buildNavGrid, getFloorNavGrid, type NavBlocker } from './navgrid';
 import { createVanMesh, VAN_SIZE } from './van';
+import { createExterior } from './exterior';
 
 /**
  * True when a yaw-rotated rectangle overlaps any occupied layout cell of a
@@ -1298,6 +1299,67 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
   van.position.set(vanSpawn.x, groundY, vanSpawn.z);
   van.rotation.y = vanYaw;
   group.add(van);
+
+  // The grounds the van and the windows look out on: ground ring, path from
+  // the van to the front door, fence, bare trees, bushes and a neighbour with
+  // one lit window. Its own seeded RNG leaves the building layout untouched.
+  // The front door is cut in the entrance room's -Z wall. Only a door on that
+  // wall counts; the room's other doors are interior doorways to neighbours.
+  let entranceDoor: DoorDef | undefined;
+  if (entrance) {
+    let bestDx = Infinity;
+    for (const d of doors) {
+      if (Math.abs(d.pos.y - entrance.baseY) > 0.5) continue;
+      if (Math.abs(d.pos.z - entrance.rect.minZ) > 0.25) continue;
+      if (d.pos.x < entrance.rect.minX || d.pos.x > entrance.rect.maxX) continue;
+      const dx = Math.abs(d.pos.x - entrance.pos.x);
+      if (dx >= bestDx) continue;
+      bestDx = dx;
+      entranceDoor = d;
+    }
+  }
+  // The grounds follow the ground floor's footprint: upper rooms can overhang
+  // or stop short, and the path, ring and fence belong to the ground floor.
+  let groundBounds = {
+    min: { x: plan.bounds.min.x, y: 0, z: plan.bounds.min.z },
+    max: { x: plan.bounds.max.x, y: 0, z: plan.bounds.max.z },
+  };
+  if (ground && ground.rooms.length > 0) {
+    let gMinX = Infinity;
+    let gMinZ = Infinity;
+    let gMaxX = -Infinity;
+    let gMaxZ = -Infinity;
+    for (const room of ground.rooms) {
+      gMinX = Math.min(gMinX, room.rect.minX);
+      gMinZ = Math.min(gMinZ, room.rect.minZ);
+      gMaxX = Math.max(gMaxX, room.rect.maxX);
+      gMaxZ = Math.max(gMaxZ, room.rect.maxZ);
+    }
+    groundBounds = {
+      min: {
+        x: gMinX - WALL_THICKNESS,
+        y: 0,
+        z: gMinZ - WALL_THICKNESS,
+      },
+      max: {
+        x: gMaxX + WALL_THICKNESS,
+        y: 0,
+        z: gMaxZ + WALL_THICKNESS,
+      },
+    };
+  }
+  const exterior = createExterior({
+    mapId: spec.id,
+    seed,
+    bounds: groundBounds,
+    baseY: groundY,
+    vanSpawn,
+    entrance,
+    door: entranceDoor?.pos,
+    floor: ground,
+    lib,
+  });
+  group.add(exterior.group);
 
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);

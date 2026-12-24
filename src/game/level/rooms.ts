@@ -557,9 +557,17 @@ export function planBuilding(spec: MapSpec, rng: Rng): BuildingPlan {
     if (gx1 >= gx0) {
       const gxMid = Math.floor((gx0 + gx1) / 2);
       const cell = cellIndex(ground.width, gxMid, gz0);
+      // The wall builder generates each shared edge from ONE side (the
+      // lower cell index). When a corridor wraps in front of the entrance
+      // room, that side is the corridor cell, and a doorway indexed only
+      // under the room cell never matches the edge — the front door
+      // silently never exists and the building ships sealed
+      // (bleasdale/sunny_meadows @20251214). Index the doorway under the
+      // cell in front of the room as well, like every interior doorway:
+      // whichever side builds the edge, the candidates are there.
       doorways.push({
         a: cell,
-        b: -1,
+        b: gz0 > 0 ? cellIndex(ground.width, gxMid, gz0 - 1) : -1,
         floor: ground.floor,
         axis: 'x',
         fixed: room.rect.minZ,
