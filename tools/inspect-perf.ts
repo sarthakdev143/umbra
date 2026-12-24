@@ -589,6 +589,140 @@ check(
     ' m',
 );
 
+/* --------------------------------------------------------------- the night sky */
+
+/**
+ * The windows and the garden look onto a night sky: a moon disc on the
+ * generator's moon ray and a seeded star dome. Both live on the renderer's
+ * scene itself (not in the level group), so a level swap leaves them
+ * standing; both draw with fog off and no depth writes so fog cannot erase
+ * them and buildings still occlude them; neither adds a light or more than
+ * one draw call.
+ */
+{
+  const skySystem = new RenderSystem();
+  const skyMoon = skySystem.scene.getObjectByName('sky:moon') as THREE.Mesh | undefined;
+  const skyStars = skySystem.scene.getObjectByName('sky:stars') as
+    THREE.Points | undefined;
+  const moonMat = skyMoon?.material as THREE.MeshBasicMaterial | undefined;
+  const starMat = skyStars?.material as THREE.PointsMaterial | undefined;
+  const starPositions = skyStars?.geometry.getAttribute('position');
+  let maxStarRadius = 0;
+  let belowHorizon = 0;
+  for (let i = 0; i < (starPositions?.count ?? 0); i++) {
+    const x = starPositions!.getX(i);
+    const y = starPositions!.getY(i);
+    const z = starPositions!.getZ(i);
+    maxStarRadius = Math.max(maxStarRadius, Math.hypot(x, y, z));
+    if (y < 0) belowHorizon++;
+  }
+  const moonOk =
+    skyMoon !== undefined &&
+    moonMat !== undefined &&
+    skyMoon.parent === skySystem.scene &&
+    moonMat.fog === false &&
+    moonMat.depthWrite === false &&
+    moonMat.depthTest === true &&
+    moonMat.toneMapped === false &&
+    skyMoon.frustumCulled === false;
+  const starsOk =
+    skyStars !== undefined &&
+    starMat !== undefined &&
+    skyStars.parent === skySystem.scene &&
+    starMat.fog === false &&
+    starMat.depthWrite === false &&
+    starMat.depthTest === true &&
+    starMat.sizeAttenuation === false &&
+    starMat.transparent === true &&
+    starMat.opacity > 0 &&
+    starMat.opacity < 1 &&
+    skyStars.frustumCulled === false &&
+    starPositions?.count === 300 &&
+    Math.abs(maxStarRadius - 190) < 0.01 &&
+    belowHorizon === 0;
+  check(
+    'the sky is one fog-free moon disc and a 300-point star dome on the scene, depth-safe',
+    moonOk && starsOk,
+    `moon ${moonOk ? 'ok' : 'bad'}, stars ${starPositions?.count ?? 0} at r=${maxStarRadius.toFixed(1)} (${belowHorizon} below horizon), ${starsOk ? 'ok' : 'bad'}`,
+  );
+
+  const secondSky = new RenderSystem();
+  const secondStars = secondSky.scene.getObjectByName('sky:stars') as
+    THREE.Points | undefined;
+  const a = starPositions?.array ?? [];
+  const b = secondStars?.geometry.getAttribute('position').array ?? [];
+  check(
+    'the star field is deterministic across renderer loads',
+    a.length > 0 &&
+      a.length === b.length &&
+      Array.from(a).every((value, i) => value === b[i]),
+    `${a.length / 3} stars, identical positions across two RenderSystems`,
+  );
+
+  // Placement against the real generator's moon: the disc sits 180 m from
+  // the moon target along the light's own direction and faces back down it.
+  const skyLevel = generateLevel(MAP_SPECS[0], seed);
+  skySystem.scene.add(skyLevel.group);
+  skySystem.setFog(0x05060a, 0.035);
+  const levelMoon = skyLevel.group.getObjectByName('level:moon') as
+    THREE.DirectionalLight | undefined;
+  let expectedMoon: THREE.Vector3 | null = null;
+  let facesLevel = false;
+  if (levelMoon && skyMoon) {
+    const origin = levelMoon.target.getWorldPosition(new THREE.Vector3());
+    const direction = levelMoon
+      .getWorldPosition(new THREE.Vector3())
+      .sub(origin)
+      .normalize();
+    expectedMoon = origin.clone().addScaledVector(direction, 180);
+    skyMoon.updateMatrixWorld(true);
+    const forward = new THREE.Vector3(0, 0, 1).transformDirection(skyMoon.matrixWorld);
+    facesLevel = forward.dot(direction) < -0.999 && origin.equals(skyStars!.position);
+  }
+  check(
+    'the moon disc hangs 180 m along the generator moon ray and faces the level',
+    expectedMoon !== null &&
+      skyMoon !== undefined &&
+      skyMoon.position.distanceTo(expectedMoon) < 1e-4 &&
+      facesLevel,
+    skyMoon && expectedMoon
+      ? `disc at ${skyMoon.position
+          .toArray()
+          .map((v) => v.toFixed(1))
+          .join(', ')} m, target ${expectedMoon
+          .toArray()
+          .map((v) => v.toFixed(1))
+          .join(', ')} m, face dot ${facesLevel ? 'aligned' : 'off'}`
+      : 'no moon light or disc',
+  );
+
+  skySystem.scene.remove(skyLevel.group);
+  check(
+    'the sky stays on the scene after the level group leaves',
+    skyMoon !== undefined &&
+      skyStars !== undefined &&
+      skyMoon.parent === skySystem.scene &&
+      skyStars.parent === skySystem.scene &&
+      skySystem.scene.getObjectByName('sky:moon') === skyMoon &&
+      skySystem.scene.getObjectByName('sky:stars') === skyStars,
+    'both sky objects remain scene children after the level group is removed',
+  );
+
+  if (skyMoon && skyStars) {
+    const probe = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 220);
+    probe.position.set(0, 2, 0);
+    const withSky = measureScene(skySystem.scene, probe);
+    skySystem.scene.remove(skyMoon, skyStars);
+    const withoutSky = measureScene(skySystem.scene, probe);
+    check(
+      'the sky adds exactly two draw calls and no lights',
+      withSky.drawCalls - withoutSky.drawCalls === 2 &&
+        withSky.lightsDrawn === withoutSky.lightsDrawn,
+      `${withSky.drawCalls - withoutSky.drawCalls} calls, ${withSky.lightsDrawn - withoutSky.lightsDrawn} lights, ${withSky.triangles - withoutSky.triangles} triangles added`,
+    );
+  }
+}
+
 /* ------------------------------------------------------- the ghost's figure */
 
 /**

@@ -86,6 +86,26 @@ const COMPOSER_IMPORT_BUDGET_MS = 5000;
 /** Rapid governor flips coalesce into one quality-change preload after this quiet gap. */
 const QUALITY_PRELOAD_DEBOUNCE_MS = 150;
 
+/* ------------------------------------------------------------------ the sky */
+
+/** How far from the level centre the moon disc hangs, in metres. */
+const SKY_MOON_DISTANCE = 180;
+
+/** The radius of the moon disc: about 1.9 degrees at that distance. */
+const SKY_MOON_RADIUS = 6;
+
+/** The stars drawn on the night dome. */
+const SKY_STAR_COUNT = 300;
+
+/** The radius of the star dome around the level centre, in metres. */
+const SKY_STAR_RADIUS = 190;
+
+/**
+ * The generator's moonlight direction before normalisation: its moon light
+ * sits at centre + span * (0.4, 1.1, -0.9) aimed at the level centre.
+ */
+const SKY_MOON_DIRECTION = new THREE.Vector3(0.4, 1.1, -0.9).normalize();
+
 /* ------------------------------------------------------------------ the beam */
 
 /**
@@ -256,6 +276,10 @@ export class RenderSystem {
   private ambientFill: THREE.HemisphereLight;
   private ambientFillAuthored = 1.35;
   private torchLit = true;
+  /** The visible moon: a pale disc on the generator's moonlight ray. */
+  private readonly skyMoon: THREE.Mesh;
+  /** The stars on the night dome around the level centre. */
+  private readonly skyStars: THREE.Points;
 
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -459,6 +483,63 @@ export class RenderSystem {
     const hemi = new THREE.HemisphereLight(0x5f7fb5, 0x14100b, 1.35);
     this.ambientFill = hemi;
     this.scene.add(hemi);
+
+    // The sky the windows and the garden look onto: a moon disc and a star
+    // dome on the scene itself (not in the level group), so a level swap
+    // removes neither. Both are fog-free (fog density would erase anything
+    // at that range) and write no depth, so buildings still occlude them.
+    this.skyMoon = new THREE.Mesh(
+      new THREE.CircleGeometry(SKY_MOON_RADIUS, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xe8eeff,
+        fog: false,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      }),
+    );
+    this.skyMoon.name = 'sky:moon';
+    this.skyMoon.frustumCulled = false;
+    this.scene.add(this.skyMoon);
+
+    // Fixed LCG, not Math.random: every load and every level draws the same
+    // sky so captures and measurements cannot vary run to run.
+    let starSeed = 0x9e3779b9;
+    const starRandom = (): number => {
+      starSeed = (Math.imul(starSeed, 1664525) + 1013904223) >>> 0;
+      return starSeed / 0x100000000;
+    };
+    const starPositions = new Float32Array(SKY_STAR_COUNT * 3);
+    for (let i = 0; i < SKY_STAR_COUNT; i++) {
+      // Uniform over the upper hemisphere: y uniform, then the ring radius.
+      const y = 0.03 + 0.97 * starRandom();
+      const phi = starRandom() * Math.PI * 2;
+      const ring = Math.sqrt(Math.max(0, 1 - y * y));
+      starPositions[i * 3] = Math.cos(phi) * ring * SKY_STAR_RADIUS;
+      starPositions[i * 3 + 1] = y * SKY_STAR_RADIUS;
+      starPositions[i * 3 + 2] = Math.sin(phi) * ring * SKY_STAR_RADIUS;
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.skyStars = new THREE.Points(
+      starGeometry,
+      new THREE.PointsMaterial({
+        color: 0xbccbea,
+        size: 2,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: 0.55,
+        fog: false,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      }),
+    );
+    this.skyStars.name = 'sky:stars';
+    this.skyStars.frustumCulled = false;
+    this.scene.add(this.skyStars);
+    this.syncSky();
+
     this.scene.add(this.camera);
   }
 
@@ -1070,6 +1151,36 @@ export class RenderSystem {
 
   setFog(color: number, density: number): void {
     this.scene.fog = new THREE.FogExp2(color, density);
+    // Level loads call setFog right after adding the new group, so the sky
+    // re-centres on that building's moon here.
+    this.syncSky();
+  }
+
+  /**
+   * Puts the moon disc and star dome on the generator's moonlight ray.
+   *
+   * The generator's moon is a directional light at
+   * centre + span * (0.4, 1.1, -0.9) aimed at (centre.x, 0, centre.z). The
+   * disc hangs SKY_MOON_DISTANCE along that ray from the target and faces
+   * back down it; the star dome is centred on the target. With no moon in
+   * the scene yet (before the first level) the generator's direction from
+   * the origin is used.
+   */
+  private syncSky(): void {
+    const moon = this.scene.getObjectByName('level:moon') as
+      THREE.DirectionalLight | undefined;
+    const direction = new THREE.Vector3().copy(SKY_MOON_DIRECTION);
+    const centre = new THREE.Vector3();
+    if (moon) {
+      moon.getWorldPosition(direction);
+      moon.target.getWorldPosition(centre);
+      direction.sub(centre);
+      if (direction.lengthSq() > 1e-8) direction.normalize();
+      else direction.copy(SKY_MOON_DIRECTION);
+    }
+    this.skyMoon.position.copy(centre).addScaledVector(direction, SKY_MOON_DISTANCE);
+    this.skyMoon.lookAt(centre);
+    this.skyStars.position.copy(centre);
   }
 
   /**
@@ -1316,6 +1427,10 @@ export class RenderSystem {
     this.composer?.dispose();
     this.pmrem?.dispose();
     this.envTexture?.dispose();
+    this.skyMoon.geometry.dispose();
+    (this.skyMoon.material as THREE.Material).dispose();
+    this.skyStars.geometry.dispose();
+    (this.skyStars.material as THREE.Material).dispose();
     this.renderer?.dispose();
   }
 }
