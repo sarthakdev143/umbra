@@ -829,3 +829,31 @@ profiling, Gameplay proximity swing).
   the game holds ~31 fps at 720p low on HD 4000 — playable, and the
   number to beat next. Software-renderer runs (SwiftShader ~0.9 fps)
   are the CI-shots environment only, not this datum.
+
+## Round 105 — CTO campaign begins: PR #28 landed, critique loop at full speed (2026-12-25)
+
+- Owner appointed the session CTO with a standing directive: lead the game
+  to AAA, escalate only for the final AAA review once the coordinator has
+  seen everything and passed it as playable at AAA level. No basic
+  questions; no idle turns while a runnable next step exists.
+- PR #28 squash-merged to `main` as `d682bd4` (repo disallows merge
+  commits; rebase rejected). All five required checks green twice at
+  `870af4e` (run 51669301127) and `19742ab` (run 51675794759, shots +
+  verify PASS, contract VERDICT PASS). Post-merge main CI in flight.
+- This session's landed slices: cadence pin (`bd2a9dc`), shot-09
+  silhouette probe (`476b1b0`), menu toast gate (`72249d0`), bot spawn
+  clearance (`1e401f8`), results 720p fit (`631c815`), floor-plan labels
+  (`870af4e`), held-lens/lamp emissive (`29c09ea`), doc truth-sync
+  (`19742ab`). Every slice coordinator-reviewed, rerun, mutation-proved
+  where logic-bearing, committed by explicit path.
+- CTO rulings: basement-on-ground-floor stands (generator data,
+  `rooms.ts:87-88` — remodel only if playtests call for it); SB3 audio
+  remainder = synthesised-by-design accepted for now, revisit at the AAA
+  gate review; lane baseline 8 active (1 watcher + up to 7 writers
+  across CI-safe waves), worktree isolation for same-repo writer lanes.
+- Critique queue (judge-ranked, from CI 51589377033 + 51675794759 shots):
+  ghost-09 lamp overlap + apparition solidity; interior studio pass
+  (bare kitchens, blotchy ceilings, lamp parity); menu-hero darkness;
+  van model; shop clipping; lobby masonry grid + hollow select check;
+  journal gold-bar mislabel; shot 06/07 staging; avatar readability;
+  HD4000 perf headroom above ~31 fps.
