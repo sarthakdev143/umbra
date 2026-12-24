@@ -813,3 +813,17 @@ profiling, Gameplay proximity swing).
   by coordinator, pins retargeted), floor-plan, lobby selects,
   audio inventory (done personally), evidenceNext (done personally,
   `133e5a8`), STATE.md (this entry).
+
+## Round 104 — real HD 4000 datum measured on the owner's laptop (2026-12-24)
+
+- Owner hardware is the exact target class: Intel(R) HD Graphics 4000
+  (0x0166, D3D11, driver 10.18.10.5161). Measured locally with headed
+  Chromium (ANGLE/D3D11, 1280x720, seed 20251214, solo contract):
+  menu 300 frames avg 25.1 ms (~39.9 fps first run; 35.5 fps avg with
+  p95 26.5 ms on rerun), in-game low quality 300 frames avg 31.9 ms
+  (31.4 fps, p50 25.1 ms, p95 35.1 ms); render stats in-game low:
+  68 draw calls, 64,024 triangles, 119 textures. Ship-blocker 5 is
+  therefore MEASURED (supersedes the stale 40 fps @0.45 datum):
+  the game holds ~31 fps at 720p low on HD 4000 — playable, and the
+  number to beat next. Software-renderer runs (SwiftShader ~0.9 fps)
+  are the CI-shots environment only, not this datum.
