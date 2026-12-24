@@ -50,6 +50,14 @@ import {
 import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
 import { applyLoadout, type LoadoutView } from './game/loadout';
 import {
+  applyDifficultyProfile,
+  applySessionDifficulty,
+  currentTier,
+  type DifficultyProfileLike,
+  type DifficultyProfileView,
+  type TierProfileLike,
+} from './game/difficulty-profile';
+import {
   buildLevel,
   faceIntoTheBuilding,
   insideSpawn,
@@ -425,45 +433,7 @@ interface ObjectiveSystemLike {
   readonly item: ObjectiveItemLike | null;
   readonly carrierId: string | null;
 }
-interface DifficultyProfileLike {
-  aggression: number;
-  ghostSpeed: number;
-  huntFrequency: number;
-  huntThresholdBonus: number;
-  eventFrequency: number;
-  sanityDrain: number;
-  evidenceMislead: number;
-  itemDecay: number;
-  reward: number;
-  permadeath: boolean;
-  fullLoadout: boolean;
-  /** True when the medicine restores nothing on this tier. */
-  noMedication: boolean;
-  /** The kit a challenge contract hands out. */
-  startLoadout?: string[];
-  /** What this tier changes, in the lobby's own words. */
-  description?: string;
-}
-/**
- * The tier numbers the ghost and the equipment share.
- *
- * The rules module owns the table; this is the small contract that reaches
- * the two systems that play by it.
- */
-interface TierProfileLike {
-  /** How often the ghost works the world over. */
-  eventFrequency: number;
-  /** How fast the ghost bleeds the investigators' nerve. */
-  sanityDrain: number;
-  /** How likely a reading is to mislead the team. */
-  evidenceMislead: number;
-  /** How quickly consumables are used up. */
-  itemDecay: number;
-  /** True when the ghost never stops hunting. */
-  permanentHunt: boolean;
-  /** True when medicine cannot restore the nerve. */
-  noMedication: boolean;
-}
+
 /**
  * A contract, as the generator builds it.
  *
@@ -1142,6 +1112,18 @@ const persistenceView: PersistenceView = {
   ui: () => G.ui,
 };
 
+/** The host state and sinks the difficulty profile refresh reads or writes. */
+const difficultyProfileView: DifficultyProfileView = {
+  rulesModule: () => G.rulesModule,
+  difficulty: () => G.difficulty,
+  setDifficulty: (difficulty) => {
+    G.difficulty = difficulty;
+  },
+  setProfile: (profile) => {
+    G.profile = profile;
+  },
+};
+
 /** The host state and sinks the match-start loadout setup reads or calls. */
 const loadoutView: LoadoutView = {
   economyModule: () => G.economyModule,
@@ -1189,7 +1171,7 @@ const optionalModulesView: ModuleLoaderView = {
   setRulesModule: (module) => {
     G.rulesModule = module as unknown as RulesModuleApi;
   },
-  applyDifficultyProfile,
+  applyDifficultyProfile: () => applyDifficultyProfile(difficultyProfileView),
   setContractFactory: (factory) => {
     G.contractFactory = factory as unknown as ContractModuleApi;
   },
@@ -1479,18 +1461,11 @@ function startSession(transport: Transport): void {
         // runs on the host's tier and a client on another tier would burn its
         // consumables at a different rate and read the rules by different
         // numbers.
-        if (
-          !G.transport?.isHost &&
-          state.difficulty &&
-          state.difficulty !== G.difficulty &&
-          (state.difficulty === 'easy' ||
-            state.difficulty === 'medium' ||
-            state.difficulty === 'insane' ||
-            state.difficulty === 'challenge')
-        ) {
-          G.difficulty = state.difficulty;
-          applyDifficultyProfile();
-        }
+        applySessionDifficulty(
+          difficultyProfileView,
+          G.transport?.isHost === true,
+          state.difficulty,
+        );
         // The building the night is played in, told by the same state that tells
         // the client the night has started: a client that kept its own choice
         // would rebuild a different building from the host's seed.
@@ -1532,7 +1507,7 @@ function startSession(transport: Transport): void {
         finishMatch,
         objectiveWonText: () => objectiveWonText(objectiveReportView),
         dropRemoteCrucifix,
-        currentTier,
+        currentTier: () => currentTier(difficultyProfileView),
       }),
     },
     {
@@ -1550,18 +1525,6 @@ function startSession(transport: Transport): void {
   G.session?.setDifficulty(G.difficulty);
 
   registerPresence(transport, presenceView);
-}
-
-/**
- * Re-read the difficulty profile. The rules module is loaded asynchronously, so the
- * profile is refreshed whenever the difficulty changes rather than captured once.
- */
-function applyDifficultyProfile(): void {
-  try {
-    G.profile = G.rulesModule?.getDifficultyProfile(G.difficulty) ?? null;
-  } catch (e: unknown) {
-    console.warn('[main] difficulty profile unavailable', e);
-  }
 }
 
 /** The host state, page selects and lobby sink the refresh reads. */
@@ -1585,7 +1548,7 @@ const lobbyRefreshView: LobbyRefreshView = {
   setDifficulty: (difficulty) => {
     G.difficulty = difficulty;
   },
-  applyDifficultyProfile: () => applyDifficultyProfile(),
+  applyDifficultyProfile: () => applyDifficultyProfile(difficultyProfileView),
   tierOptions: () => G.rulesModule?.tierOptions?.() ?? [],
   mapSelect: () => document.getElementById('lobby-map') as HTMLSelectElement | null,
   objectiveSelect: () =>
@@ -1900,7 +1863,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   });
   faceIntoTheBuilding(levelBuildView, spawn);
 
-  applyDifficultyProfile();
+  applyDifficultyProfile(difficultyProfileView);
 
   // Equipment loadout.
   G.equipment = createEquipmentSystem();
@@ -2182,7 +2145,7 @@ const ghostView: GhostContextView = {
  * here and handed over, so the takeover module owns the adoption order.
  */
 const takeoverCallbacks: TakeoverCallbacks = {
-  applyDifficultyProfile: () => applyDifficultyProfile(),
+  applyDifficultyProfile: () => applyDifficultyProfile(difficultyProfileView),
   ghostContext: () => ghostContext(ghostView),
 };
 
@@ -2613,17 +2576,6 @@ function cameraCanSeeGhost(): boolean {
 }
 
 /**
- * The tier the contract is being played on.
- *
- * The rules module owns the table; this is the one place the rest of the
- * game asks for it, so the ghost and the equipment cannot end up on
- * different tiers.
- */
-function currentTier(): TierProfileLike | undefined {
-  return G.rulesModule?.tierFor?.(G.difficulty);
-}
-
-/**
  * The id of the contract being played.
  *
  * A payout belongs to one night only, so the guard that stops a machine
@@ -2708,7 +2660,7 @@ const equipmentView: EquipmentContextView = {
   player: () => G.player,
   signalsFor: (playerId) =>
     G.ghost?.evidenceSignalsFor?.(playerId) ?? G.ghost?.evidenceSignals,
-  tier: currentTier,
+  tier: () => currentTier(difficultyProfileView),
   random: sharedRandom,
   lineOfSight: (from, to) => G.physics?.hasLineOfSight(from, to) ?? true,
   spend: (id) => G.economy?.spend(id) ?? false,

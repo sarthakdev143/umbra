@@ -5920,6 +5920,179 @@ check(
   console.warn = oldWarn;
 }
 
+/* ------------------------------------- the difficulty-profile seam stays out */
+
+const difficultyProfile = await import('../src/game/difficulty-profile.js');
+const difficultyProfileSrc = readFileSync(
+  repoPath('src', 'game', 'difficulty-profile.ts'),
+  'utf8',
+);
+check(
+  'the difficulty-profile seam is its own module, imported by the host, with no path back',
+  typeof difficultyProfile.applyDifficultyProfile === 'function' &&
+    typeof difficultyProfile.currentTier === 'function' &&
+    typeof difficultyProfile.applySessionDifficulty === 'function' &&
+    /from ['"]\.\/game\/difficulty-profile(?:\.js)?['"]/.test(source) &&
+    /applyDifficultyProfile\(difficultyProfileView\)/.test(source) &&
+    /currentTier\(difficultyProfileView\)/.test(source) &&
+    /applySessionDifficulty\(\s*difficultyProfileView,/.test(source) &&
+    !/function (?:applyDifficultyProfile|currentTier)\b/.test(source) &&
+    !/\bG\./.test(difficultyProfileSrc) &&
+    difficultyProfileSrc.includes('getDifficultyProfile(') &&
+    difficultyProfileSrc.includes('tierFor?.(') &&
+    difficultyProfileSrc.includes("'[main] difficulty profile unavailable'") &&
+    difficultyProfileSrc.includes('view.setDifficulty(difficulty as Difficulty)') &&
+    difficultyProfileSrc.includes('applyDifficultyProfile(view)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(difficultyProfileSrc),
+);
+
+{
+  type View = Parameters<typeof difficultyProfile.applyDifficultyProfile>[0];
+  type Difficulty = Parameters<View['setDifficulty']>[0];
+  type Rules = NonNullable<ReturnType<View['rulesModule']>>;
+  type Profile = ReturnType<Rules['getDifficultyProfile']>;
+  type Tier = ReturnType<NonNullable<Rules['tierFor']>>;
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  const mediumProfile = { description: 'Rules for medium' } as unknown as Profile;
+  const insaneProfile = { description: 'Rules for insane' } as unknown as Profile;
+  const tier: Tier = {
+    eventFrequency: 1.5,
+    sanityDrain: 1.6,
+    evidenceMislead: 0.2,
+    itemDecay: 1.2,
+    permanentHunt: false,
+    noMedication: false,
+  };
+  const rulesWithTier: Rules = {
+    getDifficultyProfile: (d) => {
+      calls.push('getDifficultyProfile:' + d);
+      return d === 'insane' ? insaneProfile : mediumProfile;
+    },
+    tierFor: (d) => {
+      calls.push('tierFor:' + d);
+      return tier;
+    },
+  };
+  let rules: Rules | null = rulesWithTier;
+  let difficulty: Difficulty = 'medium';
+  let profile: Profile | null = null;
+  const view: View = {
+    rulesModule: () => {
+      calls.push('rules');
+      return rules;
+    },
+    difficulty: () => {
+      calls.push('difficulty:' + difficulty);
+      return difficulty;
+    },
+    setDifficulty: (next) => {
+      calls.push('setDifficulty:' + next);
+      difficulty = next;
+    },
+    setProfile: (next) => {
+      calls.push('setProfile:' + (next ? next.description : 'null'));
+      profile = next;
+    },
+  };
+
+  calls.length = 0;
+  difficultyProfile.applyDifficultyProfile(view);
+  check(
+    'the profile refresh reads the rules module and current tier, then writes the profile',
+    calls.join('|') ===
+      'rules|difficulty:medium|getDifficultyProfile:medium|setProfile:Rules for medium' &&
+      profile === mediumProfile &&
+      warns.length === 0,
+    calls.join('|') + ' / ' + warns.join('|'),
+  );
+
+  calls.length = 0;
+  const lookedUp = difficultyProfile.currentTier(view);
+  const tierCall = calls.slice();
+  calls.length = 0;
+  rules = null;
+  const noRules = difficultyProfile.currentTier(view);
+  const noRulesCalls = calls.slice();
+  calls.length = 0;
+  rules = {} as Rules;
+  const noTierFn = difficultyProfile.currentTier(view);
+  check(
+    'the tier lookup asks tierFor for the current tier and short-circuits without a table',
+    tierCall.join('|') === 'rules|difficulty:medium|tierFor:medium' &&
+      lookedUp === tier &&
+      noRules === undefined &&
+      noRulesCalls.join('|') === 'rules' &&
+      noTierFn === undefined &&
+      calls.join('|') === 'rules',
+    tierCall.join('|') + ' / ' + noRulesCalls.join('|') + ' / ' + calls.join('|'),
+  );
+
+  rules = rulesWithTier;
+  difficulty = 'medium';
+  profile = null;
+  calls.length = 0;
+  difficultyProfile.applySessionDifficulty(view, true, 'insane');
+  const hostCalls = calls.slice();
+  calls.length = 0;
+  difficultyProfile.applySessionDifficulty(view, false, 'medium');
+  const sameTierCalls = calls.slice();
+  calls.length = 0;
+  difficultyProfile.applySessionDifficulty(view, false, 'nightmare');
+  const invalidCalls = calls.slice();
+  calls.length = 0;
+  difficultyProfile.applySessionDifficulty(view, false, undefined);
+  const missingCalls = calls.slice();
+  calls.length = 0;
+  difficultyProfile.applySessionDifficulty(view, false, 'insane');
+  check(
+    'only a client takes a different valid room tier, writing it before refreshing its profile',
+    hostCalls.length === 0 &&
+      sameTierCalls.join('|') === 'difficulty:medium' &&
+      invalidCalls.join('|') === 'difficulty:medium' &&
+      missingCalls.length === 0 &&
+      calls.join('|') ===
+        'difficulty:medium|setDifficulty:insane|rules|difficulty:insane|getDifficultyProfile:insane|setProfile:Rules for insane' &&
+      difficulty === 'insane' &&
+      profile === insaneProfile,
+    [hostCalls, sameTierCalls, invalidCalls, missingCalls, calls]
+      .map((c) => c.join('|'))
+      .join(' / '),
+  );
+
+  calls.length = 0;
+  profile = insaneProfile;
+  rules = null;
+  difficultyProfile.applyDifficultyProfile(view);
+  const cleared = calls.join('|') === 'rules|setProfile:null' && profile === null;
+  const clearedCalls = calls.join('|');
+
+  calls.length = 0;
+  warns.length = 0;
+  difficulty = 'easy';
+  profile = mediumProfile;
+  rules = {
+    getDifficultyProfile: () => {
+      calls.push('getDifficultyProfile');
+      throw new Error('rules down');
+    },
+  } as unknown as Rules;
+  difficultyProfile.applyDifficultyProfile(view);
+  check(
+    'a missing rules table clears the profile and a throwing lookup warns and keeps the old one',
+    cleared &&
+      calls.join('|') === 'rules|difficulty:easy|getDifficultyProfile' &&
+      profile === mediumProfile &&
+      warns.join('|') === '[main] difficulty profile unavailable Error: rules down',
+    clearedCalls + ' / ' + calls.join('|') + ' / ' + warns.join('|'),
+  );
+  console.warn = oldWarn;
+}
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();
