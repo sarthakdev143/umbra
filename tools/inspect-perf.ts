@@ -2028,13 +2028,18 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
  */
 {
   const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const buildSrc = readFileSync(repoPath('src', 'game', 'level-build.ts'), 'utf8');
   const enterStart = mainSrc.indexOf('async function enterMatch');
-  const buildStart = mainSrc.indexOf('async function buildLevel(');
-  const enterSlice = mainSrc.slice(enterStart, buildStart);
-  const buildSlice = mainSrc.slice(buildStart, buildStart + 6000);
+  const enterEnd = mainSrc.indexOf('function bellPosition', enterStart);
+  const enterSlice = mainSrc.slice(enterStart, enterEnd);
+  const buildStart = buildSrc.indexOf('export async function buildLevel(');
+  const buildSlice = buildSrc.slice(buildStart, buildStart + 6000);
   const at = (text: string, marker: string): number => text.indexOf(marker);
   const physicsStart = at(enterSlice, 'const physicsReady = ensurePhysics()');
-  const buildCall = at(enterSlice, 'await buildLevel(mapId, seed, physicsReady)');
+  const buildCall = at(
+    enterSlice,
+    'await buildLevel(levelBuildView, mapId, seed, physicsReady)',
+  );
   const physicsCheck = at(enterSlice, '!(await physicsReady)');
   check(
     'enterMatch starts the physics load overlapped with the build, checks it after',
@@ -2044,8 +2049,8 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
       !enterSlice.includes('await ensurePhysics()'),
     'ensurePhysics() is created before buildLevel runs and awaited only after it returns',
   );
-  const dataImport = at(buildSlice, "await import('./game/data/index.js')");
-  const generation = at(buildSlice, 'G.levelGen.generateLevel(resolved, seed)');
+  const dataImport = at(buildSlice, "await import('./data/index.js')");
+  const generation = at(buildSlice, 'levelGen.generateLevel(resolved, seed)');
   const physicsAwait = at(buildSlice, 'await physicsReady');
   const clearLevel = at(buildSlice, 'clearLevel()');
   const sceneAdd = at(buildSlice, 'scene.add(level.group)');

@@ -1401,19 +1401,21 @@ check(
 
 // The host builds its payout from the outcome model, and it publishes
 // nothing for a night that was not won.
+const finishMatchSource = sourceOf('src/game/finish-match.ts');
 const mainSource = sourceOf('src/main.ts');
 const rewardSource = sourceOf('src/game/rules/reward.ts');
 check(
   'the host builds its payout from the outcome model',
-  mainSource.includes('contractOutcomeReward('),
+  finishMatchSource.includes('contractOutcomeReward('),
 );
 check(
   'the host publishes nothing for a night that was not won',
-  mainSource.includes('if (reward && !reward.paid) return null;'),
+  finishMatchSource.includes('if (reward && !reward.paid) return null;'),
 );
 check(
   'the survival bonus is paid by the rules layer and nowhere else',
   rewardSource.includes('SURVIVAL_RATE[difficulty]') &&
+    !finishMatchSource.includes('survivalBonus') &&
     !mainSource.includes('survivalBonus') &&
     !sourceOf('src/game/economy/economy.ts').includes('survivalBonus'),
 );

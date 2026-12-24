@@ -1248,22 +1248,24 @@ section("The bot kit, wired like a player's.");
     loadRegion.includes('readStoredWallet'),
     'loadWallet in main.ts',
   );
-  // Shop tier pass + refusal derivation: buy/upgrade receive the tier
+  // Shop tier pass + refusal derivation moved with the shop seam to
+  // src/game/shop.ts: buy/upgrade receive the tier
   // profile, and the no-medication refusal is named before the generic.
-  const shopAt = mainSource.indexOf('G.ui?.showShop(');
-  const shopRegion = shopAt >= 0 ? mainSource.slice(shopAt, shopAt + 3000) : '';
+  const shopSource = readFileSync('src/game/shop.ts', 'utf8');
+  const shopAt = shopSource.indexOf('view.showShop(');
+  const shopRegion = shopAt >= 0 ? shopSource.slice(shopAt, shopAt + 3000) : '';
   check(
     'shop callbacks pass the tier profile to buy and upgrade',
-    shopRegion.includes('buy(id, G.profile ?? undefined)') &&
-      shopRegion.includes('upgrade(id, G.profile ?? undefined)'),
-    'openShop callbacks in main.ts',
+    shopRegion.includes('buy(id, view.profile() ?? undefined)') &&
+      shopRegion.includes('upgrade(id, view.profile() ?? undefined)'),
+    'openShop callbacks in shop.ts',
   );
   const noMedAt = shopRegion.indexOf('shop.refused.noMedication');
   const genericAt = shopRegion.indexOf('shop.refused.generic');
   check(
     'the no-medication refusal is named before the generic one',
     noMedAt >= 0 && genericAt > noMedAt,
-    'openShop refusal derivation in main.ts',
+    'openShop refusal derivation in shop.ts',
   );
   // Permadeath bot death: a bot has no sender path to the host, so the
   // host must end a Challenge night itself when its own ghost kills a bot -
@@ -1305,13 +1307,15 @@ section("The bot kit, wired like a player's.");
   const restoreAt2 = menuSceneSource.indexOf('function restoreMenuScene(');
   const restoreRegion2 =
     restoreAt2 >= 0 ? menuSceneSource.slice(restoreAt2, restoreAt2 + 900) : '';
-  const finishAt = mainSource.indexOf('async function finishMatch(');
-  const finishRegion = finishAt >= 0 ? mainSource.slice(finishAt, finishAt + 700) : '';
+  const finishMatchSource = readFileSync('src/game/finish-match.ts', 'utf8');
+  const finishAt = finishMatchSource.indexOf('async function finishMatch(');
+  const finishRegion =
+    finishAt >= 0 ? finishMatchSource.slice(finishAt, finishAt + 700) : '';
   check(
     'the ghost avatar despawns on every exit from in_game',
     restoreRegion2.includes('ghostAvatar?.despawn()') &&
       finishRegion.includes('ghostAvatar?.despawn()'),
-    'restoreMenuScene in menu-scene.ts + finishMatch in main.ts',
+    'restoreMenuScene in menu-scene.ts + finishMatch in finish-match.ts',
   );
   // The airball names its sound, so the audio director's named-sound
   // precedence (data.sound first) plays the whoosh instead of a voice.

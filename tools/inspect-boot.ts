@@ -863,6 +863,346 @@ check(
   );
 }
 
+/* ------------------------------------- the death-throw seam stays out */
+
+const deathThrow = await import('../src/game/death-throw.js');
+const deathThrowSrc = readFileSync(repoPath('src', 'game', 'death-throw.ts'), 'utf8');
+check(
+  'the death-throw seam is its own module, imported by the host, with no path back',
+  typeof deathThrow.killLocalPlayer === 'function' &&
+    typeof deathThrow.respawnPlayer === 'function' &&
+    typeof deathThrow.throwProp === 'function' &&
+    /from ['"]\.\/game\/death-throw(?:\.js)?['"]/.test(source) &&
+    /killLocalPlayer\(deathThrowView\)/.test(source) &&
+    /respawnPlayer\(deathThrowView\)/.test(source) &&
+    /throwProp\(deathThrowView,/.test(source) &&
+    !/function (?:killLocalPlayer|respawnPlayer|throwProp)\b/.test(source) &&
+    !/\bG\./.test(deathThrowSrc) &&
+    /from ['"]\.\/frame-audio['"]/.test(deathThrowSrc) &&
+    deathThrowSrc.includes('startRespawn(RESPAWN_MS)') &&
+    deathThrowSrc.includes('clearRespawn()') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(deathThrowSrc),
+);
+
+{
+  type View = Parameters<typeof deathThrow.killLocalPlayer>[0];
+  const calls: string[] = [];
+  type FakePlayer = NonNullable<ReturnType<View['player']>>;
+  let player: FakePlayer | null = {
+    dead: false,
+    sanity: 40,
+    stamina: 20,
+    placeAt: (p) => {
+      calls.push(
+        'place:' +
+          [p.x, p.y, p.z].join(',') +
+          ':dead=' +
+          player?.dead +
+          ':sanity=' +
+          player?.sanity +
+          ':stamina=' +
+          player?.stamina,
+      );
+    },
+  };
+  let level: { spawnPoints: { x: number; y: number; z: number }[] } | null = {
+    spawnPoints: [{ x: 2, y: 0, z: 3 }],
+  };
+  let spawnPoint: { x: number; y: number; z: number } | null = {
+    x: 5,
+    y: 1,
+    z: 6,
+  };
+  let footOffset = 0.8;
+  let difficulty = 'medium';
+  let permadeath = false;
+  let isHost = true;
+  let scenePresent = true;
+  let thrownPresent = true;
+  let hasTarget = true;
+  const scene = { name: 'scene' };
+  const thrown = {
+    throwAt: (s: unknown, id: string, to: { x: number; y: number; z: number }) => {
+      calls.push(
+        'throw:' +
+          (s === scene ? 'scene' : 'other') +
+          ':' +
+          id +
+          ':' +
+          [to.x, to.y, to.z].join(','),
+      );
+      return true;
+    },
+  };
+  const view: View = {
+    player: () => player,
+    level: () => level,
+    spawnPoint: () => spawnPoint,
+    footOffset: () => footOffset,
+    difficulty: () => difficulty,
+    permadeath: () => permadeath,
+    transport: () => ({
+      isHost,
+      send: (target, msg) => {
+        calls.push('send:' + target + ':' + JSON.stringify(msg));
+      },
+    }),
+    toast: (text) => calls.push('toast:' + text),
+    finishMatch: (outcome, reason) => {
+      calls.push('finish:' + outcome + ':' + reason);
+      return Promise.resolve();
+    },
+    scene: () =>
+      scenePresent
+        ? (scene as unknown as NonNullable<ReturnType<View['scene']>>)
+        : null,
+    thrown: () =>
+      thrownPresent
+        ? (thrown as unknown as NonNullable<ReturnType<View['thrown']>>)
+        : null,
+    playerStates: () => {
+      calls.push('states');
+      return hasTarget
+        ? ([{ id: 'p1', pos: { x: 7, y: 0, z: 8 } }] as unknown as ReturnType<
+            View['playerStates']
+          >[number][])
+        : [];
+    },
+  };
+
+  calls.length = 0;
+  difficulty = 'medium';
+  permadeath = false;
+  deathThrow.killLocalPlayer(view);
+  const killCalls = calls.join('|');
+  check(
+    'killLocalPlayer marks the investigator dead, toasts and arms the respawn timer',
+    player?.dead === true && killCalls === 'toast:' + t('toast.ghostTookYou'),
+    killCalls,
+  );
+  calls.length = 0;
+  deathThrow.killLocalPlayer(view);
+  check(
+    'a dead investigator is not killed twice',
+    calls.length === 0 && player?.dead === true,
+    calls.join('|'),
+  );
+
+  // A challenge kill clears an already-elapsed respawn timer: if it did not,
+  // the frame-audio beat below would call respawnPlayer immediately.
+  frameAudio.clearRespawn();
+  frameAudio.startRespawn(0);
+  player!.dead = false;
+  difficulty = 'challenge';
+  permadeath = false;
+  calls.length = 0;
+  deathThrow.killLocalPlayer(view);
+  let respawned = 0;
+  frameAudio.updateAudio(
+    {
+      audio: () => ({
+        setListener: () => undefined,
+        playOneShot: () => undefined,
+      }),
+      camera: () => ({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0 } }),
+      player: () => ({
+        position: { x: 0, y: 0, z: 0 },
+        sprint: false,
+        dead: player?.dead === true,
+      }),
+      surfaceAt: () => 'wood',
+      difficulty: () => 'medium',
+      respawnPlayer: () => {
+        respawned++;
+      },
+    },
+    1 / 60,
+  );
+  check(
+    'a challenge kill clears the respawn timer instead of letting it elapse',
+    player?.dead === true &&
+      respawned === 0 &&
+      calls.join('|') === 'toast:' + t('toast.ghostTookYou'),
+    'respawns ' + respawned + ', ' + calls.join('|'),
+  );
+  frameAudio.clearRespawn();
+
+  player!.dead = false;
+  permadeath = true;
+  difficulty = 'challenge';
+  isHost = true;
+  calls.length = 0;
+  deathThrow.killLocalPlayer(view);
+  const hostKill = calls.join('|');
+  check(
+    'a host permadeath kill ends the contract with the caught-last loss',
+    hostKill ===
+      'toast:' +
+        t('toast.ghostTookYou') +
+        '|finish:loss:' +
+        t('results.reason.caughtLast'),
+    hostKill,
+  );
+
+  player!.dead = false;
+  permadeath = true;
+  difficulty = 'challenge';
+  isHost = false;
+  calls.length = 0;
+  deathThrow.killLocalPlayer(view);
+  const guestKill = calls.join('|');
+  check(
+    'a guest permadeath kill sends the act to the host instead of finishing locally',
+    guestKill ===
+      'toast:' +
+        t('toast.ghostTookYou') +
+        '|send:all:' +
+        JSON.stringify({ t: 'act', kind: 'permadeath', payload: {} }),
+    guestKill,
+  );
+
+  // Respawn placement.
+  player = {
+    dead: true,
+    sanity: 10,
+    stamina: 5,
+    placeAt: (p) => {
+      calls.push(
+        'place:' +
+          [p.x, p.y, p.z].join(',') +
+          ':dead=' +
+          player?.dead +
+          ':sanity=' +
+          player?.sanity +
+          ':stamina=' +
+          player?.stamina,
+      );
+    },
+  };
+  spawnPoint = { x: 5, y: 1, z: 6 };
+  footOffset = 0.8;
+  level = { spawnPoints: [{ x: 2, y: 0, z: 3 }] };
+  calls.length = 0;
+  deathThrow.respawnPlayer(view);
+  const respawnCalls = calls.join('|');
+  check(
+    'respawnPlayer revives, refills nerve and stamina, places at the spawn point and toasts',
+    player.dead === false &&
+      player.sanity === 100 &&
+      player.stamina === 100 &&
+      respawnCalls ===
+        'place:5,1.8,6:dead=false:sanity=100:stamina=100|toast:' +
+          t('toast.wakeAtTruck'),
+    respawnCalls,
+  );
+
+  player!.dead = true;
+  spawnPoint = null;
+  level = { spawnPoints: [{ x: 2, y: 0, z: 3 }] };
+  calls.length = 0;
+  deathThrow.respawnPlayer(view);
+  check(
+    'respawnPlayer falls back to the level spawn point when no contract spawn is set',
+    player?.dead === false &&
+      calls[0] === 'place:2,0.8,3:dead=false:sanity=100:stamina=100',
+    calls.join('|'),
+  );
+
+  player!.dead = true;
+  spawnPoint = null;
+  level = { spawnPoints: [] };
+  calls.length = 0;
+  deathThrow.respawnPlayer(view);
+  check(
+    'respawnPlayer falls back to the origin height when the level has no spawn point',
+    player?.dead === false &&
+      calls[0] === 'place:0,1.8,0:dead=false:sanity=100:stamina=100',
+    calls.join('|'),
+  );
+
+  player!.dead = true;
+  level = null;
+  calls.length = 0;
+  deathThrow.respawnPlayer(view);
+  check(
+    'respawnPlayer does nothing without a level',
+    player?.dead === true && calls.length === 0,
+    calls.join('|'),
+  );
+
+  // Thrown-prop routing.
+  const ev = (
+    data: Record<string, unknown>,
+    pos?: { x: number; y: number; z: number },
+  ) =>
+    ({ kind: 'objectThrow', data, pos }) as Parameters<typeof deathThrow.throwProp>[1];
+  scenePresent = true;
+  thrownPresent = true;
+  hasTarget = true;
+  calls.length = 0;
+  deathThrow.throwProp(
+    view,
+    ev({ propId: 'ball', targetId: 'p1' }, { x: 100, y: 0, z: 100 }),
+  );
+  check(
+    'throwProp aims at the target investigator position instead of the event position',
+    calls.join('|') === 'states|throw:scene:ball:7,0,8',
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  hasTarget = false;
+  deathThrow.throwProp(view, ev({ propId: 'ball' }, { x: 4, y: 2, z: 6 }));
+  check(
+    'throwProp falls back to the event position when no target id is given',
+    calls.join('|') === 'throw:scene:ball:4,2,6',
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  hasTarget = true;
+  deathThrow.throwProp(
+    view,
+    ev({ propId: 'ball', targetId: 'missing' }, { x: 4, y: 2, z: 6 }),
+  );
+  check(
+    'throwProp falls back to the event position when the target is unknown',
+    calls.join('|') === 'states|throw:scene:ball:4,2,6',
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  deathThrow.throwProp(view, ev({ propId: 'ball' }));
+  check(
+    'throwProp ignores a throw with neither a target nor a position',
+    calls.length === 0,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  deathThrow.throwProp(view, ev({ targetId: 'p1' }, { x: 4, y: 2, z: 6 }));
+  check('throwProp ignores a non-string prop id', calls.length === 0, calls.join('|'));
+
+  calls.length = 0;
+  thrownPresent = false;
+  deathThrow.throwProp(
+    view,
+    ev({ propId: 'ball', targetId: 'p1' }, { x: 4, y: 2, z: 6 }),
+  );
+  thrownPresent = true;
+  scenePresent = false;
+  deathThrow.throwProp(
+    view,
+    ev({ propId: 'ball', targetId: 'p1' }, { x: 4, y: 2, z: 6 }),
+  );
+  check(
+    'throwProp does nothing without a rendered scene or the thrown-prop system',
+    calls.length === 0,
+    calls.join('|'),
+  );
+  scenePresent = true;
+}
+
 /* ------------------------------------- the extracted floor-plan seam stays out */
 
 const floorPlan = await import('../src/game/floor-plan-sync.js');
@@ -3066,6 +3406,7 @@ check(
 
 const matchEnd = await import('../src/game/match-end.js');
 const matchEndSrc = readFileSync(repoPath('src', 'game', 'match-end.ts'), 'utf8');
+const finishMatchSrc = readFileSync(repoPath('src', 'game', 'finish-match.ts'), 'utf8');
 check(
   'the match-end seam is its own module, imported by the host, with no path back',
   typeof matchEnd.applyPayout === 'function' &&
@@ -3074,12 +3415,211 @@ check(
     typeof matchEnd.recordContractNight === 'function' &&
     /from ['"]\.\/game\/match-end(?:\.js)?['"]/.test(source) &&
     /applyPayout\(G,/.test(source) &&
-    /recordContractNight\(G,/.test(source) &&
-    /buildResultsReport\(\{/.test(source) &&
+    /recordContractNight\(/.test(finishMatchSrc) &&
+    /buildResultsReport\(\{/.test(finishMatchSrc) &&
     !/function (?:applyPayout|buildResultsReport|recordContractNight)\b/.test(source) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(matchEndSrc) &&
     !/\bG\./.test(matchEndSrc),
 );
+
+/* ------------------------------------- the extracted finish-match seam stays out */
+
+const finishMatchSeam = await import('../src/game/finish-match.js');
+check(
+  'the finish-match seam is its own module, imported by the host, with no path back',
+  typeof finishMatchSeam.finishMatch === 'function' &&
+    /from ['"]\.\/game\/finish-match(?:\.js)?['"]/.test(source) &&
+    /runFinishMatch\(G, finishMatchCallbacks, outcome, reason\)/.test(source) &&
+    !/function buildPayout\b/.test(source) &&
+    !/async function finishMatch\b/.test(source) &&
+    !/\bG\./.test(finishMatchSrc) &&
+    finishMatchSrc.includes('buildPayoutFromReward({') &&
+    finishMatchSrc.includes('applyPayout(view, callbacks, view.payout)') &&
+    finishMatchSrc.includes('recordContractNight(view, callbacks, {') &&
+    finishMatchSrc.includes('buildResultsReport({') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(finishMatchSrc),
+);
+
+{
+  type View = Parameters<typeof finishMatchSeam.finishMatch>[0];
+  type Callbacks = Parameters<typeof finishMatchSeam.finishMatch>[1];
+  const calls: string[] = [];
+  const reports: unknown[] = [];
+  let walletMoney = 0;
+  const session: NonNullable<View['session']> = {
+    match: {
+      ghostId: 'spirit',
+      phase: 'in_game',
+      payout: null,
+      outcome: undefined,
+      resultReason: undefined,
+      endedAt: 0,
+      contract: { seed: 1 } as unknown,
+      players: { me: { name: 'Me' }, gone: { name: 'Gone' } },
+    },
+    publishState: () => {
+      calls.push(
+        'publish:' +
+          session.match.phase +
+          ':' +
+          (session.match.outcome ?? 'none') +
+          ':' +
+          (session.match.payout?.contractId ?? 'none'),
+      );
+    },
+  };
+  const view: View = {
+    phase: 'in_game',
+    ghostAvatar: { despawn: () => calls.push('despawn') },
+    contractComplete: false,
+    input: { releaseLock: () => calls.push('releaseLock') },
+    transport: { isHost: true },
+    session,
+    ui: {
+      toast: () => calls.push('toast'),
+      showHud: (on) => calls.push('showHud:' + on),
+      setLockHint: (on) => calls.push('setLockHint:' + on),
+      showReport: (model) => {
+        calls.push('showReport:' + model.outcome);
+        reports.push(model);
+      },
+    },
+    economy: {
+      get money() {
+        return walletMoney;
+      },
+      applyPayout: (payout, playerId) => {
+        calls.push('wallet:' + payout.contractId + ':' + playerId);
+        const share = payout.shares[playerId] ?? 0;
+        walletMoney += share;
+        return share;
+      },
+    },
+    economyModule: {
+      publishPayout: (total, players, contractId) => {
+        calls.push('split:' + total + ':' + contractId + ':' + players.length);
+        return {
+          total,
+          shares: Object.fromEntries(
+            players.map((p) => [p.id, p.alive ? total : total - 5]),
+          ),
+          contractId,
+        };
+      },
+    },
+    rulesModule: {
+      contractOutcomeReward: (
+        outcome,
+        difficulty,
+        objective,
+        ghostDifficulty,
+        playersAlive,
+      ) => {
+        calls.push(
+          'reward:' +
+            outcome +
+            ':' +
+            difficulty +
+            ':' +
+            objective +
+            ':' +
+            ghostDifficulty +
+            ':' +
+            playersAlive,
+        );
+        return {
+          breakdown: {
+            base: 60,
+            difficulty: 0,
+            objective: 20,
+            ghost: 15,
+            survival: 5,
+            total: 100,
+          },
+          paid: outcome === 'win',
+        };
+      },
+    },
+    ghostRoster: [{ id: 'spirit', name: 'Spirit', difficulty: 4 }],
+    difficulty: 'medium',
+    objectiveKind: 'identify',
+    objective: 'Identify',
+    deadPlayers: new Set(['gone']),
+    player: { dead: false },
+    journalEntries: [
+      { evidence: 'emf5', tool: 'emf', value: 1, tick: 0, playerId: 'me' },
+    ],
+    evidenceDefs: [{ id: 'emf5', name: 'EMF 5' }],
+    contractElapsed: 125,
+    maps: [{ id: 'mansion', name: 'Mansion' }],
+    mapId: 'mansion',
+    career: {
+      record: (entry) => {
+        calls.push(
+          'record:' + entry.contractId + ':' + entry.outcome + ':' + entry.paid,
+        );
+        return true;
+      },
+    },
+    selfId: 'me',
+    paidContractId: null,
+    payout: null,
+    walletBeforePayout: null,
+  };
+  const callbacks: Callbacks = {
+    contractIdOf: () => {
+      calls.push('contractId');
+      return 'night-1';
+    },
+    cueSound: (kind) => calls.push('cue:' + kind),
+    investigators: () => {
+      calls.push('investigators');
+      return [
+        { id: 'me', alive: true },
+        { id: 'gone', alive: false },
+      ];
+    },
+    survivors: () => {
+      calls.push('survivors');
+      return 1;
+    },
+    saveWallet: () => calls.push('saveWallet'),
+    saveCareer: () => calls.push('saveCareer'),
+  };
+  await finishMatchSeam.finishMatch(view, callbacks, 'win', 'Identified Spirit');
+  const expected =
+    'despawn|cue:contractEnd|showHud:false|setLockHint:false|releaseLock|' +
+    'contractId|investigators|survivors|reward:win:medium:identify:4:1|' +
+    'split:100:night-1:2|publish:post_game:win:night-1|wallet:night-1:me|' +
+    'saveWallet|toast|survivors|record:night-1:win:100|saveCareer|showReport:win';
+  check(
+    'finishMatch ends the contract in order, pays, records, then shows the report last',
+    calls.join('|') === expected &&
+      view.phase === 'post_game' &&
+      view.contractComplete === true &&
+      session.match.phase === 'post_game' &&
+      session.match.outcome === 'win' &&
+      session.match.resultReason === 'Identified Spirit' &&
+      session.match.contract === null &&
+      session.match.endedAt > 0 &&
+      view.payout?.contractId === 'night-1' &&
+      view.paidContractId === 'night-1' &&
+      view.walletBeforePayout === 0 &&
+      walletMoney === 100 &&
+      reports.length === 1,
+    calls.join('|'),
+  );
+  calls.length = 0;
+  await finishMatchSeam.finishMatch(view, callbacks, 'loss', 'late');
+  check(
+    'a finished night ignores a second finish attempt',
+    calls.length === 0 &&
+      session.match.outcome === 'win' &&
+      walletMoney === 100 &&
+      reports.length === 1,
+    calls.join('|') || 'no calls',
+  );
+}
 
 /* ------------------------------------- the extracted takeover seam stays out */
 
@@ -3100,6 +3640,31 @@ check(
     takeoverSrc.includes('restoreCarrier') &&
     !/\bG\./.test(takeoverSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(takeoverSrc),
+);
+
+/* ------------------------------------- the extracted level-build seam stays out */
+
+const levelBuild = await import('../src/game/level-build.js');
+const levelBuildSrc = readFileSync(repoPath('src', 'game', 'level-build.ts'), 'utf8');
+check(
+  'the level-build seam is its own module, imported by the host, with no path back',
+  typeof levelBuild.buildLevel === 'function' &&
+    typeof levelBuild.planLevel === 'function' &&
+    typeof levelBuild.insideSpawn === 'function' &&
+    typeof levelBuild.faceIntoTheBuilding === 'function' &&
+    typeof levelBuild.addExteriorGround === 'function' &&
+    /from ['"]\.\/game\/level-build(?:\.js)?['"]/.test(source) &&
+    /buildLevel\(levelBuildView, mapId, seed, physicsReady\)/.test(source) &&
+    /planLevel\(G\.level\)/.test(source) &&
+    /insideSpawn\(levelBuildView\)/.test(source) &&
+    /faceIntoTheBuilding\(levelBuildView, spawn\)/.test(source) &&
+    !/function (?:buildLevel|planLevel|insideSpawn|faceIntoTheBuilding|addExteriorGround)\b/.test(
+      source,
+    ) &&
+    !/\bG\./.test(levelBuildSrc) &&
+    levelBuildSrc.includes("getObjectByName('exterior:ground')") &&
+    levelBuildSrc.includes('collectLevelLights(level.group)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(levelBuildSrc),
 );
 
 /* ------------------------------------- the session-host seam stays out */
@@ -3395,11 +3960,14 @@ console.log('\nTHE MATCH-END MONEY ORDER');
   );
 }
 {
-  const finishAt = source.indexOf('async function finishMatch(');
-  const finish = finishAt >= 0 ? source.slice(finishAt) : '';
-  const appliedAt = finish.indexOf('applyPayout(G,');
+  // finishMatch orchestration moved to src/game/finish-match.ts
+  // (thirty-second seam); the order rig follows it there.
+  const finishSource = readFileSync(repoPath('src', 'game', 'finish-match.ts'), 'utf8');
+  const finishAt = finishSource.indexOf('export async function finishMatch(');
+  const finish = finishAt >= 0 ? finishSource.slice(finishAt) : '';
+  const appliedAt = finish.indexOf('applyPayout(view,');
   const careerAt = finish.indexOf('recordContractNight(');
-  const reportAt = finish.indexOf('showReport(');
+  const reportAt = finish.indexOf('.showReport(');
   check(
     'finishMatch applies the money, records the night, then shows the report',
     appliedAt > 0 && careerAt > appliedAt && reportAt > careerAt,
@@ -4486,6 +5054,317 @@ console.log('\nTHE PLAYER SNAPSHOT');
       states[3]?.carrying === 'dots',
     `bot carrying=${states[1]?.carrying}, remote carrying=${states[2]?.carrying}`,
   );
+}
+
+/* ------------------------------------- the shop seam stays out */
+
+const shop = await import('../src/game/shop.js');
+const shopSrc = readFileSync(repoPath('src', 'game', 'shop.ts'), 'utf8');
+check(
+  'the shop seam is its own module, imported by the host, with no path back',
+  typeof shop.openShop === 'function' &&
+    typeof shop.shopCopy === 'function' &&
+    /from ['"]\.\/game\/shop(?:\.js)?['"]/.test(source) &&
+    /onOpenShop: \(\) => openShop\(shopView\)/.test(source) &&
+    !/function (?:openShop|shopCopy)\b/.test(source) &&
+    !/\bG\./.test(shopSrc) &&
+    shopSrc.includes("'shop.refused.noMedication'") &&
+    shopSrc.indexOf('shop.refused.noMedication') <
+      shopSrc.indexOf('shop.refused.generic') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(shopSrc),
+);
+
+{
+  type View = Parameters<typeof shop.openShop>[0];
+  type Wallet = NonNullable<ReturnType<View['economy']>>;
+  type Profile = NonNullable<ReturnType<View['profile']>>;
+  type Item = Parameters<View['showShop']>[1][number];
+  const calls: string[] = [];
+  const toasts: string[] = [];
+  const errors: string[] = [];
+  const warns: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  let walletPresent = true;
+  let money = 120;
+  let owned: Record<string, number> = {};
+  let levels: Record<string, number> = {};
+  let costs: Record<string, number> = {};
+  let affordable: Record<string, boolean> = {};
+  let buyOk: Record<string, boolean> = {};
+  let upgradeOk: Record<string, boolean> = {};
+  let profile: Profile | null = null;
+  let catalogue: {
+    id: string;
+    name: string;
+    description: string;
+    price: number;
+    maxCarry: number;
+  }[] = [];
+  let upgrades: { tool: string; level: number }[] = [];
+  let shownMoney = -1;
+  let shownItems: Item[] = [];
+  let shownBuy: ((id: string) => void) | null = null;
+  let shownUpgrade: ((id: string) => void) | null = null;
+  let showCount = 0;
+  const tierName = (tier: { readonly noMedication?: boolean } | undefined) =>
+    tier === profile ? 'profile' : tier === undefined ? 'none' : 'other';
+  const wallet: Wallet = {
+    get money() {
+      return money;
+    },
+    get owned() {
+      return owned;
+    },
+    buy: (id, tier) => {
+      calls.push('buy:' + id + ':' + tierName(tier));
+      return buyOk[id] ?? false;
+    },
+    upgrade: (id, tier) => {
+      calls.push('upgrade:' + id + ':' + tierName(tier));
+      return upgradeOk[id] ?? false;
+    },
+    levelOf: (id) => levels[id] ?? 0,
+    upgradeCost: (id) => costs[id] ?? 0,
+    canAfford: (id) => affordable[id] ?? false,
+  };
+  const view: View = {
+    economy: () => (walletPresent ? wallet : null),
+    catalogue: () => catalogue,
+    upgrades: () => upgrades,
+    profile: () => profile,
+    showShop: (shown, items, onBuy, onUpgrade) => {
+      showCount++;
+      shownMoney = shown;
+      shownItems = items;
+      shownBuy = onBuy;
+      shownUpgrade = onUpgrade;
+      calls.push('show:' + shown + ':' + items.length);
+    },
+    setLobbyError: (message) => {
+      errors.push(message);
+      calls.push('error:' + message);
+    },
+    toast: (message) => {
+      toasts.push(message);
+      calls.push('toast:' + message);
+    },
+    saveWallet: () => {
+      calls.push('save');
+    },
+  };
+
+  const med = { noMedication: true };
+  const plainMedCopy = shop.shopCopy('pills', 'Take one.', med);
+  const nonMedCopy = shop.shopCopy('salt', 'Salt.', med);
+  const otherTierCopy = shop.shopCopy('pills', 'Take one.', {
+    noMedication: false,
+  });
+  check(
+    'shopCopy names the medicine rule only for pills on a no-medication tier',
+    plainMedCopy === t('shop.copy.noMedication', { description: 'Take one.' }) &&
+      plainMedCopy.includes('Take one.') &&
+      nonMedCopy === 'Salt.' &&
+      otherTierCopy === 'Take one.',
+    plainMedCopy,
+  );
+
+  walletPresent = false;
+  calls.length = 0;
+  shop.openShop(view);
+  check(
+    'the shop without a wallet tells the player in the lobby and draws nothing',
+    calls.join('|') === 'error:' + t('shop.error.noWallet') &&
+      errors.length === 1 &&
+      showCount === 0 &&
+      warns.join('|') === '[main] no economy, so the truck shop cannot be opened',
+    calls.join('|') || 'no calls',
+  );
+  walletPresent = true;
+
+  profile = med;
+  money = 120;
+  owned = { salt: 2, pills: 1 };
+  levels = { salt: 1, pills: 0 };
+  costs = { salt: 40, pills: 15 };
+  affordable = { salt: true, pills: false, candle: true };
+  upgrades = [
+    { tool: 'salt', level: 1 },
+    { tool: 'salt', level: 3 },
+    { tool: 'pills', level: 2 },
+  ];
+  catalogue = [
+    { id: 'salt', name: 'Salt', description: 'Salt.', price: 15, maxCarry: 3 },
+    {
+      id: 'pills',
+      name: 'Pills',
+      description: 'Take one.',
+      price: 20,
+      maxCarry: 2,
+    },
+    {
+      id: 'candle',
+      name: 'Candle',
+      description: 'Candle.',
+      price: 10,
+      maxCarry: 2,
+    },
+  ];
+  calls.length = 0;
+  toasts.length = 0;
+  shop.openShop(view);
+  const saltRow = shownItems[0];
+  const pillsRow = shownItems[1];
+  const candleRow = shownItems[2];
+  check(
+    'the shop assembles funds, owned counts, tier copy and upgrade caps',
+    calls.join('|') === 'show:120:3' &&
+      shownMoney === 120 &&
+      shownItems.length === 3 &&
+      Object.keys(saltRow ?? {}).join(',') ===
+        'id,name,description,price,owned,maxCarry,upgradeLevel,maxLevel,upgradeCost,canAfford,canUpgrade' &&
+      saltRow?.id === 'salt' &&
+      saltRow?.name === 'Salt' &&
+      saltRow?.description === 'Salt.' &&
+      saltRow?.price === 15 &&
+      saltRow?.owned === 2 &&
+      saltRow?.maxCarry === 3 &&
+      saltRow?.upgradeLevel === 1 &&
+      saltRow?.maxLevel === 3 &&
+      saltRow?.upgradeCost === 40 &&
+      saltRow?.canAfford === true &&
+      saltRow?.canUpgrade === true &&
+      pillsRow?.description ===
+        t('shop.copy.noMedication', { description: 'Take one.' }) &&
+      pillsRow?.maxLevel === 2 &&
+      pillsRow?.canAfford === false &&
+      pillsRow?.canUpgrade === true &&
+      candleRow?.owned === 0 &&
+      candleRow?.maxLevel === 0 &&
+      candleRow?.canUpgrade === false,
+    JSON.stringify(shownItems),
+  );
+
+  profile = { noMedication: false };
+  buyOk = { salt: true };
+  calls.length = 0;
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownBuy!('salt');
+  check(
+    'a bought item saves the wallet and reopens the shop with the tier profile',
+    calls.join('|') === 'buy:salt:profile|save|show:120:3' && toasts.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  profile = null;
+  calls.length = 0;
+  shop.openShop(view);
+  calls.length = 0;
+  shownBuy!('salt');
+  check(
+    'a buy without a tier passes no profile to the wallet',
+    calls.join('|') === 'buy:salt:none|save|show:120:3',
+    calls.join('|') || 'no calls',
+  );
+
+  profile = med;
+  owned = { salt: 0, pills: 2, candle: 0 };
+  affordable = { salt: false, pills: false, candle: true };
+  buyOk = {};
+  calls.length = 0;
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownBuy!('pills');
+  const pillsNoMedRefused = toasts.join('|');
+  calls.length = 0;
+  toasts.length = 0;
+  shownBuy!('salt');
+  const saltCashRefused = toasts.join('|');
+  owned = { salt: 3, pills: 0, candle: 0 };
+  affordable = { salt: false, pills: false, candle: true };
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownBuy!('salt');
+  const saltMaxedRefused = toasts.join('|');
+  owned = { salt: 0, pills: 0, candle: 0 };
+  affordable = { salt: true, pills: false, candle: true };
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownBuy!('salt');
+  const saltGenericRefused = toasts.join('|');
+  check(
+    'a refused buy names no-medication before maxed, cash and generic',
+    pillsNoMedRefused === t('shop.refused.noMedication') &&
+      saltCashRefused === t('shop.refused.cash') &&
+      saltMaxedRefused === t('shop.refused.maxed') &&
+      saltGenericRefused === t('shop.refused.generic'),
+    [pillsNoMedRefused, saltCashRefused, saltMaxedRefused, saltGenericRefused].join(
+      ' / ',
+    ),
+  );
+
+  profile = { noMedication: false };
+  upgradeOk = { salt: true };
+  calls.length = 0;
+  money = 120;
+  levels = { salt: 0, pills: 0, candle: 0 };
+  costs = { salt: 40, pills: 15, candle: 0 };
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownUpgrade!('salt');
+  check(
+    'an upgrade saves the wallet and reopens the shop with the tier profile',
+    calls.join('|') === 'upgrade:salt:profile|save|show:120:3' && toasts.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  profile = med;
+  upgradeOk = {};
+  levels = { salt: 0, pills: 2, candle: 0 };
+  money = 0;
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownUpgrade!('pills');
+  const pillsUpgradeNoMed = toasts.join('|');
+  profile = { noMedication: false };
+  levels = { salt: 3, pills: 0, candle: 0 };
+  money = 100;
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownUpgrade!('salt');
+  const saltMaxRank = toasts.join('|');
+  levels = { salt: 0, pills: 0, candle: 0 };
+  costs = { salt: 40, pills: 15, candle: 0 };
+  money = 10;
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownUpgrade!('salt');
+  const saltUpgradeCash = toasts.join('|');
+  shop.openShop(view);
+  calls.length = 0;
+  toasts.length = 0;
+  shownUpgrade!('candle');
+  const candleUpgradeGeneric = toasts.join('|');
+  check(
+    'a refused upgrade names no-medication before max rank, cash and generic',
+    pillsUpgradeNoMed === t('shop.refused.noMedication') &&
+      saltMaxRank === t('shop.refused.maxRank') &&
+      saltUpgradeCash === t('shop.refused.cash') &&
+      candleUpgradeGeneric === t('shop.refused.generic'),
+    [pillsUpgradeNoMed, saltMaxRank, saltUpgradeCash, candleUpgradeGeneric].join(' / '),
+  );
+  console.warn = oldWarn;
 }
 
 /** Every method the host calls on a system, read out of the host's own source. */

@@ -1273,7 +1273,7 @@ check(
 
 console.log('\nTHE LORE AND THE NIGHT');
 
-const mainSource = sourceOf('src/main.ts');
+const finishMatchSource = sourceOf('src/game/finish-match.ts');
 const sessionSource = sourceOf('src/game/session.ts');
 
 /** Every source file in the game, so the lore can be traced. */
@@ -1301,15 +1301,15 @@ const loreReaders = everySource(resolve(REPO_ROOT, 'src')).filter((entry) =>
 );
 check(
   'only the host reads the lore',
-  loreReaders.length === 1 && loreReaders[0]!.file.endsWith('main.ts'),
+  loreReaders.length === 1 && loreReaders[0]!.file.endsWith('finish-match.ts'),
   loreReaders.map((entry) => entry.file).join(', '),
 );
 
-const loreCall = mainSource.indexOf('loreFor(');
+const loreCall = finishMatchSource.indexOf('loreFor(');
 check('the host reads the lore', loreCall > 0, 'at character ' + loreCall);
 
 const functionsBefore = [
-  ...mainSource
+  ...finishMatchSource
     .slice(0, loreCall)
     .matchAll(/(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(/g),
 ];
@@ -1321,14 +1321,16 @@ check(
   enclosing,
 );
 
-const phaseLine = mainSource.indexOf("G.phase = 'post_game'");
+const phaseLine = finishMatchSource.indexOf("view.phase = 'post_game'");
 check(
   'the contract is over before the lore is read',
   phaseLine > 0 && phaseLine < loreCall,
   'the phase changes at ' + phaseLine + ', the lore is read at ' + loreCall,
 );
 
-const reportCalls = [...mainSource.matchAll(/showReport\(/g)];
+// Call sites only: the FinishMatchUi interface declares showReport(model)
+// (no call), the end-of-contract body calls it once via the view.
+const reportCalls = [...finishMatchSource.matchAll(/\.showReport\(/g)];
 check(
   'the report is shown once, at the end of the contract',
   reportCalls.length === 1,

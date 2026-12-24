@@ -1,11 +1,11 @@
 import { RenderSystem, detectQuality } from './render/renderer';
-import { AdaptiveQuality, FrameMeter, collectLevelLights } from './render/perf/index';
+import { AdaptiveQuality, FrameMeter } from './render/perf/index';
 import type { LevelLight } from './render/perf/index';
 import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
-import { FloorPlanMap, type PlanLevel } from './ui/map';
+import { FloorPlanMap } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
@@ -24,14 +24,7 @@ import { DEFAULT_LOADOUT } from './game/equipment';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
-import {
-  clearRespawn,
-  footstepSurface,
-  RESPAWN_MS,
-  startRespawn,
-  updateAudio,
-  type FrameAudioView,
-} from './game/frame-audio';
+import { footstepSurface, updateAudio, type FrameAudioView } from './game/frame-audio';
 import { updateBotFrame, type BotFrameView } from './game/bot-frame';
 import {
   updateGhostAvatar,
@@ -57,8 +50,16 @@ import {
   type EquipmentBeatView,
 } from './game/equipment-beat';
 import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
+import {
+  buildLevel,
+  faceIntoTheBuilding,
+  insideSpawn,
+  planLevel,
+  type LevelBuildView,
+} from './game/level-build';
 import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
 import { refreshLobby, type LobbyRefreshView } from './game/lobby-refresh';
+import { openShop, type ShopView } from './game/shop';
 import {
   contractOf,
   placementFor,
@@ -72,6 +73,12 @@ import {
   reportObjective,
   type ObjectiveReportView,
 } from './game/objective-report';
+import {
+  killLocalPlayer,
+  respawnPlayer,
+  throwProp,
+  type DeathThrowView,
+} from './game/death-throw';
 import {
   POSE_KEY,
   publishPose,
@@ -91,24 +98,27 @@ import {
 import { updateHud } from './game/crosshair';
 import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
 import { leaveRoom, returnToTruck } from './game/teardown';
+import { applyPayout, type PayoutPayload } from './game/match-end';
 import {
-  applyPayout,
-  buildPayoutFromReward,
-  buildResultsReport,
-  recordContractNight,
-  type PayoutPayload,
-} from './game/match-end';
+  finishMatch as runFinishMatch,
+  type FinishMatchCallbacks,
+} from './game/finish-match';
+import {
+  loadWallet,
+  openCareer,
+  saveCareerRecord,
+  saveWallet,
+  type PersistenceView,
+} from './game/persistence';
 import { sessionActsCallbacks, type SessionActsView } from './game/session-acts';
 import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
 import { sessionHostCallbacks } from './game/session-host';
 import { t } from './game/text';
-import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
 import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
-import * as THREE from 'three';
 import type { Group } from 'three';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
@@ -929,12 +939,12 @@ async function boot(): Promise<void> {
   const ui = new UIController({
     onCreateRoom: () => void createRoom(false),
     onSolo: () => void createRoom(true),
-    onOpenCareer: () => openCareer(),
+    onOpenCareer: () => openCareer(persistenceView),
     onJoinRoom: (code) => void joinRoom(code),
     onStart: () => void startMatch(),
     onLeave: () => leaveRoom(G, teardownCallbacks),
     onReturnToTruck: () => returnToTruck(G, teardownCallbacks),
-    onOpenShop: () => openShop(),
+    onOpenShop: () => openShop(shopView),
     onLeaveContract: () => {
       leaveRoom(G, teardownCallbacks, { keepResults: true });
       void finishMatch('abort', t('results.reason.abandoned'));
@@ -1186,6 +1196,15 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
   });
 }
 
+/** The host state and sinks wallet and career persistence reads or calls. */
+const persistenceView: PersistenceView = {
+  storage: () => localStorage,
+  economyModule: () => G.economyModule,
+  economy: () => G.economy,
+  career: () => G.career,
+  ui: () => G.ui,
+};
+
 /** The host state and sinks the optional-module boot reads and fills. */
 const optionalModulesView: ModuleLoaderView = {
   setLevelGen: (module) => {
@@ -1194,7 +1213,7 @@ const optionalModulesView: ModuleLoaderView = {
   setEconomyModule: (module) => {
     G.economyModule = module as unknown as EconomyModuleApi;
   },
-  loadWallet: () => loadWallet(),
+  loadWallet: () => loadWallet(persistenceView),
   setEconomy: (economy) => {
     G.economy = economy as EconomyLike;
   },
@@ -1250,82 +1269,6 @@ const optionalModulesView: ModuleLoaderView = {
     G.mapId = id;
   },
 };
-
-/**
- * The wallet survives a reload, the way it does in the real game.
- *
- * Everything the shop sold is kept, not only the money: a tool that was bought
- * and an upgrade that was paid for are both part of the player's progress and
- * have to come back when the page is reloaded.
- */
-function loadWallet(): EconomySnapshot {
-  const module = G.economyModule;
-  // The economy layer owns the stored form of the wallet, and with it the
-  // one rule this call used to get wrong: a player with NO saved wallet is
-  // a new player and is paid from their first night, while a wallet that
-  // was saved before the game kept a list of paid nights cannot prove what
-  // it was paid for. The two used to be the same thing here, and the first
-  // night every new player ever won paid nothing: the host awarded it, the
-  // report showed it, and the wallet refused it as a replay.
-  if (module?.readStoredWallet) return module.readStoredWallet(localStorage, 250);
-  // No economy module: the wallet cannot be restored, so it starts fresh.
-  return {
-    money: 250,
-    owned: {},
-    uses: {},
-    upgrades: {},
-    paidContracts: [],
-    granted: [],
-  };
-}
-
-function saveWallet(): void {
-  const module = G.economyModule;
-  if (!module?.writeStoredWallet || !G.economy) return;
-  // The record carries the nights already paid for, so a reload in the
-  // middle of a night cannot pay it twice, and the grant-once set, so a
-  // reload cannot resurrect a granted tool that was sold. The economy layer
-  // writes the record, so what is stored and what is read back cannot drift
-  // apart.
-  module.writeStoredWallet(localStorage, G.economy);
-}
-
-/**
- * Write the career record down, the way the wallet is written.
- *
- * A record that cannot be written is still the one in memory: the player
- * keeps their night rather than losing it to a full or blocked store.
- */
-function saveCareerRecord(): void {
-  if (!G.career || !G.economyModule?.saveCareer) return;
-  try {
-    G.economyModule.saveCareer(G.career, localStorage);
-  } catch {
-    /* storage may be unavailable */
-  }
-}
-
-/**
- * The career record screen: every night on the record, as the economy
- * module's voice layer writes it.
- *
- * The record is the module's and the screen only lays it out, so main asks
- * the module for the sentences and hands the model over. Without a record
- * there is nothing to show, and the click is a no-op.
- */
-function openCareer(): void {
-  const career = G.career;
-  const mod = G.economyModule;
-  if (!career || !mod) return;
-  G.ui?.showCareer({
-    title: t('career.title'),
-    eyebrow: t('career.eyebrow'),
-    headline: mod.careerHeadline(career),
-    journal: mod.careerJournal(career),
-    ghostsHtml: mod.careerGhostsHtml(career),
-    total: mod.careerTotal(career),
-  });
-}
 
 /**
  * Queue a sound the investigator hears where they are standing.
@@ -1568,9 +1511,9 @@ function startSession(transport: Transport): void {
       ...sessionHostCallbacks(G, {
         contractIdOf,
         applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
-        throwProp,
+        throwProp: (event) => throwProp(deathThrowView, event),
         ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
-        killLocalPlayer,
+        killLocalPlayer: () => killLocalPlayer(deathThrowView),
         refreshLobby: () => refreshLobby(lobbyRefreshView),
       }),
       onState: (state) => {
@@ -1633,8 +1576,8 @@ function startSession(transport: Transport): void {
         }
       },
       ...sessionEventsCallbacks(sessionEventsView, {
-        throwProp,
-        killLocalPlayer,
+        throwProp: (event) => throwProp(deathThrowView, event),
+        killLocalPlayer: () => killLocalPlayer(deathThrowView),
         finishMatch,
       }),
       ...sessionActsCallbacks(sessionActsView, {
@@ -1799,6 +1742,27 @@ const objectiveReportView: ObjectiveReportView = {
   },
   transport: () => G.transport,
   finishMatch,
+};
+
+/** The host state and sinks the level assembly reads or writes. */
+const levelBuildView: LevelBuildView = {
+  render: () => G.render,
+  physics: () => G.physics,
+  levelGen: () => G.levelGen,
+  dataModule: () => G.dataModule,
+  level: () => G.level,
+  menuLevel: () => G.menuLevel,
+  ambienceLayers: () => G.ambienceLayers,
+  player: () => G.player,
+  setLevel: (level) => {
+    G.level = level;
+  },
+  setLevelLights: (lights) => {
+    G.levelLights = lights;
+  },
+  setAmbienceLayers: (layers) => {
+    G.ambienceLayers = layers;
+  },
 };
 
 async function startMatch(): Promise<void> {
@@ -1971,7 +1935,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // the promise before it touches physics or the scene, and the check
   // below keeps the old failure outcome: no match, same toast.
   const physicsReady = ensurePhysics();
-  await buildLevel(mapId, seed, physicsReady);
+  await buildLevel(levelBuildView, mapId, seed, physicsReady);
   if (!(await physicsReady) || PlayerControllerClass === null) {
     G.entering = false;
     G.ui?.toast(t('toast.levelGeneratorUnavailable'));
@@ -2047,7 +2011,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // The plan follows the level: the same rooms the generator placed.
   G.map?.setLevel(planLevel(G.level));
 
-  const spawn = insideSpawn();
+  const spawn = insideSpawn(levelBuildView);
   G.spawnPoint = spawn;
   G.player = new PlayerCtor(G.physics!, G.render!, G.input, spawn);
   G.player.placeAt({
@@ -2055,7 +2019,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
     y: spawn.y + playerFootOffset,
     z: spawn.z,
   });
-  faceIntoTheBuilding(spawn);
+  faceIntoTheBuilding(levelBuildView, spawn);
 
   applyDifficultyProfile();
 
@@ -2084,7 +2048,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
     console.warn('[main] truck kit refused by the wallet:', starterRefused.join(', '));
     G.ui?.toast(t('toast.kitRefused', { count: starterRefused.length }));
   }
-  saveWallet();
+  saveWallet(persistenceView);
   // The loadout is what the player owns, not a fixed list.
   // The loadout is the standard kit PLUS whatever the player bought, so buying a
   // tool adds to the loadout instead of replacing it.
@@ -2110,7 +2074,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
     }
     // The kit is in the wallet now, so the wallet is written down now: a
     // reload before the shop is visited must not take the kit away again.
-    saveWallet();
+    saveWallet(persistenceView);
   }
   const kit = Array.from(
     new Set([...DEFAULT_LOADOUT, ...starterKit, ...(owned as string[]), ...tierKit]),
@@ -2228,516 +2192,23 @@ function bellPosition(): Vec3 | null {
   return { x: hall.pos.x, y: level.bounds.max.y, z: hall.pos.z };
 }
 
-async function buildLevel(
-  mapId: string,
-  seed: number,
-  physicsReady: Promise<boolean>,
-): Promise<void> {
-  if (!G.levelGen) return;
-  const spec = {
-    id: mapId,
-    name: mapId,
-    subtitle: '',
-    buildingStyle: mapId === 'house' ? ('house' as const) : ('mansion' as const),
-    rooms: [],
-    floors: 2,
-    lighting: {
-      ambientIntensity: 0.22,
-      ambientColor: 0x4d6b9c,
-      moonIntensity: 0.4,
-      flickerRate: 0.3,
-    },
-    propDensity: 0.8,
-    ambience: ['amb_wind'],
-    palette: { wall: 'plaster', floor: 'wood', ceiling: 'plaster', trim: 'wood' },
-    activityRooms: [],
-  };
-  // Prefer the authored map recipe when the data module provides one.
-  let resolved: unknown = spec;
-  try {
-    const data = (G.dataModule ??
-      (await import('./game/data/index.js'))) as unknown as {
-      MAP_SPECS: { id: string; spec?: unknown; recipe?: unknown }[];
-    };
-    const match = data.MAP_SPECS.find((m) => m.id === mapId);
-    // A MAP_SPECS entry IS a MapSpec; some tables wrap it in a `spec` field.
-    const authored = match?.spec ?? match?.recipe ?? match;
-    if (authored) {
-      resolved = authored;
-      const ambience = (authored as { ambience?: string[] }).ambience;
-      if (ambience?.length) G.ambienceLayers = ambience;
-    }
-  } catch (e: unknown) {
-    console.warn('[main] using fallback map spec', e);
-  }
-
-  // The night is played in the building the contract's seed names. The
-  // menu's building is a preview of a place, not the night, so it is never
-  // the building the investigators walk into.
-  const level: LevelLike = G.levelGen.generateLevel(resolved, seed);
-  // Physics is first needed now, before the previous contract's geometry
-  // is cleared and this one's colliders are registered — everything
-  // above ran without it, which is what let its load overlap. A failed
-  // load aborts here, before any scene or physics mutation, exactly as
-  // enterMatch's old pre-build check did.
-  if (!(await physicsReady)) return;
-  // The physics world is built once and reused, so the previous contract's
-  // geometry has to go before this one's is measured against it. Left in
-  // place, the old walls made every line of sight cross two walls and
-  // blocked it, so the ghost could never see a player and every sound was
-  // muffled.
-  G.physics?.clearLevel();
-  // The previous contract's building is still in the scene. It has to go
-  // before this one's is added, or the two stand inside each other.
-  if (G.level?.group) {
-    G.render?.scene.remove(G.level.group);
-  }
-  G.level?.materials?.dispose();
-  // The menu's building is a preview of a place, not the night: it has to
-  // leave the scene as well, or it stands in the same coordinates as the
-  // building the night is played in.
-  if (G.menuLevel?.group) {
-    G.render?.scene.remove(G.menuLevel.group);
-  }
-  G.render?.scene.add(level.group);
-  G.level = level;
-  // The building says which night it was, and it has to be this one.
-  if (level.seed !== undefined && level.seed !== seed) {
-    console.warn('[main] the building is not the night', level.seed, seed);
-  }
-  // Collect the room lights so distant ones can be culled.
-  G.levelLights = collectLevelLights(level.group);
-  // Only the torch casts shadows. Furniture casting them doubles the shadow cost
-  // for no visible gain.
-  level.group.traverse((obj) => {
-    const mesh = obj as {
-      isMesh?: boolean;
-      castShadow?: boolean;
-      receiveShadow?: boolean;
-    };
-    if (mesh.isMesh) mesh.castShadow = false;
-  });
-  for (const c of level.colliders) {
-    G.physics?.addStaticBox(c.pos, c.half, c.rotY);
-    G.physics?.addOccluder(c.pos, c.half, c.rotY);
-  }
-  G.render?.setFog(0x05060a, 0.035);
-  G.levelGen?.applyLevelAtmosphere?.(G.render!.scene, G.level as never);
-
-  // The ground the house stands on, so the world does not end at a black void.
-  addExteriorGround();
-
-  // Behind the loading screen, before the match is revealed: compile the
-  // building's shader programs now so the first revealed frames do not
-  // hitch on them. Bounded and failure-proof inside preloadScene — a slow
-  // or failed precompile never blocks the load.
-  await G.render?.preloadScene();
-}
-
-/**
- * A large ground plane under the level. Without it the player sees nothing but the
- * building floating in the dark, and the exterior reads as a void.
- */
-/**
- * The level, as the floor plan draws it.
- *
- * The plan is drawn from the generator's own rooms and doorways, so it is
- * the building and not a picture of one.
- */
-function planLevel(level: LevelLike): PlanLevel {
-  return {
-    rooms: level.rooms.map((r) => ({
-      type: r.type,
-      name: r.name ?? r.type,
-      floor: r.floor ?? 0,
-      baseY: r.baseY ?? 0,
-      rect: r.rect ?? {
-        minX: r.pos.x - 1,
-        maxX: r.pos.x + 1,
-        minZ: r.pos.z - 1,
-        maxZ: r.pos.z + 1,
-      },
-    })),
-    doors: level.doors.map((d) => ({
-      pos: d.pos,
-      rotY: d.rotY,
-      width: d.width,
-      open: d.open,
-    })),
-    vanSpawn: level.vanSpawn ?? level.spawnPoints[0] ?? { x: 0, y: 0, z: 0 },
-    stairs: level.stairs,
-    navs: (level.navFloors ?? (level.nav ? [level.nav] : [])).map((nav) => ({
-      cell: nav.cell,
-      origin: nav.origin,
-      width: nav.width,
-      depth: nav.depth,
-      walkable: nav.walkable,
-    })),
-  };
-}
-
-/**
- * Where the player actually starts.
- *
- * The van is parked outside the building, so the first spawn point sits beyond the
- * walls. The investigator starts in the room nearest the van instead — the entrance
- * hall — which is where a contract begins.
- */
-function insideSpawn(): Vec3 {
-  const level = G.level;
-  const outside = level?.spawnPoints[0];
-  if (!level || !outside) return { x: 0, y: 1, z: 0 };
-
-  // The navigation grid knows which cells actually have a floor under them, so the
-  // investigator starts on solid ground rather than dropping through a gap.
-  const nav = level.nav;
-  if (nav && nav.walkable && nav.width && nav.depth) {
-    const cell = nav.cell;
-    const toCell = (x: number, z: number): { cx: number; cz: number; d: number } => {
-      const cx = Math.max(
-        0,
-        Math.min(nav.width - 1, Math.floor((x - nav.origin.x) / cell)),
-      );
-      const cz = Math.max(
-        0,
-        Math.min(nav.depth - 1, Math.floor((z - nav.origin.z) / cell)),
-      );
-      const wx = nav.origin.x + (cx + 0.5) * cell;
-      const wz = nav.origin.z + (cz + 0.5) * cell;
-      return { cx, cz, d: Math.hypot(wx - outside.x, wz - outside.z) };
-    };
-
-    // The middle of the room the investigator walks into is a better place to
-    // start than the nearest walkable cell to the van, which is almost always
-    // pressed against a wall.
-    //
-    // Only the ground floor counts. Every floor shares the same plan, so a
-    // room upstairs has the same footprint as the room beneath it, and
-    // starting there put the investigator inside the wall below.
-    const rooms = (level.rooms ?? []).filter((room) => room.floor === 0);
-    let roomBest: Vec3 | null = null;
-    let roomBestD = Infinity;
-    for (const room of rooms) {
-      const d = Math.hypot(room.pos.x - outside.x, room.pos.z - outside.z);
-      if (d >= roomBestD) continue;
-      const c = toCell(room.pos.x, room.pos.z);
-      if (!nav.walkable[c.cz * nav.width + c.cx]) continue;
-      roomBestD = d;
-      roomBest = { x: room.pos.x, y: nav.origin.y, z: room.pos.z };
-    }
-    if (roomBest) return roomBest;
-
-    const radius = 14;
-    const openRadius = 2;
-    const start = toCell(outside.x, outside.z);
-    let bestCx = -1;
-    let bestCz = -1;
-    let bestScore = -Infinity;
-    for (let dz = -radius; dz <= radius; dz++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const cx = start.cx + dx;
-        const cz = start.cz + dz;
-        if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) continue;
-        if (!nav.walkable[cz * nav.width + cx]) continue;
-        // How much open floor surrounds this cell.
-        let open = 0;
-        for (let oz = -openRadius; oz <= openRadius; oz++) {
-          for (let ox = -openRadius; ox <= openRadius; ox++) {
-            const nx = cx + ox;
-            const nz = cz + oz;
-            if (nx < 0 || nz < 0 || nx >= nav.width || nz >= nav.depth) continue;
-            if (nav.walkable[nz * nav.width + nx]) open += 1;
-          }
-        }
-        if (open < 9) continue;
-        const wx = nav.origin.x + (cx + 0.5) * cell;
-        const wz = nav.origin.z + (cz + 0.5) * cell;
-        const d = Math.hypot(wx - outside.x, wz - outside.z);
-        // Openness first, and then how close it is to the front door.
-        const score = open * 100 - d;
-        if (score > bestScore) {
-          bestScore = score;
-          bestCx = cx;
-          bestCz = cz;
-        }
-      }
-    }
-    const chosen = bestCx >= 0 ? { cx: bestCx, cz: bestCz, d: 0 } : null;
-    if (chosen) {
-      return {
-        x: nav.origin.x + (chosen.cx + 0.5) * cell,
-        y: nav.origin.y,
-        z: nav.origin.z + (chosen.cz + 0.5) * cell,
-      };
-    }
-  }
-
-  const rooms = (level.rooms ?? []).filter((room) => room.floor === 0);
-  if (!rooms.length) return outside;
-  let best: Vec3 = outside;
-  let bestD = Infinity;
-  for (const room of rooms) {
-    const d = Math.hypot(room.pos.x - outside.x, room.pos.z - outside.z);
-    if (d < bestD) {
-      bestD = d;
-      best = { x: room.pos.x, y: room.pos.y + 0.6, z: room.pos.z };
-    }
-  }
-  return best;
-}
-
-/**
- * Point the investigator's initial view into the building rather than at the wall
- * behind the van.
- */
-function faceIntoTheBuilding(spawn: Vec3): void {
-  if (!G.player) return;
-
-  // The first thing the investigator sees decides what they think of the game,
-  // so the view is searched for rather than guessed at.
-  //
-  // The eye, not the feet: it is the view the player judges the game by. And
-  // the search asks how far the eye can actually see, because the old test
-  // reported every direction as clear and the investigator always opened on
-  // the wall in front of them.
-  const eye = {
-    x: spawn.x,
-    y: spawn.y + CONFIG.world.playerHeight + CONFIG.world.eyeOffset,
-    z: spawn.z,
-  };
-  const physics = G.physics;
-  const bounds = G.level?.bounds;
-  const centre = bounds
-    ? {
-        x: (bounds.min.x + bounds.max.x) / 2,
-        z: (bounds.min.z + bounds.max.z) / 2,
-      }
-    : { x: spawn.x, z: spawn.z };
-  const toCentreX = centre.x - eye.x;
-  const toCentreZ = centre.z - eye.z;
-  const toCentreLen = Math.hypot(toCentreX, toCentreZ) || 1;
-
-  const REACH = 14;
-  let bestYaw = 0;
-  let bestScore = -Infinity;
-  for (let i = 0; i < 48; i += 1) {
-    const yaw = (i / 48) * Math.PI * 2;
-    // The camera looks down -Z at yaw 0, so forward = (-sin(yaw), 0, -cos(yaw)).
-    const fx = -Math.sin(yaw);
-    const fz = -Math.cos(yaw);
-    // How far the eye can see in this direction.
-    let reach = 0;
-    if (physics) {
-      const probe = { x: eye.x + fx * REACH, y: eye.y, z: eye.z + fz * REACH };
-      const hit = physics.firstHitDistance(eye, probe);
-      reach = Number.isFinite(hit) ? hit : REACH;
-    }
-    // Depth first, then the pull towards the middle of the building, so two
-    // directions with the same view are settled by the one that looks into
-    // the house rather than out of a window. A direction that leaves the
-    // building without hitting anything (through glass, say) loses to any
-    // direction that lands inside it, however long the view out would be.
-    const align = (fx * toCentreX + fz * toCentreZ) / toCentreLen;
-    const inside = physics && Number.isFinite(reach) && reach < REACH ? 1000 : 0;
-    const score = inside + reach + align * 2;
-    if (score > bestScore) {
-      bestScore = score;
-      bestYaw = yaw;
-    }
-  }
-  G.player.yaw = bestYaw;
-  // A little downward tilt, so the floor of the room is in the first frame
-  // instead of a strip of ceiling.
-  G.player.pitch = -0.08;
-}
-function addExteriorGround(): void {
-  const scene = G.render?.scene;
-  const bounds = G.level?.bounds;
-  if (!scene || !bounds) return;
-  // A second contract must not stack a second ground on the first.
-  const previous = scene.getObjectByName('exterior:ground') as THREE.Mesh | undefined;
-  if (previous) {
-    scene.remove(previous);
-    previous.geometry.dispose();
-    const prevMat = previous.material as THREE.MeshStandardMaterial;
-    prevMat.map?.dispose();
-    prevMat.normalMap?.dispose();
-    prevMat.roughnessMap?.dispose();
-    prevMat.dispose();
-  }
-  const w = 160;
-  const cx = (bounds.min.x + bounds.max.x) / 2;
-  const cz = (bounds.min.z + bounds.max.z) / 2;
-  const geo = new THREE.PlaneGeometry(w, w, 1, 1);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x1b1d1a,
-    roughness: 1,
-    metalness: 0,
-  });
-  const ground = new THREE.Mesh(geo, mat);
-  ground.position.set(cx, bounds.min.y - 0.02, cz);
-  ground.receiveShadow = true;
-  ground.name = 'exterior:ground';
-  scene.add(ground);
-  // The gravel set at the exterior slot's 8 m tile, loaded the same way
-  // the material library loads its maps. The library material itself
-  // cannot serve here (it expects vertex colours this plane has not got),
-  // so the maps go on this plain material directly; any failure leaves
-  // the plain ground exactly as it was.
-  const gravelLoader = new THREE.TextureLoader();
-  const loadGravel = (name: string, srgb: boolean) =>
-    new Promise<THREE.Texture | null>((resolve) => {
-      gravelLoader.load(
-        'assets/textures/gravel/' + name,
-        (t) => {
-          t.wrapS = THREE.RepeatWrapping;
-          t.wrapT = THREE.RepeatWrapping;
-          t.anisotropy = 8;
-          t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-          t.repeat.set(w / 8, w / 8);
-          t.needsUpdate = true;
-          resolve(t);
-        },
-        undefined,
-        () => resolve(null),
-      );
-    });
-  void Promise.all([
-    loadGravel('Color.png', true),
-    loadGravel('NormalGL.png', false),
-    loadGravel('Roughness.png', false),
-  ]).then(([color, normal, roughness]) => {
-    if (!ground.parent) {
-      color?.dispose();
-      normal?.dispose();
-      roughness?.dispose();
-      return;
-    }
-    if (!color) {
-      normal?.dispose();
-      roughness?.dispose();
-      return;
-    }
-    mat.map = color;
-    mat.color.setHex(0x80857e);
-    if (normal) {
-      mat.normalMap = normal;
-      mat.normalScale = new THREE.Vector2(0.15, 0.15);
-    }
-    if (roughness) {
-      mat.roughnessMap = roughness;
-      mat.roughness = 1;
-    }
-    mat.needsUpdate = true;
-  });
-  // Without a collider the player walks off the edge of the world.
-  G.physics?.addStaticBox(
-    { x: cx, y: bounds.min.y - 0.2, z: cz },
-    { x: w / 2, y: 0.2, z: w / 2 },
-  );
-}
-
 /**
  * Fill the room with AI investigators. Only the host creates them; they are published in
  * the snapshot exactly like human players, so every client renders them the same way.
  */
-/**
- * What the shop says about a tool on the tier the player is on.
- *
- * The copy has to be true for the tier in front of the player: the medicine
- * does nothing on the tier that forbids it, and a row that sells a pill
- * without saying so is the shop lying to the player. The pill still costs
- * what it costs - the wallet is the player's, and the medicine is worth
- * something on any other tier - but the row says what it does tonight.
- */
-function shopCopy(toolId: string, description: string): string {
-  if (toolId === 'pills' && G.profile?.noMedication) {
-    return t('shop.copy.noMedication', { description });
-  }
-  return description;
-}
-
-/**
- * The truck shop. Prices and carry limits come from the authored equipment table and
- * the upgrade tracks from the economy module.
- */
-function openShop(): void {
-  const eco = G.economy;
-  if (!eco) {
-    // The shop without a wallet. The player is told, instead of clicking a
-    // button that does nothing at all.
-    console.warn('[main] no economy, so the truck shop cannot be opened');
-    G.ui?.setLobbyError(t('shop.error.noWallet'));
-    return;
-  }
-  const catalogue = G.toolCatalogue;
-  const maxLevels = new Map<string, number>();
-  for (const u of G.economyModule?.UPGRADE_CATALOGUE ?? []) {
-    maxLevels.set(u.tool, Math.max(maxLevels.get(u.tool) ?? 0, u.level));
-  }
-  const items = catalogue.map((tool) => {
-    const level = eco.levelOf(tool.id);
-    const maxLevel = maxLevels.get(tool.id) ?? 0;
-    const cost = eco.upgradeCost(tool.id);
-    return {
-      id: tool.id,
-      name: tool.name,
-      description: shopCopy(tool.id, tool.description),
-      price: tool.price,
-      owned: eco.owned[tool.id] ?? 0,
-      maxCarry: tool.maxCarry,
-      upgradeLevel: level,
-      maxLevel,
-      upgradeCost: cost,
-      canAfford: eco.canAfford(tool.id),
-      canUpgrade: maxLevel > 0 && level < maxLevel && eco.money >= cost,
-    };
-  });
-  G.ui?.showShop(
-    eco.money,
-    items,
-    (id) => {
-      if (G.economy?.buy(id, G.profile ?? undefined)) {
-        saveWallet();
-        openShop();
-        return;
-      }
-      // A refused buy is named, not swallowed: the buttons are normally
-      // disabled into these states, so a refusal reaching here is a state
-      // that moved under the click - say which wall it hit.
-      const eco = G.economy;
-      const tool = catalogue.find((entry) => entry.id === id);
-      if (id === 'pills' && G.profile?.noMedication) {
-        G.ui?.toast(t('shop.refused.noMedication'));
-      } else if (tool && (eco?.owned[id] ?? 0) >= tool.maxCarry) {
-        G.ui?.toast(t('shop.refused.maxed'));
-      } else if (eco && !eco.canAfford(id)) {
-        G.ui?.toast(t('shop.refused.cash'));
-      } else {
-        G.ui?.toast(t('shop.refused.generic'));
-      }
-    },
-    (id) => {
-      if (G.economy?.upgrade(id, G.profile ?? undefined)) {
-        saveWallet();
-        openShop();
-        return;
-      }
-      const eco = G.economy;
-      const maxLevel = maxLevels.get(id) ?? 0;
-      if (id === 'pills' && G.profile?.noMedication) {
-        G.ui?.toast(t('shop.refused.noMedication'));
-      } else if (maxLevel > 0 && eco && eco.levelOf(id) >= maxLevel) {
-        G.ui?.toast(t('shop.refused.maxRank'));
-      } else if (eco && eco.money < eco.upgradeCost(id)) {
-        G.ui?.toast(t('shop.refused.cash'));
-      } else {
-        G.ui?.toast(t('shop.refused.generic'));
-      }
-    },
-  );
-}
+/** The host state and sinks the truck shop reads or calls. */
+const shopView: ShopView = {
+  economy: () => G.economy,
+  catalogue: () => G.toolCatalogue,
+  upgrades: () => G.economyModule?.UPGRADE_CATALOGUE ?? [],
+  profile: () => G.profile,
+  showShop: (money, items, onBuy, onUpgrade) =>
+    G.ui?.showShop(money, items, onBuy, onUpgrade),
+  setLobbyError: (message) => G.ui?.setLobbyError(message),
+  // Refusals (shop.refused.*) are derived in shop.ts and land on the toast sink.
+  toast: (message) => G.ui?.toast(message),
+  saveWallet: () => saveWallet(persistenceView),
+};
 
 /** The host state and sinks the bot spawn reads: live reads, callbacks and roster sinks. */
 const spawnBotsView: SpawnBotsView = {
@@ -2983,7 +2454,23 @@ const frameAudioView: FrameAudioView = {
   player: () => G.player,
   surfaceAt: (pos) => G.physics?.surfaceAt(pos),
   difficulty: () => G.difficulty,
-  respawnPlayer,
+  respawnPlayer: () => respawnPlayer(deathThrowView),
+};
+
+/** The host state and sinks the death, respawn and thrown-prop actions read or call. */
+const deathThrowView: DeathThrowView = {
+  player: () => G.player,
+  level: () => G.level,
+  spawnPoint: () => G.spawnPoint,
+  footOffset: () => playerFootOffset,
+  difficulty: () => G.difficulty,
+  permadeath: () => G.profile?.permadeath ?? false,
+  transport: () => G.transport,
+  toast: (text) => G.ui?.toast(text),
+  finishMatch,
+  scene: () => G.render?.scene,
+  thrown: () => G.thrown,
+  playerStates: collectPlayerStates,
 };
 
 /** The host state the bot loop reads: live reads and session sinks. */
@@ -3377,224 +2864,22 @@ function survivorsCount(): number {
   return alive;
 }
 
-/**
- * The award for a contract that was won, paid per investigator: every
- * living player receives the whole breakdown, and a dead player receives
- * it without the survival component. Party size changes neither amount.
- *
- * The numbers are real: the ghost's own difficulty rating. The results
- * screen used to pay a rating of three whatever happened, so a hard ghost
- * paid the same as a shy one.
- */
-function buildPayout(
-  outcome: 'win' | 'loss' | 'abort',
-  contractId: string,
-): PayoutPayload | null {
-  const ghostDef = G.ghostRoster.find((g) => g.id === G.session?.match.ghostId);
-  const players = investigators();
-  const playersAlive = survivorsCount();
-  // The rules layer owns the money. It decides what the night was worth from
-  // the way the night ended, so the host, the report and the wallet all read
-  // one model and cannot disagree about it. A night that was not won is paid
-  // nothing at all.
-  const reward = G.rulesModule?.contractOutcomeReward(
-    outcome,
-    G.difficulty,
-    G.objectiveKind,
-    ghostDef?.difficulty ?? 2,
-    playersAlive,
-  );
-  if (reward && !reward.paid) return null;
-  // The split and the breakdown are assembled by the match-end seam.
-  return buildPayoutFromReward({
-    reward,
-    players,
-    contractId,
-    economy: G.economyModule,
-    outcome,
-  });
-}
+/** The host callbacks the end of a contract invokes. */
+const finishMatchCallbacks: FinishMatchCallbacks = {
+  contractIdOf,
+  cueSound,
+  investigators,
+  survivors: survivorsCount,
+  saveWallet: () => saveWallet(persistenceView),
+  saveCareer: () => saveCareerRecord(persistenceView),
+};
 
 /**
  * End the contract. The host decides the outcome and tells everyone; the results screen
  * then returns the group to the truck for the next contract.
  */
-async function finishMatch(
-  outcome: 'win' | 'loss' | 'abort',
-  reason: string,
-): Promise<void> {
-  if (G.phase === 'post_game') return;
-  G.phase = 'post_game';
-  // The ghost leaves with the contract: frozen behind the results
-  // screen it would hang mid-room for the whole debrief.
-  G.ghostAvatar?.despawn();
-  // The night is over, and it says so.
-  cueSound('contractEnd');
-  G.contractComplete = outcome === 'win';
-  G.ui?.showHud(false);
-  G.ui?.setLockHint(false);
-  G.input.releaseLock();
-
-  // The host owns the outcome and the money.
-  //
-  // It works the award out from the ghost's own rating and from how many
-  // investigators were still standing, splits it between them and publishes
-  // the split. Every machine then takes the share that belongs to it, so the
-  // wallet stays personal and every screen shows the same numbers.
-  const contractId = contractIdOf();
-  if (G.transport?.isHost && G.session) {
-    const payout = buildPayout(outcome, contractId);
-    if (payout) {
-      G.payout = payout;
-      // The payout travels with the state and nowhere else. It used to go
-      // out in a message of its own as well, so every machine was handed
-      // the same money twice and only the contract id kept it from being
-      // paid twice.
-      G.session.match.payout = payout;
-    }
-    G.session.match.phase = 'post_game';
-    G.session.match.outcome = outcome;
-    G.session.match.resultReason = reason;
-    G.session.match.endedAt = Date.now();
-    G.session.publishState();
-  }
-  // The night is over, so its placement is over with it: the next contract
-  // publishes its own, and nothing stands an item where the last one stood.
-  if (G.session) G.session.match.contract = null;
-  if (G.payout) applyPayout(G, payoutCallbacks, G.payout);
-  const money = G.economy?.money ?? 0;
-  const ghostName =
-    G.ghostRoster.find((g) => g.id === G.session?.match.ghostId)?.name ??
-    t('results.fact.unknownGhost');
-  // The lore behind the ghost of this night, if the roster has one.
-  const ghostLore = loreFor(G.session?.match.ghostId ?? '');
-  const readings = G.journalEntries.map((entry) => {
-    const name =
-      G.evidenceDefs.find((e) => e.id === entry.evidence)?.name ?? entry.evidence;
-    const who =
-      G.session?.match.players[entry.playerId]?.name ?? t('results.fact.team');
-    return { name, who, unreliable: entry.unreliable === true };
-  });
-  // The host knows who survived; a machine that only sees the room around
-  // it counts what it can see. The count is the whole team, the AI
-  // investigators included: they were in the building.
-  const survivors = survivorsCount();
-  // Survivor/dead NAMES for the night summary (the roster is who was in the
-  // building; bots included, exactly like the count).
-  const rosterEntries = Object.entries(G.session?.match.players ?? {});
-  const survivorNames = rosterEntries
-    .filter(
-      ([id]) => !G.deadPlayers.has(id) && !(id === G.selfId && G.player?.dead === true),
-    )
-    .map(([, info]) => info.name);
-  const deadNames = rosterEntries
-    .filter(
-      ([id]) => G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true),
-    )
-    .map(([, info]) => info.name);
-  const teamSize = Object.keys(G.session?.match.players ?? {}).length;
-  const minutes = Math.floor(G.contractElapsed / 60);
-  const seconds = Math.floor(G.contractElapsed % 60);
-  const ghostRating = G.ghostRoster.find(
-    (g) => g.id === G.session?.match.ghostId,
-  )?.difficulty;
-
-  recordContractNight(G, careerCallbacks, {
-    contractId,
-    ghostId: G.session?.match.ghostId ?? '',
-    ghostName,
-    difficulty: G.difficulty,
-    objectiveKind: G.objectiveKind,
-    outcome,
-    paid: G.payout?.shares[G.selfId] ?? 0,
-    seconds: G.contractElapsed,
-    teamSize,
-    survivors,
-    place: G.maps?.find((m) => m.id === G.mapId)?.name ?? G.mapId,
-  });
-
-  // Where the money came from. The report used to show a wallet total and
-  // nothing else, so the player had no idea what the night was worth or
-  // which part of it they earned.
-  G.ui?.showReport(
-    buildResultsReport({
-      outcome,
-      reason,
-      money,
-      ghostId: G.session?.match.ghostId ?? undefined,
-      walletBefore: G.walletBeforePayout,
-      ghostName,
-      ghostLore,
-      ghostRating,
-      objectiveKind: G.objectiveKind,
-      objective: G.objective,
-      difficulty: G.difficulty,
-      minutes,
-      seconds,
-      survivors,
-      teamSize,
-      survivorNames,
-      deadNames,
-      readings,
-      payout: G.payout,
-      selfId: G.selfId,
-    }),
-  );
-}
-
-/** The local player was caught by the ghost. */
-function killLocalPlayer(): void {
-  if (!G.player || G.player.dead) return;
-  G.player.dead = true;
-  if (G.difficulty === 'challenge' || G.profile?.permadeath) clearRespawn();
-  else startRespawn(RESPAWN_MS);
-  G.ui?.toast(t('toast.ghostTookYou'));
-  if (G.profile?.permadeath) {
-    // Permadeath: one death ends the contract. The host owns the outcome,
-    // so a machine that was caught tells the host and waits for the result.
-    if (G.transport?.isHost) {
-      void finishMatch('loss', t('results.reason.caughtLast'));
-    } else {
-      G.transport?.send('all', { t: 'act', kind: 'permadeath', payload: {} });
-    }
-  }
-}
-
-function respawnPlayer(): void {
-  if (!G.player || !G.level) return;
-  const spawn = G.spawnPoint ?? G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 };
-  G.player.dead = false;
-  G.player.sanity = 100;
-  G.player.stamina = 100;
-  G.player.placeAt({
-    x: spawn.x,
-    y: spawn.y + playerFootOffset,
-    z: spawn.z,
-  });
-  G.ui?.toast(t('toast.wakeAtTruck'));
-}
-
-/**
- * The ghost throws an object at an investigator.
- *
- * The object is one the level keeps out of the merged furniture, so it can be
- * moved: it arcs across the room and stays where it lands.
- */
-function throwProp(ev: WorldEvent): void {
-  const scene = G.render?.scene;
-  const thrown = G.thrown;
-  if (!scene || !thrown) return;
-  const propId = ev.data?.propId;
-  if (typeof propId !== 'string') return;
-  // Where it was aimed: the investigator it was thrown at.
-  const targetId = ev.data?.targetId;
-  const target =
-    typeof targetId === 'string'
-      ? collectPlayerStates().find((p) => p.id === targetId)
-      : undefined;
-  const to = target?.pos ?? ev.pos;
-  if (!to) return;
-  thrown.throwAt(scene, propId, to);
+function finishMatch(outcome: 'win' | 'loss' | 'abort', reason: string): Promise<void> {
+  return runFinishMatch(G, finishMatchCallbacks, outcome, reason);
 }
 
 /**
@@ -3707,9 +2992,7 @@ const teardownCallbacks = {
   refreshLobby: () => refreshLobby(lobbyRefreshView),
 };
 
-const payoutCallbacks = { saveWallet };
-
-const careerCallbacks = { saveCareer: saveCareerRecord };
+const payoutCallbacks = { saveWallet: () => saveWallet(persistenceView) };
 
 /**
  * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
