@@ -1,38 +1,12 @@
 /**
  * The words the tools use.
  *
- * The short names are what the belt calls a tool; the rest are the readings
- * a tool reports and the read-out it shows while it is in hand.
+ * The readings a tool reports and the read-out it shows while it is in hand.
+ * The belt names tools in full (via the catalogue), so there are no short
+ * names left to keep in sync.
  */
 
 export const TOOLS = {
-  /** The short name of the torch. */
-  'tools.short.torch': 'Torch',
-  /** The short name of the EMF reader. */
-  'tools.short.emf': 'EMF',
-  /** The short name of the spirit box. */
-  'tools.short.spiritbox': 'Spirit',
-  /** The short name of the thermometer. */
-  'tools.short.thermometer': 'Thermo',
-  /** The short name of the salt. */
-  'tools.short.salt': 'Salt',
-  /** The short name of the ultraviolet light. */
-  'tools.short.uv': 'UV',
-  /** The short name of the camera. */
-  'tools.short.camera': 'Camera',
-  /** The short name of the projector. */
-  'tools.short.dots': 'D.O.T.S.',
-  /** The short name of the candle. */
-  'tools.short.candle': 'Candle',
-  /** The short name of the crucifix. */
-  'tools.short.crucifix': 'Crucifix',
-  /** The short name of the smudge stick. */
-  'tools.short.smudge': 'Smudge',
-  /** The short name of the sanity pills. */
-  'tools.short.pills': 'Pills',
-  /** The short name of the ghost writing book. */
-  'tools.short.writing': 'Writing',
-
   /* ---------------------------------------------------------- the readings */
   /** An EMF reader that has not picked up a field. */
   'tools.emf.reading.none': 'EMF Reader: no reading',

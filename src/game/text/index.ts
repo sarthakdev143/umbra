@@ -28,7 +28,6 @@ import { HUD } from './hud.js';
 import { JOURNAL } from './journal.js';
 import { SHOP } from './shop.js';
 import { RESULTS } from './results.js';
-import { EVIDENCE } from './evidence.js';
 import { TOOLS } from './tools.js';
 import { TOASTS } from './toasts.js';
 import { CAREER } from './career.js';
@@ -52,7 +51,6 @@ export const TEXT = {
   ...JOURNAL,
   ...SHOP,
   ...RESULTS,
-  ...EVIDENCE,
   ...TOOLS,
   ...TOASTS,
   ...CAREER,

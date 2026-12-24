@@ -88,14 +88,6 @@ export const HUD = {
   'hud.evidence.title': 'Evidence',
   /** The note on a piece of evidence the team has. */
   'hud.evidence.found': ' \u2014 found',
-  /** The note on a piece of evidence the team has not. */
-  'hud.evidence.notFound': ' \u2014 not found',
-  /** The line that names the readings worth going after. */
-  'hud.evidence.next': 'Next \u2014 {readings}',
-  /** The mark between two readings on the next-reading line. */
-  'hud.evidence.separator': ' \u00b7 ',
-  /** The line when there is nothing left to go after. */
-  'hud.evidence.allIn': 'Every reading is in',
   /** The line when the team has written nothing down. */
   'hud.evidence.none': 'Nothing recorded yet',
 
