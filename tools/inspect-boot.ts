@@ -3764,6 +3764,7 @@ check(
       /voice: \(\) => G\.voice/.test(source) &&
       /selfId: \(\) => G\.selfId/.test(source) &&
       /ghostRoster: \(\) => G\.ghostRoster/.test(source) &&
+      /ghostVotes: \(\) => G\.session\?\.match\.ghostVotes \?\? \{\}/.test(source) &&
       /journalEntries: \(\) => G\.journalEntries/.test(source) &&
       /evidenceDefs: \(\) => G\.evidenceDefs/.test(source) &&
       !/onOpenJournal:/.test(source) &&
@@ -3779,6 +3780,7 @@ check(
       bootUiSrc.includes('view.ui()?.setMapOpen(false)') &&
       bootUiSrc.includes('view.session()?.chat(text, view.selfId())') &&
       bootUiSrc.includes("view.session()?.act('identify', { ghostId })") &&
+      bootUiSrc.includes("view.session()?.act('ghostVote', { ghostId })") &&
       bootUiSrc.includes(
         "console.info('[umbra] identify submitted', ghostId, view.phase())",
       ) &&
@@ -3822,11 +3824,14 @@ check(
     totalGhosts?: number;
     hints?: string[];
     progress?: number;
+    votes?: Record<string, string>;
+    selfId?: string;
   };
   const calls: string[] = [];
   const toasts: string[] = [];
   const shown: Shown[] = [];
   const infos: string[] = [];
+  let ghostVotes: Record<string, string> = {};
   const globals = globalThis as unknown as {
     location?: unknown;
     navigator?: unknown;
@@ -3879,6 +3884,8 @@ check(
         totalGhosts,
         hints,
         progress,
+        votes,
+        selfId,
       ) => {
         shown.push({
           entries,
@@ -3888,6 +3895,8 @@ check(
           totalGhosts,
           hints,
           progress,
+          votes,
+          selfId,
         });
         calls.push(
           'journal:' +
@@ -3943,6 +3952,7 @@ check(
       transport: () => (transportPresent ? { roomId: 'room-42' } : null),
       selfId: () => 'me',
       ghostRoster: () => roster,
+      ghostVotes: () => ghostVotes,
       journalEntries: () => journalEntries,
       evidenceDefs: () => evidenceDefs,
       createRoom: (solo) => calls.push('create:' + solo),
@@ -3964,7 +3974,7 @@ check(
     check(
       'boot ui builds the full handler map in order',
       keys ===
-        'onCreateRoom,onSolo,onOpenCareer,onJoinRoom,onStart,onLeave,onReturnToTruck,onOpenShop,onLeaveContract,onCloseJournal,onCloseMap,onResume,onChatInput,onIdentify,onOpenJournal,onSettings,onCopyCode,onCopyLink,onClickWorld' &&
+        'onCreateRoom,onSolo,onOpenCareer,onJoinRoom,onStart,onLeave,onReturnToTruck,onOpenShop,onLeaveContract,onCloseJournal,onCloseMap,onResume,onChatInput,onIdentify,onVote,onOpenJournal,onSettings,onCopyCode,onCopyLink,onClickWorld' &&
         Object.values(handlers).every((fn) => typeof fn === 'function'),
       keys,
     );
@@ -4038,10 +4048,11 @@ check(
     infos.length = 0;
     handlers.onChatInput?.('hello');
     handlers.onIdentify?.('ghost-a');
+    handlers.onVote?.('ghost-b');
     const actCalls = calls.join('|');
     check(
-      'chat and identify travel through the session with the local id and phase',
-      actCalls === 'chat:hello:me|act:identify:ghost-a' &&
+      'chat, identify and vote travel through the session with the local id and phase',
+      actCalls === 'chat:hello:me|act:identify:ghost-a|act:ghostVote:ghost-b' &&
         infos.join('|') === '[umbra] identify submitted ghost-a in_game',
       actCalls + ' / ' + infos.join('|'),
     );
@@ -4051,6 +4062,7 @@ check(
     sessionPresent = false;
     handlers.onChatInput?.('lost');
     handlers.onIdentify?.('ghost-a');
+    handlers.onVote?.('ghost-b');
     handlers.onOpenJournal?.();
     const noSessionCalls = calls.join('|');
     check(
@@ -4061,6 +4073,7 @@ check(
 
     sessionPresent = true;
     journalEntries = fullJournal.slice(0, 2);
+    ghostVotes = { me: 'a', other: 'a' };
     calls.length = 0;
     toasts.length = 0;
     shown.length = 0;
@@ -4078,6 +4091,8 @@ check(
         unsolved?.totalGhosts === 2 &&
         unsolved?.hints?.join(',') === 'Orb,UV' &&
         unsolved?.progress === 0 &&
+        unsolved?.votes === ghostVotes &&
+        unsolved?.selfId === 'me' &&
         toasts.length === 0,
       unsolvedCalls + ' / hints ' + (unsolved?.hints ?? []).join(','),
     );
@@ -4872,6 +4887,7 @@ check(
       outcome: undefined,
       resultReason: undefined,
       endedAt: 0,
+      ghostVotes: { me: 'spirit', gone: 'demon' },
       contract: { seed: 1 } as unknown,
       players: { me: { name: 'Me' }, gone: { name: 'Gone' } },
     },
@@ -5024,9 +5040,34 @@ check(
       view.paidContractId === 'night-1' &&
       view.walletBeforePayout === 0 &&
       walletMoney === 100 &&
-      reports.length === 1,
+      reports.length === 1 &&
+      (reports[0] as { debrief?: unknown })?.debrief !== undefined,
     calls.join('|'),
   );
+  {
+    const debrief = (
+      reports[0] as {
+        debrief?: {
+          votes: { who: string; ghost: string }[];
+          pick?: string;
+          matched?: boolean;
+          truth: string;
+        };
+      }
+    )?.debrief;
+    check(
+      'the results report carries the per-player votes and the team pick against the truth',
+      debrief?.votes.length === 2 &&
+        debrief.votes[0]?.who === 'Me' &&
+        debrief.votes[0]?.ghost === 'Spirit' &&
+        debrief.votes[1]?.who === 'Gone' &&
+        debrief.votes[1]?.ghost === t('results.fact.unknownGhost') &&
+        debrief.pick === 'Spirit' &&
+        debrief.matched === true &&
+        debrief.truth === 'Spirit',
+      JSON.stringify(debrief),
+    );
+  }
   calls.length = 0;
   await finishMatchSeam.finishMatch(view, callbacks, 'loss', 'late');
   check(
@@ -5928,6 +5969,8 @@ console.log('\nTHE SESSION-ACT AUTHORITY ORDER');
           'emit:' + event.kind + ':' + (event.id ?? '') + ':' + (event.pos?.x ?? ''),
         ),
       ghostId: 'spirit',
+      match: { ghostVotes: {} },
+      publishState: () => calls.push('publish'),
     },
     player: {
       selfId: 'me',
@@ -5999,6 +6042,7 @@ console.log('\nTHE SESSION-ACT AUTHORITY ORDER');
   cb.onAct?.('guest', 'objective', { state: 'done' });
   cb.onAct?.('guest', 'permadeath', {});
   cb.onAct?.('guest', 'saltScatter', { pos: { x: 3, y: 0, z: 0 } });
+  cb.onAct?.('guest', 'ghostVote', { ghostId: 'spirit' });
   cb.onAct?.('guest', 'identify', { ghostId: 'spirit' });
   check(
     'a non-host applies saltScatter only: the other acts stop at the host gate',
@@ -6265,6 +6309,39 @@ console.log('\nTHE SESSION-ACT AUTHORITY ORDER');
       view.equipment.remoteSalt[1]?.pos.x === 99 &&
       warns.length === 0,
     JSON.stringify(view.equipment.remoteSalt.map((s) => s.radius)),
+  );
+
+  reset();
+  delete view.session.match?.ghostVotes;
+  cb.onAct?.('me', 'ghostVote', { ghostId: 'spirit' });
+  const selfVote =
+    calls.join('|') === 'publish' && view.session.match?.ghostVotes?.me === 'spirit';
+  reset();
+  cb.onAct?.('me', 'ghostVote', { ghostId: 'demon' });
+  const oncePerPlayer =
+    calls.length === 0 && view.session.match?.ghostVotes?.me === 'spirit';
+  reset();
+  cb.onAct?.('guest', 'ghostVote', { ghostId: 'demon' });
+  const guestVote =
+    calls.join('|') === 'publish' && view.session.match?.ghostVotes?.guest === 'demon';
+  reset();
+  cb.onAct?.('guest', 'ghostVote', { ghostId: 'nobody' });
+  const badVote =
+    calls.length === 0 &&
+    warns.join('|') === '[host] rejected ghostVote act from guest';
+  reset();
+  cb.onAct?.('guest', 'ghostVote', { ghostId: '' });
+  const emptyVote = calls.length === 0 && warns.length === 0;
+  check(
+    'ghost votes count once per player, publish the tally and reject unknown ghosts',
+    selfVote &&
+      oncePerPlayer &&
+      guestVote &&
+      badVote &&
+      emptyVote &&
+      view.session.match?.ghostVotes?.me === 'spirit' &&
+      view.session.match?.ghostVotes?.guest === 'demon',
+    JSON.stringify(view.session.match?.ghostVotes),
   );
 
   console.warn = oldWarn;

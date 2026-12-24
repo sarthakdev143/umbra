@@ -41,4 +41,13 @@ export const JOURNAL = {
   'journal.hints.title': 'Look for: {readings}',
   /** The mark between two readings on the hint line. */
   'journal.hints.separator': ' \u00b7 ',
+
+  /** The line that says the candidate names can be clicked to vote. */
+  'journal.vote.hint': 'Click a name to vote for the ghost.',
+  /** The line that shows the vote this investigator has cast. */
+  'journal.vote.yours': 'Your vote: {name}',
+  /** The count added after a candidate's name, when it has votes. */
+  'journal.vote.tally': ' \u00b7 {count}',
+  /** The tooltip that lists who voted for a candidate. */
+  'journal.vote.voters': 'Votes: {voters}',
 } as const;

@@ -165,6 +165,17 @@ export const RESULTS = {
   /** Why the night ended, when the ghost that was named has no known name. */
   'results.reason.identifiedUnknown': 'You identified the ghost',
 
+  /** The heading above the team's ghost votes in the report. */
+  'results.debrief.title': 'The team\u2019s vote',
+  /** One investigator's vote in the report. */
+  'results.debrief.vote': '{who} voted {ghost}',
+  /** The team's pick matched the ghost in the building. */
+  'results.debrief.matched': 'Team pick: {pick} \u2014 right, it was {truth}.',
+  /** The team's pick was not the ghost in the building. */
+  'results.debrief.missed': 'Team pick: {pick} \u2014 wrong, it was {truth}.',
+  /** Nobody voted during the night. */
+  'results.debrief.noVotes': 'Nobody voted. It was {truth}.',
+
   /** The label over the ghost of the night on the report. */
   'results.fact.ghost': 'Ghost',
   /** The label over the objective of the night on the report. */

@@ -56,6 +56,7 @@ export interface FinishMatchSession {
     outcome?: 'win' | 'loss' | 'abort';
     resultReason?: string;
     endedAt?: number;
+    ghostVotes?: Record<string, string>;
     contract?: unknown | null;
     players: Record<
       string,
@@ -159,9 +160,9 @@ export async function finishMatch(
   if (view.session) view.session.match.contract = null;
   if (view.payout) applyPayout(view, callbacks, view.payout);
   const money = view.economy?.money ?? 0;
-  const ghostName =
-    view.ghostRoster.find((g) => g.id === view.session?.match.ghostId)?.name ??
-    t('results.fact.unknownGhost');
+  const ghostNameOf = (id: string): string =>
+    view.ghostRoster.find((g) => g.id === id)?.name ?? t('results.fact.unknownGhost');
+  const ghostName = ghostNameOf(view.session?.match.ghostId ?? '');
   // The lore behind the ghost of this night, if the roster has one.
   const ghostLore = loreFor(view.session?.match.ghostId ?? '');
   const readings = view.journalEntries.map((entry) => {
@@ -191,6 +192,13 @@ export async function finishMatch(
         view.deadPlayers.has(id) || (id === view.selfId && view.player?.dead === true),
     )
     .map(([, info]) => info.name);
+  const votes = Object.entries(view.session?.match.ghostVotes ?? {})
+    .filter(([, ghostId]) => typeof ghostId === 'string')
+    .map(([playerId, ghostId]) => ({
+      who: view.session?.match.players[playerId]?.name ?? t('results.fact.team'),
+      ghostId,
+      ghost: ghostNameOf(ghostId),
+    }));
   const teamSize = Object.keys(view.session?.match.players ?? {}).length;
   const minutes = Math.floor(view.contractElapsed / 60);
   const seconds = Math.floor(view.contractElapsed % 60);
@@ -235,6 +243,7 @@ export async function finishMatch(
       survivorNames,
       deadNames,
       readings,
+      votes,
       payout: view.payout,
       selfId: view.selfId,
     }),

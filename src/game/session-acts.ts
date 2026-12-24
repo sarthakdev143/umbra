@@ -36,6 +36,8 @@ export interface SessionActsView {
     >;
     emit(event: WorldEvent): void;
     ghostId: string | null | undefined;
+    match?: { ghostVotes?: Record<string, string> } | null;
+    publishState(): void;
   };
   /** The local investigator and the host's known deaths. */
   player: {
@@ -266,6 +268,27 @@ export function sessionActsCallbacks(
             ? t('results.reason.identified', { name })
             : t('results.reason.identifiedUnknown'),
         );
+        return;
+      }
+      if (kind === 'ghostVote') {
+        // The team's vote on the ghost. It is public and counted on the host,
+        // and a solo host votes the same way, so this sits before the shared
+        // self-sender skip. Only a known ghost on the roster can be voted for.
+        const ghostId = (payload as { ghostId?: string } | undefined)?.ghostId;
+        const match = view.session.match;
+        if (!view.session.transport?.isHost) return;
+        if (view.session.phase !== 'in_game') return;
+        if (!match) return;
+        if (typeof ghostId !== 'string' || ghostId.length === 0) return;
+        if (!view.ghost.roster.some((g) => g.id === ghostId)) {
+          reject('ghostVote');
+          return;
+        }
+        // One vote per player: the first ballot stands, later ones are ignored.
+        const votes = match.ghostVotes;
+        if (votes?.[from] !== undefined) return;
+        match.ghostVotes = { ...(votes ?? {}), [from]: ghostId };
+        view.session.publishState();
         return;
       }
       if (kind === 'saltScatter') {

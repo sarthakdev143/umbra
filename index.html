@@ -1568,15 +1568,25 @@
       #journal-candidates .chip {
         border: 1px solid var(--line);
         padding: 6px 10px;
+        background: none;
         font-family: var(--mono);
         font-size: var(--t-micro);
         letter-spacing: 0.14em;
         color: var(--muted);
+        cursor: pointer;
       }
       #journal-candidates .chip.solved {
         border-color: var(--green);
         color: var(--green);
         background: rgba(111, 207, 127, 0.08);
+      }
+      #journal-candidates .chip.voted {
+        border-color: var(--amber);
+        color: var(--amber);
+        background: rgba(231, 179, 92, 0.08);
+      }
+      #journal-candidates #journal-vote {
+        margin-top: 10px;
       }
       /* An evidence card on the board. It always names the evidence: a
          card that says nothing is not a checklist. */
@@ -2118,6 +2128,7 @@
           <div id="journal-candidates">
             <div class="title"></div>
             <div class="chips" id="journal-chips"></div>
+            <div class="hint" id="journal-vote"></div>
           </div>
         </div>
         <div class="panel-foot">

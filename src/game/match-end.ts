@@ -336,6 +336,8 @@ export interface ResultsReportInput {
   survivorNames: string[];
   deadNames: string[];
   readings: { name: string; who: string; unreliable: boolean }[];
+  /** Every vote cast during the night, named for the debrief. */
+  votes?: { who: string; ghostId: string; ghost: string }[];
   payout: PayoutPayload | null;
   selfId: string;
 }
@@ -365,9 +367,33 @@ export function buildResultsReport(input: ResultsReportInput): ReportModel {
     survivorNames,
     deadNames,
     readings,
+    votes = [],
     payout,
     selfId,
   } = input;
+  // The team's vote: count every player once, pick the ghost with the most
+  // votes (a tie goes to the alphabetically first name, so every machine
+  // reads the same pick off the same tally), and hold it against the truth.
+  const tally = new Map<string, { ghost: string; count: number }>();
+  for (const vote of votes) {
+    const row = tally.get(vote.ghostId);
+    if (row) row.count += 1;
+    else tally.set(vote.ghostId, { ghost: vote.ghost, count: 1 });
+  }
+  let pickId: string | undefined;
+  let pickName: string | undefined;
+  let pickCount = 0;
+  for (const [id, row] of tally) {
+    if (
+      pickId === undefined ||
+      row.count > pickCount ||
+      (row.count === pickCount && row.ghost.localeCompare(pickName ?? '') < 0)
+    ) {
+      pickId = id;
+      pickName = row.ghost;
+      pickCount = row.count;
+    }
+  }
   const title =
     outcome === 'win'
       ? t('results.title.win')
@@ -477,5 +503,11 @@ export function buildResultsReport(input: ResultsReportInput): ReportModel {
       : null,
     evidence: readings,
     evidenceEmpty: t('results.evidence.empty'),
+    debrief: {
+      votes: votes.map((v) => ({ who: v.who, ghost: v.ghost })),
+      pick: pickName,
+      matched: pickId !== undefined && pickId === ghostId,
+      truth: ghostName,
+    },
   };
 }

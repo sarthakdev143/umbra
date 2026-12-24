@@ -108,6 +108,13 @@ export interface MatchState {
   outcome?: 'win' | 'loss' | 'abort';
   /** The line the results screen shows under the title. */
   resultReason?: string;
+  /**
+   * Player id -> the ghost id that player voted for, one vote per player.
+   *
+   * The host tallies the votes and publishes them with the state, so the
+   * debrief shows the team's pick against the ghost that was really there.
+   */
+  ghostVotes?: Record<string, string>;
   /** Landed thrown-prop transforms by prop id (late-join fidelity). */
   props?: Record<string, LandedTransform>;
   /** Flights in the air at publish time, for a late joiner to resume. */

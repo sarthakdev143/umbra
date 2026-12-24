@@ -671,6 +671,43 @@ check(
   'the same contract',
 );
 
+/* -------------------------------------------------------------- the ghost votes */
+
+console.log('\nTHE GHOST VOTES');
+
+{
+  const actsBeforeVote = acts.length;
+  const guestActsBeforeVote = guestActs.length;
+  guestSession.act('ghostVote', { ghostId: 'revenant' });
+  await waitFor(() => acts.length > actsBeforeVote, 'the vote act to reach the host');
+  check(
+    'a ghost vote travels from the guest to the host and echoes once locally',
+    acts[acts.length - 1] === 'ghostVote' &&
+      guestActs.length === guestActsBeforeVote + 1 &&
+      guestActs[guestActs.length - 1] === 'ghostVote',
+    acts.slice(actsBeforeVote).join(',') +
+      ' / ' +
+      guestActs.slice(guestActsBeforeVote).join(','),
+  );
+  ownerSession.match.ghostVotes = { [guest.selfId]: 'revenant' };
+  ownerSession.publishState();
+  await waitFor(
+    () => guestSession.match.ghostVotes?.[guest.selfId] === 'revenant',
+    'the vote tally to publish',
+  );
+  check(
+    'the host publishes the vote tally in the state',
+    guestSession.match.ghostVotes?.[guest.selfId] === 'revenant',
+    JSON.stringify(guestSession.match.ghostVotes),
+  );
+  guestSession.match.ghostVotes![guest.selfId] = 'spirit';
+  check(
+    'the published tally is copied at the boundary',
+    ownerSession.match.ghostVotes?.[guest.selfId] === 'revenant',
+    JSON.stringify(ownerSession.match.ghostVotes),
+  );
+}
+
 /* -------------------------------------------------------------- the duplicates */
 
 console.log('\nTHE DUPLICATES');

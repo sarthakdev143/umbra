@@ -179,6 +179,34 @@ console.log('\nTHE FLOOR PLAN');
   );
 }
 
+/* ------------------------------------------------------------ the ghost votes */
+
+// The board is the ballot: candidate chips cast one vote per investigator, the
+// vote count is shown on the chip, and the report renders the debrief with the
+// team's pick against the ghost that was really there.
+{
+  check(
+    'the journal has a vote line and the board renders votes as ballot chips',
+    pageIds.has('journal-vote') &&
+      ui.includes("document.getElementById('journal-vote')") &&
+      ui.includes('this.h.onVote?.(ghostId)') &&
+      ui.includes("' voted'") &&
+      html.includes('.chip.voted'),
+    'journal ballot',
+  );
+  check(
+    'the report renders the per-player votes and the pick against the truth',
+    ui.includes('model.debrief') &&
+      ui.includes("'results.debrief.title'") &&
+      ui.includes("'results.debrief.vote'") &&
+      ui.includes("'results.debrief.matched'") &&
+      ui.includes("'results.debrief.missed'") &&
+      ui.includes("'results.debrief.noVotes'") &&
+      ui.includes("debrief.className = 'result-note'"),
+    'report debrief',
+  );
+}
+
 /* ------------------------------------------------------------ the results fit */
 
 // The report body is two columns and compacts on short screens, so the

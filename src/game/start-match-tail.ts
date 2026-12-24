@@ -29,6 +29,7 @@ export interface StartMatchTailSession {
     payout?: unknown;
     outcome?: 'win' | 'loss' | 'abort';
     resultReason?: string;
+    ghostVotes?: Record<string, string>;
   };
   setObjective(objective: Objective | null): void;
   publishState(): void;
@@ -102,6 +103,7 @@ export function runStartMatchTail(
   session.match.payout = undefined;
   session.match.outcome = undefined;
   session.match.resultReason = undefined;
+  session.match.ghostVotes = undefined;
   const kind = view.objectiveKind();
   const label = OBJECTIVE_LABELS[kind];
   session.setObjective({

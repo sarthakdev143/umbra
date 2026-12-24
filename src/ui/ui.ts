@@ -101,6 +101,13 @@ export interface ReportModel {
   survivors?: string[];
   /** The investigators who did not make it out, when the game passes them. */
   dead?: string[];
+  /** The team's ghost votes and their pick against the ghost that was there. */
+  debrief?: {
+    votes: { who: string; ghost: string }[];
+    pick?: string;
+    matched?: boolean;
+    truth: string;
+  };
 }
 
 /**
@@ -140,6 +147,8 @@ export interface UiHandlers {
   /** The board was closed. */
   onCloseJournal?: () => void;
   onIdentify?: (ghostId: string) => void;
+  /** The investigator voted for the ghost they think is in the building. */
+  onVote?: (ghostId: string) => void;
   onCloseMap?: () => void;
   /**
    * The pause screen was closed and the game is live again.
@@ -1285,6 +1294,35 @@ export class UIController {
     }
     body.appendChild(readings);
 
+    if (model.debrief) {
+      const debrief = document.createElement('div');
+      debrief.className = 'result-note';
+      const dTitle = document.createElement('span');
+      dTitle.textContent = t('results.debrief.title');
+      debrief.appendChild(dTitle);
+      const addDebriefLine = (line: string): void => {
+        const p = document.createElement('p');
+        p.textContent = line;
+        debrief.appendChild(p);
+      };
+      for (const vote of model.debrief.votes) {
+        addDebriefLine(t('results.debrief.vote', { who: vote.who, ghost: vote.ghost }));
+      }
+      if (model.debrief.pick) {
+        addDebriefLine(
+          t(
+            model.debrief.matched
+              ? 'results.debrief.matched'
+              : 'results.debrief.missed',
+            { pick: model.debrief.pick, truth: model.debrief.truth },
+          ),
+        );
+      } else {
+        addDebriefLine(t('results.debrief.noVotes', { truth: model.debrief.truth }));
+      }
+      body.appendChild(debrief);
+    }
+
     const verdict = document.createElement('div');
     verdict.className = 'result-verdict ' + model.outcome;
     verdict.textContent = model.verdict;
@@ -1334,6 +1372,8 @@ export class UIController {
     totalGhosts = candidates.length,
     hints: string[] = [],
     progress = 0,
+    votes: Record<string, string> = {},
+    selfId = '',
   ): void {
     const grid = q('journal-grid');
     grid.innerHTML = '';
@@ -1364,15 +1404,48 @@ export class UIController {
       grid.appendChild(card);
     }
 
-    // The ghosts the evidence still allows, listed under the readings.
+    // The ghosts the evidence still allows, listed under the readings. Each
+    // chip is the team's ballot: clicking it casts this player's one vote,
+    // and the chip shows how many votes that ghost has so far.
     const chips = q('journal-chips');
     chips.innerHTML = '';
+    const voteHint = document.getElementById('journal-vote');
+    let myVote = selfId ? votes[selfId] : undefined;
+    const chipEls: HTMLButtonElement[] = [];
     for (const c of candidates) {
-      const chip = document.createElement('span');
+      const ghostId = c.id.startsWith(GHOST_ID_PREFIX)
+        ? c.id.slice(GHOST_ID_PREFIX.length)
+        : c.id;
       const solved = solvedId !== null && c.id === GHOST_ID_PREFIX + solvedId;
-      chip.className = 'chip' + (solved ? ' solved' : '');
-      chip.textContent = c.name;
+      const voters = Object.entries(votes)
+        .filter(([, vote]) => vote === ghostId)
+        .map(([id]) => this.playerNames[id] ?? id.slice(0, 6));
+      const chip = document.createElement('button');
+      chip.className =
+        'chip' + (solved ? ' solved' : '') + (myVote === ghostId ? ' voted' : '');
+      chip.textContent =
+        c.name +
+        (voters.length ? t('journal.vote.tally', { count: voters.length }) : '');
+      if (voters.length) {
+        chip.title = t('journal.vote.voters', { voters: joinNames(voters) });
+      }
+      chip.addEventListener('click', () => {
+        if (myVote !== undefined) return;
+        myVote = ghostId;
+        this.h.onVote?.(ghostId);
+        for (const other of chipEls) {
+          other.classList.toggle('voted', other === chip);
+        }
+        if (voteHint) voteHint.textContent = t('journal.vote.yours', { name: c.name });
+      });
+      chipEls.push(chip);
       chips.appendChild(chip);
+    }
+    if (voteHint) {
+      const mine = candidates.find((c) => c.id === GHOST_ID_PREFIX + myVote)?.name;
+      voteHint.textContent = mine
+        ? t('journal.vote.yours', { name: mine })
+        : t('journal.vote.hint');
     }
     // The submission button appears when the readings leave one ghost. The
     // contract is won when the team says so, not when the board notices.

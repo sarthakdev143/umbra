@@ -45,6 +45,8 @@ export type ActKind =
   | 'crucifix'
   /** The team submitted the ghost from the evidence board. */
   | 'identify'
+  /** An investigator voted for the ghost they think is in the building. */
+  | 'ghostVote'
   | 'light';
 
 /**

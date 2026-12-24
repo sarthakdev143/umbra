@@ -971,6 +971,7 @@ const bootUiView: BootUiView = {
   transport: () => G.transport,
   selfId: () => G.selfId,
   ghostRoster: () => G.ghostRoster,
+  ghostVotes: () => G.session?.match.ghostVotes ?? {},
   journalEntries: () => G.journalEntries,
   evidenceDefs: () => G.evidenceDefs,
   createRoom: (solo) => void createRoom(presenceView, solo),
@@ -1322,6 +1323,10 @@ function startSession(transport: Transport): void {
       get ghostId() {
         return G.session?.match.ghostId;
       },
+      get match() {
+        return G.session?.match;
+      },
+      publishState: () => G.session?.publishState(),
     },
     player: {
       get selfId() {

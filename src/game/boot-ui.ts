@@ -43,13 +43,15 @@ export interface BootUiUi {
     totalGhosts?: number,
     hints?: string[],
     progress?: number,
+    votes?: Record<string, string>,
+    selfId?: string,
   ): void;
 }
 
-/** The session slice the chat and identify callbacks send through. */
+/** The session slice the chat, identify and vote callbacks send through. */
 export interface BootUiSession {
   chat(text: string, localId: string): void;
-  act(kind: 'identify', payload: { ghostId: string }): void;
+  act(kind: 'identify' | 'ghostVote', payload: { ghostId: string }): void;
 }
 
 /** The audio slice the first click on the world resumes. */
@@ -87,6 +89,8 @@ export interface BootUiView {
   selfId(): string;
   /** The night's ghost roster, as the deduction board reads it. */
   ghostRoster(): readonly DeducibleGhost[];
+  /** The team's votes so far, keyed by player id. */
+  ghostVotes(): Record<string, string>;
   /** The journal readings the board is given. */
   journalEntries(): JournalEntry[];
   /** The evidence definitions that name a reading. */
@@ -155,6 +159,11 @@ export function createBootUiCallbacks(view: BootUiView): UiHandlers {
       console.info('[umbra] identify submitted', ghostId, view.phase());
       view.session()?.act('identify', { ghostId });
     },
+    onVote: (ghostId) => {
+      // A ballot on the ghost: it travels to the host, which keeps one vote
+      // per investigator and publishes the tally for the debrief.
+      view.session()?.act('ghostVote', { ghostId });
+    },
     onOpenJournal: () => {
       // The board has buttons on it, and a locked pointer cannot press
       // them: the click goes to the canvas the lock is on. The mouse is
@@ -187,6 +196,8 @@ export function createBootUiCallbacks(view: BootUiView): UiHandlers {
           roster.length,
           hints,
           deductionProgress(roster, found),
+          view.ghostVotes(),
+          view.selfId(),
         );
       if (solved) {
         view.ui()?.toast(t('toast.identifiedGhost', { name: solved.name }));

@@ -167,6 +167,7 @@ const STATE_FIELDS = [
   'endedAt',
   'outcome',
   'resultReason',
+  'ghostVotes',
   'payout',
   'props',
   'flights',
@@ -515,6 +516,12 @@ export class GameSession {
           }
           this.match.journal = this.journal.list();
           if (this.match.payout) this.rekeyShare(this.match.payout, prev, id);
+          if (this.match.ghostVotes?.[prev] !== undefined) {
+            const votes = { ...this.match.ghostVotes };
+            votes[id] = votes[prev];
+            delete votes[prev];
+            this.match.ghostVotes = votes;
+          }
         }
         // Say who it is again, under the new name, and be told what the room is.
         this.sayHello();
@@ -595,6 +602,26 @@ export class GameSession {
         .slice(0, 256)
         .filter((d) => !!d && typeof d.id === 'string' && typeof d.open === 'boolean')
         .map((d) => ({ id: d.id, open: d.open }));
+    }
+    // Votes are copied at the boundary (wave 76): a joiner mutating its copy
+    // cannot corrupt the published object, and a hostile state is bounded to
+    // one short ghost id per player.
+    if (published.ghostVotes && typeof published.ghostVotes === 'object') {
+      const votesCopy: Record<string, string> = {};
+      let kept = 0;
+      for (const [id, ghostId] of Object.entries(published.ghostVotes)) {
+        if (kept >= 64) break;
+        if (
+          typeof ghostId !== 'string' ||
+          ghostId.length === 0 ||
+          ghostId.length > 64
+        ) {
+          continue;
+        }
+        votesCopy[id] = ghostId;
+        kept++;
+      }
+      this.match.ghostVotes = votesCopy;
     }
     // The journal arrives whole with the contract. The local record is rebuilt
     // from it, so the next reading does not wipe the night's evidence.
@@ -761,6 +788,7 @@ export class GameSession {
       endedAt: this.match.endedAt,
       outcome: this.match.outcome,
       resultReason: this.match.resultReason,
+      ghostVotes: this.match.ghostVotes ?? {},
       payout: this.match.payout,
       // Late-join prop fidelity (wave 66): carried only when present, so
       // lobby states stay byte-identical to before.
