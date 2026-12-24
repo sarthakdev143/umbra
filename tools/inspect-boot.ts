@@ -147,6 +147,192 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionActsSrc),
 );
 
+/* ------------------------------------- the extracted equipment-beat seam stays out */
+
+const equipmentBeat = await import('../src/game/equipment-beat.js');
+const equipmentBeatSrc = readFileSync(
+  repoPath('src', 'game', 'equipment-beat.ts'),
+  'utf8',
+);
+
+check(
+  'the equipment-beat seam is its own module, imported by the host, with no path back',
+  typeof equipmentBeat.updateEquipmentBeat === 'function' &&
+    typeof equipmentBeat.resetCrucifixSpent === 'function' &&
+    /from ['"]\.\/game\/equipment-beat(?:\.js)?['"]/.test(source) &&
+    /updateEquipmentBeat\(equipmentBeatView, dt\)/.test(source) &&
+    /resetCrucifixSpent\(\)/.test(source) &&
+    !/function (?:updateEquipmentBeat|reportCrucifixSpent|resetCrucifixSpent)\b/.test(
+      source,
+    ) &&
+    !/\bcrucifixUp\b/.test(source) &&
+    !/\bG\./.test(equipmentBeatSrc) &&
+    equipmentBeatSrc.includes('syncHeldTool(') &&
+    equipmentBeatSrc.includes('equipmentContext(view.equipmentContextView())') &&
+    equipmentBeatSrc.includes('takeGhostReading') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(equipmentBeatSrc),
+);
+
+{
+  type View = Parameters<typeof equipmentBeat.updateEquipmentBeat>[0];
+  const calls: string[] = [];
+  let playerCarrying: string | null = null;
+  const player = {
+    get carrying() {
+      return playerCarrying;
+    },
+    set carrying(value: string | null) {
+      playerCarrying = value;
+      calls.push('mirror:' + value);
+    },
+    yaw: 0,
+    pitch: 0,
+    crouch: false,
+    speed: 0,
+    dead: false,
+  };
+  let holder: { x: number; y: number; z: number } | null = { x: 0, y: 0, z: 0 };
+  let host = true;
+  let reading: {
+    evidence: string;
+    tool: string;
+    value: number;
+    label: string;
+    unreliable?: boolean;
+  } | null = {
+    evidence: 'salt',
+    tool: 'salt',
+    value: 1,
+    label: 'Salt disturbed',
+    unreliable: true,
+  };
+  let readingPulls = 0;
+  const sent: string[] = [];
+  const contextView = {
+    selfId: () => 'self',
+    camera: () => ({ rotation: { x: 0, y: 0 } }),
+    ghostPos: () => null,
+    ghostVisibleToCamera: () => false,
+    ghostEvidence: () => undefined,
+    player: () => ({
+      position: { x: 0, y: 0, z: 0 },
+      flashlightOn: false,
+      sanity: 100,
+    }),
+    signalsFor: () => undefined,
+    tier: () => undefined,
+    random: () => 0.5,
+    lineOfSight: () => true,
+    spend: () => false,
+    emit: () => undefined,
+    smudge: () => undefined,
+    sendAct: () => undefined,
+    restoreSanity: () => false,
+  } as unknown as ReturnType<View['equipmentContextView']>;
+  const view: View = {
+    player: () => player,
+    camera: () => {
+      calls.push('sync');
+      return null;
+    },
+    phase: () => 'in_game',
+    equipment: () => ({
+      carrying: 'emf',
+      get holderPosition() {
+        return holder;
+      },
+      tick: () => {
+        calls.push('tick');
+      },
+      takeGhostReading: () => {
+        readingPulls++;
+        calls.push('read');
+        return reading;
+      },
+    }),
+    equipmentContextView: () => {
+      calls.push('context');
+      return contextView;
+    },
+    transport: () => ({
+      isHost: host,
+      send: (_target, msg) => {
+        calls.push('send');
+        sent.push(msg.kind + ':' + msg.payload.down);
+      },
+    }),
+    selfId: () => 'self',
+    recordEvidence: (evidence, tool, value, playerId, unreliable) => {
+      calls.push(`record:${evidence}:${tool}:${value}:${playerId}:${unreliable}`);
+    },
+    toast: (text) => {
+      calls.push('toast:' + text);
+    },
+  };
+
+  equipmentBeat.resetCrucifixSpent();
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  check(
+    'the equipment beat mirrors carrying, syncs the held tool, ticks, then drains a reading',
+    playerCarrying === 'emf' &&
+      calls.join('|') ===
+        'mirror:emf|sync|context|tick|read|record:salt:salt:1:self:true|toast:Salt disturbed' &&
+      readingPulls === 1,
+    calls.join('|'),
+  );
+
+  host = false;
+  calls.length = 0;
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  check(
+    'only the host drains ghost readings',
+    readingPulls === 1 &&
+      !calls.includes('read') &&
+      !calls.some((call) => call.startsWith('record:') || call.startsWith('toast:')),
+    calls.join('|'),
+  );
+
+  reading = null;
+  holder = null;
+  calls.length = 0;
+  sent.length = 0;
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  const sentOnce = sent.join('|') === 'crucifix:true';
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  check(
+    'the crucifix report sends once when a non-host puts the crucifix away',
+    sentOnce && sent.length === 1,
+    sent.join('|'),
+  );
+
+  host = false;
+  holder = { x: 0, y: 0, z: 0 };
+  sent.length = 0;
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  equipmentBeat.resetCrucifixSpent();
+  holder = null;
+  calls.length = 0;
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  check(
+    'the new-contract reset clears the raised state so fresh equipment stays quiet',
+    sent.length === 0 && !calls.includes('send'),
+    sent.join('|') + ' / ' + calls.join('|'),
+  );
+
+  host = true;
+  holder = { x: 0, y: 0, z: 0 };
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  holder = null;
+  sent.length = 0;
+  equipmentBeat.updateEquipmentBeat(view, 1 / 60);
+  check(
+    'the host does not send itself a crucifix spent message',
+    sent.length === 0,
+    sent.join('|'),
+  );
+  equipmentBeat.resetCrucifixSpent();
+}
+
 /* ------------------------------------- the extracted held-tool seam stays out */
 
 const heldTool = await import('../src/game/held-tool.js');
@@ -156,7 +342,7 @@ check(
   typeof heldTool.syncHeldTool === 'function' &&
     typeof heldTool.clearHeldTool === 'function' &&
     typeof heldTool.disposeGroup === 'function' &&
-    /from ['"]\.\/game\/held-tool(?:\.js)?['"]/.test(source) &&
+    /from ['"]\.\/held-tool(?:\.js)?['"]/.test(equipmentBeatSrc) &&
     !/function syncHeldTool\b/.test(source) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(heldToolSrc),
 );

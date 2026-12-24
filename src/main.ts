@@ -52,6 +52,11 @@ import { updateThePicture, type PictureView } from './game/picture';
 import { updatePerfHud, type PerfHudView } from './game/perf-hud';
 import { cullLights, governQuality, type GovernorBeatView } from './game/governor-beat';
 import {
+  resetCrucifixSpent,
+  updateEquipmentBeat,
+  type EquipmentBeatView,
+} from './game/equipment-beat';
+import {
   POSE_KEY,
   publishPose,
   rescueFallenPlayer,
@@ -60,7 +65,6 @@ import {
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
-import { syncHeldTool } from './game/held-tool';
 import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
 import { leaveRoom, returnToTruck } from './game/teardown';
 import {
@@ -2253,7 +2257,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // Equipment loadout.
   G.equipment = createEquipmentSystem();
   // A new contract is a new investigator: no crucifix is raised yet.
-  crucifixUp = false;
+  resetCrucifixSpent();
   // The truck hands out the kit: the nine tools the investigator starts
   // with, and the crucifix that holds a hunting ghost off. The tool that
   // holds a hunting ghost off belongs to every investigator, because the
@@ -3020,34 +3024,6 @@ function spawnBots(): void {
 }
 
 /**
- * True while this machine's crucifix is raised.
- *
- * The local crucifix burns down on its own clock, near the ghost, and the
- * host is where the ghost lives: the host's list of raised crucifixes is
- * what holds the ghost off, so the host has to be told when one of them is
- * spent.
- */
-let crucifixUp = false;
-
-/**
- * Tell the host when this machine's crucifix is spent.
- *
- * The local crucifix burns down when the ghost comes within reach of it, and
- * the holder is left with nothing. The host holds the raised crucifixes of
- * the whole team, so the host has to hear about it: otherwise it goes on
- * protecting a spot nobody is holding, and the ghost is held off by a tool
- * that was put away minutes ago.
- */
-function reportCrucifixSpent(): void {
-  const up = G.equipment?.holderPosition != null;
-  if (up === crucifixUp) return;
-  crucifixUp = up;
-  if (up) return;
-  if (G.transport?.isHost) return;
-  G.transport?.send('all', { t: 'act', kind: 'crucifix', payload: { down: true } });
-}
-
-/**
  * Take an investigator's raised crucifix off the host's list.
  *
  * The list holds what the investigators are holding right now. A crucifix
@@ -3397,6 +3373,21 @@ const posePublishView: PosePublishView = {
   },
 };
 
+/** The host state the equipment beat reads: live reads, transport gates and sinks. */
+const equipmentBeatView: EquipmentBeatView = {
+  player: () => G.player,
+  camera: () => G.render?.camera,
+  phase: () => G.phase,
+  equipment: () => G.equipment,
+  equipmentContextView: () => equipmentView,
+  transport: () => G.transport,
+  selfId: () => G.selfId,
+  recordEvidence: (evidence, tool, value, playerId, unreliable) => {
+    G.session?.recordEvidence(evidence, tool, value, playerId, unreliable);
+  },
+  toast: (text) => G.ui?.toast(text),
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3500,43 +3491,7 @@ function frame(now: number): void {
     // receiving the players and the events instead of freezing.
     if (G.transport?.isHost) updateHostGhost(ghostBeatView, dt);
 
-    // Equipment keeps running so the EMF needle and the thermometer stay live.
-    // The frame the other players receive says what this one is holding, so a
-    // ghost can react to the tools in their hands.
-    if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
-    syncHeldTool(
-      {
-        camera: G.render?.camera,
-        phase: G.phase,
-        carrying: G.equipment?.carrying ?? null,
-        player: G.player,
-      },
-      dt,
-    );
-
-    G.equipment?.tick(dt, equipmentContext(equipmentView));
-
-    // The crucifix burns down near the ghost, and the host holds the raised
-    // crucifixes of the whole team: the host has to be told when this one is
-    // spent.
-    reportCrucifixSpent();
-
-    // A tell the ghost left itself: the salt it scattered, the flame it put
-    // out. The host is the only machine that simulates the ghost, so it is
-    // the only one that can see them happen.
-    if (G.transport?.isHost) {
-      const reading = G.equipment?.takeGhostReading?.();
-      if (reading) {
-        G.session?.recordEvidence(
-          reading.evidence,
-          reading.tool,
-          reading.value,
-          G.selfId,
-          reading.unreliable,
-        );
-        G.ui?.toast(reading.label);
-      }
-    }
+    updateEquipmentBeat(equipmentBeatView, dt);
 
     updateFrameParts(framePartsView, dt);
 
