@@ -30,7 +30,11 @@
  * Usage: node tools/run-inspect.mjs tools/inspect-governor.ts
  */
 
+import { readFileSync } from 'node:fs';
 import { RenderSystem } from '../src/render/renderer.js';
+import { repoPath } from './repo-root.js';
+import * as governorBeat from '../src/game/governor-beat.js';
+import { t } from '../src/game/text/index.js';
 import {
   AdaptiveQuality,
   ADAPT_COOLDOWN_MS,
@@ -367,6 +371,86 @@ check(
   RENDER_SCALE_STEP > 0 && MIN_RENDER_SCALE > 0 && MIN_RENDER_SCALE < 1,
   'step ' + RENDER_SCALE_STEP + ', floor ' + MIN_RENDER_SCALE,
 );
+
+/* ------------------------------------------- the lowered-quality toast is in-game only */
+
+const governorSource = readFileSync(
+  repoPath('src', 'game', 'governor-beat.ts'),
+  'utf8',
+).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+const mainSource = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const governorViewAt = mainSource.indexOf('const governorBeatView');
+const governorViewCode = mainSource
+  .slice(governorViewAt, mainSource.indexOf('};', governorViewAt))
+  .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+const gateAt = governorSource.indexOf('view.inGame?.() === false');
+check(
+  'the lowered-quality toasts are gated to a match, applied on every screen',
+  gateAt >= 0 &&
+    governorSource.indexOf('applyAction(render, action)') < gateAt &&
+    gateAt < governorSource.indexOf("t('toast.resolutionLowered')") &&
+    governorViewCode.includes("inGame: () => G.phase === 'in_game'"),
+  'gate at ' + gateAt + ', view ' + governorViewCode.replace(/\s+/g, ' '),
+);
+
+{
+  type BeatView = Parameters<typeof governorBeat.governQuality>[0];
+  const beatRig = makeRig('high');
+  const beatToasts: string[] = [];
+  let beatInGame = false;
+  const beatView: BeatView = {
+    render: () => beatRig.system,
+    reading: () => beatRig.meter.latestReading(),
+    levelLights: () => [],
+    cameraPosition: () => null,
+    toast: (text) => beatToasts.push(text),
+    governor: () => beatRig.governor,
+    inGame: () => beatInGame,
+  };
+  const menuStartScale = beatRig.system.getRenderScale();
+  let menuAction: QualityAction | null = null;
+  for (let i = 0; i < 400 && menuAction === null; i += 1) {
+    clock.now += SLOW_MS;
+    frameClock.at += SLOW_MS;
+    beatRig.meter.beginFrame(frameClock.at);
+    beatRig.meter.endFrame();
+    menuAction = governorBeat.governQuality(beatView);
+  }
+  const menuScale = beatRig.system.getRenderScale();
+  settle(beatRig);
+  beatInGame = true;
+  let inGameAction: QualityAction | null = null;
+  for (let i = 0; i < 400 && inGameAction === null; i += 1) {
+    clock.now += SLOW_MS;
+    frameClock.at += SLOW_MS;
+    beatRig.meter.beginFrame(frameClock.at);
+    beatRig.meter.endFrame();
+    inGameAction = governorBeat.governQuality(beatView);
+  }
+  const inGameToast =
+    inGameAction?.kind === 'quality'
+      ? t('toast.graphicsLowered')
+      : t('toast.resolutionLowered');
+  check(
+    'a menu drop is silent and the next drop in a match toasts',
+    menuAction !== null &&
+      menuScale < menuStartScale &&
+      inGameAction !== null &&
+      beatToasts.length === 1 &&
+      beatToasts[0] === inGameToast,
+    'menu ' +
+      (menuAction ? menuAction.kind : 'none') +
+      ', scale ' +
+      menuStartScale.toFixed(2) +
+      ' -> ' +
+      menuScale.toFixed(2) +
+      ', in-game ' +
+      (inGameAction ? inGameAction.kind : 'none') +
+      ', toasts [' +
+      beatToasts.join(' | ') +
+      ']',
+  );
+}
 
 /* --------------------------------------------------------------- the report */
 

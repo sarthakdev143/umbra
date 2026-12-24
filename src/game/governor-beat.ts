@@ -45,6 +45,11 @@ export interface GovernorBeatView {
   cameraPosition(): Vector3 | null | undefined;
   /** Tell the player why the picture changed. */
   toast(text: string): void;
+  /**
+   * True while a match is on screen; a lowered picture elsewhere is silent.
+   * Left out, the toast is not gated.
+   */
+  inGame?(): boolean;
   /** The governor built against the renderer, when one is built. */
   governor(): AdaptiveQuality | null | undefined;
 }
@@ -78,6 +83,9 @@ function applyQualityAction(view: GovernorBeatView, action: QualityAction): void
   applyAction(render, action);
   const scaleAfter = render.getRenderScale();
   const qualityAfter = render.getQuality();
+  // The menu and results screens keep the protection but stay quiet; the
+  // next change in a match still tells the player.
+  if (view.inGame?.() === false) return;
   // Something was given up, so the player is told: the picture is softer now
   // and they should know why. Nothing is said when it is given back.
   if (scaleAfter < scaleBefore) {

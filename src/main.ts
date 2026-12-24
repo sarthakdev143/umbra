@@ -2080,6 +2080,7 @@ const governorBeatView: GovernorBeatView = {
   levelLights: () => G.levelLights,
   cameraPosition: () => G.render?.camera.position,
   toast: (text) => G.ui?.toast(text),
+  inGame: () => G.phase === 'in_game',
   governor: () => governor,
 };
 
