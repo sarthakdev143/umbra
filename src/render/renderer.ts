@@ -119,7 +119,19 @@ export const BEAM_NEAR = 0.6;
 export const BEAM_NEAR_FADE = 1.2;
 
 /** The beam's opacity where it is brightest. */
-export const BEAM_OPACITY = 0.1;
+export const BEAM_OPACITY = 0.06;
+
+/**
+ * How much of the authored ambient fill survives with the torch off.
+ *
+ * 0.04 takes the renderer's 1.35 fill to ~0.05 and a level's 0.22 ambient
+ * to ~0.009: moonlight through glass, not a reading light. The torch beam
+ * (16 candela spotlight, penumbra 0.9) then carries the room on its own,
+ * with falloff instead of the old hard disc. Re-derive from the CI
+ * dark-room capture (tools/capture-shots.mjs 14-dark-room, mean luma
+ * <= 12/255 and <= 1/4 of torch-on) once it runs.
+ */
+export const TORCH_OFF_AMBIENT_SCALE = 0.04;
 
 /**
  * The alpha the beam's shader computes, as the expression it computes it with.
@@ -236,6 +248,14 @@ export class RenderSystem {
   readonly torchSpill: THREE.PointLight;
   /** The visible cone of the torch, parented to the camera. */
   readonly torchBeam: THREE.Mesh;
+  /**
+   * The renderer's own moon fill. Its authored intensity is remembered so
+   * setTorchLit can grade it: torch on keeps the fill, torch off collapses
+   * it to a moon-through-glass level (see TORCH_OFF_AMBIENT_SCALE).
+   */
+  private ambientFill: THREE.HemisphereLight;
+  private ambientFillAuthored = 1.35;
+  private torchLit = true;
 
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -437,8 +457,44 @@ export class RenderSystem {
     // Soft moon fill so interiors stay readable without flattening the darkness.
     // A dim moonlit fill so the interior is readable without flattening the darkness.
     const hemi = new THREE.HemisphereLight(0x5f7fb5, 0x14100b, 1.35);
+    this.ambientFill = hemi;
     this.scene.add(hemi);
     this.scene.add(this.camera);
+  }
+
+  /**
+   * Grade the ambient fill for the torch state.
+   *
+   * The sanity design presumes darkness is dangerous and visible — but the
+   * old rig left hemisphere 1.35 and the level ambient burning with the
+   * torch off, so shot 08 (torch off) was a readable room and the horror
+   * lighting never actually turned off (CRITIQUE ship-blocker 2). Torch on:
+   * authored fill, the room reads. Torch off: fill collapses to
+   * TORCH_OFF_AMBIENT_SCALE — moon spill through glass only — and the level
+   * hemisphere (by its `level:hemi` name) follows the same scale, so an
+   * unlit interior is near-black and the beam is the player's light again.
+   * Exposure never compensates: it stays where the quality profile put it.
+   *
+   * Idempotent and allocation-free per call; the controller calls it only
+   * when the torch state actually changes.
+   */
+  setTorchLit(lit: boolean): void {
+    if (this.torchLit === lit) return;
+    this.torchLit = lit;
+    this.ambientFill.intensity =
+      this.ambientFillAuthored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
+    const levelHemi = this.scene.getObjectByName('level:hemi');
+    if (levelHemi instanceof THREE.HemisphereLight) {
+      const authored = levelHemi.userData.authoredIntensity as number | undefined;
+      if (authored !== undefined) {
+        levelHemi.intensity = authored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
+      }
+    }
+  }
+
+  /** Whether the torch is currently grading the ambient fill. */
+  get torchIsLit(): boolean {
+    return this.torchLit;
   }
 
   async init(

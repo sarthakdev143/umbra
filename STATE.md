@@ -710,9 +710,9 @@ profiling, Gameplay proximity swing).
   remaining lanes (darkness, UI R2 after quota-death relaunch, net
   VAL-042/044) unfinished.
 - New lanes launched 2026-12-24 night to hold ≥6: equipment device meshes
-  + evidence decals (new `src/game/equipment/meshes.ts`), crate-free
-  objective placement root fix (`src/game/contracts/**`), investigator
-  avatar rebuild (`src/game/player/avatar.ts`).
+  - evidence decals (new `src/game/equipment/meshes.ts`), crate-free
+    objective placement root fix (`src/game/contracts/**`), investigator
+    avatar rebuild (`src/game/player/avatar.ts`).
 - Commits this campaign (all coordinator-reviewed + gate-run before commit):
   dec07ba ghost+bots, dbd3475 rooms, d968497 bone, ff8d069 audio,
   a6a0e74 props, 36969e7 avatar, 22e73d2 net e2e fixes, f81f084 relay
@@ -746,8 +746,7 @@ profiling, Gameplay proximity swing).
   shares ($353 correct, wallet deltas passed in CI). VAL-044: fixed yaw
   faced a doorway so KeyE toggled the door (usePrompt precedence verified
   main.ts:5863-5882); test now waits prompt redraw, turns to crucifix
-  prompt, asserts it, polls holderPosition. Deep suite green in run
-  51376558325. Committed `22e73d2` (tsc e2e/eslint/prettier by coordinator).
+  prompt, asserts it, polls holderPosition. Deep suite green in run 51376558325. Committed `22e73d2` (tsc e2e/eslint/prettier by coordinator).
 - Relay committed `f81f084`: all 4 STATE claims ALREADY-FIXED (HMAC room
   tokens + server-stamped `from`, synchronous rejoin replacement, sweep
   reaps pre-join, 256 KiB backlog cap); lane added proof checks +

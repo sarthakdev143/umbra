@@ -1451,5 +1451,8 @@ export function applyLevelAtmosphere(scene: THREE.Scene, level: LevelData): void
   if (hemi instanceof THREE.HemisphereLight) {
     hemi.intensity = level.atmosphere.ambientIntensity;
     hemi.color.setHex(level.atmosphere.ambientColor);
+    // Remembered so RenderSystem.setTorchLit can grade this fill with the
+    // torch state (torch off collapses it; see renderer.ts).
+    hemi.userData.authoredIntensity = level.atmosphere.ambientIntensity;
   }
 }

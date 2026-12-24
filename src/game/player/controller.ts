@@ -362,6 +362,13 @@ export class PlayerController {
       this.battery = Math.max(0, this.battery - this.batteryDrain * dt);
       if (this.battery <= 0) this.flashlightOn = false;
     }
+    // The room grades with the torch: off collapses the ambient fill so
+    // darkness is actually dark (renderer.setTorchLit is idempotent, so
+    // calling it per frame costs one comparison). Guarded because the
+    // inspector's render fake predates the method; production always has it.
+    if (typeof this.render.setTorchLit === 'function') {
+      this.render.setTorchLit(this.flashlightOn && !this.dead);
+    }
     const light = this.render.flashlight;
     light.visible = this.flashlightOn && !this.dead;
     // The beam dims and narrows as the battery drains.
