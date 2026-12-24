@@ -344,7 +344,7 @@ const nan = render.getDread();
 render.setDread(0.4);
 const mid = render.getDread();
 const rendererSource = readFileSync(repoPath('src', 'render', 'renderer.ts'), 'utf8');
-const mainSource = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const pictureSource = readFileSync(repoPath('src', 'game', 'picture.ts'), 'utf8');
 const gradeStart = rendererSource.indexOf('private updateGrade');
 const gradeBlock = rendererSource.slice(
   gradeStart,
@@ -364,8 +364,8 @@ gradeCheck(
 );
 gradeCheck(
   'the game wires sanity into the grade every frame',
-  mainSource.includes('render.setDread(1 - sanity / 100)'),
-  'main.ts updateThePicture calls render.setDread(1 - sanity / 100)',
+  pictureSource.includes('render.setDread(1 - sanity / 100)'),
+  'picture.ts updateThePicture calls render.setDread(1 - sanity / 100)',
 );
 if (gradeFailures > 0) {
   console.error('FAIL: ' + gradeFailures + ' grade mapping check(s) failed.');

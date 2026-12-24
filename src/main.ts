@@ -58,6 +58,7 @@ import {
   type RemoteAvatarsView,
 } from './game/remote-avatars';
 import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
+import { updateThePicture, type PictureView } from './game/picture';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -3304,36 +3305,6 @@ function governQuality(): QualityAction | null {
   return action;
 }
 
-/**
- * What the picture does when the investigator's fear changes.
- *
- * The hunt arriving and the investigator going down are the two moments the
- * game needs to say something with light.
- */
-const fearState = { mode: '', dead: false };
-
-/**
- * Let the picture show the fear.
- *
- * The colour grade follows the investigator's sanity: the corners close in,
- * the colours bleed apart and the image warps as the sanity goes. The hunt
- * arriving and the investigator dying both flash the screen.
- */
-function updateThePicture(): void {
-  const render = G.render;
-  if (!render) return;
-  const sanity = G.player ? Math.max(0, Math.min(100, G.player.sanity)) : 100;
-  render.setDread(1 - sanity / 100);
-
-  const mode = G.ghostState?.mode ?? '';
-  if (mode === 'hunt' && fearState.mode !== 'hunt') render.triggerFlash(0.26);
-  fearState.mode = mode;
-
-  const dead = !!G.player?.dead;
-  if (dead && !fearState.dead) render.triggerFlash(0.5);
-  fearState.dead = dead;
-}
-
 function updatePerf(now: number): void {
   if (now - perfAt < 250) return;
   perfAt = now;
@@ -3467,6 +3438,13 @@ const floorPlanView: FloorPlanView = {
   },
 };
 
+/** The host state the picture beat reads: live reads and the render sinks. */
+const pictureView: PictureView = {
+  render: () => G.render,
+  player: () => G.player,
+  ghostState: () => G.ghostState,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3489,7 +3467,7 @@ function frame(now: number): void {
   // timer and interpolates the investigators between the frames the wire
   // delivers, so the ghost moves smoothly instead of jumping.
   G.session?.advance(dt);
-  updateThePicture();
+  updateThePicture(pictureView);
   updateFloorPlan(floorPlanView);
   G.thrown?.update(dt);
   updateDoors(dt, G.player?.position);

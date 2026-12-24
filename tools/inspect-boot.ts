@@ -826,6 +826,118 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted picture seam stays out */
+
+const picture = await import('../src/game/picture.js');
+const pictureSrc = readFileSync(repoPath('src', 'game', 'picture.ts'), 'utf8');
+check(
+  'the picture seam is its own module, imported by the host, with no path back',
+  typeof picture.updateThePicture === 'function' &&
+    /from ['"]\.\/game\/picture(?:\.js)?['"]/.test(source) &&
+    /updateThePicture\(pictureView\)/.test(source) &&
+    !/function updateThePicture\b/.test(source) &&
+    !/\bfearState\b/.test(source) &&
+    !/\bG\./.test(pictureSrc) &&
+    pictureSrc.includes("const fearState = { mode: '', dead: false }") &&
+    pictureSrc.includes('render.setDread(1 - sanity / 100)') &&
+    pictureSrc.includes('render.triggerFlash(0.26)') &&
+    pictureSrc.includes('render.triggerFlash(0.5)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(pictureSrc),
+);
+
+{
+  type View = Parameters<typeof picture.updateThePicture>[0];
+  const calls: string[] = [];
+  const render = {
+    setDread: (value: number) => calls.push('dread:' + value),
+    triggerFlash: (amount: number) => calls.push('flash:' + amount),
+  };
+  let hasRender = true;
+  let player: { sanity: number; dead: boolean } | null = { sanity: 100, dead: false };
+  let ghost: { mode?: string } | null = { mode: '' };
+  const view: View = {
+    render: () => (hasRender ? render : null),
+    player: () => player,
+    ghostState: () => ghost,
+  };
+
+  hasRender = false;
+  picture.updateThePicture(view);
+  const skipped = calls.length === 0;
+  hasRender = true;
+
+  calls.length = 0;
+  player = { sanity: 30, dead: false };
+  picture.updateThePicture(view);
+  const low = calls.join('|');
+  calls.length = 0;
+  player = { sanity: 150, dead: false };
+  picture.updateThePicture(view);
+  const high = calls.join('|');
+  calls.length = 0;
+  player = { sanity: -20, dead: false };
+  picture.updateThePicture(view);
+  const clampedLow = calls.join('|');
+  calls.length = 0;
+  player = null;
+  picture.updateThePicture(view);
+  const absent = calls.join('|');
+  check(
+    'dread follows sanity (clamped 0..100, missing player reads steady) and skips without a renderer',
+    skipped &&
+      low === 'dread:0.7' &&
+      high === 'dread:0' &&
+      clampedLow === 'dread:1' &&
+      absent === 'dread:0',
+    [skipped, low, high, clampedLow, absent].join(' / '),
+  );
+
+  calls.length = 0;
+  player = { sanity: 100, dead: false };
+  ghost = null;
+  picture.updateThePicture(view);
+  calls.length = 0;
+  ghost = { mode: 'hunt' };
+  picture.updateThePicture(view);
+  picture.updateThePicture(view);
+  const hunt = calls.join('|');
+  calls.length = 0;
+  ghost = { mode: '' };
+  picture.updateThePicture(view);
+  calls.length = 0;
+  ghost = { mode: 'hunt' };
+  picture.updateThePicture(view);
+  const rehunt = calls.join('|');
+  check(
+    'the hunt arriving flashes once per entry, not on every frame while it stays',
+    hunt === 'dread:0|flash:0.26|dread:0' && rehunt === 'dread:0|flash:0.26',
+    hunt + ' / ' + rehunt,
+  );
+
+  calls.length = 0;
+  player = { sanity: 100, dead: false };
+  ghost = { mode: '' };
+  picture.updateThePicture(view);
+  calls.length = 0;
+  player = { sanity: 100, dead: true };
+  picture.updateThePicture(view);
+  picture.updateThePicture(view);
+  const dead = calls.join('|');
+  calls.length = 0;
+  player = { sanity: 100, dead: false };
+  picture.updateThePicture(view);
+  calls.length = 0;
+  player = { sanity: 100, dead: true };
+  ghost = { mode: 'hunt' };
+  picture.updateThePicture(view);
+  const both = calls.join('|');
+  check(
+    'going down flashes once per death, after the hunt flash in the same frame',
+    dead === 'dread:0|flash:0.5|dread:0' && both === 'dread:0|flash:0.26|flash:0.5',
+    dead + ' / ' + both,
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
