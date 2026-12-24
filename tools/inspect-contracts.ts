@@ -1158,6 +1158,7 @@ function functionBody(source: string, name: string): string {
 const mainSource = readFileSync('src/main.ts', 'utf8');
 const contractPublishSource = readFileSync('src/game/contract-publish.ts', 'utf8');
 const startMatchSource = readFileSync('src/game/start-match.ts', 'utf8');
+const startMatchTailSource = readFileSync('src/game/start-match-tail.ts', 'utf8');
 const startMatch = functionBody(mainSource, 'startMatch');
 const prepareMatch = functionBody(startMatchSource, 'prepareStartMatch');
 const enterMatch = functionBody(mainSource, 'enterMatch');
@@ -1167,12 +1168,27 @@ const placementFor = functionBody(contractPublishSource, 'placementFor');
 const askedAt = prepareMatch.indexOf('generateContract(');
 const preparedAt = startMatch.indexOf('prepareStartMatch(');
 const enteredAt = startMatch.indexOf('enterMatch(');
+const tailAt = startMatch.indexOf('runStartMatchTail(');
 check(
   'the host asks for a contract before the night starts',
-  askedAt >= 0 && preparedAt >= 0 && enteredAt > 0 && preparedAt < enteredAt,
-  askedAt >= 0 && preparedAt >= 0 && preparedAt < enteredAt
+  askedAt >= 0 &&
+    preparedAt >= 0 &&
+    enteredAt > 0 &&
+    preparedAt < enteredAt &&
+    tailAt > enteredAt,
+  askedAt >= 0 && preparedAt >= 0 && preparedAt < enteredAt && tailAt > enteredAt
     ? 'the contract is asked for first and the match is entered after it'
     : 'the host asks for no contract, or enters the match without one',
+);
+
+// The tail after entry creates the ghost, resets the night and publishes it.
+const tailGhostAt = startMatchTailSource.indexOf('if (def)');
+const tailPhaseAt = startMatchTailSource.indexOf("session.match.phase = 'in_game'");
+const tailPublishAt = startMatchTailSource.indexOf('session.publishState()');
+check(
+  'the host creates the ghost and resets the night only after the building is entered',
+  tailGhostAt >= 0 && tailPhaseAt > tailGhostAt && tailPublishAt > tailPhaseAt,
+  'the tail runs ghost creation, the night reset and publication in order',
 );
 
 // A refused contract has to stop the night: the lobby says why, the funnel

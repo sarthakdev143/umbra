@@ -992,6 +992,7 @@ check(
 
 const frameAudio = await import('../src/game/frame-audio.js');
 const frameAudioSrc = readFileSync(repoPath('src', 'game', 'frame-audio.ts'), 'utf8');
+const frameHeadSrc = readFileSync(repoPath('src', 'game', 'frame-head.ts'), 'utf8');
 check(
   'the frame-audio seam is its own module, imported by the host, with no path back',
   typeof frameAudio.updateAudio === 'function' &&
@@ -999,7 +1000,7 @@ check(
     typeof frameAudio.startRespawn === 'function' &&
     typeof frameAudio.clearRespawn === 'function' &&
     /from ['"]\.\/game\/frame-audio(?:\.js)?['"]/.test(source) &&
-    /updateAudio\(frameAudioView, dt\)/.test(source) &&
+    /updateAudio\(view\.audio\(\), dt\)/.test(frameHeadSrc) &&
     !/function updateAudio\b/.test(source) &&
     !/function footstepSurface\b/.test(source) &&
     !/\bstepAccum\b/.test(source) &&
@@ -1448,7 +1449,7 @@ check(
   'the floor-plan seam is its own module, imported by the host, with no path back',
   typeof floorPlan.updateFloorPlan === 'function' &&
     /from ['"]\.\/game\/floor-plan-sync(?:\.js)?['"]/.test(source) &&
-    /updateFloorPlan\(floorPlanView\)/.test(source) &&
+    /updateFloorPlan\(view\.floorPlan\(\)\)/.test(frameHeadSrc) &&
     !/function updateFloorPlan\b/.test(source) &&
     !/\bghostSighting\b/.test(source) &&
     !/\bG\./.test(floorPlanSrc) &&
@@ -1598,7 +1599,7 @@ check(
   'the picture seam is its own module, imported by the host, with no path back',
   typeof picture.updateThePicture === 'function' &&
     /from ['"]\.\/game\/picture(?:\.js)?['"]/.test(source) &&
-    /updateThePicture\(pictureView\)/.test(source) &&
+    /updateThePicture\(view\.picture\(\)\)/.test(frameHeadSrc) &&
     !/function updateThePicture\b/.test(source) &&
     !/\bfearState\b/.test(source) &&
     !/\bG\./.test(pictureSrc) &&
@@ -1710,7 +1711,7 @@ check(
   'the perf-hud seam is its own module, imported by the host, with no path back',
   typeof perfHud.updatePerfHud === 'function' &&
     /from ['"]\.\/game\/perf-hud(?:\.js)?['"]/.test(source) &&
-    /updatePerfHud\(perfHudView, now\)/.test(source) &&
+    /updatePerfHud\(view\.perfHud\(\), now\)/.test(frameHeadSrc) &&
     !/function updatePerf(?:Hud)?\b/.test(source) &&
     !/\bperfOn\b/.test(source) &&
     !/\bperfAt\b/.test(source) &&
@@ -1833,7 +1834,7 @@ check(
   typeof governorBeat.governQuality === 'function' &&
     typeof governorBeat.cullLights === 'function' &&
     /from ['"]\.\/game\/governor-beat(?:\.js)?['"]/.test(source) &&
-    /cullLights\(governorBeatView\)/.test(source) &&
+    /cullLights\(view\.governor\(\)\)/.test(frameHeadSrc) &&
     /governor: \(\) => governorBeatView/.test(source) &&
     /governQuality\(view\.governor\(\)\)/.test(frameTailSrc) &&
     !/function (?:governQuality|applyQualityAction|cullLights)\b/.test(source) &&
@@ -3242,12 +3243,44 @@ const actionsSrc = readFileSync(repoPath('src', 'game', 'actions.ts'), 'utf8');
 check(
   'the action-dispatch seam is its own module, imported by the host, with no path back',
   typeof actions.handleActions === 'function' &&
-    /from ['"]\.\/game\/actions(?:\.js)?['"]/.test(source) &&
+    /from ['"]\.\/actions(?:\.js)?['"]/.test(frameHeadSrc) &&
     !/function handleActions\b/.test(source) &&
-    /handleActions\(\{/.test(source) &&
+    !/function handleActions\b/.test(frameHeadSrc) &&
+    /handleActions\(\{/.test(frameHeadSrc) &&
     !/\bG\./.test(actionsSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(actionsSrc),
 );
+
+/* ------------------------------------- the extracted frame-head seam stays out */
+
+{
+  const headAt = (needle: string): number => frameHeadSrc.indexOf(needle);
+  const meterAt = headAt('view.meter().beginFrame(now)');
+  const physicsAt = headAt('view.physics()?.stepWorld(dt)');
+  const audioAt = headAt('updateAudio(view.audio(), dt)');
+  const actionsAt = headAt('handleActions({');
+  const gateAt = headAt(
+    "if (view.phase() !== 'in_game' || view.ui()?.isPaused()) return null;",
+  );
+  const elapsedAt = headAt('view.addContractElapsed(dt)');
+  check(
+    'the frame-head seam is its own module, imported by the host, with no path back',
+    typeof (await import('../src/game/frame-head.js')).runFrameHead === 'function' &&
+      /from ['"]\.\/game\/frame-head(?:\.js)?['"]/.test(source) &&
+      /runFrameHead\(frameHeadView, now\)/.test(source) &&
+      !/function runFrameHead\b/.test(source) &&
+      !/\bG\./.test(frameHeadSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(frameHeadSrc) &&
+      meterAt >= 0 &&
+      gateAt > meterAt &&
+      elapsedAt > gateAt &&
+      physicsAt > elapsedAt &&
+      audioAt > physicsAt &&
+      actionsAt > audioAt &&
+      frameHeadSrc.includes('const dt = Math.min(0.05, raw)') &&
+      frameHeadSrc.includes('return dt;'),
+  );
+}
 
 /* ------------------------------------- the carried-tools seam stays out */
 
@@ -3891,7 +3924,8 @@ check(
   'the finish-match seam is its own module, imported by the host, with no path back',
   typeof finishMatchSeam.finishMatch === 'function' &&
     /from ['"]\.\/game\/finish-match(?:\.js)?['"]/.test(source) &&
-    /runFinishMatch\(G, finishMatchCallbacks, outcome, reason\)/.test(source) &&
+    /from ['"]\.\/game\/host-helpers(?:\.js)?['"]/.test(source) &&
+    /createFinishMatch\(G, finishMatchCallbacks\)/.test(source) &&
     !/function buildPayout\b/.test(source) &&
     !/async function finishMatch\b/.test(source) &&
     !/\bG\./.test(finishMatchSrc) &&
@@ -4081,6 +4115,109 @@ check(
       walletMoney === 100 &&
       reports.length === 1,
     calls.join('|') || 'no calls',
+  );
+}
+
+/* ------------------------------------- the extracted host-helpers seam stays out */
+
+const hostHelpers = await import('../src/game/host-helpers.js');
+const hostHelpersSrc = readFileSync(repoPath('src', 'game', 'host-helpers.ts'), 'utf8');
+check(
+  'the host-helpers seam is its own module, imported by the host, with no path back',
+  typeof hostHelpers.cueSound === 'function' &&
+    typeof hostHelpers.sleep === 'function' &&
+    typeof hostHelpers.sessionSeed === 'function' &&
+    typeof hostHelpers.createFinishMatch === 'function' &&
+    /from ['"]\.\/game\/host-helpers(?:\.js)?['"]/.test(source) &&
+    /queueLocalSound\(G, kind\)/.test(source) &&
+    /sessionSeed\(location\.search\)/.test(source) &&
+    /await sleep\(320\)/.test(source) &&
+    /createFinishMatch\(G, finishMatchCallbacks\)/.test(source) &&
+    !/function (?:sessionSeed|cueSound|sleep)\b/.test(source) &&
+    !/function finishMatch\(/.test(source) &&
+    !/\bG\./.test(hostHelpersSrc) &&
+    /from ['"]\.\/finish-match['"]/.test(hostHelpersSrc) &&
+    hostHelpersSrc.includes('runFinishMatch(view, callbacks, outcome, reason)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(hostHelpersSrc),
+);
+
+{
+  const localSounds: { kind: string }[] = [];
+  hostHelpers.cueSound({ localSounds }, 'van');
+  hostHelpers.cueSound({ localSounds }, 'truck');
+  hostHelpers.cueSound({ localSounds }, 'contractStart');
+  check(
+    'cueSound queues the exact kind once per call, in order',
+    localSounds.length === 3 &&
+      localSounds.map((sound) => sound.kind).join(',') === 'van,truck,contractStart' &&
+      localSounds.every((sound) => Object.keys(sound).join(',') === 'kind'),
+    localSounds.map((sound) => sound.kind).join(','),
+  );
+
+  const warnings: unknown[][] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  let seeds: (number | undefined)[];
+  try {
+    seeds = [
+      hostHelpers.sessionSeed(''),
+      hostHelpers.sessionSeed('?seed=42'),
+      hostHelpers.sessionSeed('?room=ABC&seed=7'),
+      hostHelpers.sessionSeed('?seed=0'),
+      hostHelpers.sessionSeed('?seed=-5'),
+      hostHelpers.sessionSeed('?seed=1.5'),
+      hostHelpers.sessionSeed('?seed=2147483647'),
+      hostHelpers.sessionSeed('?seed=2147483648'),
+      hostHelpers.sessionSeed('?seed=abc'),
+      hostHelpers.sessionSeed('?seed=7x'),
+    ];
+  } finally {
+    console.warn = oldWarn;
+  }
+  check(
+    'sessionSeed parses ?seed as a positive 31-bit integer and warns on the rest',
+    seeds[0] === undefined &&
+      seeds[1] === 42 &&
+      seeds[2] === 7 &&
+      seeds[3] === undefined &&
+      seeds[4] === undefined &&
+      seeds[5] === undefined &&
+      seeds[6] === 2147483647 &&
+      seeds[7] === undefined &&
+      seeds[8] === undefined &&
+      seeds[9] === undefined &&
+      warnings.length === 6 &&
+      warnings[0]?.[0] === '[main] ?seed ignored: expected a positive integer, got' &&
+      warnings[0]?.[1] === '0',
+    JSON.stringify(seeds) + ' / warnings ' + warnings.length,
+  );
+
+  let waited = false;
+  const pending = hostHelpers.sleep(10).then(() => {
+    waited = true;
+  });
+  const early = waited;
+  await pending;
+  check(
+    'sleep resolves only after the timeout, through a promise',
+    pending instanceof Promise && !early && waited,
+    'early ' + early + ', waited ' + waited,
+  );
+
+  type FinishView = Parameters<typeof hostHelpers.createFinishMatch>[0];
+  type FinishCallbacks = Parameters<typeof hostHelpers.createFinishMatch>[1];
+  const bound = hostHelpers.createFinishMatch(
+    { phase: 'post_game' } as unknown as FinishView,
+    {} as unknown as FinishCallbacks,
+  );
+  const boundResult = bound('abort', 'late');
+  await boundResult;
+  check(
+    'createFinishMatch binds the host view and callbacks into the two-argument finishMatch',
+    typeof bound === 'function' && bound.length === 2 && boundResult instanceof Promise,
+    'arity ' + bound.length,
   );
 }
 
@@ -7050,6 +7187,198 @@ check(
       toasts.includes('they did not answer') &&
       toasts.includes('connection failed'),
     toasts,
+  );
+}
+
+/* ------------------------------------- the start-match-tail seam stays out */
+
+const startMatchTail = await import('../src/game/start-match-tail.js');
+const startMatchTailSrc = readFileSync(
+  repoPath('src', 'game', 'start-match-tail.ts'),
+  'utf8',
+);
+const tailGhostAt = startMatchTailSrc.indexOf('if (def)');
+const tailPhaseAt = startMatchTailSrc.indexOf("session.match.phase = 'in_game'");
+const tailDeadAt = startMatchTailSrc.indexOf('view.deadPlayers().clear()');
+const tailObjectiveAt = startMatchTailSrc.indexOf('session.setObjective({');
+const tailPublishAt = startMatchTailSrc.indexOf('session.publishState()');
+check(
+  'the start-match-tail seam is its own module, imported by the host, with no path back',
+  typeof startMatchTail.runStartMatchTail === 'function' &&
+    /from ['"]\.\/game\/start-match-tail(?:\.js)?['"]/.test(source) &&
+    /const startMatchTailView: StartMatchTailView = \{/.test(source) &&
+    /runStartMatchTail\(startMatchTailView, def\)/.test(source) &&
+    !/function runStartMatchTail\b/.test(source) &&
+    !/\bG\./.test(startMatchTailSrc) &&
+    startMatchTailSrc.includes("console.warn('[main] ghost unavailable', err)") &&
+    startMatchTailSrc.includes('session.match.resultReason = undefined') &&
+    startMatchTailSrc.includes("state: 'active'") &&
+    tailGhostAt >= 0 &&
+    tailPhaseAt > tailGhostAt &&
+    tailDeadAt > tailPhaseAt &&
+    tailObjectiveAt > tailDeadAt &&
+    tailPublishAt > tailObjectiveAt &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startMatchTailSrc),
+);
+
+{
+  type View = Parameters<typeof startMatchTail.runStartMatchTail>[0];
+  type Def = NonNullable<Parameters<typeof startMatchTail.runStartMatchTail>[1]>;
+  type Session = NonNullable<ReturnType<View['session']>>;
+  const calls: string[] = [];
+  const def: Def = {
+    id: 'spirit',
+    name: 'Spirit',
+    evidence: ['emf'],
+    speed: 1,
+    aggression: 1,
+    huntSanityThreshold: 50,
+    difficulty: 2,
+  };
+  const dead = new Set(['old']);
+  let ghost: unknown = null;
+  let payout: unknown = 'old';
+  let wallet: unknown = 100;
+  let paid: unknown = 'contract-1';
+  let reported: unknown = 'done';
+  const match: Session['match'] = {
+    phase: 'lobby',
+    startedAt: 0,
+    payout: { total: 1 },
+    outcome: 'win',
+    resultReason: 'old',
+  };
+  const session: Session = {
+    match,
+    setObjective: (objective) => {
+      calls.push(
+        'objective:' +
+          (objective
+            ? objective.id +
+              ':' +
+              objective.kind +
+              ':' +
+              objective.label +
+              ':' +
+              objective.state
+            : 'none'),
+      );
+    },
+    publishState: () => calls.push('publish'),
+  };
+  const view: View = {
+    ghostFactory: () => ({
+      createGhostController: (input, ctx) => {
+        calls.push('create:' + input.id + ':' + String(ctx));
+        return { created: input.id };
+      },
+    }),
+    ghostContext: () => {
+      calls.push('context');
+      return 'ctx';
+    },
+    setGhost: (value) => {
+      calls.push('setGhost');
+      ghost = value;
+    },
+    session: () => session,
+    deadPlayers: () => {
+      calls.push('deadPlayers');
+      return dead;
+    },
+    setPayout: (value) => {
+      calls.push('payout:' + String(value));
+      payout = value;
+    },
+    setWalletBeforePayout: (value) => {
+      calls.push('wallet:' + String(value));
+      wallet = value;
+    },
+    setPaidContractId: (value) => {
+      calls.push('paid:' + String(value));
+      paid = value;
+    },
+    setObjectiveReported: (value) => {
+      calls.push('reported:' + String(value));
+      reported = value;
+    },
+    objectiveKind: () => 'identify',
+    setObjective: (label) => {
+      calls.push('hud:' + label);
+    },
+  };
+  startMatchTail.runStartMatchTail(view, def);
+  const order = calls.join('|');
+  const objectiveCall = calls.find((c) => c.startsWith('objective:')) ?? '';
+  const label = objectiveCall.split(':')[3] ?? '';
+  check(
+    'the start-match tail creates the ghost first, resets the night, then publishes the objective state',
+    order ===
+      'context|create:spirit:ctx|setGhost|deadPlayers|payout:null|wallet:null|' +
+        'paid:null|reported:null|objective:identify:identify:' +
+        label +
+        ':active|hud:' +
+        label +
+        '|publish' &&
+      (ghost as { created?: string } | null)?.created === 'spirit' &&
+      dead.size === 0 &&
+      match.phase === 'in_game' &&
+      match.startedAt > 0 &&
+      match.payout === undefined &&
+      match.outcome === undefined &&
+      match.resultReason === undefined &&
+      payout === null &&
+      wallet === null &&
+      paid === null &&
+      reported === null &&
+      label.length > 0,
+    order,
+  );
+
+  const warn = console.warn;
+  let warnings = 0;
+  console.warn = () => {
+    warnings += 1;
+  };
+  calls.length = 0;
+  const previousGhost = ghost;
+  try {
+    view.ghostFactory = () => ({
+      createGhostController: () => {
+        throw new Error('no ghost');
+      },
+    });
+    startMatchTail.runStartMatchTail(view, def);
+  } finally {
+    console.warn = warn;
+  }
+  check(
+    'a ghost that fails to build is logged and leaves the old ghost with the night still published',
+    warnings === 1 &&
+      ghost === previousGhost &&
+      !calls.includes('setGhost') &&
+      calls.includes('publish'),
+    calls.join('|'),
+  );
+
+  let factoryReads = 0;
+  calls.length = 0;
+  view.ghostFactory = () => {
+    factoryReads += 1;
+    return null;
+  };
+  startMatchTail.runStartMatchTail(view, null);
+  const publishedWithoutGhost =
+    calls.join('|') ===
+    'deadPlayers|payout:null|wallet:null|paid:null|reported:null|objective:identify:identify:' +
+      label +
+      ':active|hud:' +
+      label +
+      '|publish';
+  check(
+    'a night with no ghost definition skips the ghost factory and still resets and publishes',
+    factoryReads === 0 && publishedWithoutGhost,
+    calls.join('|'),
   );
 }
 

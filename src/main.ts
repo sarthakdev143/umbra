@@ -28,7 +28,7 @@ import {
   type GhostSensesView,
 } from './game/ghost-senses';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
-import { footstepSurface, updateAudio, type FrameAudioView } from './game/frame-audio';
+import { footstepSurface, type FrameAudioView } from './game/frame-audio';
 import { updateBotFrame, type BotFrameView } from './game/bot-frame';
 import {
   updateGhostAvatar,
@@ -44,10 +44,11 @@ import {
   updateRemoteAvatars,
   type RemoteAvatarsView,
 } from './game/remote-avatars';
-import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
-import { updateThePicture, type PictureView } from './game/picture';
-import { updatePerfHud, type PerfHudView } from './game/perf-hud';
-import { cullLights, type GovernorBeatView } from './game/governor-beat';
+import { runFrameHead, type FrameHeadView } from './game/frame-head';
+import type { FloorPlanView } from './game/floor-plan-sync';
+import type { PictureView } from './game/picture';
+import type { PerfHudView } from './game/perf-hud';
+import type { GovernorBeatView } from './game/governor-beat';
 import { runFrameTail, type FrameTailView } from './game/frame-tail';
 import {
   resetCrucifixSpent,
@@ -91,6 +92,7 @@ import {
   type ContractPublishView,
 } from './game/contract-publish';
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
+import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -109,7 +111,6 @@ import {
   type PosePublishView,
 } from './game/pose-publish';
 import type { LevelData } from './game/level/types';
-import { handleActions } from './game/actions';
 import {
   cycleToolSlot,
   pickupObjective,
@@ -124,10 +125,13 @@ import { buildMenuScene } from './game/menu-scene';
 import { restoreMenu, type MenuRestoreView } from './game/menu-restore';
 import { leaveRoom, returnToTruck } from './game/teardown';
 import { applyPayout, type PayoutPayload } from './game/match-end';
+import type { FinishMatchCallbacks } from './game/finish-match';
 import {
-  finishMatch as runFinishMatch,
-  type FinishMatchCallbacks,
-} from './game/finish-match';
+  createFinishMatch,
+  cueSound as queueLocalSound,
+  sessionSeed,
+  sleep,
+} from './game/host-helpers';
 import {
   loadWallet,
   openCareer,
@@ -149,18 +153,12 @@ import {
 import { t } from './game/text';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
-import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
+import type { LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
-import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
+import type { ObjectiveKind } from './game/match';
 import type { Group } from 'three';
 import { createEquipmentSystem } from './game/equipment/index.js';
-import { lightLevelAt } from './game/sanity.js';
-import {
-  nearestDoorAt,
-  snapDoor,
-  toggleDoor,
-  updateDoors,
-} from './game/level/doors.js';
+import { nearestDoorAt, snapDoor, toggleDoor } from './game/level/doors.js';
 import type {
   GhostMode,
   GhostSnapshot,
@@ -909,24 +907,6 @@ const G = {
 
 /* ------------------------------------------------------------------ boot */
 
-/**
- * The night a caller wants to play, or nothing for a fresh random one.
- *
- * The host's seed makes every contract a different building and every CI run
- * a different night. A caller that needs a deterministic night for tests or
- * capture passes `?seed=N`; the seed is then the same on every machine and
- * the same every run, which is what makes a red or green verdict mean
- * something.
- */
-function sessionSeed(): number | undefined {
-  const raw = new URLSearchParams(location.search).get('seed');
-  if (raw === null || raw === undefined) return undefined;
-  const n = Number(raw);
-  if (Number.isInteger(n) && n > 0 && n <= 0x7fffffff) return n;
-  console.warn('[main] ?seed ignored: expected a positive integer, got', raw);
-  return undefined;
-}
-
 /** True once the game has finished starting and the systems are in place. */
 let ready = false;
 
@@ -1242,20 +1222,26 @@ const optionalModulesView: ModuleLoaderView = {
   },
 };
 
-/**
- * Queue a sound the investigator hears where they are standing.
- *
- * The sounds of a night are not all made by the player: the van door, the
- * radio in the truck and the bell over the school are things that happen to
- * them. The director plays one queued moment per frame.
- */
-function cueSound(kind: string): void {
-  G.localSounds.push({ kind });
-}
+/** Queue a sound into the host's local sound list. */
+const cueSound = (kind: string): void => queueLocalSound(G, kind);
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
+/**
+ * The host callbacks the end of a contract invokes.
+ */
+const finishMatchCallbacks: FinishMatchCallbacks = {
+  contractIdOf: () => contractIdOf(judgementView),
+  cueSound,
+  investigators: () => investigators(judgementView),
+  survivors: () => survivorsCount(judgementView),
+  saveWallet: () => saveWallet(persistenceView),
+  saveCareer: () => saveCareerRecord(persistenceView),
+};
+
+/**
+ * End the contract. The host decides the outcome and tells everyone; the results screen
+ * then returns the group to the truck for the next contract.
+ */
+const finishMatch = createFinishMatch(G, finishMatchCallbacks);
 
 /* --------------------------------------------------------------- session */
 
@@ -1528,7 +1514,7 @@ function startSession(transport: Transport): void {
       // The host names the night; a caller can fix it for deterministic tests
       // and capture with ?seed=N. The seed is published in the state, so the
       // same night is the same building on every machine.
-      seed: sessionSeed(),
+      seed: sessionSeed(location.search),
     },
   );
 
@@ -1605,6 +1591,33 @@ const startMatchView: StartMatchView = {
   },
 };
 
+/** The host state and sinks creating the night's ghost and resetting it reads or writes. */
+const startMatchTailView: StartMatchTailView = {
+  ghostFactory: () => G.ghostFactory,
+  ghostContext: () => ghostContext(ghostView),
+  setGhost: (ghost) => {
+    G.ghost = ghost as GhostLike | null;
+  },
+  session: () => G.session,
+  deadPlayers: () => G.deadPlayers,
+  setPayout: (payout) => {
+    G.payout = payout;
+  },
+  setWalletBeforePayout: (value) => {
+    G.walletBeforePayout = value;
+  },
+  setPaidContractId: (id) => {
+    G.paidContractId = id;
+  },
+  setObjectiveReported: (state) => {
+    G.objectiveReported = state;
+  },
+  objectiveKind: () => G.objectiveKind,
+  setObjective: (label) => {
+    G.objective = label;
+  },
+};
+
 /** The host state and callbacks the objective outcome helpers read or call. */
 const objectiveReportView: ObjectiveReportView = {
   objectiveKind: () => G.objectiveKind,
@@ -1662,36 +1675,7 @@ async function startMatch(): Promise<void> {
 
   if (!(await enterMatch(G.mapId, seed))) return;
 
-  // The ghost is made once the building is there: it needs the level to
-  // walk in.
-  if (def && G.ghostFactory) {
-    try {
-      G.ghost = G.ghostFactory.createGhostController(def, ghostContext(ghostView));
-    } catch (err) {
-      console.warn('[main] ghost unavailable', err);
-    }
-  }
-
-  G.session.match.phase = 'in_game';
-  G.session.match.startedAt = Date.now();
-  // A new contract is a new night: the money, the dead and the outcome of
-  // the last one are gone.
-  G.deadPlayers.clear();
-  G.payout = null;
-  G.walletBeforePayout = null;
-  G.paidContractId = null;
-  G.objectiveReported = null;
-  G.session.match.payout = undefined;
-  G.session.match.outcome = undefined;
-  G.session.match.resultReason = undefined;
-  G.session.setObjective({
-    id: G.objectiveKind,
-    kind: G.objectiveKind,
-    label: OBJECTIVE_LABELS[G.objectiveKind],
-    state: 'active',
-  });
-  G.objective = OBJECTIVE_LABELS[G.objectiveKind];
-  G.session.publishState();
+  runStartMatchTail(startMatchTailView, def);
 }
 
 /** PlayerController class once its chunk has loaded; null until the first match. */
@@ -2079,9 +2063,6 @@ const perfMeter = new FrameMeter({
  */
 let governor: AdaptiveQuality | null = null;
 
-/** Reused merged light list for the sanity read; the reader keeps no reference. */
-const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
-
 /** Shared RNG for the live views; seeded when a match is running. */
 const sharedRandom = (): number => G.session?.rng.next() ?? Math.random();
 /**
@@ -2315,99 +2296,53 @@ const equipmentBeatView: EquipmentBeatView = {
   toast: (text) => G.ui?.toast(text),
 };
 
+/**
+ * The host state the frame head reads: live reads and sinks for the meter,
+ * frame clock, world beats, gates, sanity/player/physics, audio and actions.
+ */
+const frameHeadView: FrameHeadView = {
+  meter: () => perfMeter,
+  last: () => G.last,
+  setLast: (now) => {
+    G.last = now;
+  },
+  menuTime: () => G.menuTime,
+  addMenuTime: (dt) => {
+    G.menuTime += dt;
+  },
+  perfHud: () => perfHudView,
+  session: () => G.session,
+  picture: () => pictureView,
+  floorPlan: () => floorPlanView,
+  thrown: () => G.thrown,
+  playerPosition: () => G.player?.position,
+  voice: () => G.voice,
+  input: () => G.input,
+  ui: () => G.ui,
+  phase: () => G.phase,
+  governor: () => governorBeatView,
+  witness: () => ({ scene: G.render?.scene, liveProps: G.liveProps }),
+  menuLevel: () => G.menuLevel,
+  render: () => G.render,
+  menuCam: () => G.menuCam,
+  player: () => G.player,
+  level: () => G.level,
+  physics: () => G.physics,
+  audio: () => frameAudioView,
+  addContractElapsed: (dt) => {
+    G.contractElapsed += dt;
+  },
+  selectSlot: (index) => selectToolSlot(carriedToolsView, index),
+  cycleTool: (steps) => cycleToolSlot(carriedToolsView, steps),
+  pickupObjective: () => pickupObjective(carriedToolsView),
+  toggleDoor: () => toggleDoorUnderCrosshair(carriedToolsView),
+  useTool: () => useCarriedTool(carriedToolsView),
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  // The meter is told when the frame begins: the frame time is the time
-  // between the browser's own frames, not the game's clamped clock.
-  perfMeter.beginFrame(now);
-  // The raw frame time, before it is clamped for the simulation, is what the
-  // overlay reports.
-  const raw = (now - G.last) / 1000;
-  const dt = Math.min(0.05, raw);
-  G.last = now;
-  G.menuTime += dt;
-
-  // F3 shows what a frame actually costs on this machine.
-  updatePerfHud(perfHudView, now);
-  // The session keeps the room's clock: it republishes the contract on a
-  // timer and interpolates the investigators between the frames the wire
-  // delivers, so the ghost moves smoothly instead of jumping.
-  G.session?.advance(dt);
-  updateThePicture(pictureView);
-  updateFloorPlan(floorPlanView);
-  G.thrown?.update(dt);
-  updateDoors(dt, G.player?.position);
-
-  // Push to talk works anywhere: hold V.
-  if (G.voice) {
-    const talking = G.input.isDown('KeyV');
-    if (talking !== G.voice.talking) G.voice.setPushToTalk(talking);
-    // The indicator follows the talk state, in the lobby and in a contract alike.
-    G.ui?.setVoice(G.voice.talking);
-  }
-
-  // Escape opens the pause menu, and the game only advances when it is closed.
-  if (G.input.escapePressed) {
-    G.input.escapePressed = false;
-    if (G.phase === 'in_game') {
-      // Escape closes the evidence board first; only then does it pause.
-      if (G.ui?.isVisible('journal')) {
-        G.ui?.hideJournal();
-      } else {
-        G.ui?.togglePause();
-        if (G.ui?.isPaused()) G.input.releaseLock();
-      }
-    }
-  }
-
-  // Only the nearest room lights are lit. Every extra light costs a shading
-  // pass per pixel, and a building has a lot of them.
-  cullLights(governorBeatView);
-  updateWitnessProps({ scene: G.render?.scene, liveProps: G.liveProps }, dt);
-
-  // The menu shows the building itself: the framed room, drifting a
-  // little around the corner it was framed from.
-  if (G.phase === 'lobby' && G.menuLevel && G.render) {
-    const cam = G.render.camera;
-    cam.position.set(
-      G.menuCam.x + Math.sin(G.menuTime * 0.12) * 0.45,
-      G.menuCam.y,
-      G.menuCam.z + Math.cos(G.menuTime * 0.09) * 0.45,
-    );
-    cam.rotation.set(0, 0, 0);
-    cam.rotateY(G.menuCam.yaw + Math.sin(G.menuTime * 0.07) * 0.16);
-    cam.rotateX(G.menuCam.pitch + Math.sin(G.menuTime * 0.05) * 0.02);
-  }
-
-  if (G.phase === 'in_game' && !G.ui?.isPaused()) {
-    G.contractElapsed += dt;
-    // How much of the level's own light reaches the investigator, so the
-    // sanity rule can tell a lamp-lit room from a dark corridor.
-    const at = G.player?.position;
-    if (G.player && at) {
-      // Every light that reaches the investigator: the fitting in the room
-      // and the flames and the moonlight. The rules read a shorter list on
-      // purpose, so the nerve has to read both.
-      lightScratch.length = 0;
-      if (G.level) {
-        for (const practical of G.level.practicals ?? []) lightScratch.push(practical);
-        for (const light of G.level.lights) lightScratch.push(light);
-      }
-      G.player.lightLevel = lightLevelAt(lightScratch, at);
-    }
-    G.player?.update(dt);
-    G.physics?.stepWorld(dt);
-    updateAudio(frameAudioView, dt);
-    handleActions({
-      input: G.input,
-      player: G.player,
-      selectSlot: (index) => selectToolSlot(carriedToolsView, index),
-      cycleTool: (steps) => cycleToolSlot(carriedToolsView, steps),
-      pickupObjective: () => pickupObjective(carriedToolsView),
-      toggleDoor: () => toggleDoorUnderCrosshair(carriedToolsView),
-      useTool: () => useCarriedTool(carriedToolsView),
-    });
-
+  const dt = runFrameHead(frameHeadView, now);
+  if (dt !== null) {
     // Publish our own pose so other peers can render this avatar; the
     // pose-publish seam owns the accumulator (poseAccum -= poseStep with
     // poseStep = 1 / CONFIG.net.inputHz) and carries the remainder.
@@ -2441,26 +2376,6 @@ function frame(now: number): void {
   }
 
   runFrameTail(frameTailView);
-}
-
-/**
- * The host callbacks the end of a contract invokes.
- */
-const finishMatchCallbacks: FinishMatchCallbacks = {
-  contractIdOf: () => contractIdOf(judgementView),
-  cueSound,
-  investigators: () => investigators(judgementView),
-  survivors: () => survivorsCount(judgementView),
-  saveWallet: () => saveWallet(persistenceView),
-  saveCareer: () => saveCareerRecord(persistenceView),
-};
-
-/**
- * End the contract. The host decides the outcome and tells everyone; the results screen
- * then returns the group to the truck for the next contract.
- */
-function finishMatch(outcome: 'win' | 'loss' | 'abort', reason: string): Promise<void> {
-  return runFinishMatch(G, finishMatchCallbacks, outcome, reason);
 }
 
 /**

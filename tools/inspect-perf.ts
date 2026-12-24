@@ -2464,10 +2464,14 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   // the ghost snapshot reuse pin follows it there, and main stays pinned to
   // CALL it inside the host gate.
   const ghostBeatSrc = readFileSync(repoPath('src', 'game', 'ghost-beat.ts'), 'utf8');
+  // The frame head moved to src/game/frame-head.ts; its sanity read slice
+  // follows it there, and main stays pinned to call the head inside frame().
+  const frameHeadSrc = readFileSync(repoPath('src', 'game', 'frame-head.ts'), 'utf8');
   check(
     'the sanity light read reuses its list and the ghost reuses the host snapshot',
-    !frameSlice.includes('...(G.level?.practicals') &&
-      frameSlice.includes('lightScratch.length = 0') &&
+    !frameHeadSrc.includes('...(G.level?.practicals') &&
+      frameHeadSrc.includes('lightScratch.length = 0') &&
+      frameSlice.includes('runFrameHead(frameHeadView, now)') &&
       frameSlice.includes('updateHostGhost(ghostBeatView, dt)') &&
       ghostBeatSrc.includes('ghostContext(ghostView, players)') &&
       ghostBeatSrc.includes('const players = view.collectPlayers()'),
