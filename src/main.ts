@@ -38,6 +38,7 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
+import { createEvidenceDecal, createToolMesh } from './game/equipment/meshes';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -851,6 +852,8 @@ const G = {
   deadPlayers: new Set<string>(),
   /** The payout the host published, and the share this machine took. */
   payout: null as PayoutPayload | null,
+  /** The wallet before this night's payout was applied (results before→after). */
+  walletBeforePayout: null as number | null,
   /** The contract this machine has already been paid for. */
   paidContractId: null as string | null,
   /** The objective this machine has already reported to the host. */
@@ -878,6 +881,14 @@ const G = {
     fadeIn: number;
     target: number;
   }[],
+  /**
+   * The tool in the local player's hand, built from the equipment meshes
+   * and parented to the camera. The meshes rest on y = 0 (placed-tool
+   * convention), so the anchor lifts them into a held pose per tool.
+   */
+  heldTool: null as { id: string; group: THREE.Group } | null,
+  /** Salt piles poured this contract, as decals at their poured spots. */
+  saltDecals: [] as { pos: Vec3; group: THREE.Group }[],
   contractElapsed: 0,
   entering: false,
   ghostLinger: 0,
@@ -1695,6 +1706,12 @@ function startSession(transport: Transport): void {
               ));
         if (witnessed && canLeave) {
           spawnWitnessProp(event.kind, event.pos);
+          // The marks the ghost leaves in the world, beside its props.
+          if (event.kind === 'ghostEvent') {
+            const type = (event.data as { type?: string } | undefined)?.type;
+            if (type === 'writing') spawnEvidenceDecal('writing', event.pos);
+          }
+          if (event.kind === 'freeze') spawnEvidenceDecal('freezing', event.pos);
           const pos = event.pos ?? G.ghostState?.pos;
           const near =
             !pos ||
@@ -2372,6 +2389,9 @@ function restoreMenuScene(): void {
   // only poses the avatar inside a contract, so without this it would
   // stand frozen in the menu's building.
   G.ghostAvatar?.despawn();
+  // The held tool and poured salt belong to the night, not the menu.
+  clearSaltDecals();
+  syncHeldTool();
   // The night's building goes first: it stands where the menu's building
   // stands.
   if (G.level?.group) {
@@ -2609,6 +2629,7 @@ async function startMatch(): Promise<void> {
   // the last one are gone.
   G.deadPlayers.clear();
   G.payout = null;
+  G.walletBeforePayout = null;
   G.paidContractId = null;
   G.objectiveReported = null;
   G.session.match.payout = undefined;
@@ -3285,6 +3306,130 @@ function spawnWitnessProp(kind: string, pos?: Vec3): void {
     fadeIn: 0.8,
     target: 1,
   });
+}
+
+/**
+ * The tool in the local player's hand, as a device in the frame.
+ *
+ * The equipment meshes rest on y = 0 (their placed convention), so the
+ * camera anchor lifts each into a held pose: small tools gripped low-right,
+ * long tools (torch, UV, thermometer probe, smudge bundle) angled up from
+ * the hand. Rebuilt only when the carried tool changes; disposed with its
+ * geometries when swapped or when the contract ends.
+ */
+function syncHeldTool(): void {
+  const camera = G.render?.camera;
+  const carrying = G.equipment?.carrying ?? null;
+  if (!camera || G.phase !== 'in_game') {
+    if (G.heldTool) {
+      camera?.remove(G.heldTool.group);
+      disposeGroup(G.heldTool.group);
+      G.heldTool = null;
+    }
+    return;
+  }
+  if (G.heldTool?.id === carrying) return;
+  if (G.heldTool) {
+    camera.remove(G.heldTool.group);
+    disposeGroup(G.heldTool.group);
+    G.heldTool = null;
+  }
+  if (!carrying) return;
+  const group = createToolMesh(carrying);
+  if (!group) return;
+  const long = new Set(['flashlight', 'uv', 'thermometer', 'smudge']);
+  const lifted = long.has(carrying);
+  // y: underside to a gripped pose; x/z: low-right of the crosshair;
+  // rotation: long tools pitch up toward centre, boxy tools show their face.
+  group.position.set(lifted ? 0.22 : 0.26, lifted ? -0.34 : -0.3, -0.55);
+  group.rotation.set(lifted ? -0.5 : -0.35, lifted ? 0.32 : 0.45, 0);
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+    }
+  });
+  camera.add(group);
+  G.heldTool = { id: carrying, group };
+}
+
+/** Dispose every geometry/material under a group (held tool, salt decals). */
+function disposeGroup(group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) {
+      for (const m of mat) m.dispose();
+    } else if (mat) {
+      mat.dispose();
+    }
+  });
+}
+
+/**
+ * Evidence marks in the world: writing on the book's page, a UV handprint
+ * where the ghost touched, footprints leaving the room, breath fogging in
+ * the cold. Spawned from witnessed tells beside the props, on the floor at
+ * the tell's position, and faded by the witness-prop clock.
+ */
+function spawnEvidenceDecal(kind: string, pos?: Vec3): void {
+  if (!pos) return;
+  const group = createEvidenceDecal(kind);
+  if (!group) return;
+  group.position.set(pos.x, pos.y, pos.z);
+  const die = (): void => {
+    G.render?.scene.remove(group);
+    disposeGroup(group);
+  };
+  const prop: SpawnableProp = {
+    id: `decal:${kind}`,
+    group,
+    setPosition: (p: Vec3) => group.position.set(p.x, p.y, p.z),
+    setPresence: (v: number) => {
+      group.visible = v > 0.02;
+    },
+    dispose: () => die(),
+  };
+  G.render?.scene.add(group);
+  G.liveProps.push({ prop, life: 0, hold: 25, fadeIn: 0.8, target: 1 });
+}
+
+/** A salt pile poured at `pos`: the salt decal, resting on that floor. */
+function pourSaltDecal(pos: Vec3): void {
+  const group = createEvidenceDecal('salt');
+  if (!group) return;
+  group.position.set(pos.x, pos.y, pos.z);
+  G.render?.scene.add(group);
+  G.saltDecals.push({ pos: { ...pos }, group });
+}
+
+/** The pile at `pos` was walked through: swap it for the disturbed mark. */
+function breakSaltDecal(pos: Vec3): void {
+  const idx = G.saltDecals.findIndex(
+    (d) => Math.hypot(d.pos.x - pos.x, d.pos.z - pos.z) < 0.6,
+  );
+  if (idx >= 0) {
+    const [old] = G.saltDecals.splice(idx, 1);
+    G.render?.scene.remove(old.group);
+    disposeGroup(old.group);
+  }
+  spawnEvidenceDecal('salt', pos);
+}
+
+/** Remove every salt decal (contract end / new building). */
+function clearSaltDecals(): void {
+  for (const d of G.saltDecals) {
+    G.render?.scene.remove(d.group);
+    disposeGroup(d.group);
+  }
+  G.saltDecals = [];
+  if (G.heldTool) {
+    G.render?.camera.remove(G.heldTool.group);
+    disposeGroup(G.heldTool.group);
+    G.heldTool = null;
+  }
 }
 
 /** Fade the witnessed props in and out over their life. */
@@ -4415,6 +4560,7 @@ function frame(now: number): void {
     // The frame the other players receive says what this one is holding, so a
     // ghost can react to the tools in their hands.
     if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
+    syncHeldTool();
 
     G.equipment?.tick(dt, equipmentContext());
 
@@ -5133,6 +5279,9 @@ function applyPayout(payout: PayoutPayload): void {
   // neither: it had no payout of its own, so its report said how much was
   // in the wallet and nothing about what the contract paid.
   G.payout = payout;
+  // The wallet before this night's money lands, for the report's
+  // before→after line. Captured once, before applyPayout credits it.
+  G.walletBeforePayout ??= G.economy.money;
   const share = G.economy.applyPayout(payout, G.selfId);
   // The wallet is written down whether the night was paid or refused. A
   // refusal is still a night the wallet has been shown, and the guard that
@@ -5236,6 +5385,19 @@ async function finishMatch(
   // it counts what it can see. The count is the whole team, the AI
   // investigators included: they were in the building.
   const survivors = survivorsCount();
+  // Survivor/dead NAMES for the night summary (the roster is who was in the
+  // building; bots included, exactly like the count).
+  const rosterEntries = Object.entries(G.session?.match.players ?? {});
+  const survivorNames = rosterEntries
+    .filter(
+      ([id]) => !G.deadPlayers.has(id) && !(id === G.selfId && G.player?.dead === true),
+    )
+    .map(([, info]) => info.name);
+  const deadNames = rosterEntries
+    .filter(
+      ([id]) => G.deadPlayers.has(id) || (id === G.selfId && G.player?.dead === true),
+    )
+    .map(([, info]) => info.name);
   const teamSize = Object.keys(G.session?.match.players ?? {}).length;
   const minutes = Math.floor(G.contractElapsed / 60);
   const seconds = Math.floor(G.contractElapsed % 60);
@@ -5285,6 +5447,10 @@ async function finishMatch(
         : outcome === 'abort'
           ? t('results.verdict.abort')
           : t('results.verdict.loss'),
+    ghostId: G.session?.match.ghostId ?? undefined,
+    walletBefore: G.walletBeforePayout ?? undefined,
+    survivors: survivorNames,
+    dead: deadNames,
     facts: [
       { label: t('results.fact.ghost'), value: ghostName },
       {
@@ -5473,7 +5639,13 @@ function handleWorldEvents(events: WorldEvent[]): void {
   // not even the same sound. What is left here is the part that is not a
   // sound: the prop that leaves the room and the door the ghost moved.
   for (const ev of events) {
-    if (ev.kind === 'objectThrow') throwProp(ev);
+    if (ev.kind === 'saltScatter' && ev.pos) {
+      // A pile poured: the salt decal lands where it was poured.
+      pourSaltDecal(ev.pos);
+    } else if (ev.kind === 'saltBreak' && ev.pos) {
+      // The ghost walked through: the pile breaks into a disturbed mark.
+      breakSaltDecal(ev.pos);
+    } else if (ev.kind === 'objectThrow') throwProp(ev);
     else if (
       ev.kind === 'door' &&
       typeof ev.id === 'string' &&

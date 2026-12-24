@@ -12,6 +12,13 @@
 
 import { readFileSync } from 'node:fs';
 
+import * as THREE from 'three';
+import { TOOL_DEFS } from '../src/game/data/equipment.js';
+import {
+  DECAL_KINDS,
+  createEvidenceDecal,
+  createToolMesh,
+} from '../src/game/equipment/meshes.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
 import {
@@ -527,6 +534,281 @@ console.log('\nTHE WRITING BOOK');
     blank?.value === 0 && blank?.negative === true,
     `value=${blank?.value}`,
   );
+}
+
+/* ---------------------------------------------------------- device meshes */
+
+console.log('\nTHE DEVICE MESHES');
+{
+  interface GeometryStats {
+    meshes: number;
+    triangles: number;
+    finite: boolean;
+    minY: number;
+    width: number;
+    height: number;
+    depth: number;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    standard: boolean;
+    textured: boolean;
+    shadows: boolean;
+    lights: number;
+    emissive: string[];
+  }
+  const measure = (root: THREE.Object3D): GeometryStats => {
+    root.updateMatrixWorld(true);
+    const result: GeometryStats = {
+      meshes: 0,
+      triangles: 0,
+      finite: true,
+      minY: Infinity,
+      width: 0,
+      height: 0,
+      depth: 0,
+      minX: Infinity,
+      maxX: -Infinity,
+      minZ: Infinity,
+      maxZ: -Infinity,
+      standard: true,
+      textured: false,
+      shadows: false,
+      lights: 0,
+      emissive: [],
+    };
+    let maxY = -Infinity;
+    const v = new THREE.Vector3();
+    root.traverse((obj) => {
+      if ((obj as THREE.Light).isLight) result.lights++;
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      result.meshes++;
+      if (mesh.castShadow || mesh.receiveShadow) result.shadows = true;
+      const position = mesh.geometry.getAttribute('position');
+      const index = mesh.geometry.index;
+      result.triangles += Math.floor((index ? index.count : position.count) / 3);
+      for (let i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+        if (!Number.isFinite(v.x + v.y + v.z)) result.finite = false;
+        result.minX = Math.min(result.minX, v.x);
+        result.maxX = Math.max(result.maxX, v.x);
+        result.minY = Math.min(result.minY, v.y);
+        maxY = Math.max(maxY, v.y);
+        result.minZ = Math.min(result.minZ, v.z);
+        result.maxZ = Math.max(result.maxZ, v.z);
+      }
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of materials) {
+        const material = m as THREE.MeshStandardMaterial;
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          result.standard = false;
+          continue;
+        }
+        if (material.map || material.normalMap || material.roughnessMap) {
+          result.textured = true;
+        }
+        if (
+          !Number.isFinite(
+            material.emissiveIntensity + material.opacity + material.roughness,
+          )
+        ) {
+          result.finite = false;
+        }
+        if (material.emissiveIntensity > 0.5) {
+          result.emissive.push(
+            material.name +
+              ':' +
+              material.emissive.getHexString() +
+              ':' +
+              material.color.getHexString(),
+          );
+        }
+      }
+    });
+    result.width = result.maxX - result.minX;
+    result.height = maxY - result.minY;
+    result.depth = result.maxZ - result.minZ;
+    return result;
+  };
+
+  const toolIds = TOOL_DEFS.map((t) => t.id);
+  const signatures = new Map<string, string>();
+  const visible = new Set<string>();
+  for (const id of toolIds) {
+    const mesh = createToolMesh(id);
+    if (!mesh) {
+      check(`tool mesh ${id}: built`, false);
+      continue;
+    }
+    const s = measure(mesh);
+    check(
+      `tool mesh ${id}: named, finite, standard, untextured, shadow-free, light-free`,
+      mesh.name === 'tool:' + id &&
+        s.finite &&
+        s.standard &&
+        !s.textured &&
+        !s.shadows &&
+        s.lights === 0,
+      mesh.name,
+    );
+    check(
+      `tool mesh ${id}: within HD 4000 budget (<=800 tris, 1-3 meshes)`,
+      s.triangles <= 800 && s.meshes >= 1 && s.meshes <= 3,
+      `${s.triangles} tris, ${s.meshes} meshes`,
+    );
+    check(
+      `tool mesh ${id}: grounded at y=0 with real volume`,
+      Math.abs(s.minY) <= 0.002 && s.width > 0.03 && s.height > 0.03 && s.depth > 0.03,
+      `minY ${s.minY.toFixed(3)}, ${s.width.toFixed(3)} x ${s.height.toFixed(3)} x ${s.depth.toFixed(3)} m`,
+    );
+    visible.add(id);
+    signatures.set(id, [s.width, s.height, s.depth].map((n) => n.toFixed(2)).join('x'));
+    console.log('  ' + id.padEnd(12) + signatures.get(id));
+  }
+  check(
+    'tool meshes: every roster id builds a mesh',
+    visible.size === toolIds.length && toolIds.length === 13,
+    `${visible.size}/${toolIds.length}`,
+  );
+  const signatureList = [...signatures.entries()];
+  let collisions = 0;
+  for (let i = 0; i < signatureList.length; i++) {
+    for (let j = i + 1; j < signatureList.length; j++) {
+      const [idA, a] = signatureList[i];
+      const [idB, b] = signatureList[j];
+      const pa = a.split('x').map(Number);
+      const pb = b.split('x').map(Number);
+      const far = pa.some((n, k) => Math.abs(n - pb[k]) > 0.015);
+      if (!far) {
+        collisions++;
+        console.log(`  collision: ${idA} and ${idB} share ${a}`);
+      }
+    }
+  }
+  check(
+    'tool meshes: bbox shapes differ for every pair of tools',
+    collisions === 0,
+    `${collisions} collisions in ${(signatureList.length * (signatureList.length - 1)) / 2} pairs`,
+  );
+
+  // The devices that emit light must carry an emissive material for it.
+  const accent: Record<string, string> = {
+    flashlight: 'ffcf86',
+    uv: '8a4dff',
+    camera: 'ff2a1a',
+    dots: '35ff6a',
+    emf: 'ffb020',
+    spiritbox: 'ff3d2a',
+    candle: 'ffb04a',
+    smudge: 'ff6a1a',
+  };
+  for (const [id, hex] of Object.entries(accent)) {
+    const s = measure(createToolMesh(id)!);
+    check(
+      `tool mesh ${id}: emission reads ${hex}`,
+      s.emissive.some((e) => e.includes(':' + hex + ':')),
+      s.emissive.join(', ') || 'none',
+    );
+  }
+  check('unknown tool id returns null', createToolMesh('not-a-tool') === null);
+}
+
+/* ------------------------------------------------------- evidence decals */
+
+console.log('\nTHE EVIDENCE DECALS');
+{
+  const seen = new Map<string, string>();
+  for (const kind of DECAL_KINDS) {
+    const decal = createEvidenceDecal(kind);
+    if (!decal) {
+      check(`decal ${kind}: built`, false);
+      continue;
+    }
+    decal.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(decal);
+    let finite = true;
+    let standard = true;
+    let textured = false;
+    let triangles = 0;
+    decal.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const position = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < position.count; i++) {
+        if (!Number.isFinite(position.getX(i) + position.getY(i) + position.getZ(i))) {
+          finite = false;
+        }
+      }
+      const index = mesh.geometry.index;
+      triangles += Math.floor((index ? index.count : position.count) / 3);
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of materials) {
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          standard = false;
+          continue;
+        }
+        if (m.map || m.normalMap) textured = true;
+      }
+    });
+    const width = box.max.x - box.min.x;
+    const height = box.max.y - box.min.y;
+    const depth = box.max.z - box.min.z;
+    check(
+      `decal ${kind}: named, finite, standard, untextured, on the surface`,
+      decal.name === 'decal:' + kind &&
+        finite &&
+        standard &&
+        !textured &&
+        Math.abs(box.min.y) <= 0.002,
+      `${decal.name}, y ${box.min.y.toFixed(3)}..${box.max.y.toFixed(3)}`,
+    );
+    check(
+      `decal ${kind}: lies flat on its surface with real footprint`,
+      width > 0.1 && depth > 0.1 && height <= 0.12 && triangles >= 24,
+      `${width.toFixed(2)} x ${height.toFixed(3)} x ${depth.toFixed(2)} m, ${triangles} tris`,
+    );
+    seen.set(kind, [width, height, depth].map((n) => n.toFixed(2)).join('x'));
+    console.log('  ' + kind.padEnd(12) + seen.get(kind));
+  }
+  check(
+    'decals: every kind builds',
+    seen.size === DECAL_KINDS.length && DECAL_KINDS.length === 5,
+    `${seen.size}/${DECAL_KINDS.length}`,
+  );
+  const signatures = [...seen.values()];
+  check(
+    'decals: every kind has a distinct footprint and height',
+    new Set(signatures).size === signatures.length,
+    signatures.join(' | '),
+  );
+  let writingTubes = 0;
+  const writing = createEvidenceDecal('writing');
+  writing?.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) writingTubes += mesh.geometry.getAttribute('position').count;
+  });
+  check(
+    'writing decal: scribble is real tube geometry, not a canvas or a flat quad',
+    writingTubes > 200,
+    `${writingTubes} stroke vertices`,
+  );
+  let freezingTranslucent = false;
+  const freezing = createEvidenceDecal('freezing');
+  freezing?.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    if (m.transparent && m.opacity < 0.6 && m.depthWrite === false) {
+      freezingTranslucent = true;
+    }
+  });
+  check(
+    'freezing decal: breath is translucent and writes no depth',
+    freezingTranslucent,
+  );
+  check('unknown decal kind returns null', createEvidenceDecal('not-a-decal') === null);
 }
 
 console.log('');
