@@ -614,10 +614,19 @@ section("The bot kit, wired like a player's.");
     'equipmentContextAt callbacks in main.ts',
   );
   const spawnAt = mainSource.indexOf('function spawnBots(');
-  const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 1600) : '';
+  const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 2200) : '';
   check(
     'spawnBots applies the wallet upgrade ranks to each bot kit',
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
+    'spawnBots in main.ts',
+  );
+  const rosterAt = mainSource.indexOf('G.session.match.players[bot.id]', spawnAt);
+  const rosterRegion = rosterAt >= 0 ? mainSource.slice(rosterAt, rosterAt + 400) : '';
+  check(
+    'each bot wears its own jacket colour from spawn wiring to the roster',
+    spawnRegion.includes('BOT_COLORS') &&
+      spawnRegion.includes('Number.parseInt(botColor') &&
+      rosterRegion.includes('color: botColor'),
     'spawnBots in main.ts',
   );
   // The bot pill spends from the shared wallet at spawn wiring: the

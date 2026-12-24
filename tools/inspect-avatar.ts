@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 
-import { RemoteAvatar } from '../src/game/player/avatar.js';
+import { RemoteAvatar, avatarLook } from '../src/game/player/avatar.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import { createToolMesh } from '../src/game/equipment/meshes.js';
 
@@ -149,6 +149,9 @@ const isSkin = (s: Sample): boolean =>
 const isHiVis = (s: Sample): boolean =>
   s.r > 0.8 && s.g > 0.3 && s.g < 0.7 && s.b < 0.15;
 
+const baseLook = avatarLook('Tester');
+const hs = baseLook.heightScale;
+const bulk = baseLook.bulk;
 const avatar = new RemoteAvatar(0x8fa3b8, 'Tester');
 avatar.group.updateMatrixWorld(true);
 
@@ -202,16 +205,19 @@ check(
 
 const height = allBounds.maxY - allBounds.minY;
 check(
-  'the figure stands on the floor and measures about 1.75 m tall',
-  Math.abs(allBounds.minY) < 0.04 && height > 1.68 && height < 1.82,
-  `sole y=${allBounds.minY.toFixed(3)}, crown y=${allBounds.maxY.toFixed(3)}, height ${height.toFixed(3)} m`,
+  'the figure stands on the floor at its hashed height (1.68..1.86 m band)',
+  Math.abs(allBounds.minY) < 0.04 &&
+    height > 1.67 &&
+    height <= 1.865 &&
+    Math.abs(height - baseLook.height) < 0.015,
+  `sole y=${allBounds.minY.toFixed(3)}, crown y=${allBounds.maxY.toFixed(3)}, height ${height.toFixed(3)} m, look ${baseLook.height.toFixed(2)} m`,
 );
 check(
   'the figure has human width and depth, not a 2 m cylinder',
-  allBounds.maxX - allBounds.minX > 0.45 &&
+  allBounds.maxX - allBounds.minX > 0.42 &&
     allBounds.maxX - allBounds.minX < 0.7 &&
     allBounds.maxZ - allBounds.minZ > 0.3 &&
-    allBounds.maxZ - allBounds.minZ < 0.55,
+    allBounds.maxZ - allBounds.minZ < 0.6,
   `width ${(allBounds.maxX - allBounds.minX).toFixed(3)} m, depth ${(allBounds.maxZ - allBounds.minZ).toFixed(3)} m`,
 );
 
@@ -244,8 +250,8 @@ const headSamples = headParts.flatMap((p) => p.samples);
 const legSamples = inBox(suitSamples, {
   minX: -Infinity,
   maxX: Infinity,
-  minY: 0.2,
-  maxY: 0.82,
+  minY: 0.2 * hs,
+  maxY: 0.82 * hs,
   minZ: -Infinity,
   maxZ: Infinity,
 });
@@ -263,7 +269,7 @@ check(
 );
 
 const bootSamples = suitSamples.filter(
-  (s) => s.y < 0.2 && s.r < 0.2 && s.g < 0.2 && s.b < 0.2,
+  (s) => s.y < 0.2 * hs && s.r < 0.2 && s.g < 0.2 && s.b < 0.2,
 );
 const bootLeft = bootSamples.filter((s) => s.x > 0.02);
 const bootRight = bootSamples.filter((s) => s.x < -0.02);
@@ -285,14 +291,14 @@ check(
 const torso = inBox(suitSamples, {
   minX: -Infinity,
   maxX: Infinity,
-  minY: 0.88,
-  maxY: 1.48,
+  minY: 0.88 * hs,
+  maxY: 1.48 * hs,
   minZ: -Infinity,
   maxZ: Infinity,
 });
 const torsoBounds = boundsOf(torso);
-const shoulderZone = suitSamples.filter((s) => s.y >= 1.33 && s.y <= 1.42);
-const waistZone = suitSamples.filter((s) => s.y >= 1.05 && s.y <= 1.12);
+const shoulderZone = suitSamples.filter((s) => s.y >= 1.33 * hs && s.y <= 1.42 * hs);
+const waistZone = suitSamples.filter((s) => s.y >= 1.05 * hs && s.y <= 1.12 * hs);
 const shoulderDepth = boundsOf(shoulderZone).maxZ - boundsOf(shoulderZone).minZ;
 const waistDepth = boundsOf(waistZone).maxZ - boundsOf(waistZone).minZ;
 check(
@@ -311,31 +317,33 @@ check(
 const collar = inBox(suitSamples, {
   minX: -0.14,
   maxX: 0.14,
-  minY: 1.44,
-  maxY: 1.53,
+  minY: 1.44 * hs,
+  maxY: 1.53 * hs,
   minZ: -0.12,
   maxZ: 0.12,
 });
 check(
   'a raised collar wraps the neck above the shoulders',
-  collar.length > 12 && boundsOf(collar).maxY > 1.48,
+  collar.length > 12 && boundsOf(collar).maxY > 1.48 * hs,
   `${collar.length} collar vertices, top y=${boundsOf(collar).maxY.toFixed(3)}`,
 );
 
 /* ----------------------------------------------------------------- arms */
 
-const leftShoulder = suitSamples.filter((s) => s.x > 0.21 && s.y > 1.31 && s.y < 1.48);
+const leftShoulder = suitSamples.filter(
+  (s) => s.x > 0.21 * bulk && s.y > 1.31 * hs && s.y < 1.48 * hs,
+);
 const rightShoulder = suitSamples.filter(
-  (s) => s.x < -0.21 && s.y > 1.31 && s.y < 1.48,
+  (s) => s.x < -0.21 * bulk && s.y > 1.31 * hs && s.y < 1.48 * hs,
 );
 const sleevesMid = suitSamples.filter(
-  (s) => s.y > 0.98 && s.y < 1.15 && Math.abs(s.x) > 0.16,
+  (s) => s.y > 0.98 * hs && s.y < 1.15 * hs && Math.abs(s.x) > 0.16 * bulk,
 );
 const leftHand = kitSamples.filter(
-  (s) => isSkin(s) && s.x > 0.12 && s.y > 0.72 && s.y < 0.97,
+  (s) => isSkin(s) && s.x > 0.12 * bulk && s.y > 0.72 * hs && s.y < 0.97 * hs,
 );
 const rightHand = kitSamples.filter(
-  (s) => isSkin(s) && s.x < -0.12 && s.y > 0.72 && s.y < 0.97,
+  (s) => isSkin(s) && s.x < -0.12 * bulk && s.y > 0.72 * hs && s.y < 0.97 * hs,
 );
 check(
   'two arms hang from the shoulders with sleeves and skin-toned hands',
@@ -344,7 +352,7 @@ check(
     sleevesMid.length > 20 &&
     leftHand.length > 15 &&
     rightHand.length > 15 &&
-    boundsOf(leftHand).minY < boundsOf(leftShoulder).minY - 0.45,
+    boundsOf(leftHand).minY < boundsOf(leftShoulder).minY - 0.45 * hs,
   `shoulders ${leftShoulder.length}/${rightShoulder.length}, sleeves ${sleevesMid.length}, ` +
     `hands ${leftHand.length}/${rightHand.length} at y ${boundsOf(leftHand).minY.toFixed(2)}..${boundsOf(leftHand).maxY.toFixed(2)}`,
 );
@@ -352,25 +360,27 @@ check(
 /* ----------------------------------------------------------------- head */
 
 const headBounds = boundsOf(headSamples);
-const hair = headSamples.filter((s) => s.y > 1.69 && s.r < 0.15 && s.g < 0.12);
+const hair = headSamples.filter((s) => s.y > 1.69 * hs && s.r < 0.15 && s.g < 0.12);
 const eyes = headSamples.filter(
-  (s) => s.y > 1.61 && s.y < 1.68 && s.z < -0.088 && s.r < 0.06 && s.g < 0.06,
+  (s) => s.y > 1.61 * hs && s.y < 1.68 * hs && s.z < -0.088 && s.r < 0.06 && s.g < 0.06,
 );
-const nose = headSamples.filter((s) => s.y > 1.58 && s.y < 1.67 && s.z < -0.115);
-const neck = headSamples.filter((s) => s.y < 1.5);
+const nose = headSamples.filter(
+  (s) => s.y > 1.58 * hs && s.y < 1.67 * hs && s.z < -0.115,
+);
+const neck = headSamples.filter((s) => s.y < 1.5 * hs);
 check(
   'a skin-toned head sits above the collar with hair, eyes and a projecting nose',
-  headBounds.minY > 1.43 &&
-    headBounds.maxY > 1.72 &&
-    headBounds.maxY < 1.8 &&
+  headBounds.minY > 1.43 * hs &&
+    headBounds.maxY > 1.72 * hs &&
+    headBounds.maxY < 1.8 * hs &&
     neck.length > 10 &&
-    hair.length > 20 &&
+    (baseLook.hair === 'bald' ? hair.length === 0 : hair.length > 20) &&
     eyes.length > 8 &&
     nose.length > 4 &&
     headBounds.maxX - headBounds.minX > 0.18 &&
     headBounds.maxX - headBounds.minX < 0.28,
   `y ${headBounds.minY.toFixed(2)}..${headBounds.maxY.toFixed(2)}, width ${(headBounds.maxX - headBounds.minX).toFixed(3)}, ` +
-    `neck ${neck.length}, hair ${hair.length}, eyes ${eyes.length}, nose ${nose.length}`,
+    `neck ${neck.length}, hair ${hair.length} (${baseLook.hair}), eyes ${eyes.length}, nose ${nose.length}`,
 );
 const skinMaterial = headMesh.material as THREE.MeshStandardMaterial;
 check(
@@ -382,40 +392,44 @@ check(
 /* ----------------------------------------------------------- gear, band */
 
 const pack = inBox(kitSamples, {
-  minX: -0.2,
-  maxX: 0.2,
-  minY: 0.98,
-  maxY: 1.4,
+  minX: -0.22 * bulk,
+  maxX: 0.22 * bulk,
+  minY: 0.98 * hs,
+  maxY: 1.4 * hs,
   minZ: 0.16,
   maxZ: 0.4,
 });
 const packBounds = boundsOf(pack);
 const straps = kitSamples.filter(
   (s) =>
-    s.y > 1.12 &&
-    s.y < 1.45 &&
+    s.y > 1.12 * hs &&
+    s.y < 1.45 * hs &&
     s.z < -0.08 &&
-    Math.abs(s.x) > 0.06 &&
-    Math.abs(s.x) < 0.16,
+    Math.abs(s.x) > 0.06 * bulk &&
+    Math.abs(s.x) < 0.16 * bulk,
 );
 const belt = kitSamples.filter(
   (s) =>
-    s.y > 0.93 &&
-    s.y < 1.01 &&
+    s.y > 0.93 * hs &&
+    s.y < 1.01 * hs &&
     (s.r < 0.2 || s.r > 0.5) &&
-    Math.hypot(s.x, s.z / 0.63) > 0.1,
+    Math.hypot(s.x, s.z / 0.63) > 0.1 * bulk,
 );
 const band = kitSamples.filter(
-  (s) => isHiVis(s) && s.y > 1.24 && s.y < 1.36 && Math.hypot(s.x, s.z / 0.63) > 0.14,
+  (s) =>
+    isHiVis(s) &&
+    s.y > 1.24 * hs &&
+    s.y < 1.36 * hs &&
+    Math.hypot(s.x, s.z / 0.63) > 0.14 * bulk,
 );
 check(
   'a haversack sits on the back with shoulder straps and a belt',
-  pack.length > 25 &&
-    packBounds.maxZ > 0.24 &&
-    packBounds.minZ > 0.1 &&
+  (baseLook.pack === 'none'
+    ? pack.length === 0
+    : pack.length > 25 && packBounds.maxZ > 0.24 && packBounds.minZ > 0.1) &&
     straps.length > 10 &&
     belt.length > 20,
-  `pack ${pack.length} verts z ${packBounds.minZ.toFixed(2)}..${packBounds.maxZ.toFixed(2)}, ` +
+  `pack ${pack.length} verts z ${packBounds.minZ.toFixed(2)}..${packBounds.maxZ.toFixed(2)} (${baseLook.pack}), ` +
     `straps ${straps.length}, belt ${belt.length}`,
 );
 check(
@@ -435,10 +449,10 @@ const lensSamples = lensPart?.samples ?? [];
 const lensBounds = boundsOf(lensSamples);
 const barrel = kitSamples.filter(
   (s) =>
-    s.x < -0.16 &&
-    s.x > -0.25 &&
-    s.y > 0.78 &&
-    s.y < 0.94 &&
+    s.x < -0.16 * bulk &&
+    s.x > -0.25 * bulk &&
+    s.y > 0.78 * hs &&
+    s.y < 0.94 * hs &&
     s.z < -0.09 &&
     s.z > -0.22 &&
     !isSkin(s),
@@ -448,7 +462,7 @@ check(
   lensPart !== undefined &&
     lensSamples.length > 6 &&
     lensBounds.minZ < -0.2 &&
-    lensBounds.maxX < -0.16 &&
+    lensBounds.maxX < -0.16 * bulk &&
     barrel.length > 30 &&
     barrel.some((s) => s.z > -0.205),
   `lens ${lensSamples.length} verts at x ${lensBounds.minX.toFixed(2)}..${lensBounds.maxX.toFixed(2)}, z ${lensBounds.minZ.toFixed(2)}, barrel ${barrel.length}`,
@@ -490,10 +504,10 @@ let armX = 0;
 let legX = 0;
 let bootShift = 0;
 const bootIndex = inBox(suitSamples, {
-  minX: 0.02,
-  maxX: 0.2,
+  minX: 0.02 * bulk,
+  maxX: 0.2 * bulk,
   minY: -Infinity,
-  maxY: 0.2,
+  maxY: 0.2 * hs,
   minZ: -Infinity,
   maxZ: Infinity,
 }).length;
@@ -518,7 +532,7 @@ const pos = skinned.geometry.getAttribute('position') as THREE.BufferAttribute;
 let bootVertex = -1;
 for (let i = 0; i < pos.count; i++) {
   const v = new THREE.Vector3().fromBufferAttribute(pos, i);
-  if (v.x > 0.1 && v.y < 0.15) {
+  if (v.x > 0.1 * bulk && v.y < 0.15 * hs) {
     bootVertex = i;
     break;
   }
@@ -582,6 +596,7 @@ check(
 
 // Identity recolours the suit while skin and gear stay fixed.
 avatar.setIdentity('Riley', 0x6ea8fe);
+const activeLook = avatarLook('Riley');
 const expected = new THREE.Color(0x6ea8fe);
 const handColour = rightHand[0];
 check(
@@ -680,19 +695,22 @@ function watchDispose(group: THREE.Group): {
   return counts;
 }
 
-const torchBarrelCount = (samples: readonly Sample[]): number =>
-  samples.filter(
+const torchBarrelCount = (samples: readonly Sample[]): number => {
+  const b = activeLook.bulk;
+  const h = activeLook.heightScale;
+  return samples.filter(
     (s) =>
-      s.x < -0.16 &&
-      s.x > -0.25 &&
-      s.y > 0.78 &&
-      s.y < 0.94 &&
+      s.x < -0.16 * b &&
+      s.x > -0.25 * b &&
+      s.y > 0.78 * h &&
+      s.y < 0.94 * h &&
       s.z < -0.09 &&
       s.z > -0.22 &&
       s.r < 0.3 &&
       s.g < 0.3 &&
       s.b < 0.3,
   ).length;
+};
 
 // Settle back to a known standing pose before carrying swaps.
 avatar.setPitch(0);
@@ -919,6 +937,468 @@ avatar.setPitch(0);
 avatar.setCarrying('flashlight');
 for (let i = 0; i < 60; i++) avatar.update(1 / 60);
 avatar.group.updateMatrixWorld(true);
+
+/* ------------------------------------------- per-identity build & gait */
+
+type Look = ReturnType<typeof avatarLook>;
+
+interface Figure {
+  root: RemoteAvatar;
+  name: string;
+  look: Look;
+  meshes: THREE.Mesh[];
+  samples: Sample[];
+  suitSamples: Sample[];
+  kitSamples: Sample[];
+  headSamples: Sample[];
+  bounds: Bounds;
+  height: number;
+  width: number;
+  depth: number;
+  tris: number;
+  drawSlots: number;
+  sprites: number;
+  fingerprint: string;
+  bodyMat: THREE.MeshStandardMaterial;
+  headMat: THREE.MeshStandardMaterial;
+  kitMats: THREE.Material[];
+}
+
+/** Hash of geometry, vertex colours, indices and rest bones — not material tint. */
+function geometryFingerprint(root: THREE.Object3D): string {
+  let h = 2166136261 >>> 0;
+  let count = 0;
+  const feed = (value: number): void => {
+    const n = Math.round(value * 10000) | 0;
+    for (let shift = 0; shift < 24; shift += 8) {
+      h ^= (n >>> shift) & 0xff;
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    count++;
+  };
+  root.updateMatrixWorld(true);
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const position = mesh.geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      feed(position.getX(i));
+      feed(position.getY(i));
+      feed(position.getZ(i));
+    }
+    const colour = mesh.geometry.getAttribute('color');
+    if (colour) {
+      for (let i = 0; i < colour.count; i++) {
+        feed(colour.getX(i));
+        feed(colour.getY(i));
+        feed(colour.getZ(i));
+      }
+    }
+    const index = mesh.geometry.getIndex();
+    if (index) {
+      for (let i = 0; i < index.count; i++) feed(index.getX(i));
+    }
+    const skinned = mesh as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh) {
+      for (const bone of skinned.skeleton.bones) {
+        feed(bone.position.x);
+        feed(bone.position.y);
+        feed(bone.position.z);
+      }
+    }
+  });
+  return `${h.toString(16)}:${count}`;
+}
+
+function pinFigure(root: RemoteAvatar, name: string): Figure {
+  const look = avatarLook(name);
+  root.group.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  let sprites = 0;
+  let drawSlots = 0;
+  let tris = 0;
+  root.group.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh) {
+      meshes.push(mesh);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      drawSlots += mats.length;
+      const index = mesh.geometry.getIndex();
+      const count = index ? index.count : mesh.geometry.getAttribute('position').count;
+      tris += Math.floor(count / 3);
+    } else if ((object as THREE.Sprite).isSprite) {
+      sprites++;
+    }
+  });
+  const parts = meshes.flatMap(sampleMesh);
+  const samples = parts.flatMap((p) => p.samples);
+  const bounds = boundsOf(samples);
+  const bodyMat = (root as unknown as { bodyMat: THREE.MeshStandardMaterial }).bodyMat;
+  const headMesh = (root as unknown as { headMesh: THREE.Mesh }).headMesh;
+  const kitMesh = (root as unknown as { kitMesh: THREE.SkinnedMesh }).kitMesh;
+  const suitMesh = meshes.find((m) => m.material === bodyMat);
+  if (!suitMesh) throw new Error(`cannot find suit mesh for ${name}`);
+  const suitSamples = parts
+    .filter((p) => p.mesh === suitMesh)
+    .flatMap((p) => p.samples);
+  const kitSamples = parts.filter((p) => p.mesh === kitMesh).flatMap((p) => p.samples);
+  const headSamples = parts
+    .filter((p) => p.mesh === headMesh)
+    .flatMap((p) => p.samples);
+  return {
+    root,
+    name,
+    look,
+    meshes,
+    samples,
+    suitSamples,
+    kitSamples,
+    headSamples,
+    bounds,
+    height: bounds.maxY - bounds.minY,
+    width: bounds.maxX - bounds.minX,
+    depth: bounds.maxZ - bounds.minZ,
+    tris,
+    drawSlots,
+    sprites,
+    fingerprint: geometryFingerprint(root.group),
+    bodyMat,
+    headMat: headMesh.material as THREE.MeshStandardMaterial,
+    kitMats: Array.isArray(kitMesh.material) ? kitMesh.material : [kitMesh.material],
+  };
+}
+
+console.log('\nPer-identity variation (hashed from the name, deterministic):');
+
+const pool = [
+  'Riley',
+  'Morgan',
+  'Casey',
+  'Rowan',
+  'Alex',
+  'Jordan',
+  'Sam',
+  'Taylor',
+  'Quinn',
+  'Avery',
+  'Blake',
+  'Drew',
+  'Ellis',
+  'Finley',
+  'Harper',
+  'Jesse',
+  'Kai',
+  'Logan',
+  'Marley',
+  'Noor',
+  'Oakley',
+  'Parker',
+  'Reese',
+  'Sage',
+  'Tessa',
+  'Uma',
+  'Vale',
+  'Wren',
+  'Xen',
+  'Yuri',
+  'Zane',
+  'Arden',
+  'Briar',
+  'Cedar',
+  'Devon',
+  'Emery',
+  'Flynn',
+  'Greer',
+  'Hollis',
+  'Indigo',
+  ...Array.from({ length: 24 }, (_, i) => `Investigator ${i + 1}`),
+];
+const poolLooks = pool.map((name) => ({ name, look: avatarLook(name) }));
+const selectedNames = new Set<string>(['Riley', 'Morgan', 'Casey', 'Rowan']);
+const addFirst = (pred: (look: Look) => boolean): void => {
+  const hit =
+    poolLooks.find(({ name, look }) => !selectedNames.has(name) && pred(look)) ??
+    poolLooks.find(({ look }) => pred(look));
+  if (hit) selectedNames.add(hit.name);
+};
+for (const hair of ['cap', 'short', 'bald'] as const) {
+  addFirst((l) => l.hair === hair);
+}
+for (const pack of ['none', 'small', 'large'] as const) {
+  addFirst((l) => l.pack === pack);
+}
+for (const band of [0xffb454, 0xffd24a, 0xff9f45]) {
+  addFirst((l) => l.band === band);
+}
+const byHeight = [...poolLooks].sort((a, b) => a.look.height - b.look.height);
+const byBulk = [...poolLooks].sort((a, b) => a.look.bulk - b.look.bulk);
+selectedNames.add(byHeight[0]!.name);
+selectedNames.add(byHeight[byHeight.length - 1]!.name);
+selectedNames.add(byBulk[0]!.name);
+selectedNames.add(byBulk[byBulk.length - 1]!.name);
+
+const figures = [...selectedNames].map((name) =>
+  pinFigure(new RemoteAvatar(0x8fa3b8, name), name),
+);
+console.log(
+  'name           height  width  depth  bulk  hair   pack   band    sleeve boot            temp    tris',
+);
+for (const f of figures) {
+  console.log(
+    `${f.name.padEnd(14)} ${f.height.toFixed(3)}  ${f.width.toFixed(3)}  ${f.depth.toFixed(3)}  ${f.look.bulk.toFixed(2)}  ` +
+      `${f.look.hair.padEnd(6)} ${f.look.pack.padEnd(6)} #${f.look.band.toString(16).padStart(6, '0')} ` +
+      `${f.look.sleeveShade.toFixed(2)}   ${f.look.bootShade.toFixed(2)}/+${f.look.bootWarm.toFixed(3)}  ` +
+      `${f.look.temperament.padEnd(6)}  ${f.tris}`,
+  );
+}
+
+const maxFigureTris = Math.max(...figures.map((f) => f.tris));
+const budgetFiguresOk = figures.every(
+  (f) =>
+    f.meshes.length === 3 &&
+    f.sprites === 1 &&
+    f.drawSlots === 4 &&
+    f.tris <= 2600 &&
+    Number.isFinite(f.bounds.minY) &&
+    Math.abs(f.bounds.minY) < 0.04 &&
+    f.height >= 1.67 &&
+    f.height <= 1.865 &&
+    Math.abs(f.height - f.look.height) < 0.015,
+);
+check(
+  'every hashed identity keeps 3 meshes + nameplate, 4 slots, <=2600 tris and its height band',
+  budgetFiguresOk,
+  `${figures.length} identities, max ${maxFigureTris} tris, heights ${Math.min(...figures.map((f) => f.height)).toFixed(3)}..${Math.max(...figures.map((f) => f.height)).toFixed(3)} m`,
+);
+
+const figureHeights = figures.map((f) => f.height);
+const figureWidths = figures.map((f) => f.width);
+const heightSpread = Math.max(...figureHeights) - Math.min(...figureHeights);
+const widthSpread = Math.max(...figureWidths) - Math.min(...figureWidths);
+const proportions = new Set(figures.map((f) => (f.height / f.width).toFixed(2)));
+check(
+  'distinct names produce measurably different bbox proportions (height and width)',
+  heightSpread > 0.05 &&
+    widthSpread > 0.04 &&
+    new Set(figureHeights.map((v) => v.toFixed(2))).size >= 3 &&
+    new Set(figureWidths.map((v) => v.toFixed(2))).size >= 3 &&
+    proportions.size >= 3,
+  `height spread ${heightSpread.toFixed(3)} m, width spread ${widthSpread.toFixed(3)} m, ${proportions.size} height/width ratios`,
+);
+
+const firstMorgan = pinFigure(new RemoteAvatar(0x111111, 'Morgan'), 'Morgan');
+const secondMorgan = pinFigure(new RemoteAvatar(0x222222, 'Morgan'), 'Morgan');
+const rebuiltMorgan = new RemoteAvatar(0x333333, 'Tester');
+rebuiltMorgan.setIdentity('Morgan', 0x6ea8fe);
+const rebuiltFigure = pinFigure(rebuiltMorgan, 'Morgan');
+check(
+  'same name twice — and rebuilt through setIdentity — is the identical person',
+  firstMorgan.fingerprint === secondMorgan.fingerprint &&
+    firstMorgan.fingerprint === rebuiltFigure.fingerprint &&
+    firstMorgan.height === secondMorgan.height &&
+    firstMorgan.width === secondMorgan.width &&
+    firstMorgan.height === rebuiltFigure.height &&
+    JSON.stringify(avatarLook('Morgan')) === JSON.stringify(avatarLook('Morgan')),
+  `fingerprint ${firstMorgan.fingerprint}, height ${firstMorgan.height.toFixed(3)} m`,
+);
+
+const recolour = pinFigure(new RemoteAvatar(0x112233, 'Morgan'), 'Morgan');
+const recolourBefore = recolour.fingerprint;
+recolour.root.setIdentity('Morgan', '#6ea8fe');
+recolour.root.group.updateMatrixWorld(true);
+const recolourAfter = geometryFingerprint(recolour.root.group);
+const gearUntinted = figures.every(
+  (f) =>
+    f.bodyMat.color.getHexString() === '8fa3b8' &&
+    f.headMat.color.getHexString() === 'b9a48c' &&
+    f.kitMats.some(
+      (m) =>
+        (m as THREE.MeshStandardMaterial).vertexColors &&
+        (m as THREE.MeshStandardMaterial).color.getHexString() === 'ffffff',
+    ),
+);
+check(
+  'identity colour still tints the suit only, never skin or gear',
+  gearUntinted &&
+    recolour.bodyMat.color.getHexString() === '6ea8fe' &&
+    recolour.headMat.color.getHexString() === 'b9a48c' &&
+    recolour.kitMats.some(
+      (m) =>
+        (m as THREE.MeshStandardMaterial).vertexColors &&
+        (m as THREE.MeshStandardMaterial).color.getHexString() === 'ffffff',
+    ) &&
+    recolourAfter === recolourBefore,
+  `suit=${recolour.bodyMat.color.getHexString()}, head=${recolour.headMat.color.getHexString()}, geometry fingerprint unchanged`,
+);
+
+const capFigure = figures.find((f) => f.look.hair === 'cap');
+const shortFigure = figures.find((f) => f.look.hair === 'short');
+const baldFigure = figures.find((f) => f.look.hair === 'bald');
+const darkHairOf = (f: Figure): number =>
+  f.headSamples.filter(
+    (s) => s.y > 1.69 * f.look.heightScale && s.r < 0.15 && s.g < 0.12,
+  ).length;
+const darkTotalOf = (f: Figure): number =>
+  f.headSamples.filter((s) => s.r < 0.15 && s.g < 0.12).length;
+if (!capFigure || !shortFigure || !baldFigure) {
+  check('hair styles cap, short and bald appear among names', false);
+} else {
+  const capDark = darkHairOf(capFigure);
+  const shortDark = darkHairOf(shortFigure);
+  const baldDark = darkHairOf(baldFigure);
+  const capTotal = darkTotalOf(capFigure);
+  const shortTotal = darkTotalOf(shortFigure);
+  const baldTotal = darkTotalOf(baldFigure);
+  const baldScalp = baldFigure.headSamples.filter(
+    (s) =>
+      s.y > 1.69 * baldFigure.look.heightScale && s.r > 0.5 && s.r < 0.99 && s.g > 0.5,
+  ).length;
+  const capMinZ = boundsOf(capFigure.headSamples).minZ;
+  const shortMinZ = boundsOf(shortFigure.headSamples).minZ;
+  check(
+    'hair variants differ in geometry: cap brim, short crop, skull-toned bald scalp',
+    capTotal > shortTotal &&
+      shortTotal - baldTotal > 40 &&
+      capDark > 20 &&
+      shortDark > 20 &&
+      baldDark === 0 &&
+      baldScalp > 20 &&
+      capFigure.headSamples.length > shortFigure.headSamples.length &&
+      capMinZ < shortMinZ - 0.005,
+    `dark hair above scalp cap=${capDark}/short=${shortDark}/bald=${baldDark}, dark totals ${capTotal}/${shortTotal}/${baldTotal}, scalp=${baldScalp}, cap minZ=${capMinZ.toFixed(3)} vs short ${shortMinZ.toFixed(3)}`,
+  );
+}
+
+const bandHexes = new Set(figures.map((f) => f.look.band));
+const bandFiguresOk = figures.every((f) => {
+  const bandSamples = f.kitSamples.filter(isHiVis);
+  const expectedTone = new THREE.Color(f.look.band);
+  const matchesTint = bandSamples.some(
+    (s) =>
+      Math.abs(s.r - expectedTone.r) < 0.002 &&
+      Math.abs(s.g - expectedTone.g) < 0.002 &&
+      Math.abs(s.b - expectedTone.b) < 0.002,
+  );
+  return bandSamples.length > 20 && matchesTint && !f.suitSamples.some(isHiVis);
+});
+check(
+  'the hi-vis band wraps every chest in its hashed tint, kit-only vertex colour',
+  bandFiguresOk && bandHexes.size >= 2,
+  `${bandHexes.size} tints: ${[...bandHexes].map((h) => '#' + h.toString(16)).join(', ')}`,
+);
+
+const packInfo = (f: Figure): { count: number; maxZ: number; straps: number } => {
+  const h = f.look.heightScale;
+  const b = f.look.bulk;
+  const packSamples = f.kitSamples.filter(
+    (s) =>
+      !isHiVis(s) && s.r < 0.2 && s.g < 0.2 && s.b < 0.2 && s.y > 1.0 * h && s.z > 0.09,
+  );
+  const straps = f.kitSamples.filter(
+    (s) =>
+      s.y > 1.12 * h &&
+      s.y < 1.45 * h &&
+      s.z < -0.08 &&
+      Math.abs(s.x) > 0.06 * b &&
+      Math.abs(s.x) < 0.16 * b,
+  );
+  return {
+    count: packSamples.length,
+    maxZ: packSamples.length ? Math.max(...packSamples.map((s) => s.z)) : 0,
+    straps: straps.length,
+  };
+};
+const nonePack = figures.find((f) => f.look.pack === 'none');
+const smallPack = figures.find((f) => f.look.pack === 'small');
+const largePack = figures.find((f) => f.look.pack === 'large');
+if (!nonePack || !smallPack || !largePack) {
+  check('pack styles none, small and large appear among names', false);
+} else {
+  const noneInfo = packInfo(nonePack);
+  const smallInfo = packInfo(smallPack);
+  const largeInfo = packInfo(largePack);
+  check(
+    'backpack presence and size follow the identity hash, straps stay on the jacket',
+    noneInfo.count === 0 &&
+      smallInfo.count > 20 &&
+      largeInfo.count > 20 &&
+      largeInfo.maxZ > smallInfo.maxZ + 0.02 &&
+      figures.every((f) => packInfo(f).straps > 10),
+    `none=${noneInfo.count} verts, small=${smallInfo.count} verts maxZ ${smallInfo.maxZ.toFixed(3)}, large=${largeInfo.count} verts maxZ ${largeInfo.maxZ.toFixed(3)}`,
+  );
+}
+
+const sleeveColours = new Set<string>();
+let sleeveMatched = true;
+const bootColours = new Set<string>();
+let bootsDark = true;
+for (const f of figures) {
+  const h = f.look.heightScale;
+  const b = f.look.bulk;
+  const sleeves = f.suitSamples.filter(
+    (s) => s.y > 0.98 * h && s.y < 1.15 * h && Math.abs(s.x) > 0.16 * b,
+  );
+  if (
+    !sleeves.some(
+      (s) =>
+        Math.abs(s.r - f.look.sleeveShade) < 0.004 &&
+        Math.abs(s.g - f.look.sleeveShade) < 0.004 &&
+        Math.abs(s.b - f.look.sleeveShade) < 0.004,
+    )
+  ) {
+    sleeveMatched = false;
+  }
+  for (const s of sleeves) {
+    sleeveColours.add(`${s.r.toFixed(3)},${s.g.toFixed(3)},${s.b.toFixed(3)}`);
+  }
+  const boots = f.suitSamples.filter(
+    (s) => s.y < 0.2 * h && s.r < 0.2 && s.g < 0.2 && s.b < 0.2,
+  );
+  if (boots.length < 20) bootsDark = false;
+  for (const s of boots) {
+    if (s.r >= 0.2 || s.g >= 0.2 || s.b >= 0.2) bootsDark = false;
+    bootColours.add(`${s.r.toFixed(3)},${s.g.toFixed(3)},${s.b.toFixed(3)}`);
+  }
+}
+check(
+  'sleeve and boot vertex tones jitter with the identity hash',
+  sleeveMatched && sleeveColours.size > 2 && bootsDark && bootColours.size > 1,
+  `${sleeveColours.size} sleeve tones (all match look), ${bootColours.size} dark boot tones`,
+);
+
+const botNames = ['Riley', 'Morgan', 'Casey', 'Rowan'];
+const botTemperaments = ['steady', 'sharp', 'nervy', 'dry'];
+const botLooks = botNames.map((name) => avatarLook(name));
+const botLeans = botNames.map((name) => {
+  const bot = new RemoteAvatar(0x6ea8fe, name);
+  bot.setTarget(3, 0, 0, 0);
+  bot.update(1 / 60);
+  const body = (bot as unknown as { body: THREE.Group }).body;
+  const lean = body.rotation.x;
+  bot.dispose();
+  return lean;
+});
+check(
+  'bot temperaments (steady/sharp/nervy/dry) read out as distinct mechanical gaits',
+  botLooks.every((l, i) => l.temperament === botTemperaments[i]) &&
+    new Set(
+      botLooks.map(
+        (l) => `${l.gait.swing}/${l.gait.cadence}/${l.gait.bob}/${l.gait.sway}`,
+      ),
+    ).size === 4 &&
+    new Set(botLeans.map((v) => v.toFixed(3))).size === 4 &&
+    botLeans.every((v, i) => Math.abs(v - botLooks[i]!.gait.lean) < 1e-6),
+  botNames
+    .map(
+      (name, i) =>
+        `${name}=${botLooks[i]!.temperament} lean ${botLeans[i]!.toFixed(3)} cadence ${botLooks[i]!.gait.cadence}`,
+    )
+    .join(', '),
+);
+
+for (const f of [...figures, firstMorgan, secondMorgan, rebuiltFigure, recolour]) {
+  f.root.dispose();
+}
 
 avatar.dispose();
 

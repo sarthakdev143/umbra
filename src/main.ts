@@ -3539,12 +3539,16 @@ function spawnBots(): void {
   // spawn are the ranks for the whole night.
   const botLevels = G.economy?.upgrades ?? {};
   const spots = walkableSpots(wanted + 1);
+  // One jacket per investigator: bots used to all wear the same blue, so a
+  // room of teammates read as clones even before the body variation landed.
+  const BOT_COLORS = ['#6ea8fe', '#e8836b', '#7fb069', '#c39bd3'];
   for (let i = 0; i < wanted; i++) {
     const at = spots[i] ?? { x: 0, y: 1, z: 0 };
+    const botColor = BOT_COLORS[i % BOT_COLORS.length];
     const bot = G.botFactory.createBot({
       id: 'bot-' + i,
       name: G.botFactory.botName(i),
-      color: 0x6ea8fe,
+      color: Number.parseInt(botColor.slice(1), 16),
       spawn: { x: at.x, y: at.y + 0.4, z: at.z },
       // Bot pills draw on the shared wallet like the human path's do.
       spendPill: () => G.economy?.spend('pills') ?? false,
@@ -3573,7 +3577,7 @@ function spawnBots(): void {
       G.session.match.players[bot.id] = {
         id: bot.id,
         name: bot.name,
-        color: '#6ea8fe',
+        color: botColor,
         isHost: false,
         isBot: true,
         ready: true,
