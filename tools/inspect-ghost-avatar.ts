@@ -396,6 +396,226 @@ check(
 );
 spirit.dispose();
 
+/* --------------------------------------------------------------- the gait */
+
+console.log('\nGait: every ghost moves its own way.');
+
+/** What a simulated walk did to the body child. */
+interface GaitRun {
+  minY: number;
+  maxY: number;
+  maxAbsY: number;
+  maxRoll: number;
+  maxPitch: number;
+  finite: boolean;
+  endX: number;
+  endY: number;
+  endZ: number;
+}
+
+/**
+ * Drives the avatar along `speed` metres a second for `seconds`, in `mode`,
+ * and reports the visual body-child offsets over the last two seconds (after
+ * the pace and hunt blend have settled). The group position is the
+ * authoritative follow() position and must match across every ghost.
+ */
+function runGait(
+  avatar: GhostAvatar,
+  mode: string,
+  speed: number,
+  seconds: number,
+  fromX: number,
+): GaitRun {
+  const dt = 1 / 60;
+  const frames = Math.round(seconds * 60);
+  const warm = Math.round((seconds - 2) * 60);
+  const body = avatar.group.children[0];
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let maxAbsY = 0;
+  let maxRoll = 0;
+  let maxPitch = 0;
+  let finite = true;
+  for (let i = 0; i < frames; i++) {
+    const t = (i + 1) * dt;
+    const x = speed === 0 ? fromX : fromX + t * speed;
+    avatar.update({ x, y: 0, z: 0 }, mode, true, dt);
+    if (i < warm) continue;
+    const y = body.position.y;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    maxAbsY = Math.max(maxAbsY, Math.abs(y));
+    maxRoll = Math.max(maxRoll, Math.abs(body.rotation.z));
+    maxPitch = Math.max(maxPitch, Math.abs(body.rotation.x));
+    if (
+      !Number.isFinite(y) ||
+      !Number.isFinite(body.rotation.x) ||
+      !Number.isFinite(body.rotation.z)
+    ) {
+      finite = false;
+    }
+  }
+  return {
+    minY,
+    maxY,
+    maxAbsY,
+    maxRoll,
+    maxPitch,
+    finite,
+    endX: avatar.group.position.x,
+    endY: avatar.group.position.y,
+    endZ: avatar.group.position.z,
+  };
+}
+
+interface GaitSample {
+  id: string;
+  gait: GhostAvatar['gait'];
+  idle: GaitRun;
+  roam: GaitRun;
+  hunt: GaitRun;
+}
+
+const gaitSamples: GaitSample[] = [];
+for (const ghost of GHOST_ROSTER) {
+  const avatar = new GhostAvatar(ghost.id);
+  const idle = runGait(avatar, 'roam', 0, 3, 0);
+  const roam = runGait(avatar, 'roam', 1.35, 4, 0);
+  const hunt = runGait(avatar, 'hunt', 3.15, 4, 5.4);
+  gaitSamples.push({ id: ghost.id, gait: avatar.gait, idle, roam, hunt });
+  avatar.dispose();
+}
+
+const gaitRows = gaitSamples.map((s) => JSON.stringify(s.gait));
+check(
+  'every ghost has its own gait row',
+  new Set(gaitRows).size === GHOST_ROSTER.length &&
+    gaitSamples.every((s) =>
+      Object.values(s.gait).every((v) => typeof v === 'number' && Number.isFinite(v)),
+    ),
+  `${new Set(gaitRows).size} distinct gait rows of ${gaitRows.length}`,
+);
+
+check(
+  'gait offsets are finite and hem-safe on every ghost',
+  gaitSamples.every(
+    (s) =>
+      s.idle.finite &&
+      s.roam.finite &&
+      s.hunt.finite &&
+      [s.idle, s.roam, s.hunt].every(
+        (r) =>
+          r.minY >= -0.0295 &&
+          r.maxY <= 0.03 &&
+          r.maxRoll <= 0.0451 &&
+          r.maxPitch <= 0.2801,
+      ),
+  ),
+  `max lift ${Math.max(
+    ...gaitSamples.map((s) => Math.max(s.idle.maxY, s.roam.maxY, s.hunt.maxY)),
+  ).toFixed(4)} m (hem modelled at -0.03 m)`,
+);
+
+const surgeGhosts = gaitSamples.filter((s) => s.gait.surge > 1.1);
+let weakestSurge = Infinity;
+let weakestSurgeId = '';
+for (const s of surgeGhosts) {
+  const ratio = s.hunt.maxAbsY / Math.max(1e-6, s.roam.maxAbsY);
+  if (ratio < weakestSurge) {
+    weakestSurge = ratio;
+    weakestSurgeId = s.id;
+  }
+}
+check(
+  'hunt surges the gait for every surge ghost',
+  surgeGhosts.length >= 25 &&
+    surgeGhosts.every(
+      (s) => s.hunt.maxAbsY > s.roam.maxAbsY && s.hunt.maxAbsY >= s.roam.maxAbsY * 1.05,
+    ),
+  `${surgeGhosts.length} surge ghosts, weakest ${weakestSurgeId} at ` +
+    `${weakestSurge.toFixed(2)}x hunt/roam lift`,
+);
+
+check(
+  'bob is coupled to drawn speed, and standing still is quieter than walking',
+  gaitSamples.every((s) => s.idle.maxAbsY < s.roam.maxAbsY && s.roam.maxAbsY > 0.001),
+  `Spirit idle ${gaitSamples
+    .filter((s) => s.id === 'spirit')
+    .map((s) => s.idle.maxAbsY.toFixed(4))
+    .join('')} m vs roam ${gaitSamples
+    .filter((s) => s.id === 'spirit')
+    .map((s) => s.roam.maxAbsY.toFixed(4))
+    .join('')} m`,
+);
+
+const twins = gaitSamples.find((s) => s.id === 'the_twins');
+const deogen = gaitSamples.find((s) => s.id === 'deogen');
+const revenant = gaitSamples.find((s) => s.id === 'revenant');
+const wraith = gaitSamples.find((s) => s.id === 'wraith');
+check(
+  'The Twins limp in an uneven bob no other ghost has',
+  twins !== undefined &&
+    twins.gait.uneven > 0.5 &&
+    gaitSamples.filter((s) => s.gait.uneven > 0).length === 1,
+  `uneven ${twins?.gait.uneven.toFixed(2) ?? 'missing'}`,
+);
+check(
+  'the Deogen stops dead and lurches: zero idle bob, heavy walking bob',
+  deogen !== undefined &&
+    deogen.gait.idle === 0 &&
+    deogen.idle.maxAbsY <= 0.0001 &&
+    deogen.roam.maxAbsY > 0.015 &&
+    gaitSamples.filter((s) => s.gait.idle === 0).length === 1,
+  deogen
+    ? `idle ${deogen.idle.maxAbsY.toFixed(4)} m, roam ${deogen.roam.maxAbsY.toFixed(4)} m`
+    : 'missing',
+);
+check(
+  'the Revenant has the strongest hunt surge',
+  revenant !== undefined &&
+    revenant.gait.surge > 1.6 &&
+    gaitSamples.every(
+      (s) => s.id === 'revenant' || s.gait.surge <= revenant.gait.surge,
+    ),
+  `surge ${revenant?.gait.surge.toFixed(2) ?? 'missing'}`,
+);
+check(
+  'the Wraith is the near-static drift, smallest bob of the roster',
+  wraith !== undefined &&
+    gaitSamples.every((s) => s.id === 'wraith' || s.gait.bobAmp > wraith.gait.bobAmp) &&
+    wraith.roam.maxAbsY < 0.006 &&
+    wraith.gait.sway <= 0.005,
+  wraith
+    ? `bobAmp ${wraith.gait.bobAmp.toFixed(4)} m, roam lift ${wraith.roam.maxAbsY.toFixed(4)} m`
+    : 'missing',
+);
+
+const spiritGait = gaitSamples.find((s) => s.id === 'spirit');
+check(
+  'the Spirit baseline stays in the old drift envelope while roaming',
+  spiritGait !== undefined &&
+    spiritGait.roam.maxAbsY <= 0.025 + 1e-6 &&
+    spiritGait.roam.maxRoll <= 0.018 + 1e-6,
+  spiritGait
+    ? `lift ${spiritGait.roam.maxAbsY.toFixed(4)} m (was 0.025), ` +
+        `roll ${spiritGait.roam.maxRoll.toFixed(4)} rad (was 0.018)`
+    : 'missing',
+);
+
+const first = gaitSamples[0];
+check(
+  'gait is visual only: every ghost follows the same authoritative path',
+  first !== undefined &&
+    gaitSamples.every(
+      (s) =>
+        Math.abs(s.roam.endX - first.roam.endX) < 1e-9 &&
+        Math.abs(s.hunt.endX - first.hunt.endX) < 1e-9 &&
+        Math.abs(s.hunt.endY - first.hunt.endY) < 1e-9 &&
+        Math.abs(s.hunt.endZ - first.hunt.endZ) < 1e-9,
+    ),
+  `end of walk x=${first?.hunt.endX.toFixed(3) ?? '?'} m for all ${gaitSamples.length} ghosts`,
+);
+
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed:`);
   for (const failure of failures) console.error('  - ' + failure);

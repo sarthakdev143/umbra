@@ -851,6 +851,112 @@ export function ghostAvatarSpec(id: string): GhostSilhouette {
   return table[id] ?? GHOST_SILHOUETTES.spirit;
 }
 
+/**
+ * How one ghost walks, drifts or stalks.
+ *
+ * All of it is applied to the body child in `update()`, so the drawn position
+ * in `follow()` stays the authoritative glide. Amplitude scales with the
+ * speed the body is actually moving at, and the hunt blend ramps `surge` and
+ * the shader ripple up over a few frames rather than snapping on.
+ */
+export interface GhostGait {
+  /** Vertical bob amplitude at a full roam walk, metres. */
+  bobAmp: number;
+  /** Bob cycles per second at a full roam walk. */
+  bobHz: number;
+  /** Sideways roll (hem sway) amplitude at a full roam walk, radians. */
+  sway: number;
+  /** Forward pitch lean into travel at roam speed, radians. */
+  lean: number;
+  /** Amplitude multiplier while hunting; >1 makes the ghost surge. */
+  surge: number;
+  /** Vertex-ripple (uDistort) multiplier while hunting. */
+  ripple: number;
+  /** 0 = even bob; 1 = every other step stronger (The Twins). */
+  uneven: number;
+  /** Fraction of bob kept when standing still (0 = stops dead). */
+  idle: number;
+}
+
+/** Walking pace the gait amplitudes are calibrated at, metres a second. */
+const ROAM_PACE = 1.35;
+
+/**
+ * Highest the body child may lift, metres. The robe hem is modelled at -0.03,
+ * so the hem never rises above the floor line; the old drift lifted 0.025, so
+ * the gait adds at most 0.004 of lift on top of it.
+ */
+const GAIT_MAX_LIFT = 0.029;
+
+/** Highest the body child may sway sideways, radians. */
+const GAIT_MAX_SWAY = 0.045;
+
+/** Shortest and longest sway/pitch bounds, radians. */
+const MAX_PITCH = 0.28;
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, value));
+}
+
+/** Derives a gait from the silhouette row, so build and cloth shape the walk. */
+function deriveGait(spec: GhostSilhouette): GhostGait {
+  const tallness = 1.9 / spec.height;
+  return {
+    bobAmp: clamp(0.01 + spec.distort * 0.012 + spec.veil * 0.004, 0.006, 0.026),
+    bobHz: clamp(1.55 * tallness * (0.78 + 0.3 * spec.distort), 0.7, 2.4),
+    sway: clamp(
+      0.012 + (spec.hemFlare - 0.7) * 0.014 + spec.veil * 0.006 - spec.hemHigh * 0.004,
+      0.004,
+      0.034,
+    ),
+    lean: clamp(
+      0.025 + 0.06 * spec.hunch + 0.02 * spec.veil + (spec.distort - 0.5) * 0.02,
+      0.012,
+      0.11,
+    ),
+    surge: clamp(
+      1.22 + spec.distort * 0.32 + (1.15 - spec.bulk) * 0.25 + spec.veil * 0.1,
+      1.05,
+      1.8,
+    ),
+    ripple: clamp(1.25 + spec.distort * 0.45 + spec.veil * 0.2, 1.05, 2),
+    uneven: 0,
+    idle: clamp(0.12 + spec.distort * 0.08, 0.1, 0.25),
+  };
+}
+
+/**
+ * Explicit gait rows where a ghost needs a movement identity the silhouette
+ * row does not already imply. Everything else is derived from the row.
+ */
+const GAIT_OVERRIDES: Partial<Record<GhostId, Partial<GhostGait>>> = {
+  // Two cowls never quite in step: a limping, uneven bob.
+  the_twins: { uneven: 0.85, surge: 1.35 },
+  // Low, fast lunge with almost no idle motion.
+  revenant: { bobAmp: 0.015, lean: 0.075, surge: 1.75, idle: 0.08 },
+  // Hemless drift: it barely bobs or sways at all.
+  wraith: {
+    bobAmp: 0.005,
+    bobHz: 0.75,
+    sway: 0.004,
+    lean: 0.01,
+    surge: 1.08,
+    ripple: 1.1,
+    idle: 0.35,
+  },
+  // Stop-start: zero idle bob, then a quick heavy lurch as soon as it moves.
+  deogen: { bobAmp: 0.022, bobHz: 2.25, idle: 0, surge: 1.5 },
+};
+
+/** Resolves a roster id to its gait: derived from the row plus any override. */
+export function ghostGaitSpec(id: string): GhostGait {
+  const spec = ghostAvatarSpec(id);
+  const key = Object.prototype.hasOwnProperty.call(GHOST_SILHOUETTES, id)
+    ? (id as GhostId)
+    : undefined;
+  return { ...deriveGait(spec), ...(key ? GAIT_OVERRIDES[key] : undefined) };
+}
+
 /** Turns [radius, height] pairs into the points a lathe revolves. */
 function lathePoints(
   profile: ReadonlyArray<readonly [number, number]>,
@@ -1181,6 +1287,8 @@ export class GhostAvatar {
   readonly ghostId: string;
   /** The silhouette table row this avatar was built from. */
   readonly spec: GhostSilhouette;
+  /** How this ghost walks, drifts or stalks. */
+  readonly gait: GhostGait;
   private body = new THREE.Group();
   /**
    * How resolved the ghost is right now, 0..1.
@@ -1193,6 +1301,19 @@ export class GhostAvatar {
   private material: THREE.MeshStandardMaterial;
   private readonly alphaNoise: THREE.DataTexture;
   private readonly timeUniform: { value: number };
+  private readonly distortUniform: { value: number };
+  /** Gait clock phases, advanced by dt so the motion is frame-rate free. */
+  private gaitPhase = 0;
+  private swayPhase = 0;
+  private rippleTime = 0;
+  /** Smoothed drawn speed from follow(), metres a second. */
+  private pace = 0;
+  /** Distance the body moved in the last follow(), metres a second. */
+  private stepSpeed = 0;
+  /** 0 = roaming, 1 = fully hunting; ramps so the surge does not snap. */
+  private huntBlend = 0;
+  /** Current forward lean, radians. */
+  private lean = 0;
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
   /**
@@ -1214,7 +1335,9 @@ export class GhostAvatar {
     const spec = ghostAvatarSpec(id);
     this.ghostId = Object.prototype.hasOwnProperty.call(table, id) ? id : 'spirit';
     this.spec = spec;
+    this.gait = ghostGaitSpec(this.ghostId);
     this.timeUniform = { value: 0 };
+    this.distortUniform = { value: spec.distort };
     this.alphaNoise = noiseAlphaTexture();
     // The body: dark, but not black, tinted per ghost, with a cold light in
     // it so it is never a hole in the picture.
@@ -1247,7 +1370,7 @@ export class GhostAvatar {
       shader.uniforms.uCentreAlpha = { value: 0.5 };
       shader.uniforms.uManifest = { value: MANIFEST_ALPHA };
       shader.uniforms.uTime = this.timeUniform;
-      shader.uniforms.uDistort = { value: spec.distort };
+      shader.uniforms.uDistort = this.distortUniform;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -1390,7 +1513,6 @@ export class GhostAvatar {
     seenAt?: number,
   ): void {
     this.follow(pos, dt, performance.now(), seenAt);
-    this.timeUniform.value = performance.now() * 0.001;
     const hunting = mode === 'hunt';
 
     // The fade is continuous: the ghost resolves as the beam catches it and
@@ -1440,13 +1562,75 @@ export class GhostAvatar {
       }
     }
 
-    // It drifts as it moves: a small lift and a slow lean. The robe reaches
-    // below the floor, so the lift never opens a gap under the figure and the
-    // hem stays where the floor is.
-    const drift = performance.now() * 0.0011;
-    this.body.position.y = Math.sin(drift) * 0.025;
-    this.body.rotation.z = Math.sin(drift * 0.63) * 0.018;
-    this.body.rotation.x = Math.cos(drift * 0.47) * 0.012;
+    // Gait: the body child bobs, sways and leans into its travel, driven by
+    // the speed follow() actually drew and the mode it is in. The lift is
+    // capped below the floor line so the hem never floats.
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const rawPace = Math.min(CATCH_UP_SPEED, this.stepSpeed);
+    this.pace += (rawPace - this.pace) * Math.min(1, step * 8);
+    this.huntBlend += ((hunting ? 1 : 0) - this.huntBlend) * Math.min(1, step * 3.5);
+
+    const gait = this.gait;
+    const speedNorm = Math.min(1.6, this.pace / ROAM_PACE);
+    const huntAmp = 1 + this.huntBlend * (gait.surge - 1);
+    const moveAmp = gait.idle + (1 - gait.idle) * speedNorm;
+    const amp =
+      GAIT_MAX_LIFT * Math.tanh((gait.bobAmp * moveAmp * huntAmp) / GAIT_MAX_LIFT);
+    const freq =
+      gait.bobHz *
+      (0.7 + 0.3 * speedNorm) *
+      (1 + this.huntBlend * (gait.surge - 1) * 0.6);
+    const turn = Math.PI * 2;
+    this.gaitPhase = (this.gaitPhase + step * freq * turn) % turn;
+    this.swayPhase = (this.swayPhase + step * freq * 0.55 * turn) % turn;
+
+    // The Twins limp: every other step is stronger, so the bob is uneven.
+    const bobWave = clamp(
+      (Math.sin(this.gaitPhase) +
+        gait.uneven * 0.6 * Math.sin(2 * this.gaitPhase + 0.9)) /
+        (1 + gait.uneven * 0.45),
+      -1,
+      1,
+    );
+    const swayWave = clamp(
+      (Math.sin(this.swayPhase) +
+        gait.uneven * 0.5 * Math.sin(this.swayPhase * 2 + 0.4)) /
+        (1 + gait.uneven * 0.4),
+      -1,
+      1,
+    );
+    this.body.position.y = clamp(amp * bobWave, -GAIT_MAX_LIFT, GAIT_MAX_LIFT);
+
+    const swayAmp = Math.min(
+      GAIT_MAX_SWAY,
+      gait.sway *
+        Math.min(1.25, moveAmp) *
+        (1 + this.huntBlend * (gait.surge - 1) * 0.5),
+    );
+    this.body.rotation.z = swayWave * swayAmp;
+
+    // Forward is -Z, so leaning into travel is a negative pitch. Hunting
+    // adds a forward stance even before the ghost has picked up speed.
+    const travel = Math.min(1.5, speedNorm) + this.huntBlend * 0.35;
+    const leanTarget =
+      gait.lean * travel * (1 + this.huntBlend * (gait.surge - 1) * 0.9);
+    this.lean += (leanTarget - this.lean) * Math.min(1, step * 6);
+    const pitchAmp =
+      gait.lean *
+      0.3 *
+      Math.min(1, moveAmp) *
+      (1 + this.huntBlend * (gait.surge - 1) * 0.5);
+    this.body.rotation.x = clamp(
+      -this.lean + Math.sin(this.swayPhase * 2 + 0.6) * pitchAmp,
+      -MAX_PITCH,
+      MAX_PITCH,
+    );
+
+    // The manifestation ripple speeds up and deepens while hunting.
+    this.rippleTime += step * (1 + this.huntBlend * (0.5 + (gait.surge - 1) * 1.2));
+    this.timeUniform.value = this.rippleTime;
+    this.distortUniform.value =
+      this.spec.distort * (1 + this.huntBlend * (gait.ripple - 1));
   }
 
   /**
@@ -1514,6 +1698,9 @@ export class GhostAvatar {
       this.seenAt = seenAt;
     }
 
+    const fromX = this.drawn.x;
+    const fromY = this.drawn.y;
+    const fromZ = this.drawn.z;
     const dx = this.target.x - this.drawn.x;
     const dy = this.target.y - this.drawn.y;
     const dz = this.target.z - this.drawn.z;
@@ -1542,6 +1729,12 @@ export class GhostAvatar {
     // The room has gone quiet and the body holds the last place it was
     // seen rather than sliding on towards a place nobody has confirmed.
 
+    // Recorded for the gait only; the drawn position itself is unchanged.
+    this.stepSpeed =
+      dt > 0
+        ? Math.hypot(this.drawn.x - fromX, this.drawn.y - fromY, this.drawn.z - fromZ) /
+          dt
+        : 0;
     this.group.position.set(this.drawn.x, this.drawn.y, this.drawn.z);
   }
 
