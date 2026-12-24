@@ -6573,7 +6573,6 @@ function crosshairView(
     'evidence',
     'damage',
     'batterySeconds',
-    'evidenceNext',
     'lastFinding',
   ];
   check(

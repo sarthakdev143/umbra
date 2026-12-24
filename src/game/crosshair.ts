@@ -14,7 +14,6 @@ import type { JournalEntry, Vec3 } from '../core/types';
 import type { HudModel } from '../ui/ui';
 import type { DoorDef } from './data/schema';
 import { getTool } from './data/equipment';
-import { usefulEvidence, type DeducibleGhost } from './deduction';
 import { doorTargetOpen, nearestDoorAt } from './level/doors';
 import { t } from './text';
 
@@ -61,7 +60,6 @@ export interface CrosshairView {
   objective(): string;
   toolCatalogue(): readonly { id: string; name: string }[];
   journalEntries(): readonly JournalEntry[];
-  ghostRoster(): readonly DeducibleGhost[];
   evidenceDefs(): readonly { id: string; name: string }[];
   ui(): CrosshairUi | null | undefined;
 }
@@ -133,11 +131,6 @@ export function updateHud(view: CrosshairView): void {
   const journal = view.journalEntries();
   const evidenceDefs = view.evidenceDefs();
   const found = new Set(journal.map((e) => e.evidence));
-  // What to look for next: the readings that would rule the most ghosts out.
-  // The board works it out, and the panel in the corner says the same thing.
-  const next = usefulEvidence(view.ghostRoster(), journal)
-    .slice(0, 3)
-    .map((id) => evidenceDefs.find((e) => e.id === id)?.name ?? id);
   const objectives = view.objectives();
   const equipment = view.equipment();
   view.ui()?.updateHud({
@@ -172,7 +165,6 @@ export function updateHud(view: CrosshairView): void {
     damage: p.sanity < 25 ? (25 - p.sanity) / 25 : 0,
     // How long the torch has left, and what to go looking for.
     batterySeconds: p.battery ?? 0,
-    evidenceNext: next,
     // The newest team finding, so the corner panel can name it instead of
     // showing the whole checklist (the Tab board keeps the full list).
     lastFinding: (() => {

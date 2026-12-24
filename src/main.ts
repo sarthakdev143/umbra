@@ -2105,7 +2105,6 @@ const hudView: CrosshairView = {
   objective: () => G.objective,
   toolCatalogue: () => G.toolCatalogue,
   journalEntries: () => G.journalEntries,
-  ghostRoster: () => G.ghostRoster,
   evidenceDefs: () => G.evidenceDefs,
   ui: () => G.ui,
 };

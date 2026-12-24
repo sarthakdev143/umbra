@@ -34,13 +34,6 @@ export interface HudModel {
    * Optional: the game did not always know, and the readout still reads.
    */
   batterySeconds?: number;
-  /**
-   * The readings that would rule the most ghosts out.
-   *
-   * Optional: the board works it out, and the HUD falls back to the first
-   * readings that are still missing.
-   */
-  evidenceNext?: string[];
 }
 
 export interface Settings {
