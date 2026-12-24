@@ -23,6 +23,9 @@ import { GameSession } from '../src/game/session.js';
 import type { TeardownView } from '../src/game/teardown.js';
 import { t } from '../src/game/text/index.js';
 import { floorName } from '../src/ui/map.js';
+import { FRAME_BUDGET } from '../src/render/perf/budget.js';
+import { formatPerf } from '../src/render/perf/overlay.js';
+import type { PerfReading } from '../src/render/perf/measure.js';
 
 const failures: string[] = [];
 
@@ -935,6 +938,124 @@ check(
     'going down flashes once per death, after the hunt flash in the same frame',
     dead === 'dread:0|flash:0.5|dread:0' && both === 'dread:0|flash:0.26|flash:0.5',
     dead + ' / ' + both,
+  );
+}
+
+/* ------------------------------------- the extracted perf-hud seam stays out */
+
+const perfHud = await import('../src/game/perf-hud.js');
+const perfHudSrc = readFileSync(repoPath('src', 'game', 'perf-hud.ts'), 'utf8');
+check(
+  'the perf-hud seam is its own module, imported by the host, with no path back',
+  typeof perfHud.updatePerfHud === 'function' &&
+    /from ['"]\.\/game\/perf-hud(?:\.js)?['"]/.test(source) &&
+    /updatePerfHud\(perfHudView, now\)/.test(source) &&
+    !/function updatePerf(?:Hud)?\b/.test(source) &&
+    !/\bperfOn\b/.test(source) &&
+    !/\bperfAt\b/.test(source) &&
+    !/\bG\./.test(perfHudSrc) &&
+    perfHudSrc.includes('let perfOn = false') &&
+    perfHudSrc.includes('let perfAt = 0') &&
+    perfHudSrc.includes('now - perfAt < 250') &&
+    perfHudSrc.includes("perfOn ? 'measuring' : null") &&
+    perfHudSrc.includes('formatPerf(view.meter().latestReading(), FRAME_BUDGET)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(perfHudSrc),
+);
+
+{
+  type View = Parameters<typeof perfHud.updatePerfHud>[0];
+  const reading: PerfReading = {
+    fps: 60,
+    frameMs: 16.7,
+    jsMs: 2.5,
+    render: {
+      drawCalls: 71,
+      triangles: 85100,
+      frameCalls: 156,
+      frameTriangles: 170200,
+      lightsDrawn: 17,
+      shadowCasters: 2,
+      passes: 5,
+    },
+    quality: 'high',
+    renderScale: 1,
+    at: 0,
+  };
+  const formatted = formatPerf(reading, FRAME_BUDGET);
+  const writes: (string | null)[] = [];
+  let toggles = 0;
+  let readingReads = 0;
+  let hasUi = true;
+  const view: View = {
+    meter: () => {
+      readingReads++;
+      return { latestReading: () => reading };
+    },
+    consumeToggle: () => {
+      if (toggles === 0) return false;
+      toggles--;
+      return true;
+    },
+    ui: () =>
+      hasUi
+        ? {
+            setPerf: (text) => {
+              writes.push(text);
+            },
+          }
+        : null,
+  };
+
+  perfHud.updatePerfHud(view, 1000);
+  const offIdle = writes.length === 0 && readingReads === 0;
+
+  toggles = 1;
+  perfHud.updatePerfHud(view, 1010);
+  const on = writes.join('|');
+  check(
+    'F3 turns the overlay on, writing measuring then the formatted reading',
+    offIdle && writes[0] === 'measuring' && writes[1] === formatted,
+    offIdle + ' / ' + on.slice(0, 60),
+  );
+
+  writes.length = 0;
+  perfHud.updatePerfHud(view, 1100);
+  perfHud.updatePerfHud(view, 1259);
+  const throttled = writes.length === 0;
+  perfHud.updatePerfHud(view, 1260);
+  const refreshed = writes.length === 1 && writes[0] === formatted;
+  check(
+    'the overlay refreshes at 250 ms boundaries, not on every frame',
+    throttled && refreshed,
+    `${throttled} / ${refreshed}`,
+  );
+
+  toggles = 1;
+  perfHud.updatePerfHud(view, 1270);
+  const off = writes.length === 2 && writes[1] === null;
+  writes.length = 0;
+  readingReads = 0;
+  perfHud.updatePerfHud(view, 5000);
+  const staysOff = writes.length === 0 && readingReads === 0;
+  toggles = 1;
+  perfHud.updatePerfHud(view, 5005);
+  const backOn = writes[0] === 'measuring' && writes[1] === formatted;
+  check(
+    'F3 turns the overlay off, skips the meter while off, and back on',
+    off && staysOff && backOn,
+    `${off} / ${staysOff} / ${backOn}`,
+  );
+
+  writes.length = 0;
+  hasUi = false;
+  toggles = 1;
+  perfHud.updatePerfHud(view, 6000);
+  hasUi = true;
+  const uiMissing = writes.length === 0;
+  check(
+    'the overlay beat stays safe without an interface',
+    uiMissing,
+    `writes ${writes.length}`,
   );
 }
 

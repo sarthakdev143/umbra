@@ -1,13 +1,11 @@
 import { RenderSystem, detectQuality } from './render/renderer';
 import {
   AdaptiveQuality,
-  FRAME_BUDGET,
   FrameMeter,
   QUALITY_ORDER,
   applyAction,
   collectLevelLights,
   cullLevelLights,
-  formatPerf,
   ruleFor,
 } from './render/perf/index';
 import type { LevelLight, QualityAction } from './render/perf/index';
@@ -59,6 +57,7 @@ import {
 } from './game/remote-avatars';
 import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
 import { updateThePicture, type PictureView } from './game/picture';
+import { updatePerfHud, type PerfHudView } from './game/perf-hud';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -3223,18 +3222,6 @@ function cullLights(): void {
 }
 
 /**
- * The performance overlay.
- *
- * The frame rate has never been measured on real hardware: every number this
- * repository has produced came from software rendering on a hosted runner.
- * The overlay lets a player read the real ones, and the draw call and
- * triangle counts are the numbers that decide whether a browser can hold a
- * frame rate at all.
- */
-let perfOn = false;
-let perfAt = 0;
-
-/**
  * The frame meter: what one frame of this machine actually cost.
  *
  * The meter is told when a frame begins and when it ends. The frame time
@@ -3303,14 +3290,6 @@ function governQuality(): QualityAction | null {
   if (!action) return null;
   applyQualityAction(action);
   return action;
-}
-
-function updatePerf(now: number): void {
-  if (now - perfAt < 250) return;
-  perfAt = now;
-  // The overlay prints the measurement the game took, with its units and the
-  // budget every number was measured against.
-  G.ui?.setPerf(formatPerf(perfMeter.latestReading(), FRAME_BUDGET));
 }
 
 /** Reused merged light list for the sanity read; the reader keeps no reference. */
@@ -3445,6 +3424,13 @@ const pictureView: PictureView = {
   ghostState: () => G.ghostState,
 };
 
+/** The host state the perf HUD beat reads: the meter, the F3 press and the overlay sink. */
+const perfHudView: PerfHudView = {
+  meter: () => perfMeter,
+  consumeToggle: () => G.input.consumePress('F3'),
+  ui: () => G.ui,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3458,11 +3444,7 @@ function frame(now: number): void {
   G.menuTime += dt;
 
   // F3 shows what a frame actually costs on this machine.
-  if (G.input.consumePress('F3')) {
-    perfOn = !perfOn;
-    G.ui?.setPerf(perfOn ? 'measuring' : null);
-  }
-  if (perfOn) updatePerf(now);
+  updatePerfHud(perfHudView, now);
   // The session keeps the room's clock: it republishes the contract on a
   // timer and interpolates the investigators between the frames the wire
   // delivers, so the ghost moves smoothly instead of jumping.
