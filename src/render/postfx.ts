@@ -8,6 +8,17 @@
 
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { PostFxParams } from '../core/types';
+import { CONFIG } from '../core/config';
+
+/**
+ * The darkest the grade may ever make a pixel, as a fraction of its colour.
+ *
+ * The grade closes the corners in but never writes exposure: torch-off
+ * darkness belongs to the lighting rig, which collapses the ambient fill on
+ * its own. Keeping the grade above this floor stops the two darkenings from
+ * multiplying into a frame with nothing legible left in it.
+ */
+export const GRADE_LEGIBILITY_FLOOR = 0.12;
 
 export const GradeShader = {
   uniforms: {
@@ -45,6 +56,7 @@ export const GradeShader = {
     uniform float uWarm;
     uniform vec2 uResolution;
     varying vec2 vUv;
+    const float VIGNETTE_FLOOR = ${GRADE_LEGIBILITY_FLOOR.toFixed(2)};
 
     float hash(vec2 p) {
       p = fract(p * vec2(443.897, 441.423));
@@ -84,9 +96,11 @@ export const GradeShader = {
       float lum = dot(colour, vec3(0.2126, 0.7152, 0.0722));
       colour = mix(vec3(lum), colour, uSaturation);
 
-      // Vignette.
+      // Vignette. The corners may close in, but never below the legibility
+      // floor; exposure itself is never written by the grade.
       float vig = smoothstep(0.92, 0.18, r2 * (1.6 + 0.9 * uHallucination));
-      colour *= mix(1.0, vig, uVignette);
+      float shade = 1.0 - uVignette * (1.0 - vig);
+      colour *= max(VIGNETTE_FLOOR, shade);
 
       // The split tone.
       //
@@ -116,6 +130,69 @@ export const GradeShader = {
     }
   `,
 };
+
+/** Everything the fear grade sets for one frame. */
+export interface DreadGrade {
+  vignette: number;
+  grain: number;
+  aberration: number;
+  hallucination: number;
+  saturation: number;
+  cold: number;
+  warm: number;
+}
+
+/**
+ * The fear a nerve reading is worth: 100 nerve is 0, 0 nerve is 1.
+ *
+ * @param sanity the investigator's nerve, 0 .. 100
+ * @returns dread clamped to 0 .. 1
+ */
+export function dreadForSanity(sanity: number): number {
+  if (!Number.isFinite(sanity)) return 0;
+  return Math.min(1, Math.max(0, 1 - sanity / CONFIG.sanity.max));
+}
+
+/**
+ * The grade for a fear level, 0 (steady) .. 1 (terrified).
+ *
+ * Corners, grain, colour bleed, warp and desaturation all deepen with dread.
+ * A dark torch compounds the closing in because the room is already dark,
+ * but only in colour and corners — never exposure, and the shader clamps the
+ * vignette at GRADE_LEGIBILITY_FLOOR — so darkness and fear cannot multiply
+ * into an unreadable frame.
+ *
+ * @param dread how frightened the investigator is, 0 .. 1
+ * @param renderScale the resolution the scene is rendered at
+ * @param torchLit whether the torch is lighting the room
+ * @returns the grade parameters for the pass
+ */
+export function gradeForDread(
+  dread: number,
+  renderScale = 1,
+  torchLit = true,
+): DreadGrade {
+  const d = Number.isFinite(dread) ? Math.min(1, Math.max(0, dread)) : 0;
+  const sanity = 1 - d;
+  const warpAt = CONFIG.sanity.hallucinationThreshold / 100;
+  const blackoutAt = CONFIG.sanity.blackoutThreshold / 100;
+  const warp = Math.max(0, Math.min(1, (warpAt - sanity) / Math.max(0.01, warpAt)));
+  const blackout = Math.max(
+    0,
+    Math.min(1, (blackoutAt - sanity) / Math.max(0.01, blackoutAt)),
+  );
+  // Darkness compounds the fear's colour and corners, never its exposure.
+  const dark = torchLit ? 0 : d;
+  return {
+    vignette: 0.86 + 0.5 * d + blackout * 1.3 + 0.12 * dark,
+    grain: (0.016 + 0.045 * d) * Math.max(0.45, renderScale),
+    aberration: 0.18 + 0.9 * d + warp * 0.8 + 0.12 * dark,
+    hallucination: warp * 0.7,
+    saturation: 1 - 0.32 * d - 0.08 * dark,
+    cold: 0.34 + 0.3 * d + blackout * 0.2 + 0.1 * dark,
+    warm: 0.42 + 0.18 * (1 - d) - 0.1 * dark,
+  };
+}
 
 export function createGradePass(): ShaderPass {
   const pass = new ShaderPass(GradeShader);

@@ -1690,6 +1690,8 @@ export class UIController {
       }
     };
 
+    const damage = Math.max(0, Math.min(1, m.damage));
+
     set(
       'sanityFill',
       'sanityVal',
@@ -1719,6 +1721,16 @@ export class UIController {
         t('hud.meter.sanity.state.steady'),
       ),
     );
+
+    // The nerve is the night's clock. Below the damage threshold the bar
+    // pulses with the damage vignette while the number and the state word
+    // stay still and readable; at full nerve it rests.
+    const nerveFill = document.getElementById('sanityFill');
+    if (nerveFill) {
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 140);
+      (nerveFill as HTMLElement).style.opacity =
+        damage > 0 ? String(1 - 0.35 * damage * pulse) : '';
+    }
 
     set(
       'staminaFill',

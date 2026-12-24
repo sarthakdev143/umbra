@@ -9,7 +9,7 @@
 export const HUD = {
   /* ------------------------------------------------------------- the meters */
   /** The name of the nerve meter. */
-  'hud.meter.sanity.label': 'Sanity',
+  'hud.meter.sanity.label': 'Nerve',
   /** The nerve meter, when it is where it should be. */
   'hud.meter.sanity.state.steady': 'Steady',
   /** The nerve meter, when the hands are not quite steady. */

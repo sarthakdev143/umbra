@@ -19,7 +19,7 @@ import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPas
 
 import type { PostFxParams, QualityLevel } from '../core/types';
 import { CONFIG } from '../core/config';
-import { applyPostFxParams, createGradePass } from './postfx';
+import { applyPostFxParams, createGradePass, gradeForDread } from './postfx';
 import { MIN_RENDER_SCALE } from './perf/budget';
 import type { RenderReport } from './perf/measure';
 
@@ -1203,6 +1203,11 @@ export class RenderSystem {
     this.dread = v < 0 ? 0 : v > 1 ? 1 : v;
   }
 
+  /** How frightened the investigator currently is, 0 .. 1. */
+  getDread(): number {
+    return this.dread;
+  }
+
   /** A flash of light: a jumpscare, or lightning. */
   triggerFlash(amount = 0.4): void {
     this.flash = Math.min(1, this.flash + Math.max(0, amount));
@@ -1220,42 +1225,23 @@ export class RenderSystem {
     if (!pass) return;
     this.flash = Math.max(0, this.flash - 0.02);
     const override = this.gradeOverride;
-    const dread = this.dread;
-    // The grain is finer when the frame is rendered below native and upscaled.
-    // The sanity the game is written around: the picture starts to warp when
-    // the investigator begins to hallucinate and closes in when they are about
-    // to black out. The thresholds in the configuration are the ones the rest
-    // of the game uses, so the picture and the rules agree.
-    const sanity = 1 - dread;
-    const warpAt = CONFIG.sanity.hallucinationThreshold / 100;
-    const blackoutAt = CONFIG.sanity.blackoutThreshold / 100;
-    // The warp used to run the other way: it was at its strongest when the
-    // investigator was steady and at nothing when they were terrified, so
-    // the picture was permanently out of its mind and the fear never showed
-    // in it. The warp belongs to the low end of the sanity.
-    const warp = Math.max(0, Math.min(1, (warpAt - sanity) / Math.max(0.01, warpAt)));
-    const blackout = Math.max(
-      0,
-      Math.min(1, (blackoutAt - sanity) / Math.max(0.01, blackoutAt)),
-    );
-    const grain =
-      (override ? override.grain : 0.016 + 0.045 * dread) *
-      Math.max(0.45, this.renderScale);
+    const grade = gradeForDread(this.dread, this.renderScale, this.torchLit);
     applyPostFxParams(pass, {
-      sanity: override ? override.sanity : sanity,
+      sanity: override ? override.sanity : 1 - this.dread,
       time: override ? override.time : performance.now() / 1000,
-      vignette: override ? override.vignette : 0.86 + 0.5 * dread + blackout * 1.3,
-      grain,
-      aberration: override ? override.aberration : 0.18 + 0.9 * dread + warp * 0.8,
-      hallucination: override ? override.hallucination : warp * 0.7,
+      vignette: override ? override.vignette : grade.vignette,
+      grain: override ? override.grain * Math.max(0.45, this.renderScale) : grade.grain,
+      aberration: override ? override.aberration : grade.aberration,
+      hallucination: override ? override.hallucination : grade.hallucination,
       flash: this.flash,
     });
-    // The night closes in colder as the investigator loses their nerve: the
-    // shadows go further towards blue and the only warm thing left in the
-    // frame is the torch in their hand.
+    // Saturation and the split tone follow the fear and the torch directly:
+    // the night desaturates and goes colder as the nerve goes, and the
+    // torch-off state compounds that in colour only, never exposure.
     const u = pass.material.uniforms;
-    if (u.uCold) u.uCold.value = 0.34 + 0.3 * dread + 0.2 * blackout;
-    if (u.uWarm) u.uWarm.value = 0.42 + 0.18 * (1 - dread);
+    if (u.uSaturation) u.uSaturation.value = grade.saturation;
+    if (u.uCold) u.uCold.value = grade.cold;
+    if (u.uWarm) u.uWarm.value = grade.warm;
   }
 
   resize(): void {
