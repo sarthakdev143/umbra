@@ -1270,6 +1270,10 @@
         text-transform: none;
         color: var(--amber);
       }
+      .result-payout p {
+        margin: var(--s1) 0 0;
+        line-height: 1.45;
+      }
       /* The verdict: one line, at the end of the report. */
       .result-verdict {
         margin-top: var(--s4);
@@ -1807,35 +1811,89 @@
         }
         /* Short screens: the report compacts so the whole night fits
            the panel without scrolling where it can. */
+        #results .panel {
+          padding: var(--s3) var(--s4);
+        }
         #results .panel-head {
-          padding-bottom: var(--s2);
+          padding-bottom: var(--s1);
           margin-bottom: var(--s2);
+        }
+        #results .panel-head h2 {
+          margin-top: 2px;
+          line-height: 1.15;
+        }
+        #results .panel-head .eyebrow {
+          line-height: 1.2;
+        }
+        #results .panel-foot {
+          margin-top: var(--s2);
+          padding-top: var(--s2);
         }
         .result-lead {
+          line-height: 1.4;
           margin-bottom: var(--s2);
         }
-        .result-grid {
-          margin-bottom: var(--s3);
-        }
         .result-note {
-          margin-bottom: var(--s3);
+          gap: 2px;
+          margin-bottom: var(--s2);
+        }
+        .result-note > span {
+          line-height: 1.2;
+        }
+        .result-note > div {
+          line-height: 1.1;
+        }
+        .result-note > p {
+          max-width: none;
+          line-height: 1.35;
+        }
+        .result-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: var(--s1) var(--s2);
+          margin-bottom: var(--s2);
+        }
+        .result-grid > div {
+          gap: 2px;
+        }
+        .result-grid span,
+        .result-grid b {
+          line-height: 1.2;
+        }
+        .result-payout .title,
+        .result-readings .title {
+          display: block;
+          line-height: 1.2;
+        }
+        .result-payout ul,
+        .result-readings ul {
+          margin-top: var(--s1);
         }
         .result-payout {
           margin-bottom: var(--s2);
         }
         .result-payout li {
-          padding: 3px 0;
+          padding: 2px 0;
+        }
+        .result-payout p {
+          line-height: 1.35;
         }
         .result-payout .share {
-          padding: 7px var(--s3);
-          margin-top: var(--s2);
+          padding: var(--s1) var(--s3);
+          margin-top: var(--s1);
+          line-height: 1.2;
+        }
+        .result-payout .share b {
+          line-height: 1.15;
+        }
+        .result-readings {
+          margin-bottom: var(--s2);
         }
         .result-readings li {
-          padding: 3px 0;
+          padding: 2px 0;
         }
         .result-verdict {
-          padding: 6px var(--s3);
-          margin-top: var(--s2);
+          padding: var(--s1) var(--s3);
+          margin-top: var(--s1);
         }
         #journal-body {
           height: min(38vh, 340px);
@@ -1845,6 +1903,35 @@
         }
         .shopitem {
           min-height: 158px;
+        }
+      }
+      /* Short screens wide enough for two columns: the payout column
+         carries the readings, the stat grid and the team's vote beside
+         it, so the whole report sits above the foot at the runner's
+         1280x720 without scrolling. */
+      @media (max-height: 780px) and (min-width: 641px) {
+        #results-body:has(> .result-payout) > .result-payout {
+          grid-column: 1;
+          grid-row: 4 / span 3;
+        }
+        #results-body:has(> .result-payout) > .result-readings {
+          grid-column: 2;
+          grid-row: 4;
+        }
+        #results-body:has(> .result-payout) > .result-readings ul {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #results-body:has(> .result-payout) > .result-grid {
+          grid-column: 2;
+          grid-row: 5;
+        }
+        #results-body:has(> .result-payout) > .result-readings + .result-note {
+          grid-column: 2;
+          grid-row: 6;
+        }
+        #results-body:has(> .result-payout) > .result-verdict {
+          grid-column: 1 / -1;
+          grid-row: 7;
         }
       }
       @media (max-width: 1180px) {
