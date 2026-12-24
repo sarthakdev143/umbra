@@ -25,7 +25,11 @@
  * Run it with: node tools/run-inspect.mjs tools/inspect-placement.ts
  */
 
-import { generateContract, roomAtHeight } from '../src/game/contracts/index.js';
+import {
+  clearOfProps,
+  generateContract,
+  roomAtHeight,
+} from '../src/game/contracts/index.js';
 import type { Contract } from '../src/game/contracts/index.js';
 import { createObjectiveSystem } from '../src/game/objectives/index.js';
 import type { ObjectiveContext } from '../src/game/objectives/index.js';
@@ -193,6 +197,56 @@ console.log(
     problems.length === 0 ? 'all eight buildings' : problems.join('; '),
   );
   for (const line of placed) console.log('    ' + line);
+}
+
+{
+  // The object is never placed inside a prop: a loose crate is throwable
+  // and never gets a nav blocker, so a spot that is walkable can still be
+  // inside the crate. The proof skips prop footprints, and this checks the
+  // published placement over several seeds.
+  const problems: string[] = [];
+  let checked = 0;
+  for (const spec of MAP_SPECS) {
+    for (const seed of [20251214, 5000, 7919, 424242]) {
+      for (const objective of DELIVERY_KINDS) {
+        const result = generateContract({
+          seed,
+          difficulty: 'medium',
+          mapId: spec.id,
+          objective,
+          survivors: 4,
+        });
+        if (!result.ok || !result.contract.item) continue;
+        const item = result.contract.item;
+        // The building the night is played in: each contract builds its own
+        // from its own level seed.
+        const level = generateLevel(spec, result.contract.levelSeed);
+        const room = roomAtHeight(level, item.pos);
+        if (!room) continue;
+        checked++;
+        if (!clearOfProps(level, room.floor, item.pos)) {
+          problems.push(
+            spec.id +
+              '/' +
+              objective +
+              '/' +
+              seed +
+              ': the ' +
+              item.kind +
+              ' is placed inside a prop at ' +
+              at(item.pos),
+          );
+        }
+      }
+    }
+  }
+  check(
+    'the published object is never inside a prop footprint',
+    problems.length === 0,
+    problems.length === 0
+      ? checked + ' placements across 8 buildings x 4 seeds x 4 objects'
+      : problems.slice(0, 3).join('; '),
+  );
 }
 
 {

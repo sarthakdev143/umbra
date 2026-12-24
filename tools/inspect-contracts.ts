@@ -31,6 +31,7 @@ import { MAP_SPECS } from '../src/game/data/maps.js';
 import { TOOL_DEFS } from '../src/game/data/equipment.js';
 import {
   canWalkTo,
+  clearOfProps,
   generateContract,
   reachFailure,
   readingObstacles,
@@ -189,10 +190,12 @@ console.log('\nTHE OBJECTS');
 const objectRows: string[][] = [];
 let placed = 0;
 let stranded = 0;
+let insideProp = 0;
 for (const map of MAP_SPECS) {
   const level = levels.get(map.id)!;
   for (const kind of ['bone', 'urn', 'relic', 'escape'] as const) {
     let bad = 0;
+    let buried = 0;
     const reasons = new Map<string, number>();
     for (let n = 0; n < 12; n++) {
       const objectives = createObjectiveSystem();
@@ -208,8 +211,18 @@ for (const map of MAP_SPECS) {
         stranded++;
         reasons.set(problem, (reasons.get(problem) ?? 0) + 1);
       }
+      if (room && !clearOfProps(level, room.floor, item.pos)) {
+        buried++;
+        insideProp++;
+      }
     }
-    objectRows.push([map.id, kind, '12', String(bad), [...reasons.keys()].join('; ')]);
+    objectRows.push([
+      map.id,
+      kind,
+      '12',
+      String(bad),
+      [...reasons.keys()].join('; ') + (buried ? '; ' + buried + ' in a prop' : ''),
+    ]);
   }
 }
 console.log('');
@@ -217,6 +230,10 @@ table(['building', 'object', 'placed', 'out of reach', 'why'], objectRows);
 note(
   'the objective objects that were placed where nobody can reach them',
   stranded + ' of ' + placed + ' placements',
+);
+note(
+  'the objective objects that were placed inside a prop footprint',
+  insideProp + ' of ' + placed + ' placements',
 );
 
 /* ---------------------------------------------------------- the contracts */

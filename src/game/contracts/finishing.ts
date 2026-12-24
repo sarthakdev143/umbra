@@ -30,6 +30,7 @@ import { applySmudge, smudgeStunSeconds } from '../ghosts/controller.js';
 import { ruleFor } from '../ghosts/rules.js';
 import type { GhostRule } from '../ghosts/rules.js';
 import { cellToWorld, findPath, getFloorNavGrid, isWalkable } from '../level/index.js';
+import { buildProp } from '../level/props.js';
 import type { LevelData, PlacedRoom } from '../level/types.js';
 import { ITEM_FLOOR_CLEARANCE } from '../objectives/index.js';
 import { objectiveRule } from '../objectives/rules.js';
@@ -108,7 +109,7 @@ function proveDelivery(input: FinishInput): FinishResult {
   const objectives = createObjectiveSystem();
   for (const candidate of level.rooms) {
     if (candidate === truckRoom) continue;
-    const spot = nearestWalkable(level, candidate.floor, candidate.pos);
+    const spot = nearestWalkable(level, candidate.floor, candidate.pos, input.seed);
     if (!spot) continue;
     if (reachFailure(level, candidate, spot)) continue;
 
@@ -266,23 +267,90 @@ export function entranceRoom(level: LevelData): PlacedRoom | null {
 
 /**
  * The nearest walkable cell to a point, on a floor.
+ *
+ * Walkable does not mean clear: the navigation grid blocks furniture that
+ * collides and stands still, but a loose crate is throwable, so it never
+ * gets a nav blocker and its cells stay walkable - an item placed there
+ * would sit inside the crate. So the ring search skips any cell inside a
+ * prop footprint too. The loose prop meshes carry no collider and have no
+ * footprint of their own to read, so their authored half extents are
+ * rotated and scaled back into world space, the same way the generator
+ * placed them.
+ *
+ * A seed rotates the order the ring's cells are tried, so two contracts
+ * with different seeds do not always pick the first cell of the ring. The
+ * rotation is a function of the seed alone, so host and late clients agree.
  */
-function nearestWalkable(level: LevelData, floor: number, pos: Vec3): Vec3 | null {
+function nearestWalkable(
+  level: LevelData,
+  floor: number,
+  pos: Vec3,
+  seed?: number,
+): Vec3 | null {
   const grid = getFloorNavGrid(level.nav, floor);
   const cx = Math.floor((pos.x - grid.origin.x) / grid.cell);
   const cz = Math.floor((pos.z - grid.origin.z) / grid.cell);
   for (let r = 0; r <= 8; r++) {
+    const ring: Array<[number, number]> = [];
+    if (r === 0) ring.push([0, 0]);
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-        if (!isWalkable(grid, cx + dx, cz + dz)) continue;
-        const point = cellToWorld(grid, cx + dx, cz + dz);
+        ring.push([dx, dz]);
+      }
+    }
+    const start = seed === undefined ? 0 : (seed >>> 0) % ring.length;
+    for (let i = 0; i < ring.length; i++) {
+      const [dx, dz] = ring[(start + i) % ring.length];
+      if (!isWalkable(grid, cx + dx, cz + dz)) continue;
+      const point = cellToWorld(grid, cx + dx, cz + dz);
+      if (clearOfProps(level, floor, point)) {
         return { x: point.x, y: pos.y, z: point.z };
       }
     }
   }
   return null;
 }
+
+/**
+ * True when a point on a floor is clear of every prop footprint.
+ *
+ * The navigation grid already keeps cells out of furniture that collides
+ * and stands still, but a throwable prop is loose - it keeps its own mesh
+ * and no collider - so the grid cannot say where it stands. A crate can
+ * swallow an item that lands on the same cell. The prop's own authored
+ * half extents (the half extents the generator itself measures with) are
+ * rotated by its yaw and scaled by its scale, and the point is inside
+ * when it falls within them. Decor that cannot hold anything - a rug, a
+ * picture, a hanging lamp - has no collider and is skipped. The storey
+ * test is the room the prop stands in, so a prop of one floor never
+ * shields a placement on the floor above.
+ */
+export function clearOfProps(level: LevelData, floor: number, point: Vec3): boolean {
+  for (const prop of level.props) {
+    const propRoom = roomAtHeight(level, prop.pos);
+    if (!propRoom || propRoom.floor !== floor) continue;
+    const model = buildProp(prop.kind);
+    if (!model || !model.collide) continue;
+    const cos = Math.abs(Math.cos(prop.rotY));
+    const sin = Math.abs(Math.sin(prop.rotY));
+    const hx = (cos * model.half.x + sin * model.half.z) * prop.scale;
+    const hz = (sin * model.half.x + cos * model.half.z) * prop.scale;
+    const nearX = Math.abs(point.x - prop.pos.x) < hx + PROP_FOOTPRINT_MARGIN;
+    const nearZ = Math.abs(point.z - prop.pos.z) < hz + PROP_FOOTPRINT_MARGIN;
+    if (nearX && nearZ) return false;
+  }
+  return true;
+}
+
+/**
+ * How far a prop footprint must clear a placement cell, in metres.
+ *
+ * The walkable grid already keeps cells out of standing furniture with a
+ * 0.12 m clearance; the loose-props check here applies the same margin so
+ * an item never lies flush against a crate's wall either.
+ */
+const PROP_FOOTPRINT_MARGIN = 0.12;
 
 /** True when a point falls on a walkable cell of its floor's grid. */
 function standsOnFloor(level: LevelData, floor: number, pos: Vec3): boolean {

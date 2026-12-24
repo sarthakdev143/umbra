@@ -22,6 +22,7 @@ export type { ContractOptions, ContractRequest } from './generator.js';
 
 export {
   canWalkTo,
+  clearOfProps,
   entranceRoom,
   proveFinishable,
   reachFailure,
