@@ -73,6 +73,7 @@ interface UmbraLevel {
   props: { id: string; kind: string; pos: Vec3; light?: { intensity: number } }[];
   lights: { pos: Vec3; intensity: number }[];
   rooms: { pos: Vec3; type: string }[];
+  doors: { pos: Vec3 }[];
 }
 
 /** The whole debug handle. */
@@ -1052,7 +1053,16 @@ test.describe('the camera on the board', () => {
       (window as unknown as { __umbraHold?: Vec3 }).__umbraHold = hold;
       const player = g.player;
       if (!player) return;
-      player.placeAt({ x: pos.x + 1.5, y: player.position.y, z: pos.z });
+      // A door in reach takes the E press before the tool does (pickup, then
+      // door, then tool), and some buildings put the orb next to a doorway.
+      // The player is put on the side of the orb no door is within reach of,
+      // facing the orb, so the shutter always reaches the camera.
+      const doors = (g.G.level?.doors ?? []) as { pos: Vec3 }[];
+      const nearDoor = (x: number, z: number) =>
+        doors.some((d) => Math.hypot(d.pos.x - x, d.pos.z - z) < 2.4);
+      const side = nearDoor(pos.x + 1.5, pos.z) ? -1 : 1;
+      player.placeAt({ x: pos.x + side * 1.5, y: player.position.y, z: pos.z });
+      player.yaw = Math.atan2(pos.x - player.position.x, pos.z - player.position.z);
       window.setInterval(() => {
         const live = (window as unknown as { __umbra: Umbra }).__umbra;
         const ghost = live.G.ghost;
