@@ -93,6 +93,7 @@ import {
 } from './game/contract-publish';
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
+import { ensurePhysicsLoaded, type PhysicsLoadView } from './game/physics-load';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -1683,31 +1684,26 @@ let PlayerControllerClass: typeof PlayerController | null = null;
 /** PLAYER_FOOT_OFFSET from the lazily loaded controller module; read only in_game. */
 let playerFootOffset = 0;
 
+/** The host state the first-use physics load reads or writes. */
+const physicsLoadView: PhysicsLoadView = {
+  physics: () => G.physics,
+  setPhysics: (world) => {
+    G.physics = world;
+  },
+  playerControllerClass: () => PlayerControllerClass,
+  setPlayerControllerClass: (cls, footOffset) => {
+    PlayerControllerClass = cls;
+    playerFootOffset = footOffset;
+  },
+};
+
 /**
  * Loads Rapier (via the physics world and the player controller) on first use.
- * Both host and client funnels pass through enterMatch, so this runs once;
- * later matches reuse G.physics and the cached class. A failed load latches
- * nothing: G.physics/class stay null and the next start attempt retries.
  *
  * @returns true when physics and the controller class are ready
  */
 async function ensurePhysics(): Promise<boolean> {
-  if (G.physics && PlayerControllerClass) return true;
-  try {
-    if (!G.physics) {
-      const { PhysicsWorld } = await import('./physics/world');
-      G.physics = await PhysicsWorld.create();
-    }
-    if (!PlayerControllerClass) {
-      const mod = await import('./game/player/controller');
-      PlayerControllerClass = mod.PlayerController;
-      playerFootOffset = mod.PLAYER_FOOT_OFFSET;
-    }
-    return true;
-  } catch (err) {
-    console.warn('[main] physics unavailable, match not started', err);
-    return false;
-  }
+  return ensurePhysicsLoaded(physicsLoadView);
 }
 
 /**

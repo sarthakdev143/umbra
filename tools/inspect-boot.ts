@@ -3282,6 +3282,54 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted physics-load seam stays out */
+
+{
+  const physicsLoad = await import('../src/game/physics-load.js');
+  const physicsLoadSrc = readFileSync(
+    repoPath('src', 'game', 'physics-load.ts'),
+    'utf8',
+  );
+  const worldAt = physicsLoadSrc.indexOf("await import('../physics/world')");
+  const controllerAt = physicsLoadSrc.indexOf("await import('./player/controller')");
+  check(
+    'the physics-load seam is its own module, imported by the host, with no path back',
+    typeof physicsLoad.ensurePhysicsLoaded === 'function' &&
+      /from ['"]\.\/game\/physics-load(?:\.js)?['"]/.test(source) &&
+      /ensurePhysicsLoaded\(physicsLoadView\)/.test(source) &&
+      /const physicsReady = ensurePhysics\(\)/.test(source) &&
+      !/function ensurePhysicsLoaded\b/.test(source) &&
+      !/\bG\./.test(physicsLoadSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(physicsLoadSrc) &&
+      physicsLoadSrc.includes(
+        "console.warn('[main] physics unavailable, match not started', err)",
+      ) &&
+      worldAt >= 0 &&
+      controllerAt > worldAt &&
+      physicsLoadSrc.includes('view.setPhysics(await PhysicsWorld.create())') &&
+      physicsLoadSrc.includes(
+        'view.setPlayerControllerClass(mod.PlayerController, mod.PLAYER_FOOT_OFFSET)',
+      ),
+  );
+
+  let sets = 0;
+  const readyNow = await physicsLoad.ensurePhysicsLoaded({
+    physics: () => ({}) as never,
+    setPhysics: () => {
+      sets += 1;
+    },
+    playerControllerClass: () => class {} as never,
+    setPlayerControllerClass: () => {
+      sets += 1;
+    },
+  });
+  check(
+    'a loaded physics world and controller class short-circuit the load untouched',
+    readyNow === true && sets === 0,
+    'ready ' + readyNow + ', sets ' + sets,
+  );
+}
+
 /* ------------------------------------- the carried-tools seam stays out */
 
 const carriedTools = await import('../src/game/carried-tools.js');
