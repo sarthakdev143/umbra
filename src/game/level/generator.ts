@@ -48,6 +48,49 @@ import {
   type ViewStyle,
 } from './doors';
 import { buildNavGrid, getFloorNavGrid, type NavBlocker } from './navgrid';
+import { createVanMesh, VAN_SIZE } from './van';
+
+/**
+ * True when a yaw-rotated rectangle overlaps any occupied layout cell of a
+ * floor. The van's spawn sits outside on most seeds, but a corridor can wrap
+ * in front of the entrance room on a few; this is that check.
+ */
+function footprintHitsFloor(
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfX: number,
+  halfZ: number,
+  floor: FloorPlan,
+): boolean {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  // Local +X and +Z in world space.
+  const ux = { x: c, z: -s };
+  const uz = { x: s, z: c };
+  const axes = [{ x: 1, z: 0 }, { x: 0, z: 1 }, ux, uz];
+  for (let gz = 0; gz < floor.depth; gz++) {
+    for (let gx = 0; gx < floor.width; gx++) {
+      if (floor.cells[gz * floor.width + gx] === 0) continue;
+      const dx = (gx + 0.5) * CELL - cx;
+      const dz = (gz + 0.5) * CELL - cz;
+      let hit = true;
+      for (const a of axes) {
+        const dist = Math.abs(dx * a.x + dz * a.z);
+        const obbR =
+          halfX * Math.abs(ux.x * a.x + ux.z * a.z) +
+          halfZ * Math.abs(uz.x * a.x + uz.z * a.z);
+        const rectR = (CELL / 2) * (Math.abs(a.x) + Math.abs(a.z));
+        if (dist > obbR + rectR) {
+          hit = false;
+          break;
+        }
+      }
+      if (hit) return true;
+    }
+  }
+  return false;
+}
 
 const SURFACE_SLOT: Record<
   SurfaceKind,
@@ -1183,6 +1226,79 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     doorwayMarks,
   );
 
+  // The van sits outside the front door: the room whose wall reaches
+  // furthest towards the -Z edge, and the door that is cut in that wall.
+  const ground = plan.floors[0];
+  let entrance: PlacedRoom | undefined = ground?.rooms[0];
+  for (const room of ground?.rooms ?? []) {
+    if (!entrance || room.rect.minZ < entrance.rect.minZ) entrance = room;
+  }
+  const vanSpawn: Vec3 = entrance
+    ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
+    : {
+        x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
+        y: 0,
+        z: plan.bounds.min.z - 4,
+      };
+  // The investigator's van parks where the crew spawns, nose pointed away
+  // from the entrance room, grounded on the ground floor's exterior level.
+  // Where a corridor wraps past the entrance, the first spot's footprint
+  // lands on building space and the van mesh would clip the wall: step the
+  // spawn itself outward (spawns and payout delivery all read vanSpawn, so
+  // they move together) until the footprint is clear of the building.
+  // Only if it still cannot clear does the van get a collider/nav blocker.
+  const groundY = ground?.baseY ?? vanSpawn.y;
+  const vanHalfX = VAN_SIZE.width / 2;
+  const vanHalfZ = VAN_SIZE.length / 2;
+  let vanYaw = entrance
+    ? Math.atan2(-(vanSpawn.x - entrance.pos.x), -(vanSpawn.z - entrance.pos.z))
+    : 0;
+  if (ground !== undefined) {
+    for (let step = 0; step < 12; step++) {
+      if (
+        !footprintHitsFloor(vanSpawn.x, vanSpawn.z, vanYaw, vanHalfX, vanHalfZ, ground)
+      ) {
+        break;
+      }
+      vanSpawn.z -= 0.5;
+      vanYaw = entrance
+        ? Math.atan2(-(vanSpawn.x - entrance.pos.x), -(vanSpawn.z - entrance.pos.z))
+        : 0;
+    }
+  }
+  const spawnPoints: Vec3[] = [
+    { x: vanSpawn.x - 0.8, y: 0, z: vanSpawn.z },
+    { x: vanSpawn.x + 0.8, y: 0, z: vanSpawn.z },
+    { x: vanSpawn.x, y: 0, z: vanSpawn.z - 0.7 },
+    { x: vanSpawn.x, y: 0, z: vanSpawn.z + 0.7 },
+  ];
+  const vanOnBuilding =
+    ground !== undefined &&
+    footprintHitsFloor(vanSpawn.x, vanSpawn.z, vanYaw, vanHalfX, vanHalfZ, ground);
+  if (vanOnBuilding) {
+    geo.addCollider({
+      pos: { x: vanSpawn.x, y: groundY + VAN_SIZE.height / 2, z: vanSpawn.z },
+      half: { x: vanHalfX, y: VAN_SIZE.height / 2, z: vanHalfZ },
+      rotY: vanYaw,
+      surface: 'metal',
+    });
+    const c = Math.abs(Math.cos(vanYaw));
+    const s = Math.abs(Math.sin(vanYaw));
+    const hx = c * vanHalfX + s * vanHalfZ;
+    const hz = s * vanHalfX + c * vanHalfZ;
+    blockers.push({
+      minX: vanSpawn.x - hx,
+      maxX: vanSpawn.x + hx,
+      minZ: vanSpawn.z - hz,
+      maxZ: vanSpawn.z + hz,
+      floor: ground.floor,
+    });
+  }
+  const van = createVanMesh(lib);
+  van.position.set(vanSpawn.x, groundY, vanSpawn.z);
+  van.rotation.y = vanYaw;
+  group.add(van);
+
   // Light rig.
   const { lights, practicals } = buildLightRig(plan, group, rng, spec, props);
 
@@ -1218,27 +1334,6 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     group.add(mesh);
     bucket.doors.forEach((door, i) => attachDoorLeaf(door, mesh, i));
   }
-
-  // The van sits outside the front door: the room whose wall reaches
-  // furthest towards the -Z edge, and the door that is cut in that wall.
-  const ground = plan.floors[0];
-  let entrance: PlacedRoom | undefined = ground?.rooms[0];
-  for (const room of ground?.rooms ?? []) {
-    if (!entrance || room.rect.minZ < entrance.rect.minZ) entrance = room;
-  }
-  const vanSpawn: Vec3 = entrance
-    ? { x: entrance.pos.x, y: 0, z: entrance.rect.minZ - 3.4 }
-    : {
-        x: (plan.bounds.min.x + plan.bounds.max.x) / 2,
-        y: 0,
-        z: plan.bounds.min.z - 4,
-      };
-  const spawnPoints: Vec3[] = [
-    { x: vanSpawn.x - 0.8, y: 0, z: vanSpawn.z },
-    { x: vanSpawn.x + 0.8, y: 0, z: vanSpawn.z },
-    { x: vanSpawn.x, y: 0, z: vanSpawn.z - 0.7 },
-    { x: vanSpawn.x, y: 0, z: vanSpawn.z + 0.7 },
-  ];
 
   const atmosphere = {
     fogColor: mood.fog,

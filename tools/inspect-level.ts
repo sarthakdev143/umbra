@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   findPath,
   generateLevel,
@@ -482,6 +483,256 @@ if (!spawnRoom) {
     'D2 the path from the spawn crosses each room door',
     doorsMissed.length === 0,
     doorsMissed.join(', ') || `${level.rooms.length - 1} rooms`,
+  );
+
+  /* ----------------------------------------------------------- the van */
+
+  // Every map at several seeds carries the parked investigator van at its
+  // vanSpawn: real geometry, flat materials, van-like size, grounded, nose
+  // pointed away from the building and beyond the walls and walkable grid.
+  const VAN_SEEDS = [20251214, 987654321, 424242];
+  const VAN_TRI_BUDGET = 3000;
+  let vansChecked = 0;
+  for (const mapSpec of MAP_SPECS) {
+    for (const vanSeed of VAN_SEEDS) {
+      const label = `VAN [${mapSpec.id}/${vanSeed}]`;
+      const lv = generateLevel(mapSpec, vanSeed);
+      const van = lv.group.getObjectByName('level:van');
+      const problems: string[] = [];
+      let detail = '';
+      if (!van) {
+        problems.push('no level:van in the level group');
+      } else {
+        van.updateMatrixWorld(true);
+        const meshes: THREE.Mesh[] = [];
+        van.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+        });
+        if (meshes.length < 2 || meshes.length > 4) {
+          problems.push(`${meshes.length} meshes (need 2-4)`);
+        }
+        // Flat standard materials, no external textures.
+        for (const mesh of meshes) {
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat.type !== 'MeshStandardMaterial') {
+            problems.push(`${mesh.name} material ${mat.type}`);
+          }
+          if (mat.map || mat.normalMap || mat.roughnessMap || mat.aoMap) {
+            problems.push(`${mesh.name} carries a texture`);
+          }
+        }
+        // World bounds (grounding, position) and local bounds (proportions).
+        const world = new THREE.Box3().setFromObject(van);
+        const localBox = new THREE.Box3();
+        const p = new THREE.Vector3();
+        let tris = 0;
+        let nonFinite = 0;
+        for (const mesh of meshes) {
+          const posAttr = mesh.geometry.getAttribute('position');
+          for (const name of ['position', 'normal', 'uv', 'color']) {
+            const attr = mesh.geometry.getAttribute(name);
+            if (!attr) continue;
+            for (let i = 0; i < attr.array.length; i++) {
+              if (!Number.isFinite(attr.array[i] as number)) nonFinite++;
+            }
+          }
+          // Child meshes carry no transform of their own, so their vertex
+          // positions are already in the van group's local space.
+          for (let i = 0; i < posAttr.count; i++) {
+            p.fromBufferAttribute(posAttr, i);
+            localBox.expandByPoint(p);
+          }
+          tris += mesh.geometry.index
+            ? mesh.geometry.index.count / 3
+            : posAttr.count / 3;
+        }
+        if (nonFinite > 0) problems.push(`${nonFinite} non-finite attribute values`);
+        if (tris < 100 || tris > VAN_TRI_BUDGET) {
+          problems.push(`${tris} triangles (budget ${VAN_TRI_BUDGET})`);
+        }
+        // Grounded at vanSpawn.
+        const groundY = lv.vanSpawn.y;
+        if (Math.abs(world.min.y - groundY) > 0.03) {
+          problems.push(`bottom at y=${world.min.y.toFixed(3)}, ground y=${groundY}`);
+        }
+        const centre = world.getCenter(new THREE.Vector3());
+        if (
+          Math.abs(centre.x - lv.vanSpawn.x) > 0.05 ||
+          Math.abs(centre.z - lv.vanSpawn.z) > 0.05
+        ) {
+          problems.push(
+            `centre ${centre.x.toFixed(2)},${centre.z.toFixed(2)} != vanSpawn ${lv.vanSpawn.x.toFixed(2)},${lv.vanSpawn.z.toFixed(2)}`,
+          );
+        }
+        // Van-like proportions: length 4.6, width 1.9, height ~2.05-2.10.
+        const size = localBox.getSize(new THREE.Vector3());
+        const length = Math.max(size.x, size.z);
+        const width = Math.min(size.x, size.z);
+        const height = size.y;
+        if (
+          length < 4.4 ||
+          length > 4.8 ||
+          width < 1.8 ||
+          width > 2.0 ||
+          height < 2.0 ||
+          height > 2.2 ||
+          !(length > width) ||
+          !(length > height) ||
+          !(height >= width - 0.05)
+        ) {
+          problems.push(
+            `proportions ${length.toFixed(2)}x${width.toFixed(2)}x${height.toFixed(2)} (LxWxH)`,
+          );
+        }
+        // Faces away from the nearest ground-floor room.
+        let nearestRoom: PlacedRoom | undefined;
+        let nearestD = Infinity;
+        for (const room of lv.rooms) {
+          if (room.floor !== 0) continue;
+          const d = Math.hypot(lv.vanSpawn.x - room.pos.x, lv.vanSpawn.z - room.pos.z);
+          if (d < nearestD) {
+            nearestD = d;
+            nearestRoom = room;
+          }
+        }
+        const yaw = van.rotation.y;
+        const fx = -Math.sin(yaw);
+        const fz = -Math.cos(yaw);
+        if (nearestRoom) {
+          const ax = (lv.vanSpawn.x - nearestRoom.pos.x) / nearestD;
+          const az = (lv.vanSpawn.z - nearestRoom.pos.z) / nearestD;
+          const dot = fx * ax + fz * az;
+          if (dot < 0.5) {
+            problems.push(`nose not facing away from room (dot ${dot.toFixed(2)})`);
+          }
+        }
+        // The van footprint as an oriented rectangle; local bounds are width
+        // on X and length on Z because the mesh is built nose towards -Z.
+        const halfX = width / 2;
+        const halfZ = length / 2;
+        const cs = Math.cos(yaw);
+        const sn = Math.sin(yaw);
+        const localX = (dx: number, dz: number): number => dx * cs - dz * sn;
+        const localZ = (dx: number, dz: number): number => dx * sn + dz * cs;
+
+        // Locate the van's own collider, if its footprint reaches building
+        // space; it must match the footprint and the van's yaw.
+        const vanCollider = lv.colliders.find(
+          (c) =>
+            c.surface === 'metal' &&
+            Math.abs(c.pos.x - lv.vanSpawn.x) < 0.05 &&
+            Math.abs(c.pos.z - lv.vanSpawn.z) < 0.05 &&
+            c.pos.y > groundY &&
+            c.pos.y < groundY + 3 &&
+            c.half.z > 2,
+        );
+        if (vanCollider) {
+          const halfOk =
+            Math.abs(vanCollider.half.x - halfX) < 0.05 &&
+            Math.abs(vanCollider.half.z - halfZ) < 0.05 &&
+            Math.abs(vanCollider.half.y - height / 2) < 0.08;
+          const yOk = Math.abs(vanCollider.pos.y - (groundY + height / 2)) < 0.08;
+          const yawOk =
+            Math.abs(
+              Math.atan2(
+                Math.sin(vanCollider.rotY - yaw),
+                Math.cos(vanCollider.rotY - yaw),
+              ),
+            ) < 0.01;
+          if (!halfOk || !yOk || !yawOk) {
+            problems.push(
+              `van collider mismatch half ${vanCollider.half.x.toFixed(2)},${vanCollider.half.y.toFixed(2)},${vanCollider.half.z.toFixed(2)} posY ${vanCollider.pos.y.toFixed(2)} rot ${vanCollider.rotY.toFixed(2)} vs yaw ${yaw.toFixed(2)}`,
+            );
+          }
+        }
+        // Any other collider overlapping the van means the footprint reaches
+        // building space and so must carry the van's own collider.
+        let otherOverlap = false;
+        for (const c of lv.colliders) {
+          if (c === vanCollider) continue;
+          const co = Math.abs(Math.cos(c.rotY));
+          const si = Math.abs(Math.sin(c.rotY));
+          const ex = c.half.x * co + c.half.z * si;
+          const ez = c.half.x * si + c.half.z * co;
+          const overlapX =
+            c.pos.x + ex > world.min.x + 0.001 && c.pos.x - ex < world.max.x - 0.001;
+          const overlapY =
+            c.pos.y + c.half.y > world.min.y + 0.001 &&
+            c.pos.y - c.half.y < world.max.y - 0.001;
+          const overlapZ =
+            c.pos.z + ez > world.min.z + 0.001 && c.pos.z - ez < world.max.z - 0.001;
+          if (overlapX && overlapY && overlapZ) {
+            otherOverlap = true;
+            break;
+          }
+        }
+        if (otherOverlap && !vanCollider) {
+          problems.push('footprint overlaps building colliders without a van collider');
+        }
+
+        // The navigation grid must never walk through the van: no walkable
+        // ground-floor nav cell centre may lie inside its footprint.
+        const g = lv.nav;
+        const walkThrough: string[] = [];
+        for (let cz = 0; cz < g.depth && walkThrough.length === 0; cz++) {
+          for (let cx = 0; cx < g.width; cx++) {
+            if (!isWalkable(g, cx, cz)) continue;
+            const wx = g.origin.x + (cx + 0.5) * g.cell;
+            const wz = g.origin.z + (cz + 0.5) * g.cell;
+            const lx = localX(wx - lv.vanSpawn.x, wz - lv.vanSpawn.z);
+            const lz = localZ(wx - lv.vanSpawn.x, wz - lv.vanSpawn.z);
+            if (Math.abs(lx) < halfX && Math.abs(lz) < halfZ) {
+              walkThrough.push(`${cx},${cz}`);
+              break;
+            }
+          }
+        }
+        if (walkThrough.length > 0) {
+          problems.push(`nav cell inside van footprint ${walkThrough[0]}`);
+        }
+
+        // Footprint corners and centre never inside a ground-floor room rect
+        // (upper storeys may overhang; only the van's own band is checked).
+        for (const [lx, lz] of [
+          [-halfX, -halfZ],
+          [halfX, -halfZ],
+          [halfX, halfZ],
+          [-halfX, halfZ],
+          [0, 0],
+        ]) {
+          const wx = lv.vanSpawn.x + lx * cs + lz * sn;
+          const wz = lv.vanSpawn.z - lx * sn + lz * cs;
+          for (const room of lv.rooms) {
+            if (room.floor !== 0) continue;
+            if (
+              wx >= room.rect.minX &&
+              wx <= room.rect.maxX &&
+              wz >= room.rect.minZ &&
+              wz <= room.rect.maxZ
+            ) {
+              problems.push(`footprint inside room ${room.name}`);
+            }
+          }
+        }
+        detail =
+          `${meshes.length} meshes, ${Math.round(tris)} tris, ` +
+          `${length.toFixed(2)}x${width.toFixed(2)}x${height.toFixed(2)} m, ` +
+          `y=${world.min.y.toFixed(3)} vs ground ${groundY}, ` +
+          `yaw=${((yaw * 180) / Math.PI).toFixed(0)} deg, ` +
+          `collider ${vanCollider ? 'yes' : 'no'}`;
+      }
+      vansChecked++;
+      check(
+        `${label} van at vanSpawn, finite, grounded, van-shaped, in budget`,
+        problems.length === 0,
+        problems.length ? problems.join('; ') : detail,
+      );
+    }
+  }
+  check(
+    'VAN every map at three seeds was checked',
+    vansChecked === MAP_SPECS.length * VAN_SEEDS.length,
+    `${vansChecked} map-seed combinations`,
   );
 
   console.log(
