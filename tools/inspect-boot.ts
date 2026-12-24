@@ -1506,6 +1506,13 @@ check(
     visible: true,
     pos: { x: 1, y: 4, z: 2 },
   };
+  // The client-local line: eye at the player, yaw facing -z, clear reach.
+  // The rig flips these to prove occlusion/cone/range gate the sighting,
+  // independently of the snapshot's host-view visible flag.
+  let localReach = 99;
+  let localYaw = Math.PI;
+  let localPos: { x: number; y: number; z: number } = { x: 1, y: 4, z: 2 };
+  let hasLocal = true;
   let carrierId: string | null = 'me';
   const player = { position: { x: 0, y: 4, z: 0 }, yaw: 0.5 };
   const level = {
@@ -1545,6 +1552,15 @@ check(
     ],
     selfId: () => 'me',
     ghostState: () => ghost,
+    localGhost: () =>
+      hasLocal
+        ? {
+            pos: localPos,
+            eye: { x: 0, y: 5.62, z: 0 },
+            yaw: localYaw,
+            reach: localReach,
+          }
+        : null,
     objectives: () => ({
       item: { pos: { x: 5, y: 4, z: 6 } },
       carrierId,
@@ -1578,6 +1594,11 @@ check(
   );
 
   carrierId = 'other';
+  // The ghost steps out of the local line too, so only staleness remains:
+  // the mark was sighted at 1000 and the recency window is 4000 ms. (The
+  // local rule re-sights any ghost still in view, so staleness is only
+  // reachable once sight is lost.)
+  localPos = { x: 1, y: 4, z: -2 };
   draws.length = 0;
   now = 5002;
   floorPlan.updateFloorPlan(view);
@@ -1589,6 +1610,7 @@ check(
   );
 
   ghost = null;
+  hasLocal = false;
   floorPlan.updateFloorPlan(view);
   now = 5005;
   ghost = { visible: false, pos: { x: 7, y: 4, z: 7 } };
@@ -1617,6 +1639,70 @@ check(
     'M toggles the plan with the pointer lock and is refused outside a contract',
     opened && shut && toasts === 1 && open === false && pointer === 'request',
     [opened, shut, toasts, open, pointer].join(' / '),
+  );
+
+  // The sighting is client-local: the snapshot's visible flag (the host's
+  // view) must neither create nor destroy it. The plan is open again.
+  open = true;
+  ghost = { visible: false, pos: { x: 1, y: 4, z: 2 } };
+  localPos = { x: 1, y: 4, z: 2 };
+  localReach = 99;
+  localYaw = Math.PI;
+  hasLocal = true;
+  now = 6000;
+  floorPlan.updateFloorPlan(view);
+  draws.length = 0;
+  now = 6001;
+  floorPlan.updateFloorPlan(view);
+  const localSeen = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'a snapshot invisible to the host still sights locally when this eye sees it',
+    localSeen === 'player,ally,ghost,van',
+    localSeen ?? 'no draw',
+  );
+
+  localReach = 0.5;
+  now = 11002;
+  floorPlan.updateFloorPlan(view);
+  draws.length = 0;
+  now = 11003;
+  floorPlan.updateFloorPlan(view);
+  const walledOff = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'geometry between this eye and the ghost blocks the local sighting',
+    walledOff === 'player,ally,van',
+    walledOff ?? 'no draw',
+  );
+
+  localReach = 99;
+  localYaw = 0;
+  ghost = { visible: true, pos: { x: 1, y: 4, z: 2 } };
+  now = 16004;
+  floorPlan.updateFloorPlan(view);
+  draws.length = 0;
+  now = 16005;
+  floorPlan.updateFloorPlan(view);
+  const behind = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'a ghost behind this investigator does not sight, host visibility aside',
+    behind === 'player,ally,van',
+    behind ?? 'no draw',
+  );
+
+  localYaw = Math.PI;
+  localPos = { x: 40, y: 4, z: 40 };
+  ghost = { visible: true, pos: { x: 40, y: 4, z: 40 } };
+  hasLocal = true;
+  now = 21006;
+  floorPlan.updateFloorPlan(view);
+  draws.length = 0;
+  now = 21007;
+  floorPlan.updateFloorPlan(view);
+  const tooFar = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'a ghost beyond sighting range does not sight',
+    tooFar === 'player,ally,van',
+    tooFar ?? 'no draw',
   );
 }
 

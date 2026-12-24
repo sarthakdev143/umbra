@@ -25,6 +25,9 @@ import { t } from './text/index.js';
 /** Where this investigator last saw the ghost, and when. */
 let ghostSighting: GhostSighting | null = null;
 
+/** How far away this investigator can still make the ghost out, in metres. */
+const GHOST_SIGHTING_RANGE_M = 25;
+
 /** The floor plan surface the beat draws on. */
 export interface FloorPlanSurface {
   floorAt(y: number): number;
@@ -41,6 +44,18 @@ export interface FloorPlanPlayer {
 export interface FloorPlanGhost {
   readonly visible?: boolean;
   readonly pos: Vec3;
+}
+
+/** The host snapshot position plus this machine's own line to it. */
+export interface FloorPlanLocalGhost {
+  /** The ghost snapshot's position. */
+  readonly pos: Vec3;
+  /** This investigator's eye position. */
+  readonly eye: Vec3;
+  /** This investigator's yaw; forward is (-sin yaw, -cos yaw) horizontally. */
+  readonly yaw: number;
+  /** How far the eye's line reaches before solid geometry. */
+  readonly reach: number;
 }
 
 /** The objective fields the plan marks. */
@@ -80,6 +95,12 @@ export interface FloorPlanView {
   selfId(): string;
   /** The ghost snapshot as this machine knows it. */
   ghostState(): FloorPlanGhost | null | undefined;
+  /**
+   * The snapshot ghost with this machine's own eye and line to it, or null
+   * when no snapshot or investigator exists. The sighting is decided from
+   * this alone, never from the snapshot's host-view visibility.
+   */
+  localGhost(): FloorPlanLocalGhost | null | undefined;
   /** The objective system, when the night has one. */
   objectives(): FloorPlanObjectives | null | undefined;
   /** The contract's objective kind, for the objective mark's label. */
@@ -113,11 +134,31 @@ export function updateFloorPlan(view: FloorPlanView): void {
   }
   // Remember sightings even while the plan is shut: the mark is where
   // this investigator last saw the ghost, not where the host can see it.
-  const seenGhost = view.ghostState();
-  if (seenGhost?.visible) {
-    ghostSighting = { pos: { ...seenGhost.pos }, at: view.now() };
-  } else if (!seenGhost) {
+  // The snapshot's own visibility is the HOST's view, so the sighting is
+  // decided locally instead: the ghost is within sighting range, inside
+  // the investigator's view cone, and the solid geometry between this
+  // eye and it reaches the ghost itself.
+  const local = view.localGhost();
+  if (!local) {
     ghostSighting = null;
+  } else {
+    const dx = local.pos.x - local.eye.x;
+    const dz = local.pos.z - local.eye.z;
+    const dist = Math.hypot(dx, dz);
+    const fx = -Math.sin(local.yaw);
+    const fz = -Math.cos(local.yaw);
+    const ahead = dist < 1e-4 || (fx * dx + fz * dz) / dist > 0.5;
+    const clear =
+      local.reach >=
+      Math.hypot(
+        local.pos.x - local.eye.x,
+        local.pos.y - local.eye.y,
+        local.pos.z - local.eye.z,
+      ) -
+        0.3;
+    if (ahead && clear && dist <= GHOST_SIGHTING_RANGE_M) {
+      ghostSighting = { pos: { ...local.pos }, at: view.now() };
+    }
   }
   if (!view.mapOpen()) return;
 
@@ -131,10 +172,9 @@ export function updateFloorPlan(view: FloorPlanView): void {
     if (state.id === view.selfId()) continue;
     markers.push({ kind: 'ally', pos: state.pos });
   }
-  // The ghost, where this investigator last saw it. The snapshot's
-  // visibility is computed against the host's own view, so the live
-  // position would hand every client the host's sightings; the frozen
-  // last-seen mark (and its recency window) is this client's knowledge.
+  // The ghost, where this investigator last saw it. The frozen mark is
+  // this client's own sighting (see the local rule above), so it is safe
+  // to draw; the recency window keeps it from going stale.
   const ghostMarker = ghostSightingMarker(ghostSighting, view.now());
   if (ghostMarker) markers.push(ghostMarker);
   // The truck.

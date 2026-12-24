@@ -2062,6 +2062,19 @@ const floorPlanView: FloorPlanView = {
   collectPlayers: collectPlayerStates,
   selfId: () => G.selfId,
   ghostState: () => G.ghostState,
+  localGhost: () => {
+    const ghost = G.ghostState;
+    const player = G.player;
+    const camera = G.render?.camera;
+    if (!ghost || !player || !camera || !G.physics) return null;
+    const eye = camera.position;
+    return {
+      pos: ghost.pos,
+      eye: { x: eye.x, y: eye.y, z: eye.z },
+      yaw: player.yaw,
+      reach: G.physics.firstHitDistance(eye, ghost.pos),
+    };
+  },
   objectives: () => G.objectives,
   objectiveKind: () => G.objectiveKind,
   level: () => G.level,
