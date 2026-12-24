@@ -341,6 +341,14 @@ check(
   'at least one map has lights beyond the rule',
 );
 
+const WORST_MAP_TRI_BUDGET = 265_000;
+const worstMap = reports.reduce((a, b) => (b.triangles > a.triangles ? b : a));
+check(
+  'the worst map layout stays inside the headroom triangle budget',
+  worstMap.triangles <= WORST_MAP_TRI_BUDGET,
+  `map "${worstMap.id}" seed ${worstMap.seed}: ${num(worstMap.triangles)} of ${num(WORST_MAP_TRI_BUDGET)}`,
+);
+
 /* --------------------------------------------------------- the candle pool */
 
 /**

@@ -156,11 +156,11 @@ function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
   const hx = leafW - stileW / 2;
   const face = thickness / 2;
   for (const side of [-1, 1]) {
-    const rose = new THREE.CylinderGeometry(0.03, 0.03, 0.01, 8);
+    const rose = new THREE.CylinderGeometry(0.03, 0.03, 0.01, 6);
     rose.rotateX(Math.PI / 2);
     rose.translate(hx, lockY, side * (face + 0.005));
     parts.push({ geo: rose, color: LEAF_TINTS.brass });
-    const spindle = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 6);
+    const spindle = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 4);
     spindle.rotateX(Math.PI / 2);
     spindle.translate(hx, lockY, side * (face + 0.0275));
     parts.push({ geo: spindle, color: LEAF_TINTS.brass });
@@ -178,7 +178,7 @@ function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
 
   // Three hinge knuckles in the gap along the hinge edge.
   for (const hy of [0.2, leafH / 2, leafH - 0.2]) {
-    const knuckle = new THREE.CylinderGeometry(0.012, 0.012, 0.1, 6);
+    const knuckle = new THREE.CylinderGeometry(0.012, 0.012, 0.1, 4);
     knuckle.translate(-0.008, hy, 0);
     parts.push({ geo: knuckle, color: LEAF_TINTS.hinge });
   }

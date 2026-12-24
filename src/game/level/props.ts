@@ -159,7 +159,7 @@ export function rboxPart(
     bevelSize: bevel,
     bevelOffset: 0,
     bevelSegments: 1,
-    curveSegments: 3,
+    curveSegments: 2,
     steps: 1,
   });
   geo.translate(0, 0, -(d - 2 * bevel) / 2);
@@ -350,7 +350,7 @@ const legs = (
           rTop,
           rBot,
           h,
-          8,
+          6,
           sx * (w / 2 - inset),
           h / 2,
           sz * (d / 2 - inset),
@@ -1745,7 +1745,7 @@ function leafPart(
   scale: number,
   color: THREE.Color,
 ): PropPart {
-  const geo = new THREE.SphereGeometry(0.13, 8, 6);
+  const geo = new THREE.SphereGeometry(0.13, 6, 4);
   geo.scale(scale, scale * 0.12, scale * 0.45);
   geo.rotateX(pitch);
   geo.rotateY(yaw);
@@ -1768,14 +1768,14 @@ function plantModel(): PropModel {
         [0.17, 0.03],
         [0, 0.03],
       ],
-      16,
+      12,
       0,
       0,
       0,
       C.stone,
     ),
   );
-  p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 14, 0, 0.4, 0, 0, 0, 0, C.soil));
+  p.push(cylPart('cardboard', 0.23, 0.23, 0.03, 10, 0, 0.4, 0, 0, 0, 0, C.soil));
   // Stems, fanning out of the soil.
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.5;
@@ -1870,10 +1870,10 @@ function pictureModel(): PropModel {
   p.push(taperPart('paper', 0.3, 0.15, 0.006, 0.55, 0, -0.115, 0.023, 0, coat));
   p.push(boxPart('paper', 0.085, 0.028, 0.004, 0, -0.048, 0.027, 0, collar));
   p.push(boxPart('paper', 0.044, 0.042, 0.004, 0, -0.03, 0.0245, 0, neck));
-  const hairGeo = new THREE.SphereGeometry(1, 10, 7);
+  const hairGeo = new THREE.SphereGeometry(1, 8, 6);
   hairGeo.scale(0.066, 0.084, 0.005);
   p.push(part('paper', hairGeo, 0, 0.038, 0.021, 0, 0, 0, hair));
-  const faceGeo = new THREE.SphereGeometry(1, 10, 7);
+  const faceGeo = new THREE.SphereGeometry(1, 8, 6);
   faceGeo.scale(0.05, 0.062, 0.004);
   p.push(part('paper', faceGeo, 0, 0.02, 0.0225, 0, 0, 0, skin));
   for (const side of [-1, 1]) {
@@ -1902,7 +1902,7 @@ function pictureModel(): PropModel {
 function ceilingLampModel(): PropModel {
   const p: PropPart[] = [];
   // Origin sits on the bulb: the shade and cord rise above it.
-  p.push(spherePart('emissiveWarm', 0.05, 0, 0, 0, 10, new THREE.Color(0xfff0c4)));
+  p.push(spherePart('emissiveWarm', 0.05, 0, 0, 0, 8, new THREE.Color(0xfff0c4)));
   p.push(
     lathePart(
       'metal',
@@ -2020,12 +2020,12 @@ function bookModel(): PropModel {
 
 function cupModel(): PropModel {
   const p: PropPart[] = [];
-  p.push(cylPart('ceramic', 0.038, 0.03, 0.085, 12, 0, 0.0425, 0, 0, 0, 0, C.ceramic));
+  p.push(cylPart('ceramic', 0.038, 0.03, 0.085, 10, 0, 0.0425, 0, 0, 0, 0, C.ceramic));
   // The handle.
   p.push(
     part(
       'ceramic',
-      new THREE.TorusGeometry(0.026, 0.007, 6, 14),
+      new THREE.TorusGeometry(0.026, 0.007, 4, 8),
       0.04,
       0.05,
       0,
@@ -2091,7 +2091,7 @@ function urnModel(): PropModel {
         [0.12, 0.66],
         [0, 0.66],
       ],
-      18,
+      12,
       0,
       0,
       0,
@@ -2104,7 +2104,7 @@ function urnModel(): PropModel {
       0.13,
       0.13,
       0.02,
-      16,
+      10,
       0,
       0.64,
       0,
@@ -2215,14 +2215,14 @@ function bottleModel(): PropModel {
         [0.014, 0.29],
         [0, 0.29],
       ],
-      14,
+      10,
       0,
       0,
       0,
       new THREE.Color(0x6f8a4a),
     ),
   );
-  p.push(cylPart('metalDark', 0.016, 0.016, 0.02, 10, 0, 0.29, 0, 0, 0, 0, C.metal));
+  p.push(cylPart('metalDark', 0.016, 0.016, 0.02, 8, 0, 0.29, 0, 0, 0, 0, C.metal));
   return {
     parts: p,
     half: { x: 0.04, y: 0.15, z: 0.04 },
@@ -2260,7 +2260,7 @@ function plateModel(): PropModel {
         [0.09, 0.006],
         [0, 0.006],
       ],
-      18,
+      12,
       0,
       0,
       0,
