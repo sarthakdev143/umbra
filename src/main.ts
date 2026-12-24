@@ -51,6 +51,12 @@ import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
 import { updateThePicture, type PictureView } from './game/picture';
 import { updatePerfHud, type PerfHudView } from './game/perf-hud';
 import { cullLights, governQuality, type GovernorBeatView } from './game/governor-beat';
+import {
+  POSE_KEY,
+  publishPose,
+  rescueFallenPlayer,
+  type PosePublishView,
+} from './game/pose-publish';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -706,24 +712,6 @@ interface DataApi {
 }
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
-
-const POSE_KEY = 'pose';
-
-interface Pose {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  pitch: number;
-  crouch: boolean;
-  sprint: boolean;
-  dead: boolean;
-  sanity: number;
-  stamina: number;
-  flashlightOn: boolean;
-  carryingItem?: string | null;
-  carryingTool?: string | null;
-}
 
 /**
  * The payout the host publishes: the whole award, the share each investigator
@@ -3197,8 +3185,6 @@ const takeoverCallbacks: TakeoverCallbacks = {
 
 /* ------------------------------------------------------------------ loop */
 
-let poseAccum = 0;
-
 /**
  * The frame meter: what one frame of this machine actually cost.
  *
@@ -3379,6 +3365,38 @@ const governorBeatView: GovernorBeatView = {
   governor: () => governor,
 };
 
+/** The host state the pose publish and fall-rescue beat reads: live reads and sinks. */
+const posePublishView: PosePublishView = {
+  player: () => G.player,
+  transport: () => G.transport,
+  syncHostMatch: () => {
+    if (!G.thrown || !G.session) return;
+    G.session.match.props = G.thrown.landedTransforms();
+    G.session.match.flights = G.thrown.flightSnapshots();
+    G.session.match.doors = (G.level?.doors ?? []).map((d) => ({
+      id: d.id,
+      open: d.open,
+    }));
+  },
+  carryingTool: () => G.equipment?.carrying ?? null,
+  selfId: () => G.selfId,
+  carrierId: () => G.objectives?.carrierId ?? null,
+  itemKind: () => G.objectives?.item?.kind ?? null,
+  objectiveKind: () => G.objectiveKind,
+  floorY: () => G.level?.bounds?.min?.y,
+  spawnPoint: () => G.spawnPoint,
+  rescuePlayer: () => {
+    if (!G.player || !G.spawnPoint) return;
+    G.player.placeAt({
+      x: G.spawnPoint.x,
+      y: G.spawnPoint.y + playerFootOffset,
+      z: G.spawnPoint.z,
+    });
+    // Rescue the player quietly; the toast would fire on every step of a gap.
+    G.fallRescues++;
+  },
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3472,51 +3490,10 @@ function frame(now: number): void {
       useTool: useCarriedTool,
     });
 
-    // Publish our own pose so other peers can render this avatar, at the
-    // configured input rate (CONFIG.net.inputHz): accumulator-gated so
-    // high-refresh clients do not churn the relay several-fold, with
-    // the remainder carried so cadence holds at any frame rate. One
-    // publish per frame maximum, so a stalled frame cannot burst.
-    poseAccum += dt;
-    const poseStep = 1 / CONFIG.net.inputHz;
-    if (poseAccum >= poseStep && G.player) {
-      poseAccum -= poseStep;
-      // Late-join prop fidelity (wave 66): the host keeps the published
-      // match prop/flight truth current at pose cadence, so the next
-      // session state publish carries it to late joiners. A takeover
-      // host runs this same block, so no special case is needed.
-      if (G.transport?.isHost && G.thrown && G.session) {
-        G.session.match.props = G.thrown.landedTransforms();
-        G.session.match.flights = G.thrown.flightSnapshots();
-        G.session.match.doors = (G.level?.doors ?? []).map((d) => ({
-          id: d.id,
-          open: d.open,
-        }));
-      }
-      const f = G.player.frame();
-      G.transport?.setUserValue(POSE_KEY, {
-        x: f.pos.x,
-        y: f.pos.y,
-        z: f.pos.z,
-        yaw: f.yaw,
-        pitch: f.pitch,
-        crouch: f.crouch,
-        sprint: f.sprint,
-        dead: G.player.dead,
-        sanity: f.sanity,
-        stamina: f.stamina,
-        flashlightOn: f.flashlightOn,
-        // The device actually in this investigator's hand.
-        carryingTool: G.equipment?.carrying ?? null,
-        // Carrier claim (wave 55): publish the objective item kind only
-        // while this machine's objectives system records us as carrier,
-        // so a future host can adopt it after a takeover.
-        carryingItem:
-          G.objectives?.carrierId === G.selfId
-            ? (G.objectives?.item?.kind ?? G.objectiveKind)
-            : null,
-      } satisfies Pose);
-    }
+    // Publish our own pose so other peers can render this avatar; the
+    // pose-publish seam owns the accumulator (poseAccum -= poseStep with
+    // poseStep = 1 / CONFIG.net.inputHz) and carries the remainder.
+    publishPose(posePublishView, dt);
 
     // Host simulates the ghost and publishes the frame. A host without a
     // ghost still publishes, with no ghost in the frame, so the others keep
@@ -3564,21 +3541,7 @@ function frame(now: number): void {
     updateFrameParts(framePartsView, dt);
 
     // Safety net: a player who falls out of the world is put back on the floor.
-    if (G.player && G.spawnPoint) {
-      const p = G.player.position;
-      // Compare against the building floor, not the spawn, so a player who walks
-      // out of the house is also rescued.
-      const floor = G.level?.bounds?.min?.y ?? 0;
-      if (p.y < floor - 1.2 || p.y < G.spawnPoint.y - 3) {
-        G.player.placeAt({
-          x: G.spawnPoint.x,
-          y: G.spawnPoint.y + playerFootOffset,
-          z: G.spawnPoint.z,
-        });
-        // Rescue the player quietly; the toast would fire on every step of a gap.
-        G.fallRescues++;
-      }
-    }
+    rescueFallenPlayer(posePublishView);
 
     // AI investigators.
     if (G.transport?.isHost) {

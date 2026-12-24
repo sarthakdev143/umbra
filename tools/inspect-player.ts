@@ -173,7 +173,7 @@ console.log('\nThe corpse: death stops the fall where it happens.');
 }
 
 // Permadeath never respawns, so the corpse must also stay clear of the
-// fall-rescue rule in main.ts (below floor - 1.2 or spawn - 3 triggers
+// fall-rescue rule in pose-publish.ts (below floor - 1.2 or spawn - 3 triggers
 // placeAt) for a full 8 s contract window. Runs the rescue rule here so a
 // regression that lets the body sink fails as a rescue count, not silence.
 {

@@ -1172,6 +1172,145 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted pose-publish seam stays out */
+
+const posePublish = await import('../src/game/pose-publish.js');
+const posePublishSrc = readFileSync(repoPath('src', 'game', 'pose-publish.ts'), 'utf8');
+check(
+  'the pose-publish seam is its own module, imported by the host, with no path back',
+  typeof posePublish.publishPose === 'function' &&
+    typeof posePublish.rescueFallenPlayer === 'function' &&
+    posePublish.POSE_KEY === 'pose' &&
+    /from ['"]\.\/game\/pose-publish(?:\.js)?['"]/.test(source) &&
+    /publishPose\(posePublishView, dt\)/.test(source) &&
+    /rescueFallenPlayer\(posePublishView\)/.test(source) &&
+    !/function (?:publishPose|rescueFallenPlayer)\b/.test(source) &&
+    !/\bG\./.test(posePublishSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(posePublishSrc),
+);
+
+{
+  type View = Parameters<typeof posePublish.publishPose>[0];
+  const enabled = true;
+  const position = {
+    x: 1,
+    y: 1,
+    z: 2,
+    yaw: 0.5,
+    pitch: 0,
+    crouch: false,
+    sprint: false,
+    sanity: 80,
+    stamina: 60,
+    flashlightOn: true,
+  };
+  let host = true;
+  let synced = 0;
+  let tool: string | null = 'emf';
+  let carrier: string | null = 'self';
+  const itemKind: string | null = 'bone';
+  const objective: string = 'identify';
+  let rescueY = 1;
+  let floor: number | null = 0;
+  let spawn: { x: number; y: number; z: number } | null = { x: 0, y: 1, z: 0 };
+  let rescues = 0;
+  const poses: Record<string, unknown>[] = [];
+  const view: View = {
+    player: () =>
+      enabled
+        ? {
+            frame: () => ({
+              pos: { x: position.x, y: position.y, z: position.z },
+              yaw: position.yaw,
+              pitch: position.pitch,
+              crouch: position.crouch,
+              sprint: position.sprint,
+              sanity: position.sanity,
+              stamina: position.stamina,
+              flashlightOn: position.flashlightOn,
+            }),
+            dead: false,
+            position: { x: 1, y: rescueY, z: 2 },
+          }
+        : null,
+    transport: () => ({
+      isHost: host,
+      setUserValue: (key, value) => {
+        if (key === posePublish.POSE_KEY) poses.push(value as Record<string, unknown>);
+      },
+    }),
+    syncHostMatch: () => {
+      synced++;
+    },
+    carryingTool: () => tool,
+    selfId: () => 'self',
+    carrierId: () => carrier,
+    itemKind: () => itemKind,
+    objectiveKind: () => objective,
+    floorY: () => floor,
+    spawnPoint: () => spawn,
+    rescuePlayer: () => {
+      rescues++;
+    },
+  };
+
+  const step = 1 / 30;
+  posePublish.publishPose(view, step / 2);
+  const held = poses.length;
+  posePublish.publishPose(view, step / 2);
+  const first = poses[0];
+  const keys = first ? Object.keys(first).join(',') : '';
+  const firstOk =
+    held === 0 &&
+    poses.length === 1 &&
+    keys ===
+      'x,y,z,yaw,pitch,crouch,sprint,dead,sanity,stamina,flashlightOn,carryingTool,carryingItem' &&
+    first?.carryingTool === 'emf' &&
+    first?.carryingItem === 'bone' &&
+    synced === 1;
+  posePublish.publishPose(view, 0.25);
+  const burst = poses.length;
+  host = false;
+  carrier = null;
+  tool = 'camera';
+  posePublish.publishPose(view, step);
+  const second = poses[2];
+  const hostGated =
+    burst === 2 &&
+    poses.length === 3 &&
+    synced === 2 &&
+    second?.carryingTool === 'camera' &&
+    second?.carryingItem === null;
+  check(
+    'pose publish keeps the accumulator cadence, field order and host gate',
+    firstOk &&
+      hostGated &&
+      !posePublishSrc.includes('1 / 20') &&
+      posePublishSrc.includes('1 / CONFIG.net.inputHz') &&
+      posePublishSrc.includes('poseAccum -='),
+    `first ${held}/${poses.length}, keys ${keys}, synced ${synced}, burst ${burst}, items ${second?.carryingTool}/${second?.carryingItem}`,
+  );
+
+  rescueY = -1.1;
+  posePublish.rescueFallenPlayer(view);
+  const safe = rescues;
+  rescueY = -1.3;
+  posePublish.rescueFallenPlayer(view);
+  const floorTriggered = rescues;
+  floor = -100;
+  rescueY = -2.1;
+  posePublish.rescueFallenPlayer(view);
+  const spawnTriggered = rescues;
+  spawn = null;
+  rescueY = -99;
+  posePublish.rescueFallenPlayer(view);
+  check(
+    'fall rescue uses the floor and spawn thresholds and rescues once per call',
+    safe === 0 && floorTriggered === 1 && spawnTriggered === 2 && rescues === 2,
+    `safe ${safe}, floor ${floorTriggered}, spawn ${spawnTriggered}, final ${rescues}`,
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
