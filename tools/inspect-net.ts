@@ -1299,21 +1299,28 @@ check(
 );
 // Pose cadence (wave 52): the publish gate is accumulator-based
 // on CONFIG.net.inputHz with remainder carry, not per-frame and not a
-// hardcoded divisor. The gate comment now rides the frame-middle seam
-// (publishPose owns the accumulator in pose-publish.ts; frame-middle owns
-// the call order). Source-proximity only: main frame loop is not
-// node-driveable from this harness, so cadence itself is not exercised.
-const cadenceSrc = readFileSync(repoPath('src', 'game', 'frame-middle.ts'), 'utf8');
-const cadenceBlock = cadenceSrc.slice(
-  cadenceSrc.indexOf('Publish our own pose'),
-  cadenceSrc.indexOf('setUserValue(POSE_KEY'),
+// hardcoded divisor. publishPose owns the accumulator in pose-publish.ts;
+// frame-middle owns only the call order. Source-proximity only: main frame
+// loop is not node-driveable from this harness, so cadence itself is not
+// exercised. Comments are stripped so only real code satisfies the pin.
+const cadenceSrc = readFileSync(repoPath('src', 'game', 'pose-publish.ts'), 'utf8');
+const cadenceStart = cadenceSrc.indexOf('export function publishPose');
+const cadenceEnd = cadenceSrc.indexOf(
+  'export function rescueFallenPlayer',
+  cadenceStart,
 );
+const cadenceBlock = cadenceSrc.slice(cadenceStart, cadenceEnd);
+const cadenceCode = cadenceBlock.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
 check(
   'pose publish is gated by CONFIG.net.inputHz with remainder carry',
-  cadenceBlock.includes('1 / CONFIG.net.inputHz') &&
-    cadenceBlock.includes('poseAccum -=') &&
-    !cadenceBlock.includes('1 / 20'),
-  cadenceBlock.split('\\n').slice(0, 8).join(' | '),
+  cadenceStart >= 0 &&
+    cadenceEnd > cadenceStart &&
+    cadenceCode.includes('poseAccum += dt;') &&
+    cadenceCode.includes('const poseStep = 1 / CONFIG.net.inputHz;') &&
+    cadenceCode.includes('poseAccum >= poseStep') &&
+    cadenceCode.includes('poseAccum -= poseStep;') &&
+    !/poseStep\s*=\s*1\s*\/\s*\d/.test(cadenceCode),
+  cadenceCode.split('\n').slice(0, 8).join(' | '),
 );
 
 // Moving dead claims never confirm: each step re-anchors the claim.
