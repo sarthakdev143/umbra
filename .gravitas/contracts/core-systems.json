@@ -693,7 +693,7 @@
     {
       "id": "VAL-039",
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-level.ts"],
-      "criterion_ids": ["AC-009", "AC-010", "AC-043"],
+      "criterion_ids": ["AC-009", "AC-010", "AC-043", "AC-059"],
       "timeout": 600
     },
     {
