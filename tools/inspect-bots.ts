@@ -935,28 +935,36 @@ section("The bot kit, wired like a player's.");
       deathRegion.includes('caughtLast'),
     'playerDeath bot branch in main.ts',
   );
-  const smudgeAt = mainSource.indexOf('smudgePiles:');
-  const smudgeRegion = smudgeAt >= 0 ? mainSource.slice(smudgeAt, smudgeAt + 1200) : '';
+  // smudgePiles assembly moved with the ghost-context seam to
+  // src/game/ghost-context.ts (bot kits arrive via the view's botEquipment()).
+  const ghostCtxSource = readFileSync('src/game/ghost-context.ts', 'utf8');
+  const smudgeAt = ghostCtxSource.indexOf('smudgePiles:');
+  const smudgeRegion =
+    smudgeAt >= 0 ? ghostCtxSource.slice(smudgeAt, smudgeAt + 1200) : '';
   check(
     'the ghost context smudge piles include every bot kit',
-    smudgeRegion.includes('G.botEquipment.values()') &&
-      smudgeRegion.includes('smudgeStates'),
-    'ghostContext smudgePiles in main.ts',
+    smudgeRegion.includes('botEquipment().values()') &&
+      smudgeRegion.includes('smudgeStates') &&
+      mainSource.includes('botEquipment: () => G.botEquipment'),
+    'ghostContext smudgePiles in ghost-context.ts fed by main view',
   );
   // The ghost avatar despawns on every exit from in_game: in
   // restoreMenuScene (return-to-truck and leave-room both funnel there)
   // and in finishMatch (results). Without it the body freezes at its
   // last resolved pose through the lobby/results screens.
-  const restoreAt2 = mainSource.indexOf('function restoreMenuScene(');
+  // restoreMenuScene moved to src/game/menu-scene.ts (seam extraction);
+  // its despawn now arrives via the restore view's ghostAvatar callback.
+  const menuSceneSource = readFileSync('src/game/menu-scene.ts', 'utf8');
+  const restoreAt2 = menuSceneSource.indexOf('function restoreMenuScene(');
   const restoreRegion2 =
-    restoreAt2 >= 0 ? mainSource.slice(restoreAt2, restoreAt2 + 900) : '';
+    restoreAt2 >= 0 ? menuSceneSource.slice(restoreAt2, restoreAt2 + 900) : '';
   const finishAt = mainSource.indexOf('async function finishMatch(');
   const finishRegion = finishAt >= 0 ? mainSource.slice(finishAt, finishAt + 700) : '';
   check(
     'the ghost avatar despawns on every exit from in_game',
     restoreRegion2.includes('ghostAvatar?.despawn()') &&
       finishRegion.includes('ghostAvatar?.despawn()'),
-    'restoreMenuScene + finishMatch in main.ts',
+    'restoreMenuScene in menu-scene.ts + finishMatch in main.ts',
   );
   // The airball names its sound, so the audio director's named-sound
   // precedence (data.sound first) plays the whoosh instead of a voice.

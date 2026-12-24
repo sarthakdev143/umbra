@@ -38,16 +38,20 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import { clearSaltDecals, spawnEvidenceDecal } from './game/evidence-decals';
+import { spawnEvidenceDecal } from './game/evidence-decals';
 import { handleWorldEvents } from './game/world-events';
 import {
   equipmentContext,
   equipmentContextAt,
   type EquipmentContextView,
 } from './game/equipment-context';
+import { ghostContext, type GhostContextView } from './game/ghost-context';
+import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
-import { clearHeldTool, syncHeldTool } from './game/held-tool';
+import { syncHeldTool } from './game/held-tool';
+import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
+import { leaveRoom, returnToTruck } from './game/teardown';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -963,11 +967,11 @@ async function boot(): Promise<void> {
     onOpenCareer: () => openCareer(),
     onJoinRoom: (code) => void joinRoom(code),
     onStart: () => void startMatch(),
-    onLeave: () => leaveRoom(),
-    onReturnToTruck: () => returnToTruck(),
+    onLeave: () => leaveRoom(G, teardownCallbacks),
+    onReturnToTruck: () => returnToTruck(G, teardownCallbacks),
     onOpenShop: () => openShop(),
     onLeaveContract: () => {
-      leaveRoom({ keepResults: true });
+      leaveRoom(G, teardownCallbacks, { keepResults: true });
       void finishMatch('abort', t('results.reason.abandoned'));
     },
     onCloseJournal: () => {
@@ -1101,7 +1105,21 @@ async function boot(): Promise<void> {
   await loadOptionalModules();
 
   ui.setLoading(88, t('loading.location'));
-  await buildMenuScene();
+  await buildMenuScene({
+    render: G.render,
+    levelGen: G.levelGen,
+    dataModule: G.dataModule,
+    menuLevel: G.menuLevel,
+    setMenuLevel: (level) => {
+      G.menuLevel = level as LevelLike;
+    },
+    setMenuMapId: (id) => {
+      G.menuMapId = id;
+    },
+    setMenuCam: (pose) => {
+      G.menuCam = pose;
+    },
+  });
 
   ui.setLoading(96, t('loading.ready'));
   G.input.attach(canvas);
@@ -2320,147 +2338,6 @@ function applyDifficultyProfile(): void {
   }
 }
 
-/**
- * Build the location that sits behind the menu.
- *
- * A washed-out environment image reads as a stock gradient; a dark corridor with the
- * torch off reads as the game it is. The camera drifts slowly down it.
- */
-async function buildMenuScene(): Promise<void> {
-  if (!G.levelGen || !G.render) return;
-  try {
-    const data = (G.dataModule ??
-      (await import('./game/data/index.js'))) as unknown as {
-      MAP_SPECS: { id: string; name: string; subtitle: string; spec?: unknown }[];
-    };
-    const first = data.MAP_SPECS[0];
-    if (!first) return;
-    const spec = first.spec ?? first;
-    // The menu's building is a preview of a place, not the night. It is
-    // built from the seed the level layer names, so the menu and the
-    // contract cannot call the same seed by different names.
-    const level = G.levelGen.generateLevel(spec, G.levelGen.MENU_LEVEL_SEED);
-    if (G.menuLevel) {
-      G.render.scene.remove(G.menuLevel.group);
-      G.menuLevel.materials?.dispose();
-    }
-    G.menuLevel = level;
-    G.menuMapId = first.id;
-    G.render.scene.add(level.group);
-    level.group.traverse((obj) => {
-      const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
-      if (mesh.isMesh) mesh.castShadow = false;
-    });
-    // Frame the menu shot from the level itself: the largest ground-floor
-    // room that has a practical, from the corner farthest from its doors,
-    // aimed across the room at its centre. The old placement sat the
-    // camera at the room centre, directly under its pendant, so the lamp
-    // filled the top of the frame cropped and the room sat in void.
-    const lit = level.rooms.filter((r) => {
-      const rect = r.rect;
-      if (!rect || r.floor !== 0) return false;
-      return (level.practicals ?? []).some(
-        (p) =>
-          p.pos.x >= rect.minX - 0.3 &&
-          p.pos.x <= rect.maxX + 0.3 &&
-          p.pos.z >= rect.minZ - 0.3 &&
-          p.pos.z <= rect.maxZ + 0.3,
-      );
-    });
-    const pool = lit.length > 0 ? lit : level.rooms;
-    const room = pool.reduce<(typeof pool)[number] | undefined>((best, r) => {
-      if (!best) return r;
-      const area = (x: (typeof pool)[number]) =>
-        ((x.rect?.maxX ?? 0) - (x.rect?.minX ?? 0)) *
-        ((x.rect?.maxZ ?? 0) - (x.rect?.minZ ?? 0));
-      return area(r) > area(best) ? r : best;
-    }, undefined);
-    if (room?.rect) {
-      const baseY = room.baseY ?? 0;
-      const corners = [
-        { x: room.rect.minX + 0.7, z: room.rect.minZ + 0.7 },
-        { x: room.rect.minX + 0.7, z: room.rect.maxZ - 0.7 },
-        { x: room.rect.maxX - 0.7, z: room.rect.minZ + 0.7 },
-        { x: room.rect.maxX - 0.7, z: room.rect.maxZ - 0.7 },
-      ];
-      const doorClear = (c: { x: number; z: number }): number =>
-        level.doors.reduce(
-          (m, d) => Math.min(m, Math.hypot(d.pos.x - c.x, d.pos.z - c.z)),
-          Infinity,
-        );
-      const corner = corners.reduce((best, c) =>
-        doorClear(c) > doorClear(best) ? c : best,
-      );
-      const eyeY = baseY + 1.62;
-      const targetY = baseY + 1.55;
-      const dx = room.pos.x - corner.x;
-      const dz = room.pos.z - corner.z;
-      G.menuCam = {
-        x: corner.x,
-        y: eyeY,
-        z: corner.z,
-        yaw: Math.atan2(-dx, -dz),
-        pitch: Math.atan2(targetY - eyeY, Math.hypot(dx, dz)),
-      };
-    }
-    // The menu is darker and colder than a contract.
-    G.render.setFog(0x05070c, 0.04);
-  } catch (e: unknown) {
-    console.warn('[main] menu scene unavailable', e);
-  }
-}
-
-/**
- * Puts the menu's building back behind the menu.
- *
- * The building leaves the scene when the night starts, because the night's
- * own building stands in the same place and two buildings inside each other
- * is neither of them. When the night ends the truck is the menu again, and
- * the menu has a building behind it, so it goes back where it was.
- */
-function restoreMenuScene(): void {
-  const render = G.render;
-  if (!render) return;
-  // The night's ghost goes with the night's building: the frame loop
-  // only poses the avatar inside a contract, so without this it would
-  // stand frozen in the menu's building.
-  G.ghostAvatar?.despawn();
-  // The held tool and poured salt belong to the night, not the menu.
-  clearSaltDecals({ scene: G.render?.scene, liveProps: G.liveProps });
-  clearHeldTool(G.render?.camera);
-  syncHeldTool({
-    camera: G.render?.camera,
-    phase: G.phase,
-    carrying: G.equipment?.carrying ?? null,
-    player: G.player,
-  });
-  // The menu building keeps its authored fill: a torch switched off at
-  // the end of the contract must not leave the menu graded dark.
-  render.setTorchLit(true);
-  // The night's building goes first: it stands where the menu's building
-  // stands.
-  if (G.level?.group) {
-    render.scene.remove(G.level.group);
-  }
-  G.level?.materials?.dispose();
-  G.level = null;
-  G.levelLights = [];
-  // The ground belongs to the night's building.
-  const ground = render.scene.getObjectByName('exterior:ground') as
-    THREE.Mesh | undefined;
-  if (ground) {
-    render.scene.remove(ground);
-    ground.geometry.dispose();
-    (ground.material as THREE.Material).dispose();
-  }
-  const menu = G.menuLevel;
-  if (menu?.group && !menu.group.parent) {
-    render.scene.add(menu.group);
-  }
-  // The menu is darker and colder than a contract.
-  render.setFog(0x05070c, 0.04);
-}
-
 function listMaps(): { id: string; name: string }[] {
   if (G.maps.length) return G.maps;
   return [
@@ -2662,7 +2539,7 @@ async function startMatch(): Promise<void> {
   // walk in.
   if (def && G.ghostFactory) {
     try {
-      G.ghost = G.ghostFactory.createGhostController(def, ghostContext());
+      G.ghost = G.ghostFactory.createGhostController(def, ghostContext(ghostView));
     } catch (err) {
       console.warn('[main] ghost unavailable', err);
     }
@@ -3646,122 +3523,6 @@ function speakingIds(): Set<string> {
 }
 
 /**
- * Reused ghost context (wave 74): the controller no longer retains the
- * full context — update-flow helpers take it as a parameter and only
- * the getter fields are kept between frames — so one object serves
- * every call with all fields overwritten in ghostContext below. The
- * closures capture only live game state, never per-call values.
- */
-const ghostCarryingScratch = new Map<string, string>();
-const ghostSpeakingScratch = new Set<string>();
-const ghostSaltScratch: { pos: Vec3; radius: number; remote?: boolean }[] = [];
-const ghostProtectedScratch: { pos: Vec3; radius: number; by?: string }[] = [];
-const ghostSmudgeScratch: { pos: Vec3; radius: number; secondsLeft: number }[] = [];
-const ghostCtxScratch = {
-  players: [] as PlayerState[],
-  carrying: ghostCarryingScratch,
-  level: G.level,
-  dt: 0,
-  time: 0,
-  findPath: (from: Vec3, to: Vec3) =>
-    G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
-  emit: (e: WorldEvent) => G.session?.emit(e),
-  random: () => G.session?.rng.next() ?? Math.random(),
-  protectedAt: (pos: Vec3) => G.equipment?.protectedAt?.(pos) ?? false,
-  protectedRadius: 0,
-  protectedHolder: null as Vec3 | null,
-  playerPos: undefined as Vec3 | undefined,
-  playerFlashlightOn: false,
-  torchOnGhost: false,
-  nearLight: false,
-  saltPiles: ghostSaltScratch,
-  protectedSpots: ghostProtectedScratch,
-  speaking: ghostSpeakingScratch,
-  scatterSalt: (pos: Vec3) => {
-    // The host is the one that knows which pile the ghost walked over, and it
-    // takes the pile off its own list, or the ghost is slowed by it forever.
-    const index = G.remoteSalt.findIndex(
-      (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
-    );
-    if (index >= 0) {
-      G.remoteSalt.splice(index, 1);
-      // The pile is scattered on the host's say-so, so the host also
-      // records the disturbed-salt reading; nobody else can.
-      G.equipment?.noteSaltDisturbed?.({
-        signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
-      });
-    }
-    G.transport?.send('all', {
-      t: 'act',
-      kind: 'saltScatter',
-      payload: { pos },
-    });
-  },
-  smudgePiles: ghostSmudgeScratch,
-};
-
-function ghostContext(playersIn?: PlayerState[]) {
-  const players = playersIn ?? collectPlayerStates();
-  ghostSmudgeScratch.length = 0;
-  for (const s of G.equipment?.smudgeStates ?? []) {
-    ghostSmudgeScratch.push({ pos: s.pos, radius: s.radius, secondsLeft: s.t });
-  }
-  // Bots burn on the host too: their smoke keeps driving the ghost
-  // out long after the initial blindness, like the player's does.
-  for (const eq of G.botEquipment.values()) {
-    for (const s of eq.smudgeStates) {
-      ghostSmudgeScratch.push({ pos: s.pos, radius: s.radius, secondsLeft: s.t });
-    }
-  }
-  // What every investigator is holding, so a ghost can react to the tools in
-  // their hands and not only to the one it can see.
-  ghostCarryingScratch.clear();
-  for (const p of players) {
-    if (p.carrying) ghostCarryingScratch.set(p.id, p.carrying);
-  }
-  ghostCtxScratch.players = players;
-  ghostCtxScratch.level = G.level;
-  ghostCtxScratch.dt = 0;
-  ghostCtxScratch.time = performance.now() / 1000;
-  ghostCtxScratch.protectedRadius = G.equipment?.protectionRadius ?? 0;
-  ghostCtxScratch.protectedHolder = G.equipment?.holderPosition ?? null;
-  ghostCtxScratch.playerPos = G.player?.position;
-  ghostCtxScratch.playerFlashlightOn = G.player?.flashlightOn ?? false;
-  ghostCtxScratch.torchOnGhost = torchOnGhost();
-  ghostCtxScratch.nearLight = nearLightAtGhost();
-  ghostSaltScratch.length = 0;
-  for (const pile of G.equipment?.saltPileStates ?? []) {
-    if (!pile.broken) ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius });
-  }
-  // Bots pour on the host too: their piles slow and scatter under the
-  // ghost exactly like the host player's do.
-  for (const eq of G.botEquipment.values()) {
-    for (const pile of eq.saltPileStates) {
-      if (!pile.broken) ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius });
-    }
-  }
-  for (const pile of G.remoteSalt) {
-    ghostSaltScratch.push({ pos: pile.pos, radius: pile.radius, remote: true });
-  }
-  ghostProtectedScratch.length = 0;
-  for (const spot of G.remoteCrucifix) ghostProtectedScratch.push(spot);
-  // A bot's raised crucifix holds the ghost off where the bot stands.
-  for (const [id, eq] of G.botEquipment.entries()) {
-    const holder = eq.holderPosition;
-    if (holder && eq.protectedAt(holder)) {
-      ghostProtectedScratch.push({ pos: holder, radius: eq.protectionRadius, by: id });
-    }
-  }
-  // Who is talking right now. The ghost cannot hear who is speaking on its
-  // own, and the Yokai comes for a room that is being talked in.
-  ghostSpeakingScratch.clear();
-  for (const peer of G.voice?.peers ?? []) {
-    if (peer.talking) ghostSpeakingScratch.add(peer.id);
-  }
-  return ghostCtxScratch;
-}
-
-/**
  * True when the player's torch is pointed at the ghost: the beam catches it.
  */
 function torchOnGhost(): boolean {
@@ -3855,6 +3616,48 @@ function collectPlayerStates(): PlayerState[] {
   }
   return states;
 }
+
+/**
+ * The host state the ghost context view reads: every field is a live read or
+ * callback, so the reused scratch context sees current state at call time,
+ * the same reads the scratch literals made directly before. The torch and
+ * near-light probes stay in main and are handed over as callbacks.
+ */
+const ghostView: GhostContextView = {
+  collectPlayers: collectPlayerStates,
+  level: () => G.level as unknown as LevelData,
+  findPath: (from, to) => G.levelGen?.findPath(G.level!.nav, from, to) ?? null,
+  emit: (e) => G.session?.emit(e),
+  random: () => G.session?.rng.next() ?? Math.random(),
+  equipment: () => G.equipment,
+  botEquipment: () => G.botEquipment,
+  remoteSalt: () => G.remoteSalt,
+  remoteCrucifix: () => G.remoteCrucifix,
+  voicePeers: () => G.voice?.peers ?? [],
+  player: () => G.player,
+  torchOnGhost,
+  nearLight: nearLightAtGhost,
+  scatterSalt: (pos: Vec3) => {
+    // The host is the one that knows which pile the ghost walked over, and it
+    // takes the pile off its own list, or the ghost is slowed by it forever.
+    const index = G.remoteSalt.findIndex(
+      (pile) => Math.hypot(pile.pos.x - pos.x, pile.pos.z - pos.z) < 0.25,
+    );
+    if (index >= 0) {
+      G.remoteSalt.splice(index, 1);
+      // The pile is scattered on the host's say-so, so the host also
+      // records the disturbed-salt reading; nobody else can.
+      G.equipment?.noteSaltDisturbed?.({
+        signals: G.ghost?.evidenceSignals ?? new Map<string, number>(),
+      });
+    }
+    G.transport?.send('all', {
+      t: 'act',
+      kind: 'saltScatter',
+      payload: { pos },
+    });
+  },
+};
 
 /* ------------------------------------------------------------------ loop */
 
@@ -4380,7 +4183,7 @@ function frame(now: number): void {
     if (G.transport?.isHost) {
       const players = collectPlayerStates();
       if (G.ghost) {
-        const ctx = ghostContext(players);
+        const ctx = ghostContext(ghostView, players);
         ctx.dt = dt;
         ctx.players = players;
         G.ghost.update(dt, ctx);
@@ -5004,7 +4807,10 @@ function takeOverGhost(): void {
   if (G.session && G.session.match.ghostId !== base.id) {
     G.session.match.ghostId = base.id;
   }
-  G.ghost = G.ghostFactory.createGhostController(ghostDef(base), ghostContext());
+  G.ghost = G.ghostFactory.createGhostController(
+    ghostDef(base),
+    ghostContext(ghostView),
+  );
   G.frozenGhostFrame = null;
   // It carries on from where it was standing.
   const pos = snapshot?.pos;
@@ -5640,80 +5446,31 @@ function applySettings(s: Settings): void {
   );
 }
 
-/**
- * Back to the truck, with the room still open.
- *
- * The truck is where the shop is and where the next contract is set up, so
- * a team that has finished a night should not have to join the room again.
- * The contract's world goes; the room stays.
- */
-function returnToTruck(): void {
-  if (G.phase !== 'post_game') return;
-  // The contract's world goes away: the investigator, the ghost and the
-  // objective it was carrying.
-  G.player?.dispose();
-  G.player = null;
-  G.ghost = null;
-  G.objectives = null;
-  G.pendingEvents.length = 0;
-  G.remoteSalt.length = 0;
-  G.remoteCrucifix.length = 0;
-  for (const entry of G.liveProps) {
-    G.render?.scene.remove(entry.prop.group);
-    entry.prop.dispose();
-  }
-  G.liveProps.length = 0;
-  // The truck is the menu again, so the menu's building goes back behind it.
-  restoreMenuScene();
-  // The room stays: the investigators are still in it and the shop is one
-  // click away.
-  G.phase = 'lobby';
-  G.ui?.showHud(false);
-  G.ui?.hide('results');
-  if (G.session) {
-    G.session.match.phase = 'lobby';
-    G.session.publishState();
-  }
-  refreshLobby();
+/** Put the menu's building and the menu's world back behind the menu. */
+function restoreMenu(): void {
+  restoreMenuScene({
+    render: G.render,
+    ghostAvatar: G.ghostAvatar,
+    liveProps: G.liveProps,
+    phase: G.phase,
+    carrying: G.equipment?.carrying ?? null,
+    player: G.player,
+    removeLevelGroup: () => {
+      if (G.level?.group) G.render?.scene.remove(G.level.group);
+    },
+    disposeLevelMaterials: () => G.level?.materials?.dispose(),
+    clearLevel: () => {
+      G.level = null;
+      G.levelLights = [];
+    },
+    menuLevel: G.menuLevel,
+  });
 }
 
-function leaveRoom(opts?: { keepResults?: boolean }): void {
-  G.session?.dispose();
-  G.transport?.close();
-  G.session = null;
-  G.transport = null;
-  G.player?.dispose();
-  G.player = null;
-  for (const a of G.avatars.values()) {
-    G.render?.scene.remove(a.group);
-    a.dispose();
-  }
-  G.avatars.clear();
-  G.voice?.dispose();
-  G.voice = null;
-  G.director?.dispose();
-  G.director = null;
-  G.objectives = null;
-  G.pendingEvents.length = 0;
-  G.remoteSalt.length = 0;
-  G.remoteCrucifix.length = 0;
-  for (const entry of G.liveProps) {
-    G.render?.scene.remove(entry.prop.group);
-    entry.prop.dispose();
-  }
-  G.liveProps.length = 0;
-  // The menu is back, so the menu's building goes back with it.
-  restoreMenuScene();
-  G.phase = 'lobby';
-  G.ui?.showHud(false);
-  if (opts?.keepResults) {
-    // Leaving a contract ends it and shows the result, not the main menu.
-    G.ui?.hide('lobby');
-    G.ui?.hide('pause');
-  } else {
-    G.ui?.showMenu();
-  }
-}
+const teardownCallbacks = {
+  restoreMenuScene: restoreMenu,
+  refreshLobby,
+};
 
 /**
  * Debug handle. Exposed so the automated multiplayer test (and a curious player with a

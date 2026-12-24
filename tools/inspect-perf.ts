@@ -2445,7 +2445,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     'the sanity light read reuses its list and the ghost reuses the host snapshot',
     !frameSlice.includes('...(G.level?.practicals') &&
       frameSlice.includes('lightScratch.length = 0') &&
-      frameSlice.includes('ghostContext(players)'),
+      frameSlice.includes('ghostContext(ghostView, players)'),
     'no per-frame lights spread; ghostContext receives the already-collected players',
   );
 
@@ -2588,14 +2588,20 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
       controllerSrc.includes('betweenFramesCtx'),
     'only the five getter fields are kept between frames; helpers take ctx as a parameter',
   );
-  const ghostCtxAt = mainSrc.indexOf('function ghostContext(');
-  const ghostCtxSlice = mainSrc.slice(ghostCtxAt, ghostCtxAt + 3500);
+  // ghostContext moved to src/game/ghost-context.ts (seam extraction); the
+  // scratch ownership pins follow it there, and main is pinned to CALL it
+  // through the stable ghostView instead.
+  const ghostCtxSrc = readFileSync(repoPath('src', 'game', 'ghost-context.ts'), 'utf8');
+  const ghostCtxAt = ghostCtxSrc.indexOf('function ghostContext(');
+  const ghostCtxSlice = ghostCtxSrc.slice(ghostCtxAt, ghostCtxAt + 3500);
   check(
     'main builds the ghost context into reused scratch',
     ghostCtxSlice.includes('return ghostCtxScratch') &&
       ghostCtxSlice.includes('ghostCarryingScratch.clear()') &&
-      ghostCtxSlice.includes('ghostSaltScratch.length = 0'),
-    'carrying map, salt/protected/smudge lists and speaking set are refilled in place',
+      ghostCtxSlice.includes('ghostSaltScratch.length = 0') &&
+      mainSrc.includes('ghostContext(ghostView') &&
+      !mainSrc.includes('function ghostContext('),
+    'carrying map, salt/protected/smudge lists and speaking set are refilled in place; host calls the extracted module',
   );
 }
 

@@ -20,6 +20,7 @@ import { UIController, type HudModel } from '../src/ui/ui.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import { createEconomy } from '../src/game/economy/index.js';
 import { GameSession } from '../src/game/session.js';
+import type { TeardownView } from '../src/game/teardown.js';
 import { t } from '../src/game/text/index.js';
 
 const failures: string[] = [];
@@ -189,6 +190,29 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(equipmentContextSrc),
 );
 
+/* ---------------------------------- the extracted ghost-context seam stays out */
+
+const ghostContexts = await import('../src/game/ghost-context.js');
+const ghostContextSrc = readFileSync(
+  repoPath('src', 'game', 'ghost-context.ts'),
+  'utf8',
+);
+check(
+  'the ghost-context seam is its own module, imported by the host, with no path back',
+  typeof ghostContexts.ghostContext === 'function' &&
+    /from ['"]\.\/game\/ghost-context(?:\.js)?['"]/.test(source) &&
+    !/function ghostContext\b/.test(source) &&
+    !/\bghostCtxScratch\b/.test(source) &&
+    !/\bghostCarryingScratch\b/.test(source) &&
+    !/\bghostSpeakingScratch\b/.test(source) &&
+    !/\bghostSaltScratch\b/.test(source) &&
+    !/\bghostProtectedScratch\b/.test(source) &&
+    !/\bghostSmudgeScratch\b/.test(source) &&
+    ghostContextSrc.includes('const ghostCtxScratch') &&
+    ghostContextSrc.includes('const ghostCarryingScratch') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(ghostContextSrc),
+);
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
@@ -218,6 +242,186 @@ check(
     !/\bG\./.test(crosshairSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(crosshairSrc),
 );
+
+/* ------------------------------------- the extracted menu-scene seam stays out */
+
+const menuScene = await import('../src/game/menu-scene.js');
+const menuSceneSrc = readFileSync(repoPath('src', 'game', 'menu-scene.ts'), 'utf8');
+check(
+  'the menu-scene seam is its own module, imported by the host, with no path back',
+  typeof menuScene.buildMenuScene === 'function' &&
+    typeof menuScene.restoreMenuScene === 'function' &&
+    /from ['"]\.\/game\/menu-scene(?:\.js)?['"]/.test(source) &&
+    !/function (?:buildMenuScene|restoreMenuScene)\b/.test(source) &&
+    /buildMenuScene\(\{/.test(source) &&
+    /restoreMenuScene\(\{/.test(source) &&
+    !/\bG\./.test(menuSceneSrc) &&
+    menuSceneSrc.includes("getObjectByName('exterior:ground')") &&
+    menuSceneSrc.includes('setTorchLit(true)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(menuSceneSrc),
+);
+
+/* ------------------------------------- the extracted teardown seam stays out */
+
+const teardown = await import('../src/game/teardown.js');
+const teardownSrc = readFileSync(repoPath('src', 'game', 'teardown.ts'), 'utf8');
+check(
+  'the teardown seam is its own module, imported by the host, with no path back',
+  typeof teardown.returnToTruck === 'function' &&
+    typeof teardown.leaveRoom === 'function' &&
+    /from ['"]\.\/game\/teardown(?:\.js)?['"]/.test(source) &&
+    !/function (?:returnToTruck|leaveRoom)\b/.test(source) &&
+    /returnToTruck\(G,/.test(source) &&
+    /leaveRoom\(G,/.test(source) &&
+    !/\bG\./.test(teardownSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(teardownSrc),
+);
+
+/* --------------------------------------------- the teardown exits keep their order */
+
+console.log('\nTHE TEARDOWN ORDER');
+
+function teardownRig(phase = 'post_game') {
+  const calls: string[] = [];
+  const view = {
+    phase,
+    ghost: { id: 'ghost' } as unknown,
+    objectives: { id: 'objective' } as unknown,
+    pendingEvents: [{ kind: 'x' }] as unknown[],
+    remoteSalt: [{ radius: 1 }] as unknown[],
+    remoteCrucifix: [{ radius: 1 }] as unknown[],
+    liveProps: ['a', 'b'].map((name) => ({
+      prop: {
+        group: { name },
+        dispose: () => calls.push('prop.dispose:' + name),
+      },
+    })),
+    render: {
+      scene: {
+        remove: (o: { name?: string }) =>
+          calls.push('scene.remove:' + (o.name ?? 'unknown')),
+      },
+    },
+    player: { dispose: () => calls.push('player.dispose') },
+    session: {
+      match: { phase: 'post_game' },
+      dispose: () => calls.push('session.dispose'),
+      publishState: () =>
+        calls.push('publishState:' + (view.session?.match.phase ?? 'none')),
+    },
+    transport: { close: () => calls.push('transport.close') },
+    avatars: new Map([
+      [
+        'r1',
+        {
+          group: { name: 'avatar:r1' },
+          dispose: () => calls.push('avatar.dispose:r1'),
+        },
+      ],
+    ]),
+    voice: { dispose: () => calls.push('voice.dispose') },
+    director: { dispose: () => calls.push('director.dispose') },
+    ui: {
+      showHud: (on: boolean) => calls.push('showHud:' + on),
+      hide: (id: string) => calls.push('hide:' + id),
+      showMenu: () => calls.push('showMenu'),
+    },
+  };
+  const callbacks = {
+    restoreMenuScene: () => {
+      calls.push(
+        'restore:' +
+          [
+            view.player === null ? 'no-player' : 'player',
+            view.ghost === null ? 'no-ghost' : 'ghost',
+            view.objectives === null ? 'no-objectives' : 'objectives',
+            view.liveProps.length === 0 ? 'no-props' : 'props',
+            view.phase,
+            view.session === null ? 'no-session' : 'session',
+            view.avatars.size === 0 ? 'no-avatars' : 'avatars',
+          ].join(','),
+      );
+    },
+    refreshLobby: () => calls.push('refreshLobby:' + view.phase),
+  };
+  return {
+    view: view as unknown as TeardownView,
+    callbacks,
+    calls,
+  };
+}
+
+{
+  const truck = teardownRig();
+  teardown.returnToTruck(truck.view, truck.callbacks);
+  const want = [
+    'player.dispose',
+    'scene.remove:a',
+    'prop.dispose:a',
+    'scene.remove:b',
+    'prop.dispose:b',
+    'restore:no-player,no-ghost,no-objectives,no-props,post_game,session,avatars',
+    'showHud:false',
+    'hide:results',
+    'publishState:lobby',
+    'refreshLobby:lobby',
+  ];
+  check(
+    'returning to the truck clears the night, restores the menu, then reopens the lobby',
+    truck.calls.join('|') === want.join('|') &&
+      truck.view.phase === 'lobby' &&
+      truck.view.ghost === null &&
+      truck.view.session?.match.phase === 'lobby',
+    truck.calls.join('|'),
+  );
+}
+{
+  const idle = teardownRig('in_game');
+  teardown.returnToTruck(idle.view, idle.callbacks);
+  check(
+    'returning to the truck only answers after the night ended',
+    idle.calls.length === 0 && idle.view.phase === 'in_game',
+    idle.calls.join('|'),
+  );
+}
+{
+  const out = teardownRig();
+  teardown.leaveRoom(out.view, out.callbacks);
+  const want = [
+    'session.dispose',
+    'transport.close',
+    'player.dispose',
+    'scene.remove:avatar:r1',
+    'avatar.dispose:r1',
+    'voice.dispose',
+    'director.dispose',
+    'scene.remove:a',
+    'prop.dispose:a',
+    'scene.remove:b',
+    'prop.dispose:b',
+    'restore:no-player,ghost,no-objectives,no-props,post_game,no-session,no-avatars',
+    'showHud:false',
+    'showMenu',
+  ];
+  check(
+    'leaving the room drops the session and avatars, clears the night, then shows the menu',
+    out.calls.join('|') === want.join('|') &&
+      out.view.phase === 'lobby' &&
+      out.view.ghost !== null &&
+      out.view.session === null,
+    out.calls.join('|'),
+  );
+}
+{
+  const ended = teardownRig();
+  teardown.leaveRoom(ended.view, ended.callbacks, { keepResults: true });
+  check(
+    'leaving a contract keeps the results screen instead of the menu',
+    ended.calls.slice(-3).join('|') === 'showHud:false|hide:lobby|hide:pause' &&
+      !ended.calls.includes('showMenu'),
+    ended.calls.slice(-3).join('|'),
+  );
+}
 
 /* ------------------------------------------- the action dispatch keeps its order */
 
