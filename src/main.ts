@@ -38,8 +38,6 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import { spawnEvidenceDecal } from './game/evidence-decals';
-import { handleWorldEvents } from './game/world-events';
 import {
   equipmentContext,
   equipmentContextAt,
@@ -63,16 +61,13 @@ import {
   recordContractNight,
   type PayoutPayload,
 } from './game/match-end';
+import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
 import { sessionHostCallbacks } from './game/session-host';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
-import {
-  spawnWitnessProp,
-  updateWitnessProps,
-  type LivePropEntry,
-} from './game/witness-props';
+import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import {
   OBJECTIVE_LABELS,
@@ -721,34 +716,6 @@ const OBJECTIVE_GRACE_SECONDS = 25;
  * metres — the same range the presence mix and the rules table give it.
  */
 const GHOST_EARSHOT = 12;
-
-/**
- * The ghost's tells are things the player witnesses rather than reads off a tool.
- * Seeing one of them is the evidence.
- */
-const TELL_EVIDENCE: Record<string, string> = {
-  ghostBall: 'ball',
-  ghostCandle: 'candle',
-  ghostDoll: 'doll',
-  lightFlicker: 'light',
-};
-
-/**
- * The tool that could have made each tell.
- *
- * A tell is something the investigator witnessed rather than a reading off an
- * instrument, so it belongs to the tool that would have shown it: the camera
- * for the ghost orb and the doll, the candle for the flame the ghost put
- * out, the torch for the light that flickered. Crediting every one of them to
- * the D.O.T.S. projector put four different ghosts on the board under a tool
- * that never saw them.
- */
-const TELL_TOOL: Record<string, 'camera' | 'candle' | 'flashlight' | 'dots'> = {
-  ghostBall: 'camera',
-  ghostCandle: 'candle',
-  ghostDoll: 'camera',
-  lightFlicker: 'flashlight',
-};
 
 interface Pose {
   x: number;
@@ -1507,6 +1474,80 @@ function startSession(transport: Transport): void {
     });
     void G.voice.enable().catch(() => undefined);
   }
+  const sessionEventsView: SessionEventsView = {
+    session: {
+      pendingEvents: G.pendingEvents,
+      get transport() {
+        return G.transport;
+      },
+      get profile() {
+        return G.profile;
+      },
+      get phase() {
+        return G.phase;
+      },
+      remotePoses: () => G.session?.remotePoses() ?? {},
+      recordEvidence: (id, tool, value, playerId) =>
+        G.session?.recordEvidence(id, tool, value, playerId),
+    },
+    player: {
+      get selfId() {
+        return G.selfId;
+      },
+      get local() {
+        return G.player;
+      },
+      get bots() {
+        return G.bots;
+      },
+      deadPlayers: G.deadPlayers,
+    },
+    get ui() {
+      return G.ui;
+    },
+    objectives: {
+      get photographed() {
+        return G.objectivePhotographed;
+      },
+      set photographed(value: boolean) {
+        G.objectivePhotographed = value;
+      },
+      get smudged() {
+        return G.objectiveSmudged;
+      },
+      set smudged(value: boolean) {
+        G.objectiveSmudged = value;
+      },
+      photographedBy: G.photographedBy,
+      smudgedBy: G.smudgedBy,
+    },
+    evidence: {
+      get ghost() {
+        return G.ghost;
+      },
+      get ghostState() {
+        return G.ghostState;
+      },
+      get ghostRoster() {
+        return G.ghostRoster;
+      },
+    },
+    world: {
+      get render() {
+        return G.render;
+      },
+      get level() {
+        return G.level;
+      },
+      liveProps: G.liveProps,
+      get propFactories() {
+        return G.propFactories;
+      },
+      get equipment() {
+        return G.equipment;
+      },
+    },
+  };
   G.session = new GameSession(
     transport,
     {
@@ -1577,200 +1618,11 @@ function startSession(transport: Transport): void {
           );
         }
       },
-      onEvent: (event) => {
-        if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
-        // The event was raised on this machine, so it is shown here rather than
-        // waiting for the snapshot to come back around.
-        handleWorldEvents(
-          {
-            scene: G.render?.scene,
-            liveProps: G.liveProps,
-            doors: G.level?.doors,
-            selfId: G.selfId,
-            throwProp,
-            toast: (text) => G.ui?.toast(text),
-          },
-          [event],
-        );
-        // Somebody died. This is how the ghost says so.
-        //
-        // The snapshot carries the dead flag of the player who is reading that
-        // same snapshot, so waiting for it meant the investigator never fell
-        // over: in a game of one the ghost could take you and nothing at all
-        // happened.
-        if (event.kind === 'playerDeath') {
-          const who = typeof event.id === 'string' ? event.id : null;
-          // The host is the only machine that hears every death, and the award
-          // is split by who was still standing, so the list lives here.
-          if (who) G.deadPlayers.add(who);
-          if (who === G.selfId) {
-            killLocalPlayer();
-            return;
-          }
-          const bot = G.bots.find((b) => b.id === who);
-          if (bot) {
-            bot.state.dead = true;
-            // Permadeath: a bot has no sender path to tell the host - it is
-            // host-side already - so the host ends a Challenge night here,
-            // through the same finishMatch loss the human permadeath act
-            // takes. finishMatch dedupes on phase. On every other tier the
-            // bot simply stays dead and the night continues, as before.
-            if (G.transport?.isHost && G.profile?.permadeath && G.phase === 'in_game') {
-              void finishMatch('loss', t('results.reason.caughtLast'));
-            }
-          }
-          return;
-        }
-        // Some objectives are completed by an act rather than by evidence.
-        // Producers stamp the actor on the event (WorldEvent.id: equipment
-        // ctx playerId for photograph, the recorded lighter for smudge
-        // expiry, the validated sender for a remote smudge act). A stamped
-        // id that names a known player corroborates THAT actor directly;
-        // the nearest-player derivation below remains only for unstamped
-        // legacy emits. The booleans stay for this machine's own
-        // objectiveComplete; the sets are what the host trusts from another
-        // machine in onAct.
-        const stampedActor = (): string | null => {
-          const id =
-            typeof event.id === 'string' && event.id.length > 0 ? event.id : null;
-          if (!id) return null;
-          if (id === G.selfId || G.bots.some((b) => b.id === id)) return id;
-          return G.session?.remotePoses()[id] ? id : null;
-        };
-        const nearestActorTo = (target: Vec3, maxDist: number): string | null => {
-          let best: string | null = null;
-          let bestDist = maxDist;
-          const consider = (id: string, pos: Vec3 | undefined): void => {
-            if (!pos) return;
-            const d = Math.hypot(pos.x - target.x, pos.z - target.z);
-            if (d <= bestDist) {
-              best = id;
-              bestDist = d;
-            }
-          };
-          consider(G.selfId, G.player?.position);
-          for (const bot of G.bots) consider(bot.id, bot.state.pos);
-          for (const [id, pose] of Object.entries(G.session?.remotePoses() ?? {})) {
-            consider(id, pose);
-          }
-          return best;
-        };
-        if (event.kind === 'photograph') {
-          G.objectivePhotographed = true;
-          // 11 m is BASE_RANGE.camera (src/game/equipment/upgrades.ts:154),
-          // the range the camera fired within (equipment/system.ts:746).
-          if (event.pos) {
-            const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 11);
-            if (actor) G.photographedBy.add(actor);
-          }
-          // The ghost was in front of the camera. A ghost that vanishes when
-          // it is filmed does so here, on the machine that runs the ghost.
-          G.ghost?.noteFilmed?.();
-        } else if (event.kind === 'smudge') {
-          const ghost = G.ghostState?.pos;
-          if (
-            ghost &&
-            event.pos &&
-            Math.hypot(ghost.x - event.pos.x, ghost.z - event.pos.z) < 6
-          ) {
-            G.objectiveSmudged = true;
-            const actor = event.id ? stampedActor() : nearestActorTo(event.pos, 6);
-            if (actor) G.smudgedBy.add(actor);
-          }
-        }
-
-        // A raised crucifix only protects the investigator who raised it if the
-        // ghost can hear about it, and the ghost lives on the host.
-        if (event.kind === 'crucifix' && event.pos && !G.transport?.isHost) {
-          G.transport?.send('all', {
-            t: 'act',
-            kind: 'crucifix',
-            payload: {
-              pos: event.pos,
-              radius: G.equipment?.protectionRadius ?? 4,
-            },
-          });
-        }
-
-        // The objective makes itself known when the investigator is close.
-        // The hint is for the investigator who is near it, not for the whole room.
-        if (event.kind === 'objectiveHint' && event.pos && G.player) {
-          const near = Math.hypot(
-            event.pos.x - G.player.position.x,
-            event.pos.z - G.player.position.z,
-          );
-          if (near < 8) G.ui?.toast(t('toast.somethingClose'));
-        }
-
-        // A tell the player actually witnessed is evidence.
-        const witnessed = TELL_EVIDENCE[event.kind];
-        // A ghost leaves only the evidence its own roster gives it. The tell
-        // was written for any ghost near a light, so a ghost that cannot leave
-        // that reading was ruled out by a reading it never left.
-        const tellGhost = (event.data as { ghost?: string } | undefined)?.ghost;
-        const canLeave =
-          !witnessed ||
-          (G.ghostState?.evidence
-            ? G.ghostState.evidence.includes(witnessed)
-            : !tellGhost ||
-              G.ghostRoster.some(
-                (g) => g.id === tellGhost && g.evidence.includes(witnessed),
-              ));
-        if (witnessed && canLeave) {
-          spawnWitnessProp(
-            {
-              scene: G.render?.scene,
-              factories: G.propFactories,
-              liveProps: G.liveProps,
-            },
-            event.kind,
-            event.pos,
-          );
-          // The marks the ghost leaves in the world, beside its props.
-          if (event.kind === 'ghostEvent') {
-            const type = (event.data as { type?: string } | undefined)?.type;
-            if (type === 'writing')
-              spawnEvidenceDecal(
-                { scene: G.render?.scene, liveProps: G.liveProps },
-                'writing',
-                event.pos,
-              );
-          }
-          if (event.kind === 'freeze')
-            spawnEvidenceDecal(
-              { scene: G.render?.scene, liveProps: G.liveProps },
-              'freezing',
-              event.pos,
-            );
-          const pos = event.pos ?? G.ghostState?.pos;
-          const near =
-            !pos ||
-            !G.player ||
-            Math.hypot(pos.x - G.player.position.x, pos.z - G.player.position.z) < 7;
-          if (near) {
-            // The reading has to reach the host, which owns the journal: a
-            // broadcast never echoes back to its sender, so the witness records
-            // it here as well. Without the broadcast a reading a client
-            // witnessed never reached the board and the next state wiped it.
-            G.transport?.send('all', {
-              t: 'evidence',
-              id: witnessed,
-              tool: TELL_TOOL[event.kind] ?? 'dots',
-              value: 1,
-            });
-            G.session?.recordEvidence(
-              witnessed,
-              TELL_TOOL[event.kind] ?? 'dots',
-              1,
-              G.selfId,
-            );
-            G.ui?.toast(t('toast.sawIt', { what: witnessed }));
-          }
-        }
-        // A death is applied where the event arrives, not here: the host never
-        // receives its own snapshot, and the snapshot's own events never carried
-        // a death anyway.
-      },
+      ...sessionEventsCallbacks(sessionEventsView, {
+        throwProp,
+        killLocalPlayer,
+        finishMatch,
+      }),
       onAct: (from, kind, payload) => {
         // Host-side validation for network acts: numbers must be finite, and a
         // position must be where the host already believes the sender stands

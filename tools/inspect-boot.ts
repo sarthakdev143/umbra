@@ -104,6 +104,26 @@ console.log('\nWHAT THE HOST CALLS');
 
 const source = readFileSync(repoPath('src', 'main.ts'), 'utf8');
 
+/* ------------------------------------- the session-events seam stays out */
+
+const sessionEvents = await import('../src/game/session-events.js');
+const sessionEventsSrc = readFileSync(
+  repoPath('src', 'game', 'session-events.ts'),
+  'utf8',
+);
+check(
+  'the session-events seam is its own module, imported by the host, with no path back',
+  typeof sessionEvents.sessionEventsCallbacks === 'function' &&
+    /from ['"]\.\/game\/session-events(?:\.js)?['"]/.test(source) &&
+    /sessionEventsCallbacks\(sessionEventsView,/.test(source) &&
+    !/function sessionEventsCallbacks\b/.test(source) &&
+    !/\bG\./.test(sessionEventsSrc) &&
+    sessionEventsSrc.includes('handleWorldEvents(') &&
+    sessionEventsSrc.includes('spawnWitnessProp(') &&
+    sessionEventsSrc.includes('TELL_EVIDENCE') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionEventsSrc),
+);
+
 /* ------------------------------------- the extracted held-tool seam stays out */
 
 const heldTool = await import('../src/game/held-tool.js');
@@ -131,7 +151,7 @@ check(
     typeof evidenceDecals.pourSaltDecal === 'function' &&
     typeof evidenceDecals.breakSaltDecal === 'function' &&
     typeof evidenceDecals.clearSaltDecals === 'function' &&
-    /from ['"]\.\/game\/evidence-decals(?:\.js)?['"]/.test(source) &&
+    /from ['"]\.\/evidence-decals(?:\.js)?['"]/.test(sessionEventsSrc) &&
     !/function (?:spawnEvidenceDecal|pourSaltDecal|breakSaltDecal|clearSaltDecals)\b/.test(
       source,
     ) &&
@@ -162,7 +182,7 @@ const worldEventsSrc = readFileSync(repoPath('src', 'game', 'world-events.ts'), 
 check(
   'the world-event seam is its own module, imported by the host, with no path back',
   typeof worldEvents.handleWorldEvents === 'function' &&
-    /from ['"]\.\/game\/world-events(?:\.js)?['"]/.test(source) &&
+    /from ['"]\.\/world-events(?:\.js)?['"]/.test(sessionEventsSrc) &&
     !/function handleWorldEvents\b/.test(source) &&
     !/\bsealedToastAt\b/.test(source) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(worldEventsSrc),

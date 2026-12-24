@@ -761,7 +761,7 @@ check(
   evidence.length + ' readings at the owner',
 );
 // Every honest pair class still records: an equipment pair (dots), a
-// witnessed-tell pair (ball via camera, TELL_TOOL in main.ts) and a
+// witnessed-tell pair (ball via camera, TELL_TOOL in session-events.ts) and a
 // uv-family pair (fingerprints via uv, def tool differs from evidence id).
 guest.send('all', { t: 'evidence', id: 'dots', tool: 'dots', value: 1 });
 guest.send('all', { t: 'evidence', id: 'ball', tool: 'camera', value: 1 });
