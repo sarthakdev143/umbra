@@ -634,3 +634,127 @@ profiling, Gameplay proximity swing).
      owner leaves in the lobby phase. Handover mid-night unchanged.
   2. multiplayer.spec:276 (YOUR SHARE): the merged test asserted two different
      share labels (studio YOU
+     WERE PAID per-investigator share vs PR29 pot total). [Sentence was cut
+     off at EOF in the previous file version; completion recorded here by the
+     coordinator, 2026-12-24.]
+
+## Round 102 — CRITIQUE.md fix campaign, 7 DeepSeek lanes (2026-12-24, night)
+
+- Owner directive: fix everything in CRITIQUE.md at full speed / full A+
+  quality; coordinator personally reviews everything; nothing escalated to
+  the owner until coordinator-passed as AAA; minimum 6 DeepSeek sub-agent
+  lanes at a time. Coordinator model stays unswitched in main session.
+- Baseline verified by coordinator personally: HEAD `ff59ea6` on
+  `feat/studio-round`; latest CI `51376558325` on `6f95460` — assets/lint/
+  build/shots PASS, verify FAIL only VAL-042 (multiplayer payout) +
+  VAL-044 (ghost-rules/deep). Only 2 recorded audio files exist locally
+  under `public/assets` (footsteps grass/gravel); `GhostAvatar` ctor took
+  only a colour (main.ts:2845 `new GhostAvatar()`); main.ts:2939 sets
+  `ambientIntensity: 0.22` (why shot 08 torch-off is lit — coordinator
+  wiring point after render lane lands).
+- Lanes launched (DeepSeek `opencode/deepseek-v4.1-flash-free`, disjoint
+  files, no lane commits, no main.ts edits by lanes): (1) ghost silhouettes
+  `src/game/player/ghost-avatar.ts`; (2) darkness/torch `src/render/**` —
+  first attempt quota-dead, relaunched same-turn on
+  `amd-tokenlab/DeepSeek-V4.1-Flash` (ses_d5adc9854ffelVMIGHcYU26OKn);
+  (3) recorded audio `src/audio/**`; (4) room dressing
+  `src/game/level/props.ts`+`materials.ts`; (5) UI/HUD/shop/board/results/
+  floor-plan `src/ui/**`+`index.html`; (6) net/payout VAL-042/044
+  `e2e/multiplayer|ghost-rules|deep.spec.ts`+`src/net/**`+wallet/session
+  (salvage-first on pre-existing dirty e2e diff); (7) bots/text
+  `src/bot/**`+`src/game/text/**`.
+- Coordinator retains: every diff review, all `src/main.ts` wiring
+  (ghost id into GhostAvatar, torch/ambient state, audio hooks), serial
+  gate runs (tsc/eslint/prettier/inspectors), commits per slice by explicit
+  path, push only between concluded CI runs, STATE.md maintenance.
+- Status at first night check: ghost lane +1112 lines in ghost-avatar.ts,
+  bots lane editing bot.ts/behaviour.ts/index.ts + new text/bot.ts —
+  both UNREVIEWED at that point; review in progress as lanes report.
+- Coordinator review + commits (2026-12-24 night): ghost lane PASS after
+  personal full-diff read + own runs (inspect-ghost-avatar 30/30 roster,
+  inspect-perf exit 0; 27 heights 1.62–2.28 m, 6 eye shapes, manifest alpha
+  0.62). New inspector bound as AC-055/VAL-047 (`check-inspectors-bound`
+  exit 0, 34 inspectors). Coordinator wired main.ts: ghost id into
+  GhostAvatar at creation + rebuild-on-id-change per frame, bots'
+  ghostMode/ghostVisible, BotToolResult return from useTool. Committed
+  `dec07ba` feat(ghost) (9 files, pre-commit tsc passed). Room lane PASS
+  (portraits, book spines, cooler plaster, inspector A1; perf 175/200
+  calls, 233k/300k tris) committed `dbd3475`. Bots inspectors re-run by
+  coordinator: inspect-bots/text/level all pass.
+- Replacement lanes launched to hold ≥6 active: bone/objective meshes
+  (`src/game/objectives/meshes.ts`+`item.ts`, verify-or-refute the
+  "already a femur" claim) and evidence props (`src/game/props/**`:
+  candle flame, doll, ball). Still running: darkness R2 (AMD DeepSeek),
+  recorded audio, UI/HUD/shop, net/payout VAL-042/044 (dirty e2e salvage).
+- Bone lane verdict: the "already a femur" claim was FALSE (0.28 m, Y-bow
+  invisible from above, floating, one flat material). Rebuilt 45 cm femur,
+  sideways bow, vertex-colour aging, roughness 0.48/0.82 split; urn shards
+  had sunk 7.4 cm below floor (fixed), escape box grounded; items inside
+  loose crates rest on the rim (mesh y=0.644 vs rim 0.640) with logical
+  position untouched. Bound AC-056/VAL-048, committed `d968497`.
+- Audio lane PASS after coordinator wiring: engine recorded-first
+  (decodeAudioData + HRTF + fallback), EMF level/distance scaling, 30
+  distinct ghost registers. Coordinator wired grass→recorded grass loop
+  in main.ts footstepSurface + audio-director normalizeSurface (stale
+  comments corrected), fetch-assets `played` derived from entry metadata,
+  credits text conditional, grass/gravel entries (Mixkit 532/1269,
+  played:true) in tools/asset-manifest + playback truth in both manifests
+  (2 recorded files, both played). check-data PASSED. Committed `ff8d069`.
+- Props lane PASS: candle (saucer/wax drips/teardrop flame+core, flicker
+  hook wired by coordinator in updateWitnessProps via entry.life), doll
+  (articulated stitched figure), ball (true two-tone sphere, ring gone);
+  thrown transforms unchanged. Bound AC-057/VAL-049 (36 inspectors bound
+  exactly). Committed `a6a0e74`.
+- Commits so far this campaign: dec07ba (ghost+bots), dbd3475 (rooms),
+  d968497 (bone), ff8d069 (audio), a6a0e74 (props). NOT pushed yet:
+  remaining lanes (darkness, UI R2 after quota-death relaunch, net
+  VAL-042/044) unfinished.
+- New lanes launched 2026-12-24 night to hold ≥6: equipment device meshes
+  + evidence decals (new `src/game/equipment/meshes.ts`), crate-free
+  objective placement root fix (`src/game/contracts/**`), investigator
+  avatar rebuild (`src/game/player/avatar.ts`).
+- Commits this campaign (all coordinator-reviewed + gate-run before commit):
+  dec07ba ghost+bots, dbd3475 rooms, d968497 bone, ff8d069 audio,
+  a6a0e74 props, 36969e7 avatar, 22e73d2 net e2e fixes, f81f084 relay
+  proofs, 1f41e4d UI, 783a73a van, 04f227a deduction pins, a145ee3 event
+  secrecy, 3dd6eab capture subjects, 0d9f610 voice tokens, da5be75
+  controller eye, 05f300f sealed-door+exterior, 2dea744 doors/windows,
+  9d204e8 crate-free placement, 76fe0c1 equipment+held viewmodel,
+  6a0d3d0 window view-cards removed, e19e57d results debrief.
+  Contract now 60 ACs / 51 validators, 38 inspectors bound exactly.
+- SEALED BUILDING (coordinator-found while reviewing exterior lane):
+  bleasdale/sunny_meadows @20251214 had NO front door. Root cause:
+  buildWallRuns generates each shared edge from the lower cell index;
+  a corridor wrapping in front of the entrance room owns that edge, but
+  the front doorway was indexed only under the room cell (b=-1) so it
+  never matched. Fixed in rooms.ts (index under front neighbour too,
+  original centre column kept); inspect-level now FAILS sealed buildings.
+  All 24 map-seeds verified exactly 1 front door by coordinator probe.
+- Still open at this writing: darkness/torch lane (render) — its pixel
+  proof exists (capture 14-dark-room, threshold to re-derive from first
+  CI capture); push held until it lands, then ONE push → CI judges all.
+- Provider buckets: AMD key cap 4 concurrent across both DeepSeek
+  models; free DeepSeek refills over time. Lanes split accordingly;
+  every quota death got a same-turn salvage-first relaunch.
+- Avatar committed `36969e7`: skinned procedural investigator (kind of
+  API verified signature-identical by coordinator; inspect-avatar +
+  inspect-player green under coordinator runs; bound AC-058/VAL-050).
+  WebGL render unverified headlessly — CI shots are the visual judge.
+- Net VAL-042/044 resolved by R5 (free DeepSeek) after R2 rate-limit,
+  R3 ECONNRESET, R4 rate-limit deaths: BOTH reds were test-side. VAL-042:
+  test asserted pot total $706 where HANDOFF model is per-investigator
+  shares ($353 correct, wallet deltas passed in CI). VAL-044: fixed yaw
+  faced a doorway so KeyE toggled the door (usePrompt precedence verified
+  main.ts:5863-5882); test now waits prompt redraw, turns to crucifix
+  prompt, asserts it, polls holderPosition. Deep suite green in run
+  51376558325. Committed `22e73d2` (tsc e2e/eslint/prettier by coordinator).
+- Relay committed `f81f084`: all 4 STATE claims ALREADY-FIXED (HMAC room
+  tokens + server-stamped `from`, synchronous rejoin replacement, sweep
+  reaps pre-join, 256 KiB backlog cap); lane added proof checks +
+  RELAY_PING_MS/RELAY_PONG_TIMEOUT_MS env overrides (defaults unchanged).
+  Coordinator re-ran inspect-relay green incl. pong-flood.
+- Provider reality: AMD key cap = 4 concurrent requests (both models);
+  free DeepSeek quota refills over time. Lanes split across buckets:
+  AMD — darkness, UI, equipment, placement; free — ghosts deduction,
+  van (new lane: van has NO 3D mesh today, only vanSpawn + plan box;
+  building parked truck in level/van.ts + generator placement).
