@@ -1240,13 +1240,16 @@ section("The bot kit, wired like a player's.");
     'freshWalletSnapshot in src/game/economy/wallet-storage.ts',
   );
   // And the boot path still restores the wallet through that module: a
-  // rule in a file nobody calls is a rule that does not run.
-  const loadAt = mainSource.indexOf('function loadWallet(');
-  const loadRegion = loadAt >= 0 ? mainSource.slice(loadAt, loadAt + 900) : '';
+  // rule in a file nobody calls is a rule that does not run. loadWallet
+  // moved with the persistence seam to src/game/persistence.ts.
+  const persistenceSource = readFileSync('src/game/persistence.ts', 'utf8');
+  const loadAt = persistenceSource.indexOf('function loadWallet(');
+  const loadRegion = loadAt >= 0 ? persistenceSource.slice(loadAt, loadAt + 900) : '';
   check(
     'the boot path restores the wallet through the stored-form module',
-    loadRegion.includes('readStoredWallet'),
-    'loadWallet in main.ts',
+    loadRegion.includes('readStoredWallet') &&
+      mainSource.includes('loadWallet(persistenceView)'),
+    'loadWallet in persistence.ts called from main.ts boot wiring',
   );
   // Shop tier pass + refusal derivation moved with the shop seam to
   // src/game/shop.ts: buy/upgrade receive the tier

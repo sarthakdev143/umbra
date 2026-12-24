@@ -5367,6 +5367,252 @@ check(
   console.warn = oldWarn;
 }
 
+/* ------------------------------------- the persistence seam stays out */
+
+const persistence = await import('../src/game/persistence.js');
+const persistenceSrc = readFileSync(repoPath('src', 'game', 'persistence.ts'), 'utf8');
+check(
+  'the persistence seam is its own module, imported by the host, with no path back',
+  typeof persistence.loadWallet === 'function' &&
+    typeof persistence.saveWallet === 'function' &&
+    typeof persistence.saveCareerRecord === 'function' &&
+    typeof persistence.openCareer === 'function' &&
+    /from ['"]\.\/game\/persistence(?:\.js)?['"]/.test(source) &&
+    /const persistenceView: PersistenceView = \{/.test(source) &&
+    /storage: \(\) => localStorage/.test(source) &&
+    /loadWallet: \(\) => loadWallet\(persistenceView\)/.test(source) &&
+    /saveWallet\(persistenceView\)/.test(source) &&
+    /saveCareerRecord\(persistenceView\)/.test(source) &&
+    /openCareer\(persistenceView\)/.test(source) &&
+    !/function (?:loadWallet|saveWallet|saveCareerRecord|openCareer)\b/.test(source) &&
+    !/\bG\./.test(persistenceSrc) &&
+    !/\blocalStorage\b/.test(persistenceSrc) &&
+    !/\bwindow\b/.test(persistenceSrc) &&
+    persistenceSrc.includes('readStoredWallet') &&
+    persistenceSrc.includes('writeStoredWallet') &&
+    persistenceSrc.includes('saveCareer') &&
+    persistenceSrc.includes("t('career.title')") &&
+    persistenceSrc.includes('showCareer({') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(persistenceSrc),
+);
+
+{
+  type View = Parameters<typeof persistence.loadWallet>[0];
+  type Storage = ReturnType<View['storage']>;
+  type Module = NonNullable<ReturnType<View['economyModule']>>;
+  const calls: string[] = [];
+  const stored = new Map<string, string>();
+  const storage: Storage = {
+    getItem: (key) => {
+      calls.push('get:' + key);
+      return stored.get(key) ?? null;
+    },
+    setItem: (key, value) => {
+      calls.push('set:' + key + ':' + value);
+      stored.set(key, value);
+    },
+  };
+  const wallet = { money: 321 };
+  const career = { record: () => true };
+  const snapshot = {
+    money: 999,
+    owned: { salt: 1 },
+    uses: { salt: 2 },
+    upgrades: { salt: 1 },
+    paidContracts: ['night-1'],
+    granted: ['salt'],
+  };
+  let modulePresent = true;
+  let economyObj: object | null = wallet;
+  let careerPresent = true;
+  let uiPresent = true;
+  let saveThrows = false;
+  const shown: unknown[] = [];
+  const makeModule = (): Module => ({
+    readStoredWallet: (s, starting) => {
+      calls.push('read:' + (s === storage) + ':' + starting);
+      return snapshot;
+    },
+    writeStoredWallet: (s, e) => {
+      calls.push('write:' + (s === storage) + ':' + (e === economyObj));
+    },
+    saveCareer: (c, s) => {
+      calls.push('career:' + (c === career) + ':' + (s === storage));
+      if (saveThrows) throw new Error('storage full');
+    },
+    careerHeadline: (c) => {
+      calls.push('headline:' + (c === career));
+      return 'Two nights.';
+    },
+    careerJournal: (c) => {
+      calls.push('journal:' + (c === career));
+      return ['Night one.'];
+    },
+    careerGhostsHtml: (c) => {
+      calls.push('ghosts:' + (c === career));
+      return '<ul><li>Spirit</li></ul>';
+    },
+    careerTotal: (c) => {
+      calls.push('total:' + (c === career));
+      return 300;
+    },
+  });
+  const voiceOnly = (): Module => {
+    const { careerHeadline, careerJournal, careerGhostsHtml, careerTotal } =
+      makeModule() as Required<Module>;
+    return { careerHeadline, careerJournal, careerGhostsHtml, careerTotal };
+  };
+  let moduleObj: Module | null = makeModule();
+  const view: View = {
+    storage: () => storage,
+    economyModule: () => (modulePresent ? moduleObj : null),
+    economy: () => economyObj,
+    career: () => (careerPresent ? career : null),
+    ui: () =>
+      uiPresent
+        ? {
+            showCareer: (model) => {
+              shown.push(model);
+              calls.push('show');
+            },
+          }
+        : null,
+  };
+
+  calls.length = 0;
+  const loaded = persistence.loadWallet(view);
+  check(
+    'loadWallet reads the stored wallet through the module with the starting purse',
+    loaded === snapshot && calls.join('|') === 'read:true:250',
+    calls.join('|') || 'no calls',
+  );
+
+  modulePresent = false;
+  calls.length = 0;
+  const fresh = persistence.loadWallet(view);
+  check(
+    'loadWallet starts fresh with the new-player wallet when no module is loaded',
+    JSON.stringify(fresh) ===
+      JSON.stringify({
+        money: 250,
+        owned: {},
+        uses: {},
+        upgrades: {},
+        paidContracts: [],
+        granted: [],
+      }) && calls.length === 0,
+    JSON.stringify(fresh),
+  );
+  modulePresent = true;
+
+  calls.length = 0;
+  persistence.saveWallet(view);
+  check(
+    'saveWallet writes the live wallet through the module and the host storage',
+    calls.join('|') === 'write:true:true',
+    calls.join('|') || 'no calls',
+  );
+
+  economyObj = null;
+  moduleObj = makeModule();
+  calls.length = 0;
+  persistence.saveWallet(view);
+  const noWalletCalls = calls.length;
+  economyObj = wallet;
+  moduleObj = voiceOnly();
+  calls.length = 0;
+  persistence.saveWallet(view);
+  check(
+    'saveWallet is a no-op without a wallet or a writer',
+    noWalletCalls === 0 && calls.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  moduleObj = makeModule();
+  calls.length = 0;
+  persistence.saveCareerRecord(view);
+  saveThrows = true;
+  const careerWrites = calls.join('|');
+  calls.length = 0;
+  let threw = false;
+  try {
+    persistence.saveCareerRecord(view);
+  } catch {
+    threw = true;
+  }
+  saveThrows = false;
+  check(
+    'saveCareerRecord writes the record through the module and swallows a failed store',
+    careerWrites === 'career:true:true' &&
+      threw === false &&
+      calls.join('|') === 'career:true:true',
+    careerWrites + ' / ' + calls.join('|'),
+  );
+
+  careerPresent = false;
+  moduleObj = makeModule();
+  calls.length = 0;
+  persistence.saveCareerRecord(view);
+  const noCareerCalls = calls.length;
+  careerPresent = true;
+  moduleObj = voiceOnly();
+  calls.length = 0;
+  persistence.saveCareerRecord(view);
+  check(
+    'saveCareerRecord is a no-op without a record or a writer',
+    noCareerCalls === 0 && calls.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  moduleObj = makeModule();
+  calls.length = 0;
+  shown.length = 0;
+  persistence.openCareer(view);
+  const model = shown[0] as
+    | {
+        title?: string;
+        eyebrow?: string;
+        headline?: string;
+        journal?: string[];
+        ghostsHtml?: string;
+        total?: number;
+      }
+    | undefined;
+  check(
+    'openCareer asks the economy module for the record in its own voice and hands it to the screen',
+    calls.join('|') === 'headline:true|journal:true|ghosts:true|total:true|show' &&
+      model?.title === t('career.title') &&
+      model?.eyebrow === t('career.eyebrow') &&
+      model?.headline === 'Two nights.' &&
+      model?.journal?.join('|') === 'Night one.' &&
+      model?.ghostsHtml === '<ul><li>Spirit</li></ul>' &&
+      model?.total === 300,
+    calls.join('|') + ' ' + JSON.stringify(model),
+  );
+
+  careerPresent = false;
+  calls.length = 0;
+  shown.length = 0;
+  persistence.openCareer(view);
+  const noRecordCalls = calls.length;
+  careerPresent = true;
+  modulePresent = false;
+  calls.length = 0;
+  persistence.openCareer(view);
+  const noModuleCalls = calls.length;
+  modulePresent = true;
+  uiPresent = false;
+  calls.length = 0;
+  persistence.openCareer(view);
+  const noUiCalls = calls.length;
+  uiPresent = true;
+  check(
+    'openCareer is a no-op without a record or module and does not build a model without a screen',
+    noRecordCalls === 0 && noModuleCalls === 0 && noUiCalls === 0 && shown.length === 0,
+    [noRecordCalls, noModuleCalls, noUiCalls].join(' / '),
+  );
+}
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();
