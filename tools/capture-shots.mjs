@@ -34,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  * patience runs on: a ghost that the beam is holding still is let go after a
  * moment of game time, and the capture has to outlast that moment.
  */
-const GHOST_GAME_SECONDS = 6;
+const GHOST_GAME_SECONDS = 12;
 
 /**
  * The wall-clock backstop for that wait.
@@ -1858,9 +1858,13 @@ if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
   darkLuma.mean > DARK_ROOM_MAX_LUMA ||
   darkLuma.mean * DARK_ROOM_RATIO > litLuma.mean
 ) {
+  // The ratio bound is checked on the measured values; the printed ceiling
+  // rounds the ratio bound up to the measured precision so the message
+  // cannot demand <= 9.43 of a frame that measured 9.44 against a 37.71
+  // torch-on (a 3.995x ratio failing on rounding, CI 51574649399).
   const ceiling = Math.min(
     DARK_ROOM_MAX_LUMA,
-    Math.round((litLuma.mean / DARK_ROOM_RATIO) * 100) / 100,
+    Math.ceil((litLuma.mean / DARK_ROOM_RATIO) * 100) / 100,
   );
   const said =
     '14-dark-room: the torch-off room is not dark (mean luma ' +
@@ -2111,7 +2115,9 @@ if (crouched) {
           cam.position.y <= baseY + 1.02
         );
       },
-      { timeout: 30_000 },
+      // The crouch eases over game frames on a ~1fps software renderer, so
+      // the settle outlives Playwright's 30 s default (CI 51574649399).
+      { timeout: 120_000 },
     );
   } catch (err) {
     note('16-evidence-world: crouch did not settle: ' + String(err).split('\n')[0]);
@@ -2174,7 +2180,7 @@ if (crouched) {
           cam.position.y >= baseY + 1.65
         );
       },
-      { timeout: 30_000 },
+      { timeout: 120_000 },
     );
   } catch (err) {
     note('16-evidence-world: stand-up did not settle: ' + String(err).split('\n')[0]);
