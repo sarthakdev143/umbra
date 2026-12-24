@@ -664,6 +664,8 @@ export class RemoteAvatar {
   private target = new THREE.Vector3();
   private targetYaw = 0;
   private speed = 0;
+  /** Walk-cycle phase accumulated from dt (see update()). */
+  private walkPhase = 0;
   private identityName: string;
   private look: AvatarLook;
 
@@ -827,8 +829,12 @@ export class RemoteAvatar {
     const look = this.look;
     const gait = look.gait;
     const stride = Math.min(1, this.speed / 3.2);
-    const t = performance.now() * 0.001;
-    const cycle = t * gait.cadence + gait.phase;
+    // Phase accumulates from dt, not the wall clock: a wall-clock phase
+    // sampled at ~1fps (software rendering) strobed between frames and made
+    // the walk-swing inspector check a timing raffle on loaded runners.
+    this.walkPhase += dt * gait.cadence;
+    const t = this.walkPhase;
+    const cycle = t + gait.phase;
     const swing = Math.sin(cycle) * 0.5 * stride * gait.swing;
     this.armRBone.rotation.x = swing;
     this.legLBone.rotation.x = -swing;

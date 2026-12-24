@@ -517,9 +517,10 @@ for (let i = 0; i < 12; i++) {
   armX = av.armLBone.rotation.x;
   legX = av.legLBone.rotation.x;
 }
-// The swing phase is wall-clock driven, so wait out a near-zero phase.
-for (let i = 0; i < 40 && Math.abs(armX) <= 0.1; i++) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4);
+// The walk phase accumulates from dt (avatar.update), so stepping fixed
+// 1/60s ticks deterministically walks the cycle to a readable swing — no
+// wall-clock waiting (CI 51494482433 failed on the old sampling).
+for (let i = 0; i < 240 && Math.abs(armX) <= 0.1; i++) {
   avatar.setTarget(3, 0, 0, 0);
   avatar.update(1 / 60);
   armX = av.armLBone.rotation.x;
