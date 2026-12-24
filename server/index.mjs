@@ -14,6 +14,9 @@
 
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const WS_PATH = process.env.WS_PATH ?? '/relay';
@@ -76,6 +79,8 @@ const rooms = new Map();
 const conns = new Set();
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+/** An empty pong: one constant frame, reused for every ping answered. */
+const PONG_FRAME = Buffer.from([0x8a, 0x00]);
 
 function acceptKey(key) {
   return createHash('sha1')
@@ -102,6 +107,26 @@ class Conn {
     this.chatBucket = { tokens: 4, at: Date.now() };
     this.evidenceBucket = { tokens: 8, at: Date.now() };
     this.actBucket = { tokens: 8, at: Date.now() };
+    /** True while this connection's writes are held for one read batch. */
+    this.corked = false;
+  }
+
+  /** Hold writes so a burst of pongs reaches the kernel in one writev. */
+  corkWrites() {
+    if (this.corked || this.socket.destroyed) return;
+    try {
+      this.socket.cork();
+      this.corked = true;
+    } catch {}
+  }
+
+  /** Flush the writes held by corkWrites(). */
+  uncorkWrites() {
+    if (!this.corked) return;
+    this.corked = false;
+    try {
+      this.socket.uncork();
+    } catch {}
   }
 
   /** True when this socket write queue is past the backlog bound. */
@@ -146,6 +171,7 @@ class Conn {
     try {
       this.socket.write(Buffer.from([0x88, 0x00]));
     } catch {}
+    this.uncorkWrites();
     try {
       this.socket.destroy();
     } catch {}
@@ -180,6 +206,17 @@ function onData(conn, chunk) {
   conn.lastSeen = Date.now();
   conn.awaitingSince = 0;
   conn.buffer = Buffer.concat([conn.buffer, chunk]);
+  // A burst of pings in one chunk is answered with one writev, not one
+  // syscall per pong.
+  conn.corkWrites();
+  try {
+    drainFrames(conn);
+  } finally {
+    conn.uncorkWrites();
+  }
+}
+
+function drainFrames(conn) {
   for (;;) {
     if (conn.buffer.length < 2) return;
     const fin = (conn.buffer[0] & 0x80) !== 0;
@@ -248,7 +285,7 @@ function onData(conn, chunk) {
         conn.close();
         return;
       }
-      conn.socket.write(Buffer.from([0x8a, 0x00]));
+      conn.socket.write(PONG_FRAME);
       continue;
     }
     if (opcode === 0x1 || opcode === 0x2) {
@@ -462,6 +499,19 @@ const PING_MS = envMs('RELAY_PING_MS', 20000);
  */
 const PONG_TIMEOUT_MS = envMs('RELAY_PONG_TIMEOUT_MS', 90000);
 
+/** True only when this file is the process entry (not when imported by a test). */
+function isEntryPoint() {
+  try {
+    const self = realpathSync(fileURLToPath(import.meta.url));
+    const entry = realpathSync(resolve(process.argv[1] ?? ''));
+    return self === entry && /[\\/]server[\\/]index\.mjs$/.test(self);
+  } catch {
+    return false;
+  }
+}
+
+const ENTRY = isEntryPoint();
+
 /**
  * The keep-alive.
  *
@@ -471,28 +521,30 @@ const PONG_TIMEOUT_MS = envMs('RELAY_PONG_TIMEOUT_MS', 90000);
  * machine that does not answer is dropped and the room is told, so the
  * contract changes hands instead of waiting for the network.
  */
-setInterval(() => {
-  const now = Date.now();
-  // Every socket is swept, not just the ones in a room: a connection that never
-  // joined is a socket the relay is paying for, and a machine that opens one and
-  // says nothing must not be able to sit there for ever.
-  for (const conn of conns) {
-    if (conn.awaitingSince && now - conn.awaitingSince > PONG_TIMEOUT_MS) {
-      console.log(
-        '[relay] dropping ' +
-          String(conn.id ?? 'a socket that never joined') +
-          ': it went quiet',
-      );
-      conn.close();
-      leave(conn);
-      continue;
+if (ENTRY) {
+  setInterval(() => {
+    const now = Date.now();
+    // Every socket is swept, not just the ones in a room: a connection that never
+    // joined is a socket the relay is paying for, and a machine that opens one and
+    // says nothing must not be able to sit there for ever.
+    for (const conn of conns) {
+      if (conn.awaitingSince && now - conn.awaitingSince > PONG_TIMEOUT_MS) {
+        console.log(
+          '[relay] dropping ' +
+            String(conn.id ?? 'a socket that never joined') +
+            ': it went quiet',
+        );
+        conn.close();
+        leave(conn);
+        continue;
+      }
+      if (!conn.awaitingSince && now - conn.lastSeen > PING_MS) {
+        conn.awaitingSince = now;
+        conn.send(JSON.stringify({ t: 'ping' }));
+      }
     }
-    if (!conn.awaitingSince && now - conn.lastSeen > PING_MS) {
-      conn.awaitingSince = now;
-      conn.send(JSON.stringify({ t: 'ping' }));
-    }
-  }
-}, PING_MS);
+  }, PING_MS);
+}
 
 const server = createServer((req, res) => {
   if (req.url === '/health') {
@@ -512,8 +564,10 @@ server.on('upgrade', (req, socket) => {
   handleUpgrade(req, socket);
 });
 
-server.listen(PORT, () => {
-  console.log('[relay] listening on :' + PORT + WS_PATH);
-});
+if (ENTRY) {
+  server.listen(PORT, () => {
+    console.log('[relay] listening on :' + PORT + WS_PATH);
+  });
+}
 
-export { server };
+export { Conn, MAX_BACKLOG_BYTES, join, onData, server };

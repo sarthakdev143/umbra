@@ -22,7 +22,7 @@ import { WsTransport } from '../src/net/ws-transport.js';
 import { GameSession } from '../src/game/session.js';
 import { DEFAULT_LOADOUT, createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
-import { generateContract, roomAtHeight } from '../src/game/contracts/index.js';
+import { generateContract } from '../src/game/contracts/index.js';
 import { createObjectiveSystem } from '../src/game/objectives/index.js';
 import { MENU_LEVEL_SEED, generateLevel } from '../src/game/level/index.js';
 import { getMap } from '../src/game/data/maps.js';
@@ -33,6 +33,12 @@ import { EVENT_TABLE } from '../src/game/audio-director/events.js';
 import type { TierProfile } from '../src/game/rules/index.js';
 import type { PerfReading, RenderReport } from '../src/render/perf/index.js';
 import type { Vec3 } from '../src/core/types.js';
+import {
+  Conn as RelayConn,
+  MAX_BACKLOG_BYTES,
+  join as relayJoin,
+  onData as relayOnData,
+} from '../server/index.mjs';
 
 let failures = 0;
 
@@ -1632,7 +1638,12 @@ console.log('THE REAL RELAY REAPS A SOCKET THAT NEVER JOINS');
     rpChild.stderr?.on('data', (d: Buffer) => {
       rpLog += String(d);
     });
-    await waitFor(() => rpLog.includes('listening'), 'the reap relay to listen', 3000);
+    const rpListened = await waitFor(
+      () => rpLog.includes('listening'),
+      'the reap relay to listen',
+      5000,
+    );
+    if (!rpListened) throw new Error('the reap relay did not start listening');
     const raw = rpConnect({ host: '127.0.0.1', port: rpPort });
     rpRaw = raw;
     let rawText = '';
@@ -1733,7 +1744,13 @@ console.log('THE REAL RELAY BAILS OUT A SLOW CONSUMER');
     bpChild.stderr?.on('data', (d: Buffer) => {
       bpLog += String(d);
     });
-    await sleep(300);
+    // The child needs a moment to listen before the first client connects.
+    const bpListened = await waitFor(
+      () => bpLog.includes('listening'),
+      'the bp relay to listen',
+      5000,
+    );
+    if (!bpListened) throw new Error('the bp relay did not start listening');
     const bpUrl = 'ws://127.0.0.1:' + bpPort + '/relay';
     interface BpClient {
       ws: WebSocket;
@@ -1938,6 +1955,182 @@ console.log('THE REAL RELAY BAILS OUT A SLOW CONSUMER');
     bpChild?.kill();
   }
 }
+/* ---------------------------------- (7a) pong branch, controlled queue --- */
+
+console.log('');
+console.log('THE PONG BRANCH EVICTS AT THE BOUND');
+
+// The pong branch is driven in-process against the real relay module, with a
+// socket whose kernel absorption is fixed: the queue crosses the bound after
+// a known number of pongs, so eviction does not depend on how much the OS
+// socket happens to buffer or how fast a subprocess starts.
+{
+  type ServerFrame = Record<string, unknown>;
+  /** Decode the unmasked server frames this fake socket captured. */
+  const decodeFrames = (frames: Buffer[]): ServerFrame[] => {
+    const buf = Buffer.concat(frames);
+    const out: ServerFrame[] = [];
+    let off = 0;
+    while (off + 2 <= buf.length) {
+      const opcode = buf[off] & 0x0f;
+      let len = buf[off + 1] & 0x7f;
+      let head = 2;
+      if (len === 126) {
+        if (off + 4 > buf.length) break;
+        len = buf.readUInt16BE(off + 2);
+        head = 4;
+      } else if (len === 127) {
+        if (off + 10 > buf.length) break;
+        len = Number(buf.readBigUInt64BE(off + 2));
+        head = 10;
+      }
+      if (off + head + len > buf.length) break;
+      if (opcode === 0x1) {
+        try {
+          out.push(
+            JSON.parse(
+              buf.subarray(off + head, off + head + len).toString('utf8'),
+            ) as ServerFrame,
+          );
+        } catch {
+          /* not JSON */
+        }
+      }
+      off += head + len;
+    }
+    return out;
+  };
+
+  /** A socket with a fixed kernel buffer: bytes past it stay queued. */
+  class BoundSocket {
+    frames: Buffer[] = [];
+    absorbed: number;
+    queued = 0;
+    destroyed = false;
+    readonly drainAll: boolean;
+
+    constructor(absorbedBytes: number, drainAll = false) {
+      this.absorbed = absorbedBytes;
+      this.drainAll = drainAll;
+    }
+
+    get writableLength(): number {
+      return this.queued;
+    }
+
+    write(chunk: Buffer | string): boolean {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      this.frames.push(Buffer.from(buf));
+      if (this.drainAll) return true;
+      let bytes = buf.length;
+      const free = Math.min(this.absorbed, bytes);
+      this.absorbed -= free;
+      bytes -= free;
+      this.queued += bytes;
+      return true;
+    }
+
+    cork(): void {}
+    uncork(): void {}
+    destroy(): void {
+      this.destroyed = true;
+    }
+  }
+
+  const healthySocket = new BoundSocket(0, true);
+  const healthyConn = new RelayConn(healthySocket);
+  relayJoin(healthyConn, { t: 'join', room: 'pong-bound-room', name: 'Healthy' });
+  const healthyId = healthyConn.id;
+
+  const floodSocket = new BoundSocket(2 * 1024 * 1024);
+  const floodConn = new RelayConn(floodSocket);
+  relayJoin(floodConn, { t: 'join', room: 'pong-bound-room', name: 'Flooder' });
+  const floodId = floodConn.id;
+  floodSocket.frames = [];
+  floodSocket.absorbed = 2 * 1024 * 1024;
+  floodSocket.queued = 0;
+
+  const pingFrame = Buffer.from([0x89, 0x80, 0x12, 0x34, 0x56, 0x78]);
+  const pingBatch = Buffer.alloc(pingFrame.length * 20_000);
+  for (let i = 0; i < 20_000; i++) {
+    pingFrame.copy(pingBatch, i * pingFrame.length);
+  }
+
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    logs.push(args.map((a) => String(a)).join(' '));
+  };
+  let answeredBelow = 0;
+  let leftBelow = true;
+  let healthyToldLeaveBelow = false;
+  try {
+    // A handful of pings well under the bound are all answered, and nobody
+    // is evicted.
+    for (let i = 0; i < 100; i++) {
+      relayOnData(floodConn, pingFrame);
+    }
+    answeredBelow = floodSocket.frames.filter(
+      (f) => f.length === 2 && f[0] === 0x8a,
+    ).length;
+    leftBelow = Boolean(floodConn.left);
+    healthyToldLeaveBelow = healthySocket.frames.some((f) => f.includes('peer-leave'));
+
+    // Flood pings until the relay evicts the flooder.
+    for (let batch = 0; batch < 100 && !floodConn.left; batch++) {
+      relayOnData(floodConn, pingBatch);
+    }
+  } finally {
+    console.log = originalLog;
+  }
+  check(
+    'pong branch: pings inside the bound are answered and evict nobody',
+    answeredBelow === 100 && !leftBelow && !healthyToldLeaveBelow,
+    'answered=' + answeredBelow + ' left=' + leftBelow,
+  );
+
+  const totalPongs = floodSocket.frames.filter(
+    (f) => f.length === 2 && f[0] === 0x8a,
+  ).length;
+  const pongBytesBeforeEviction = totalPongs * 2;
+  const queuedBeforeEviction = Math.max(0, pongBytesBeforeEviction - 2 * 1024 * 1024);
+  const healthyMessages = decodeFrames(healthySocket.frames);
+  const floodIdStr = String(floodId);
+  const sawFlooderLeave = healthyMessages.some(
+    (m) => m.t === 'peer-leave' && m.id === floodIdStr,
+  );
+  const sawHealthyLeave = healthyMessages.some(
+    (m) => m.t === 'peer-leave' && m.id === healthyId,
+  );
+  check(
+    'pong branch: the pong queue is over the bound when eviction fires',
+    queuedBeforeEviction > MAX_BACKLOG_BYTES,
+    'queued=' +
+      queuedBeforeEviction +
+      ' bound=' +
+      MAX_BACKLOG_BYTES +
+      ' pongs=' +
+      totalPongs,
+  );
+  check(
+    'pong branch: a flooded queue evicts the flooder and closes its socket',
+    Boolean(floodConn.left) && floodSocket.destroyed,
+    'left=' + String(floodConn.left) + ' destroyed=' + String(floodSocket.destroyed),
+  );
+  check(
+    'pong branch: the room is told the flooder left, not the healthy peer',
+    sawFlooderLeave && !sawHealthyLeave,
+    JSON.stringify(healthyMessages.map((m) => m.t + ':' + String(m.id ?? ''))),
+  );
+  check(
+    'pong branch: the eviction is logged',
+    logs.some((line) =>
+      line.includes('dropping ' + floodIdStr + ': its backlog is full'),
+    ),
+    logs.join(' | '),
+  );
+}
+
 /* --------------------------------------------- (7) pong-branch backpressure --- */
 
 console.log('');
@@ -1983,7 +2176,12 @@ console.log('THE REAL RELAY BAILS OUT A PING FLOODER');
     pgChild.stderr?.on('data', (d: Buffer) => {
       pgLog += String(d);
     });
-    await sleep(300);
+    const pgListened = await waitFor(
+      () => pgLog.includes('listening'),
+      'the pg relay to listen',
+      5000,
+    );
+    if (!pgListened) throw new Error('the pg relay did not start listening');
     const pgUrl = 'ws://127.0.0.1:' + pgPort + '/relay';
     const pgHealthyInbox: Array<Record<string, unknown>> = [];
     const pgHealthy = await new Promise<WebSocket>((resolve, reject) => {
