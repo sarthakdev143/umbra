@@ -1218,187 +1218,195 @@ const presenceView: PresenceView = {
   },
 };
 
+/** The host state the session events handler reads and writes. */
+const sessionEventsView: SessionEventsView = {
+  session: {
+    pendingEvents: G.pendingEvents,
+    get transport() {
+      return G.transport;
+    },
+    get profile() {
+      return G.profile;
+    },
+    get phase() {
+      return G.phase;
+    },
+    remotePoses: () => G.session?.remotePoses() ?? {},
+    recordEvidence: (id, tool, value, playerId) =>
+      G.session?.recordEvidence(id, tool, value, playerId),
+  },
+  player: {
+    get selfId() {
+      return G.selfId;
+    },
+    get local() {
+      return G.player;
+    },
+    get bots() {
+      return G.bots;
+    },
+    deadPlayers: G.deadPlayers,
+  },
+  get ui() {
+    return G.ui;
+  },
+  objectives: {
+    get photographed() {
+      return G.objectivePhotographed;
+    },
+    set photographed(value: boolean) {
+      G.objectivePhotographed = value;
+    },
+    get smudged() {
+      return G.objectiveSmudged;
+    },
+    set smudged(value: boolean) {
+      G.objectiveSmudged = value;
+    },
+    photographedBy: G.photographedBy,
+    smudgedBy: G.smudgedBy,
+  },
+  evidence: {
+    get ghost() {
+      return G.ghost;
+    },
+    get ghostState() {
+      return G.ghostState;
+    },
+    get ghostRoster() {
+      return G.ghostRoster;
+    },
+  },
+  world: {
+    get render() {
+      return G.render;
+    },
+    get level() {
+      return G.level;
+    },
+    liveProps: G.liveProps,
+    get propFactories() {
+      return G.propFactories;
+    },
+    get equipment() {
+      return G.equipment;
+    },
+  },
+};
+
+/** The host state and sinks the session acts authority reads or calls. */
+const sessionActsView: SessionActsView = {
+  session: {
+    get transport() {
+      return G.transport;
+    },
+    get phase() {
+      return G.phase;
+    },
+    remotePoses: () => G.session?.remotePoses() ?? {},
+    emit: (event) => G.session?.emit(event),
+    get ghostId() {
+      return G.session?.match.ghostId;
+    },
+    get match() {
+      return G.session?.match;
+    },
+    publishState: () => G.session?.publishState(),
+  },
+  player: {
+    get selfId() {
+      return G.selfId;
+    },
+    get position() {
+      return G.player?.position;
+    },
+    get dead() {
+      return G.player?.dead;
+    },
+    deadPlayers: G.deadPlayers,
+  },
+  equipment: {
+    get system() {
+      return G.equipment;
+    },
+    remoteSalt: G.remoteSalt,
+    remoteCrucifix: G.remoteCrucifix,
+  },
+  objectives: {
+    get objectiveKind() {
+      return G.objectiveKind;
+    },
+    get carrierId() {
+      return G.objectives?.carrierId ?? null;
+    },
+    photographedBy: G.photographedBy,
+    smudgedBy: G.smudgedBy,
+    destroyed: () => G.objectives?.destroyed() === true,
+  },
+  ghost: {
+    get state() {
+      return G.ghostState;
+    },
+    get controller() {
+      return G.ghost;
+    },
+    get factory() {
+      return G.ghostFactory;
+    },
+    get roster() {
+      return G.ghostRoster;
+    },
+  },
+  world: {
+    get vanSpawn() {
+      return G.level?.spawnPoints[0];
+    },
+  },
+  get ui() {
+    return G.ui;
+  },
+};
+
+/** The host state, views and callbacks session construction reads or calls. */
+const startSessionBuildView: StartSessionBuildView = {
+  host: G,
+  hostCallbacks: {
+    contractIdOf: () => contractIdOf(judgementView),
+    applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
+    throwProp: (event) => throwProp(deathThrowView, event),
+    ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
+    killLocalPlayer: () => killLocalPlayer(deathThrowView),
+    refreshLobby: () => refreshLobby(lobbyRefreshView),
+  },
+  state: sessionStateView,
+  events: sessionEventsView,
+  eventsCallbacks: {
+    throwProp: (event) => throwProp(deathThrowView, event),
+    killLocalPlayer: () => killLocalPlayer(deathThrowView),
+    finishMatch,
+  },
+  acts: sessionActsView,
+  actsCallbacks: {
+    finishMatch,
+    objectiveWonText: () => objectiveWonText(objectiveReportView),
+    dropRemoteCrucifix: dropCrucifix,
+    currentTier: () => currentTier(difficultyProfileView),
+  },
+  search: () => location.search,
+};
+
+/** The host state and views starting a room's session reads or calls. */
+const startSessionRoomView: StartSessionRoomView = {
+  core: startSessionCoreView,
+  build: startSessionBuildView,
+  presence: presenceView,
+  difficulty: () => G.difficulty,
+  setSession: (session) => {
+    G.session = session;
+  },
+};
+
 function startSession(transport: Transport): void {
-  const sessionEventsView: SessionEventsView = {
-    session: {
-      pendingEvents: G.pendingEvents,
-      get transport() {
-        return G.transport;
-      },
-      get profile() {
-        return G.profile;
-      },
-      get phase() {
-        return G.phase;
-      },
-      remotePoses: () => G.session?.remotePoses() ?? {},
-      recordEvidence: (id, tool, value, playerId) =>
-        G.session?.recordEvidence(id, tool, value, playerId),
-    },
-    player: {
-      get selfId() {
-        return G.selfId;
-      },
-      get local() {
-        return G.player;
-      },
-      get bots() {
-        return G.bots;
-      },
-      deadPlayers: G.deadPlayers,
-    },
-    get ui() {
-      return G.ui;
-    },
-    objectives: {
-      get photographed() {
-        return G.objectivePhotographed;
-      },
-      set photographed(value: boolean) {
-        G.objectivePhotographed = value;
-      },
-      get smudged() {
-        return G.objectiveSmudged;
-      },
-      set smudged(value: boolean) {
-        G.objectiveSmudged = value;
-      },
-      photographedBy: G.photographedBy,
-      smudgedBy: G.smudgedBy,
-    },
-    evidence: {
-      get ghost() {
-        return G.ghost;
-      },
-      get ghostState() {
-        return G.ghostState;
-      },
-      get ghostRoster() {
-        return G.ghostRoster;
-      },
-    },
-    world: {
-      get render() {
-        return G.render;
-      },
-      get level() {
-        return G.level;
-      },
-      liveProps: G.liveProps,
-      get propFactories() {
-        return G.propFactories;
-      },
-      get equipment() {
-        return G.equipment;
-      },
-    },
-  };
-  const sessionActsView: SessionActsView = {
-    session: {
-      get transport() {
-        return G.transport;
-      },
-      get phase() {
-        return G.phase;
-      },
-      remotePoses: () => G.session?.remotePoses() ?? {},
-      emit: (event) => G.session?.emit(event),
-      get ghostId() {
-        return G.session?.match.ghostId;
-      },
-      get match() {
-        return G.session?.match;
-      },
-      publishState: () => G.session?.publishState(),
-    },
-    player: {
-      get selfId() {
-        return G.selfId;
-      },
-      get position() {
-        return G.player?.position;
-      },
-      get dead() {
-        return G.player?.dead;
-      },
-      deadPlayers: G.deadPlayers,
-    },
-    equipment: {
-      get system() {
-        return G.equipment;
-      },
-      remoteSalt: G.remoteSalt,
-      remoteCrucifix: G.remoteCrucifix,
-    },
-    objectives: {
-      get objectiveKind() {
-        return G.objectiveKind;
-      },
-      get carrierId() {
-        return G.objectives?.carrierId ?? null;
-      },
-      photographedBy: G.photographedBy,
-      smudgedBy: G.smudgedBy,
-      destroyed: () => G.objectives?.destroyed() === true,
-    },
-    ghost: {
-      get state() {
-        return G.ghostState;
-      },
-      get controller() {
-        return G.ghost;
-      },
-      get factory() {
-        return G.ghostFactory;
-      },
-      get roster() {
-        return G.ghostRoster;
-      },
-    },
-    world: {
-      get vanSpawn() {
-        return G.level?.spawnPoints[0];
-      },
-    },
-    get ui() {
-      return G.ui;
-    },
-  };
-  const startSessionBuildView: StartSessionBuildView = {
-    host: G,
-    hostCallbacks: {
-      contractIdOf: () => contractIdOf(judgementView),
-      applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
-      throwProp: (event) => throwProp(deathThrowView, event),
-      ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
-      killLocalPlayer: () => killLocalPlayer(deathThrowView),
-      refreshLobby: () => refreshLobby(lobbyRefreshView),
-    },
-    state: sessionStateView,
-    events: sessionEventsView,
-    eventsCallbacks: {
-      throwProp: (event) => throwProp(deathThrowView, event),
-      killLocalPlayer: () => killLocalPlayer(deathThrowView),
-      finishMatch,
-    },
-    acts: sessionActsView,
-    actsCallbacks: {
-      finishMatch,
-      objectiveWonText: () => objectiveWonText(objectiveReportView),
-      dropRemoteCrucifix: dropCrucifix,
-      currentTier: () => currentTier(difficultyProfileView),
-    },
-    search: () => location.search,
-  };
-  const startSessionRoomView: StartSessionRoomView = {
-    core: startSessionCoreView,
-    build: startSessionBuildView,
-    presence: presenceView,
-    difficulty: () => G.difficulty,
-    setSession: (session) => {
-      G.session = session;
-    },
-  };
   startRoomSession(transport, startSessionRoomView);
 }
 
