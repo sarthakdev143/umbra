@@ -57,6 +57,7 @@ import {
   type EquipmentBeatView,
 } from './game/equipment-beat';
 import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
+import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
 import {
   POSE_KEY,
   publishPose,
@@ -1049,7 +1050,7 @@ async function boot(): Promise<void> {
   await render.applyEnv('assets/hdri/moonless_golf_1k.hdr');
 
   ui.setLoading(70, t('loading.subsystems'));
-  await loadOptionalModules();
+  await loadOptionalModules(optionalModulesView);
 
   ui.setLoading(88, t('loading.location'));
   await buildMenuScene({
@@ -1168,126 +1169,70 @@ async function makeTransport(code: string, host: boolean): Promise<Transport> {
   });
 }
 
-async function loadOptionalModules(): Promise<void> {
-  try {
-    G.levelGen = (await import('./game/level/index.js')) as unknown as LevelApi;
-  } catch (e: unknown) {
-    console.warn('[main] no level module', e);
-  }
-  try {
-    G.economyModule =
-      (await import('./game/economy/index.js')) as unknown as EconomyModuleApi;
-    G.economy = G.economyModule.createEconomy(loadWallet());
-  } catch (e: unknown) {
-    console.warn('[main] no economy module', e);
-  }
-  try {
-    if (!G.economyModule) throw new Error('the economy module is unavailable');
-    G.career = G.economyModule.loadCareer(localStorage);
-  } catch (e: unknown) {
-    console.warn('[main] no career record', e);
-  }
-  try {
-    const botMod = (await import('./bot/index.js')) as unknown as {
-      createBot(o: unknown): BotController;
-      botName(i: number): string;
-    };
-    G.botFactory = botMod;
-  } catch (e: unknown) {
-    console.warn('[main] no bot module', e);
-  }
-  try {
-    const propsMod = (await import('./game/props/index.js')) as unknown as {
-      PROP_FACTORIES: Record<string, () => SpawnableProp>;
-    };
-    G.propFactories = propsMod.PROP_FACTORIES;
-  } catch (e: unknown) {
-    console.warn('[main] no props module', e);
-  }
-  try {
-    G.voiceFactory = (await import('./game/voice/index.js')) as unknown as {
-      createVoiceController(t: Transport): VoiceControllerLike;
-    };
-  } catch (e: unknown) {
-    console.warn('[main] no voice module', e);
-  }
-  try {
-    G.directorFactory = (await import('./game/audio-director/index.js')) as unknown as {
-      createAudioDirector(a: unknown): DirectorLike;
-    };
-  } catch (e: unknown) {
-    console.warn('[main] no audio director', e);
-  }
-  try {
-    G.objectiveFactory = (await import('./game/objectives/index.js')) as unknown as {
-      createObjectiveSystem(): ObjectiveSystemLike;
-    };
-  } catch (e: unknown) {
-    console.warn('[main] no objectives module', e);
-  }
-  try {
-    G.rulesModule =
-      (await import('./game/rules/index.js')) as unknown as RulesModuleApi;
-    applyDifficultyProfile();
-  } catch (e: unknown) {
-    console.warn('[main] no rules module', e);
-  }
-  try {
-    G.contractFactory =
-      (await import('./game/contracts/index.js')) as unknown as ContractModuleApi;
-  } catch (e: unknown) {
-    console.warn('[main] no contract generator', e);
-  }
-  try {
-    G.ghostFactory = (await import('./game/ghosts/index.js')) as unknown as GhostApi;
-  } catch (e: unknown) {
-    console.warn('[main] no ghost module', e);
-  }
-  try {
-    const data = (await import('./game/data/index.js')) as unknown as DataApi;
-    G.dataModule = data;
-    G.evidenceDefs = data.EVIDENCE_DEFS.map((e: { id: string; name: string }) => ({
-      id: e.id,
-      name: e.name,
-    }));
-    G.ghostDefs = data.GHOST_ROSTER.map((g) => ({ ...g }));
-    G.ghostRoster = data.GHOST_ROSTER.map(
-      (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
-        id: g.id,
-        name: g.name,
-        evidence: g.evidence,
-        difficulty: g.difficulty,
-      }),
-    );
-    G.toolCatalogue = data.TOOL_DEFS.map(
-      (t: {
-        id: string;
-        name: string;
-        description: string;
-        price: number;
-        maxCarry: number;
-      }) => ({
-        id: t.id,
-        name: t.name,
-        description: t.description,
-        price: t.price,
-        maxCarry: t.maxCarry,
-      }),
-    );
-    G.maps = data.MAP_SPECS.map(
-      (m: { id: string; name: string; subtitle: string }) => ({
-        id: m.id,
-        name: m.name,
-        subtitle: m.subtitle,
-      }),
-    );
-    if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
-      G.mapId = G.maps[0].id;
-    }
-  } catch (e: unknown) {
-    console.warn('[main] no data module', e);
-  }
-}
+/** The host state and sinks the optional-module boot reads and fills. */
+const optionalModulesView: ModuleLoaderView = {
+  setLevelGen: (module) => {
+    G.levelGen = module as LevelApi;
+  },
+  setEconomyModule: (module) => {
+    G.economyModule = module as unknown as EconomyModuleApi;
+  },
+  loadWallet: () => loadWallet(),
+  setEconomy: (economy) => {
+    G.economy = economy as EconomyLike;
+  },
+  setCareer: (career) => {
+    G.career = career as CareerLike;
+  },
+  storage: () => localStorage,
+  setBotFactory: (factory) => {
+    G.botFactory = factory as unknown as NonNullable<typeof G.botFactory>;
+  },
+  setPropFactories: (factories) => {
+    G.propFactories = factories as unknown as Record<string, () => SpawnableProp>;
+  },
+  setVoiceFactory: (factory) => {
+    G.voiceFactory = factory as unknown as NonNullable<typeof G.voiceFactory>;
+  },
+  setDirectorFactory: (factory) => {
+    G.directorFactory = factory as unknown as NonNullable<typeof G.directorFactory>;
+  },
+  setObjectiveFactory: (factory) => {
+    G.objectiveFactory = factory as unknown as NonNullable<typeof G.objectiveFactory>;
+  },
+  setRulesModule: (module) => {
+    G.rulesModule = module as unknown as RulesModuleApi;
+  },
+  applyDifficultyProfile,
+  setContractFactory: (factory) => {
+    G.contractFactory = factory as unknown as ContractModuleApi;
+  },
+  setGhostFactory: (factory) => {
+    G.ghostFactory = factory as unknown as GhostApi;
+  },
+  setDataModule: (data) => {
+    G.dataModule = data as unknown as DataApi;
+  },
+  setEvidenceDefs: (defs) => {
+    G.evidenceDefs = defs;
+  },
+  setGhostDefs: (defs) => {
+    G.ghostDefs = defs as unknown as GhostDefLike[];
+  },
+  setGhostRoster: (roster) => {
+    G.ghostRoster = roster;
+  },
+  setToolCatalogue: (tools) => {
+    G.toolCatalogue = tools;
+  },
+  setMaps: (maps) => {
+    G.maps = maps;
+  },
+  mapId: () => G.mapId,
+  setMapId: (id) => {
+    G.mapId = id;
+  },
+};
 
 /**
  * The wallet survives a reload, the way it does in the real game.

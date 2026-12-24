@@ -1516,6 +1516,228 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(spawnBotsSrc),
 );
 
+/* ------------------------------------- the module-loader seam stays out */
+
+const moduleLoader = await import('../src/game/module-loader.js');
+const moduleLoaderSrc = readFileSync(
+  repoPath('src', 'game', 'module-loader.ts'),
+  'utf8',
+);
+const loaderImports = [
+  './level/index.js',
+  './economy/index.js',
+  '../bot/index.js',
+  './props/index.js',
+  './voice/index.js',
+  './audio-director/index.js',
+  './objectives/index.js',
+  './rules/index.js',
+  './contracts/index.js',
+  './ghosts/index.js',
+  './data/index.js',
+];
+const loaderWarnings = [
+  '[main] no level module',
+  '[main] no economy module',
+  '[main] no career record',
+  '[main] no bot module',
+  '[main] no props module',
+  '[main] no voice module',
+  '[main] no audio director',
+  '[main] no objectives module',
+  '[main] no rules module',
+  '[main] no contract generator',
+  '[main] no ghost module',
+  '[main] no data module',
+];
+const foundImports = [...moduleLoaderSrc.matchAll(/await import\('([^']+)'\)/g)].map(
+  (m) => m[1],
+);
+const foundWarnings = [
+  ...moduleLoaderSrc.matchAll(/console\.warn\('(\[main\] no [^']+)', e\);/g),
+].map((m) => m[1]);
+const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isolatedWarns = loaderWarnings.every((label) =>
+  new RegExp(
+    "\\} catch \\(e: unknown\\) \\{\\s*console\\.warn\\('" +
+      escapeRe(label) +
+      "', e\\);",
+  ).test(moduleLoaderSrc),
+);
+check(
+  'the module-loader seam is its own module, imported by the host, with no path back',
+  typeof moduleLoader.loadOptionalModules === 'function' &&
+    /from ['"]\.\/game\/module-loader(?:\.js)?['"]/.test(source) &&
+    /loadOptionalModules\(optionalModulesView\)/.test(source) &&
+    !/function loadOptionalModules\b/.test(source) &&
+    !/await import\('\.\/game\/(?:level|economy)\/index\.js'\)/.test(source) &&
+    !/\bG\./.test(moduleLoaderSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(moduleLoaderSrc) &&
+    foundImports.join('|') === loaderImports.join('|') &&
+    foundWarnings.join('|') === loaderWarnings.join('|') &&
+    (moduleLoaderSrc.match(/\btry \{/g) ?? []).length === loaderWarnings.length &&
+    (moduleLoaderSrc.match(/\} catch \(e: unknown\) \{/g) ?? []).length ===
+      loaderWarnings.length &&
+    isolatedWarns,
+);
+
+{
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  let mapId = 'mansion';
+  const captured: Record<string, unknown> = {};
+  const view: Parameters<typeof moduleLoader.loadOptionalModules>[0] = {
+    setLevelGen: (module) => {
+      captured.levelGen = module;
+      calls.push('levelGen');
+    },
+    setEconomyModule: (module) => {
+      captured.economyModule = module;
+      calls.push('economyModule');
+    },
+    loadWallet: () => {
+      calls.push('wallet');
+      return {
+        money: 250,
+        owned: {},
+        uses: {},
+        upgrades: {},
+        paidContracts: [],
+        granted: [],
+      };
+    },
+    setEconomy: (economy) => {
+      captured.economy = economy;
+      calls.push('economy');
+    },
+    setCareer: (career) => {
+      captured.career = career;
+      calls.push('career');
+    },
+    storage: () => {
+      calls.push('storage');
+      return { getItem: () => null, setItem: () => undefined };
+    },
+    setBotFactory: (factory) => {
+      captured.botFactory = factory;
+      calls.push('botFactory');
+    },
+    setPropFactories: (factories) => {
+      captured.propFactories = factories;
+      calls.push('propFactories');
+    },
+    setVoiceFactory: (factory) => {
+      captured.voiceFactory = factory;
+      calls.push('voiceFactory');
+    },
+    setDirectorFactory: (factory) => {
+      captured.directorFactory = factory;
+      calls.push('directorFactory');
+    },
+    setObjectiveFactory: (factory) => {
+      captured.objectiveFactory = factory;
+      calls.push('objectiveFactory');
+    },
+    setRulesModule: (module) => {
+      captured.rulesModule = module;
+      calls.push('rulesModule');
+    },
+    applyDifficultyProfile: () => calls.push('difficultyProfile'),
+    setContractFactory: (factory) => {
+      captured.contractFactory = factory;
+      calls.push('contractFactory');
+    },
+    setGhostFactory: (factory) => {
+      captured.ghostFactory = factory;
+      calls.push('ghostFactory');
+    },
+    setDataModule: (module) => {
+      captured.dataModule = module;
+      calls.push('dataModule');
+    },
+    setEvidenceDefs: (defs) => {
+      captured.evidenceDefs = defs;
+      calls.push('evidenceDefs');
+    },
+    setGhostDefs: (defs) => {
+      captured.ghostDefs = defs;
+      calls.push('ghostDefs');
+    },
+    setGhostRoster: (roster) => {
+      captured.ghostRoster = roster;
+      calls.push('ghostRoster');
+    },
+    setToolCatalogue: (tools) => {
+      captured.toolCatalogue = tools;
+      calls.push('toolCatalogue');
+    },
+    setMaps: (maps) => {
+      captured.maps = maps;
+      calls.push('maps');
+    },
+    mapId: () => mapId,
+    setMapId: (id) => {
+      mapId = id;
+      calls.push('mapId');
+    },
+  };
+  await moduleLoader.loadOptionalModules(view);
+  console.warn = oldWarn;
+  const want = [
+    'levelGen',
+    'economyModule',
+    'wallet',
+    'economy',
+    'storage',
+    'career',
+    'botFactory',
+    'propFactories',
+    'voiceFactory',
+    'directorFactory',
+    'objectiveFactory',
+    'rulesModule',
+    'difficultyProfile',
+    'contractFactory',
+    'ghostFactory',
+    'dataModule',
+    'evidenceDefs',
+    'ghostDefs',
+    'ghostRoster',
+    'toolCatalogue',
+    'maps',
+    'mapId',
+  ];
+  const economy = captured.economy as { readonly money?: number } | undefined;
+  const career = captured.career as { record?: unknown } | undefined;
+  const roster = captured.ghostRoster as
+    { id?: string; difficulty?: number }[] | undefined;
+  const tools = captured.toolCatalogue as { id?: string; price?: number }[] | undefined;
+  const maps = captured.maps as { id?: string; name?: string }[] | undefined;
+  check(
+    'the module loader fills every system in order, loads the wallet and career, and fixes the map',
+    warns.length === 0 &&
+      calls.join('|') === want.join('|') &&
+      economy?.money === 250 &&
+      typeof career?.record === 'function' &&
+      (captured.evidenceDefs as unknown[])?.length === data.EVIDENCE_DEFS.length &&
+      (captured.ghostDefs as unknown[])?.length === data.GHOST_ROSTER.length &&
+      roster?.length === data.GHOST_ROSTER.length &&
+      roster?.[0]?.id === data.GHOST_ROSTER[0]?.id &&
+      roster?.[0]?.difficulty === data.GHOST_ROSTER[0]?.difficulty &&
+      tools?.length === data.TOOL_DEFS.length &&
+      tools?.[0]?.id === data.TOOL_DEFS[0]?.id &&
+      tools?.[0]?.price === data.TOOL_DEFS[0]?.price &&
+      maps?.length === data.MAP_SPECS.length &&
+      mapId === maps?.[0]?.id &&
+      mapId !== 'mansion',
+    calls.join('|') + ' / warns ' + warns.join(' | '),
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
