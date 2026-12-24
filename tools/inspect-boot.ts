@@ -2676,6 +2676,13 @@ const contractPublishSrc = readFileSync(
   'utf8',
 );
 const startMatchSrc = readFileSync(repoPath('src', 'game', 'start-match.ts'), 'utf8');
+// The objective-item placement moved to src/game/objective-placement.ts; its
+// slice of the contract-publish seam follows it there, and main stays pinned
+// to call it from enterMatch.
+const objectivePlacementSrc = readFileSync(
+  repoPath('src', 'game', 'objective-placement.ts'),
+  'utf8',
+);
 check(
   'the contract-publish seam is its own module, imported by the host, with no path back',
   typeof contractPublish.contractOf === 'function' &&
@@ -2683,10 +2690,11 @@ check(
     typeof contractPublish.syncContractItem === 'function' &&
     typeof contractPublish.placementFor === 'function' &&
     /from ['"]\.\/game\/contract-publish(?:\.js)?['"]/.test(source) &&
-    /contractOf\(contractPublishView, mapId, seed\)/.test(source) &&
+    /contractOf\(contractPublish, mapId, seed\)/.test(objectivePlacementSrc) &&
     /publishContract\(publish, seed, view\.mapId\(\)\)/.test(startMatchSrc) &&
     /syncContractItem\(contractPublishView\)/.test(source) &&
-    /placementFor\(contractPublishView, mapId, seed\)/.test(source) &&
+    /placementFor\(contractPublish, mapId, seed\)/.test(objectivePlacementSrc) &&
+    /placeObjectiveItem\(objectivePlacementView, mapId, seed\)/.test(source) &&
     !/function (?:contractOf|publishContract|syncContractItem|placementFor)\b/.test(
       source,
     ) &&
@@ -3358,6 +3366,323 @@ check(
       storeAt > initAt &&
       providerAt > storeAt,
   );
+}
+
+/* ------------------------------------- the extracted objective-placement seam stays out */
+
+{
+  const objectivePlacement = await import('../src/game/objective-placement.js');
+  check(
+    'the objective-placement seam is its own module, imported by the host, with no path back',
+    typeof objectivePlacement.placeObjectiveItem === 'function' &&
+      /from ['"]\.\/game\/objective-placement(?:\.js)?['"]/.test(source) &&
+      /placeObjectiveItem\(objectivePlacementView, mapId, seed\)/.test(source) &&
+      !/function placeObjectiveItem\b/.test(source) &&
+      !/\bG\./.test(objectivePlacementSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(objectivePlacementSrc) &&
+      objectivePlacementSrc.includes(
+        "kind === 'bone' || kind === 'urn' || kind === 'relic' || kind === 'escape'",
+      ) &&
+      objectivePlacementSrc.includes(
+        '(!view.session()\n        ? contractOf(contractPublish, mapId, seed)?.item?.pos\n        : undefined)',
+      ) &&
+      objectivePlacementSrc.includes('if (!place && view.session())') &&
+      objectivePlacementSrc.includes(
+        "'[main] host contract carried no objective-item placement for ' +",
+      ) &&
+      objectivePlacementSrc.includes(
+        "'; skipping item spawn rather than regenerating locally and diverging from the host'",
+      ) &&
+      objectivePlacementSrc.includes(
+        'objectives.spawn(kind, view.level(), seed, place)',
+      ) &&
+      objectivePlacementSrc.includes(
+        'if (mesh && mesh.isObject3D) view.scene()?.add(mesh as never)',
+      ),
+  );
+
+  type View = Parameters<typeof objectivePlacement.placeObjectiveItem>[0];
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  let sessionOpen = true;
+  let objectiveKind: 'identify' | 'bone' = 'identify';
+  let published: {
+    seed: number;
+    mapId: string;
+    objective: 'identify' | 'bone';
+    item: { kind: string; pos: { x: number; y: number; z: number } } | null;
+  } | null = null;
+  let generated = 0;
+  const publishView = {
+    contractFactory: () => ({
+      generateContract: () => {
+        generated++;
+        return {
+          ok: true,
+          contract: { item: { kind: 'bone', pos: { x: 9, y: 1, z: 9 } } },
+        };
+      },
+    }),
+    session: () =>
+      sessionOpen
+        ? {
+            match: { contract: published },
+            publishState: () => undefined,
+          }
+        : null,
+    difficulty: () => 'medium',
+    objectiveKind: () => objectiveKind,
+    survivors: () => 1,
+    contract: () => null,
+    objectives: () => null,
+  } as unknown as ReturnType<View['contractPublish']>;
+  let active: unknown = null;
+  const view: View = {
+    contractPublish: () => publishView,
+    objectives: () => active as never,
+    setObjectives: (next) => {
+      active = next;
+      calls.push('objectives:' + (next ? 'built' : 'null'));
+    },
+    objectiveFactory: () => ({
+      createObjectiveSystem: () => ({
+        spawn: (kind, _level, seed, place) => {
+          calls.push(
+            'spawn:' +
+              kind +
+              ':' +
+              seed +
+              ':' +
+              (place ? `${place.x},${place.y},${place.z}` : 'none'),
+          );
+          return { mesh: { isObject3D: true } };
+        },
+      }),
+    }),
+    objectiveKind: () => objectiveKind,
+    session: () => (sessionOpen ? {} : null),
+    level: () => ({ name: 'level' }),
+    scene: () => ({
+      add: (object: never) => {
+        calls.push('add:' + (object as { isObject3D?: boolean }).isObject3D);
+      },
+    }),
+  };
+
+  // A published placement wins over the local objective kind and is spawned
+  // where the host said, without asking the generator again.
+  published = {
+    seed: 7,
+    mapId: 'mansion',
+    objective: 'bone',
+    item: { kind: 'bone', pos: { x: 1, y: 0, z: 2 } },
+  };
+  objectivePlacement.placeObjectiveItem(view, 'mansion', 7);
+  const hosted = calls.join('|');
+  const hostedClean = warns.length === 0 && generated === 0;
+
+  // Multiplayer with no distributed placement warns and skips; it never
+  // regenerates the item from local inputs.
+  calls.length = 0;
+  objectiveKind = 'bone';
+  published = null;
+  objectivePlacement.placeObjectiveItem(view, 'mansion', 7);
+  const skipped = calls.join('|');
+  const noRegen =
+    generated === 0 &&
+    warns.length === 1 &&
+    warns[0] ===
+      '[main] host contract carried no objective-item placement for bone; skipping item spawn rather than regenerating locally and diverging from the host';
+
+  // Solo with no published placement regenerates the contract's place, and a
+  // kind that needs no item spawns nothing.
+  calls.length = 0;
+  warns.length = 0;
+  sessionOpen = false;
+  objectivePlacement.placeObjectiveItem(view, 'mansion', 7);
+  const solo = calls.join('|');
+  const soloRegen = generated === 1 && warns.length === 0;
+
+  calls.length = 0;
+  sessionOpen = true;
+  published = {
+    seed: 8,
+    mapId: 'mansion',
+    objective: 'identify',
+    item: null,
+  };
+  objectiveKind = 'bone';
+  objectivePlacement.placeObjectiveItem(view, 'mansion', 8);
+  const nonDelivery = calls.join('|');
+  console.warn = oldWarn;
+  check(
+    'the published placement spawns where the host said and multiplayer never regenerates it',
+    hosted === 'objectives:built|spawn:bone:7:1,0,2|add:true' &&
+      hostedClean &&
+      skipped === 'objectives:built' &&
+      noRegen,
+    hosted + ' / ' + skipped + ' / ' + warns.join(' | '),
+  );
+  check(
+    'solo regenerates a missing placement and non-delivery kinds spawn nothing',
+    solo === 'objectives:built|spawn:bone:7:9,1,9|add:true' &&
+      soloRegen &&
+      nonDelivery === 'objectives:built',
+    solo + ' / ' + nonDelivery,
+  );
+}
+
+/* ------------------------------------- the extracted boot-input seam stays out */
+
+{
+  const bootInput = await import('../src/game/boot-input.js');
+  const bootInputSrc = readFileSync(repoPath('src', 'game', 'boot-input.ts'), 'utf8');
+  const attachAt = bootInputSrc.indexOf('input.attach(view.canvas)');
+  const lockAt = bootInputSrc.indexOf('input.onLockChange = ');
+  const resizeAt = bootInputSrc.indexOf("window.addEventListener('resize'");
+  const unlockAt = bootInputSrc.indexOf('const unlockAudio = ');
+  const addDownAt = bootInputSrc.indexOf(
+    "window.addEventListener('pointerdown', unlockAudio)",
+  );
+  check(
+    'the boot-input seam is its own module, imported by the host, with no path back',
+    typeof bootInput.wireBootInput === 'function' &&
+      /from ['"]\.\/game\/boot-input(?:\.js)?['"]/.test(source) &&
+      /wireBootInput\(bootInputView\)/.test(source) &&
+      !/function wireBootInput\b/.test(source) &&
+      !/\bG\./.test(bootInputSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(bootInputSrc) &&
+      bootInputSrc.includes(
+        "if (view.phase() === 'in_game') view.ui()?.setLockHint(!locked)",
+      ) &&
+      bootInputSrc.includes('view.render()?.resize()') &&
+      bootInputSrc.includes("window.removeEventListener('pointerdown', unlockAudio)") &&
+      bootInputSrc.includes("window.removeEventListener('keydown', unlockAudio)") &&
+      bootInputSrc.includes('view.ui()?.settings.volume ?? 0.8') &&
+      attachAt >= 0 &&
+      lockAt > attachAt &&
+      resizeAt > lockAt &&
+      unlockAt > resizeAt &&
+      addDownAt > unlockAt &&
+      !/G\.input\.attach\(canvas\)/.test(source) &&
+      !/G\.input\.onLockChange =/.test(source) &&
+      !/addEventListener\('resize'/.test(source) &&
+      !/addEventListener\('pointerdown', unlockAudio\)/.test(source) &&
+      !/const unlockAudio =/.test(source) &&
+      /ui\.setLoading\(96, t\('loading\.ready'\)\)/.test(source),
+  );
+
+  type View = Parameters<typeof bootInput.wireBootInput>[0];
+  type Handler = (event?: unknown) => void;
+  const globals = globalThis as unknown as { window?: unknown };
+  const priorWindow = globals.window;
+  const listeners = new Map<string, Set<Handler>>();
+  globals.window = {
+    addEventListener: (type: string, fn: Handler) => {
+      let set = listeners.get(type);
+      if (!set) listeners.set(type, (set = new Set()));
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: Handler) => {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const fire = (type: string): void => {
+    for (const fn of [...(listeners.get(type) ?? [])]) fn();
+  };
+  const count = (type: string): number => listeners.get(type)?.size ?? 0;
+  try {
+    const calls: string[] = [];
+    const canvas = {} as HTMLCanvasElement;
+    let attached: HTMLCanvasElement | null = null;
+    const input = {
+      onLockChange: null as ((locked: boolean) => void) | null,
+      attach: (el: HTMLCanvasElement) => {
+        attached = el;
+        calls.push('attach');
+      },
+    };
+    let phase: ReturnType<View['phase']> = 'lobby';
+    let ui: {
+      setLockHint(on: boolean): void;
+      settings: { volume: number };
+    } | null = {
+      setLockHint: (on) => calls.push('hint:' + on),
+      settings: { volume: 0.35 },
+    };
+    let render: { resize(): void } | null = {
+      resize: () => calls.push('resize'),
+    };
+    const audio: {
+      resume(): Promise<void>;
+      setMasterVolume(volume: number): void;
+    } = {
+      resume: () => {
+        calls.push('resume');
+        return Promise.resolve();
+      },
+      setMasterVolume: (volume) => calls.push('volume:' + volume),
+    };
+    const view: View = {
+      input: () => input,
+      canvas,
+      phase: () => phase,
+      ui: () => ui,
+      render: () => render,
+      audio: () => audio,
+    };
+    bootInput.wireBootInput(view);
+    const wired =
+      attached === canvas &&
+      count('pointerdown') === 1 &&
+      count('keydown') === 1 &&
+      count('resize') === 1;
+    input.onLockChange?.(false);
+    const lobbySilent = calls.join('|') === 'attach';
+    phase = 'in_game';
+    input.onLockChange?.(false);
+    input.onLockChange?.(true);
+    render = null;
+    fire('resize');
+    render = { resize: () => calls.push('resize') };
+    fire('resize');
+    const locksAndResize = calls.join('|') === 'attach|hint:true|hint:false|resize';
+    calls.length = 0;
+    fire('pointerdown');
+    const unlocked =
+      calls.join('|') === 'resume|volume:0.35' &&
+      count('pointerdown') === 0 &&
+      count('keydown') === 0 &&
+      count('resize') === 1;
+    fire('keydown');
+    fire('pointerdown');
+    const onceOnly = calls.join('|') === 'resume|volume:0.35';
+    check(
+      'boot input wires attach, contract-only hint, resize and a one-time audio unlock that removes both gesture listeners',
+      wired && lobbySilent && locksAndResize && unlocked && onceOnly,
+      calls.join('|'),
+    );
+
+    listeners.clear();
+    calls.length = 0;
+    ui = null;
+    bootInput.wireBootInput(view);
+    fire('keydown');
+    check(
+      'the unlock falls back to 0.8 volume without a ui and removes the keydown listener too',
+      calls.join('|') === 'attach|resume|volume:0.8' &&
+        count('pointerdown') === 0 &&
+        count('keydown') === 0,
+      calls.join('|'),
+    );
+  } finally {
+    if (priorWindow === undefined) delete globals.window;
+    else globals.window = priorWindow;
+  }
 }
 
 /* ------------------------------------- the carried-tools seam stays out */
@@ -7457,6 +7782,62 @@ check(
     'a night with no ghost definition skips the ghost factory and still resets and publishes',
     factoryReads === 0 && publishedWithoutGhost,
     calls.join('|'),
+  );
+}
+
+/* ------------------------------------- the extracted boot-renderer seam stays out */
+
+{
+  const bootRenderer = await import('../src/game/boot-renderer.js');
+  const bootRendererSrc = readFileSync(
+    repoPath('src', 'game', 'boot-renderer.ts'),
+    'utf8',
+  );
+  const loadingAt = bootRendererSrc.indexOf('view.loading()');
+  const constructAt = bootRendererSrc.indexOf('new RenderSystem()');
+  const qualityAt = bootRendererSrc.indexOf('resolveQuality(view.search())');
+  const initAt = bootRendererSrc.indexOf('await render.init(view.canvas(), quality)');
+  const storeAt = bootRendererSrc.indexOf('view.setRender(render)');
+  const governorAt = bootRendererSrc.indexOf('new AdaptiveQuality(render)');
+  const qualityLevels = ['low', 'medium', 'high', 'ultra'] as const;
+  const overrides = qualityLevels.map((level) =>
+    bootRenderer.resolveQuality('?quality=' + level),
+  );
+  const fallback = bootRenderer.resolveQuality('?quality=potato');
+  const missing = bootRenderer.resolveQuality('');
+  check(
+    'the boot-renderer seam is its own module, imported by the host, with no path back',
+    typeof bootRenderer.bootRenderer === 'function' &&
+      typeof bootRenderer.resolveQuality === 'function' &&
+      /from ['"]\.\/game\/boot-renderer(?:\.js)?['"]/.test(source) &&
+      /bootRenderer\(bootRendererView\)/.test(source) &&
+      /const bootRendererView: BootRendererView = \{/.test(source) &&
+      /loading: \(\) => G\.ui\?\.setLoading\(6, t\('loading\.renderer'\)\)/.test(
+        source,
+      ) &&
+      /canvas: \(\) => canvas/.test(source) &&
+      /search: \(\) => location\.search/.test(source) &&
+      /setRender: \(render\) => \{/.test(source) &&
+      /G\.render = render;/.test(source) &&
+      /setGovernor: \(next\) => \{/.test(source) &&
+      /governor = next;/.test(source) &&
+      !/function bootRenderer\b/.test(source) &&
+      !/new RenderSystem\(\)/.test(source) &&
+      !/detectQuality\(/.test(source) &&
+      !/new AdaptiveQuality\(/.test(source) &&
+      !/\bG\./.test(bootRendererSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(bootRendererSrc) &&
+      bootRendererSrc.includes("new URLSearchParams(search).get('quality')") &&
+      loadingAt >= 0 &&
+      constructAt > loadingAt &&
+      qualityAt > constructAt &&
+      initAt > qualityAt &&
+      storeAt > initAt &&
+      governorAt > storeAt &&
+      overrides.join(',') === qualityLevels.join(',') &&
+      qualityLevels.includes(fallback) &&
+      qualityLevels.includes(missing),
+    `overrides ${overrides.join(',')}, fallback ${fallback}, missing ${missing}`,
   );
 }
 

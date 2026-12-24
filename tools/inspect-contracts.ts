@@ -1159,9 +1159,14 @@ const mainSource = readFileSync('src/main.ts', 'utf8');
 const contractPublishSource = readFileSync('src/game/contract-publish.ts', 'utf8');
 const startMatchSource = readFileSync('src/game/start-match.ts', 'utf8');
 const startMatchTailSource = readFileSync('src/game/start-match-tail.ts', 'utf8');
+const objectivePlacementSource = readFileSync(
+  'src/game/objective-placement.ts',
+  'utf8',
+);
 const startMatch = functionBody(mainSource, 'startMatch');
 const prepareMatch = functionBody(startMatchSource, 'prepareStartMatch');
 const enterMatch = functionBody(mainSource, 'enterMatch');
+const placeObjectiveItem = functionBody(objectivePlacementSource, 'placeObjectiveItem');
 const publishContract = functionBody(contractPublishSource, 'publishContract');
 const placementFor = functionBody(contractPublishSource, 'placementFor');
 
@@ -1248,8 +1253,9 @@ check(
     /OBJECTIVE_LABELS\[published\.objective\]/.test(placementFor) &&
     /OBJECTIVE_LABELS\[item\.kind\]/.test(placementFor) &&
     /Number\.isFinite\(p\.[xyz]\)/.test(placementFor) &&
-    /item\?\.pos/.test(enterMatch) &&
-    /published/.test(enterMatch),
+    /placeObjectiveItem\(objectivePlacementView, mapId, seed\)/.test(enterMatch) &&
+    /item\?\.pos/.test(placeObjectiveItem) &&
+    /published/.test(placeObjectiveItem),
   'the client reads the placement from the state, keeps it to its own night, checks its shape, and puts the item there',
 );
 

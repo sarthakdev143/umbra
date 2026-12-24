@@ -1,6 +1,6 @@
-import { RenderSystem, detectQuality } from './render/renderer';
-import { AdaptiveQuality, FrameMeter } from './render/perf/index';
-import type { LevelLight } from './render/perf/index';
+import type { RenderSystem } from './render/renderer';
+import { FrameMeter } from './render/perf/index';
+import type { AdaptiveQuality, LevelLight } from './render/perf/index';
 import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
@@ -85,16 +85,17 @@ import {
 import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
 import { refreshLobby, type LobbyRefreshView } from './game/lobby-refresh';
 import { openShop, type ShopView } from './game/shop';
+import { syncContractItem, type ContractPublishView } from './game/contract-publish';
 import {
-  contractOf,
-  placementFor,
-  syncContractItem,
-  type ContractPublishView,
-} from './game/contract-publish';
+  placeObjectiveItem,
+  type ObjectivePlacementView,
+} from './game/objective-placement';
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
 import { ensurePhysicsLoaded, type PhysicsLoadView } from './game/physics-load';
 import { loadAudioEngine, type AudioLoadView } from './game/audio-load';
+import { bootRenderer, type BootRendererView } from './game/boot-renderer';
+import { wireBootInput, type BootInputView } from './game/boot-input';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -920,6 +921,29 @@ const audioLoadView: AudioLoadView = {
   occlusion: () => (from, to) => G.physics?.occlusion(from, to) ?? 0,
 };
 
+/** The host state and sinks the boot-time renderer setup reads or writes. */
+const bootRendererView: BootRendererView = {
+  canvas: () => canvas,
+  search: () => location.search,
+  loading: () => G.ui?.setLoading(6, t('loading.renderer')),
+  setRender: (render) => {
+    G.render = render;
+  },
+  setGovernor: (next) => {
+    governor = next;
+  },
+};
+
+/** The host state and sinks the boot-time input wiring reads or calls. */
+const bootInputView: BootInputView = {
+  input: () => G.input,
+  canvas,
+  phase: () => G.phase,
+  ui: () => G.ui,
+  render: () => G.render,
+  audio: () => G.audio,
+};
+
 async function boot(): Promise<void> {
   const ui = new UIController({
     onCreateRoom: () => void createRoom(presenceView, false),
@@ -1025,21 +1049,7 @@ async function boot(): Promise<void> {
   if (mapCanvas) G.map = new FloorPlanMap(mapCanvas as HTMLCanvasElement);
   G.thrown = new ThrownProps();
 
-  ui.setLoading(6, t('loading.renderer'));
-  const render = new RenderSystem();
-  const override = new URLSearchParams(location.search).get('quality');
-  const quality =
-    override === 'low' ||
-    override === 'medium' ||
-    override === 'high' ||
-    override === 'ultra'
-      ? override
-      : detectQuality();
-  await render.init(canvas, quality);
-  G.render = render;
-  // The governor drives the renderer: it is the one thing that knows what the
-  // frame costs and what the renderer may be asked to give up.
-  governor = new AdaptiveQuality(render);
+  const render = await bootRenderer(bootRendererView);
 
   // Physics (Rapier) loads at the first match start, not at boot: the menu
   // never steps it. See ensurePhysics() at the enterMatch funnel.
@@ -1071,22 +1081,7 @@ async function boot(): Promise<void> {
   });
 
   ui.setLoading(96, t('loading.ready'));
-  G.input.attach(canvas);
-  G.input.onLockChange = (locked) => {
-    if (G.phase === 'in_game') G.ui?.setLockHint(!locked);
-  };
-  window.addEventListener('resize', () => G.render?.resize());
-
-  // Browsers only allow audio after a user gesture, and the first thing a player
-  // touches is a menu button, not the canvas behind it.
-  const unlockAudio = () => {
-    void G.audio?.resume();
-    G.audio?.setMasterVolume(G.ui?.settings.volume ?? 0.8);
-    window.removeEventListener('pointerdown', unlockAudio);
-    window.removeEventListener('keydown', unlockAudio);
-  };
-  window.addEventListener('pointerdown', unlockAudio);
-  window.addEventListener('keydown', unlockAudio);
+  wireBootInput(bootInputView);
 
   ui.setLoading(100, t('loading.ready'));
   await sleep(320);
@@ -1704,6 +1699,20 @@ async function ensurePhysics(): Promise<boolean> {
   return ensurePhysicsLoaded(physicsLoadView);
 }
 
+/** The host state and sinks placing the night's objective item reads or writes. */
+const objectivePlacementView: ObjectivePlacementView = {
+  contractPublish: () => contractPublishView,
+  objectives: () => G.objectives,
+  setObjectives: (objectives) => {
+    G.objectives = objectives as ObjectiveSystemLike | null;
+  },
+  objectiveFactory: () => G.objectiveFactory,
+  objectiveKind: () => G.objectiveKind,
+  session: () => G.session,
+  level: () => G.level,
+  scene: () => G.render?.scene,
+};
+
 /**
  * Enter the running match: build the level, spawn the player, and switch the HUD on.
  * The host calls this directly; clients call it when the shared state says the match
@@ -1734,40 +1743,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   }
 
   // Place the objective item, if this contract needs one.
-  //
-  // The placement is the host's: the contract the host proved says where the
-  // item goes, and the room was told, so the bone stands in the same place on
-  // every machine. In multiplayer (a session exists) a missing placement is
-  // never regenerated locally: local inputs can diverge from the host's,
-  // so warn loudly and skip the item this pass - an absent item beats a
-  // wrong-place item. Regenerating via contractOf is solo-only (no session).
-  const published = placementFor(contractPublishView, mapId, seed);
-  const kind = (published?.objective ?? G.objectiveKind) as ObjectiveKind;
-  G.objectives = G.objectiveFactory ? G.objectiveFactory.createObjectiveSystem() : null;
-  if (
-    G.objectives &&
-    (kind === 'bone' || kind === 'urn' || kind === 'relic' || kind === 'escape')
-  ) {
-    // The contract says where the item goes: the generator put it in a room
-    // the investigators can walk to, so the objective can be finished.
-    const publishedPos = published?.item?.pos;
-    const place =
-      publishedPos ??
-      (!G.session
-        ? contractOf(contractPublishView, mapId, seed)?.item?.pos
-        : undefined);
-    if (!place && G.session) {
-      console.warn(
-        '[main] host contract carried no objective-item placement for ' +
-          kind +
-          '; skipping item spawn rather than regenerating locally and diverging from the host',
-      );
-    } else {
-      const item = G.objectives.spawn(kind, G.level, seed, place);
-      const mesh = item?.mesh as { isObject3D?: boolean } | undefined;
-      if (mesh && mesh.isObject3D) G.render?.scene.add(mesh as never);
-    }
-  }
+  placeObjectiveItem(objectivePlacementView, mapId, seed);
 
   // Late-join prop fidelity (wave 66), applied ONCE here: enterMatch
   // runs once per match entry (phase/entering guard above), so seeding
