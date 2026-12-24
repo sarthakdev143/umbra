@@ -74,6 +74,14 @@ import {
 } from './game/pose-publish';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
+import {
+  cycleToolSlot,
+  pickupObjective,
+  selectToolSlot,
+  toggleDoorUnderCrosshair,
+  useCarriedTool,
+  type CarriedToolsView,
+} from './game/carried-tools';
 import { updateHud } from './game/crosshair';
 import { buildMenuScene, restoreMenuScene } from './game/menu-scene';
 import { leaveRoom, returnToTruck } from './game/teardown';
@@ -3187,11 +3195,11 @@ function frame(now: number): void {
     handleActions({
       input: G.input,
       player: G.player,
-      selectSlot: selectToolSlot,
-      cycleTool: cycleToolSlot,
-      pickupObjective,
-      toggleDoor: toggleDoorUnderCrosshair,
-      useTool: useCarriedTool,
+      selectSlot: (index) => selectToolSlot(carriedToolsView, index),
+      cycleTool: (steps) => cycleToolSlot(carriedToolsView, steps),
+      pickupObjective: () => pickupObjective(carriedToolsView),
+      toggleDoor: () => toggleDoorUnderCrosshair(carriedToolsView),
+      useTool: () => useCarriedTool(carriedToolsView),
     });
 
     // Publish our own pose so other peers can render this avatar; the
@@ -3647,80 +3655,6 @@ function throwProp(ev: WorldEvent): void {
   thrown.throwAt(scene, propId, to);
 }
 
-function selectToolSlot(index: number): void {
-  const tool = G.equipment?.inventory[index];
-  if (tool) G.equipment?.equip(tool);
-}
-
-function cycleToolSlot(steps: number): void {
-  G.equipment?.cycleSelection(steps);
-}
-
-function pickupObjective(): boolean {
-  const objectives = G.objectives;
-  if (!objectives || objectives.carrierId !== null) return false;
-  if (!objectives.tryPickup(G.selfId, G.player!.position)) return false;
-  G.ui?.toast(t('toast.pickedUpObjective'));
-  G.carrying.set(G.selfId, 'objective');
-  return true;
-}
-
-function toggleDoorUnderCrosshair(): boolean {
-  const player = G.player!;
-  const door = nearestDoorAt(G.level?.doors ?? [], player.position, player.yaw);
-  if (!door) return false;
-  // Doors are cosmetic (no colliders, no gameplay state rides them), so the
-  // toggle needs no host validation: it swings locally through swingDoor's
-  // claim and mirrors the ghost door event shape for every other machine.
-  const open = toggleDoor(door);
-  G.session?.emit({
-    kind: 'door',
-    pos: door.pos,
-    id: door.id,
-    data: { open, playerId: G.selfId },
-  });
-  return true;
-}
-
-function useCarriedTool(): void {
-  const eq = G.equipment;
-  if (!eq || !eq.carrying) return;
-  const reading = eq.use(eq.carrying, equipmentContext(equipmentView));
-  // The sound of the tool in the investigator's own hands. The director
-  // plays it: nothing else ever told the audio that a tool was used.
-  G.localSound = { kind: 'tool:' + eq.carrying };
-  if (reading) {
-    // Only a reading the journal knows about is evidence. The medication
-    // says what it did and the camera says what it saw, but neither is a
-    // reading on the board: a reading the board does not know would rule
-    // every ghost in the roster out.
-    const known = G.evidenceDefs.some((e) => e.id === reading.evidence);
-    if (known && !reading.negative) {
-      // The broadcast reaches every other player; the finder records it
-      // locally because a broadcast never echoes back to its sender.
-      G.transport?.send('all', {
-        t: 'evidence',
-        id: reading.evidence,
-        tool: reading.tool,
-        value: reading.value,
-        unreliable: reading.unreliable,
-      });
-      G.session?.recordEvidence(
-        reading.evidence,
-        reading.tool,
-        reading.value,
-        G.selfId,
-        reading.unreliable,
-      );
-      G.ui?.toast(reading.label);
-    } else if (!known && reading.label) {
-      // Something the tool said that is not a reading. The investigator
-      // still hears it: a pill that does nothing has to say so.
-      G.ui?.toast(reading.label);
-    }
-  }
-}
-
 /**
  * The host state the equipment context view reads: every field is a live
  * read or callback so the reused scratch contexts see current state at
@@ -3765,6 +3699,31 @@ const equipmentView: EquipmentContextView = {
     if (!G.economy?.spend('pills')) return false;
     G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
     return true;
+  },
+};
+
+/** The host state and sinks the carried-tool actions read or write. */
+const carriedToolsView: CarriedToolsView = {
+  equipment: () => G.equipment,
+  objectives: () => G.objectives,
+  player: () => G.player,
+  selfId: () => G.selfId,
+  carrying: () => G.carrying,
+  doors: () => G.level?.doors ?? [],
+  nearestDoor: nearestDoorAt,
+  toggleDoor,
+  emit: (event) => {
+    G.session?.emit(event);
+  },
+  evidenceKnown: (evidence) => G.evidenceDefs.some((e) => e.id === evidence),
+  equipmentContext: () => equipmentContext(equipmentView),
+  transport: () => G.transport,
+  recordEvidence: (evidence, tool, value, playerId, unreliable) => {
+    G.session?.recordEvidence(evidence, tool, value, playerId, unreliable);
+  },
+  toast: (message) => G.ui?.toast(message),
+  setLocalSound: (kind) => {
+    G.localSound = { kind };
   },
 };
 

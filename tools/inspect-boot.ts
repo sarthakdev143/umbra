@@ -2296,6 +2296,494 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(actionsSrc),
 );
 
+/* ------------------------------------- the carried-tools seam stays out */
+
+const carriedTools = await import('../src/game/carried-tools.js');
+const carriedToolsSrc = readFileSync(
+  repoPath('src', 'game', 'carried-tools.ts'),
+  'utf8',
+);
+check(
+  'the carried-tools seam is its own module, imported by the host, with no path back',
+  typeof carriedTools.selectToolSlot === 'function' &&
+    typeof carriedTools.cycleToolSlot === 'function' &&
+    typeof carriedTools.pickupObjective === 'function' &&
+    typeof carriedTools.toggleDoorUnderCrosshair === 'function' &&
+    typeof carriedTools.useCarriedTool === 'function' &&
+    /from ['"]\.\/game\/carried-tools(?:\.js)?['"]/.test(source) &&
+    /selectToolSlot\(carriedToolsView, index\)/.test(source) &&
+    /cycleToolSlot\(carriedToolsView, steps\)/.test(source) &&
+    /pickupObjective\(carriedToolsView\)/.test(source) &&
+    /toggleDoorUnderCrosshair\(carriedToolsView\)/.test(source) &&
+    /useCarriedTool\(carriedToolsView\)/.test(source) &&
+    !/function (?:selectToolSlot|cycleToolSlot|pickupObjective|toggleDoorUnderCrosshair|useCarriedTool)\b/.test(
+      source,
+    ) &&
+    !/\bG\./.test(carriedToolsSrc) &&
+    carriedToolsSrc.includes("t('toast.pickedUpObjective')") &&
+    carriedToolsSrc.includes("view.setLocalSound('tool:' + eq.carrying)") &&
+    carriedToolsSrc.includes("kind: 'door'") &&
+    carriedToolsSrc.includes("t: 'evidence'") &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(carriedToolsSrc),
+);
+
+{
+  type View = Parameters<typeof carriedTools.selectToolSlot>[0];
+  const calls: string[] = [];
+  const claims = new Map<string, string>();
+  const baseSet = claims.set.bind(claims);
+  claims.set = (id, kind) => {
+    calls.push('claim:' + id + ':' + kind);
+    return baseSet(id, kind);
+  };
+  const inventory = ['flashlight', 'emf', 'spiritbox'];
+  let carrying: string | null = 'flashlight';
+  let equipmentPresent = true;
+  let objectivesPresent = true;
+  let carrierId: string | null = null;
+  let pickupAnswer = true;
+  const playerPos = { x: 1, y: 2, z: 3 };
+  const door = {
+    id: 'door-1',
+    pos: { x: 4, y: 0, z: 5 },
+    rotY: 0,
+    width: 1,
+    height: 2,
+    open: false,
+  };
+  let doorHere: typeof door | null = door;
+  let toggleAnswer = true;
+  let knownEvidence = true;
+  let reading: {
+    evidence: string;
+    tool: string;
+    value: number | string;
+    label: string;
+    negative?: boolean;
+    unreliable?: boolean;
+  } | null = {
+    evidence: 'emf5',
+    tool: 'emf',
+    value: 5,
+    label: 'EMF level 5',
+    unreliable: true,
+  };
+  let transportPresent = true;
+  const sent: { target: string; msg: Record<string, unknown> }[] = [];
+  const emitted: {
+    kind: string;
+    pos?: { x: number; y: number; z: number };
+    id?: string;
+    data?: Record<string, unknown>;
+  }[] = [];
+  const toasts: string[] = [];
+  const sounds: string[] = [];
+  const recorded: string[] = [];
+  const equipment = {
+    get inventory() {
+      return inventory;
+    },
+    get carrying() {
+      return carrying;
+    },
+    equip: (id: string) => {
+      calls.push('equip:' + id);
+      if (inventory.includes(id)) carrying = id;
+    },
+    cycleSelection: (steps: number) => {
+      calls.push('cycle:' + steps);
+      if (steps === 0) return;
+      const step = steps > 0 ? 1 : -1;
+      const index = carrying ? inventory.indexOf(carrying) : -1;
+      const next =
+        (((index < 0 ? 0 : index + step) % inventory.length) + inventory.length) %
+        inventory.length;
+      carrying = inventory[next] ?? null;
+    },
+    use: (tool: string, ctx: unknown) => {
+      calls.push('use:' + tool + ':' + (ctx as { playerId?: string }).playerId);
+      return reading;
+    },
+  };
+  const context = {
+    playerId: 'self',
+  } as ReturnType<View['equipmentContext']>;
+  const view: View = {
+    equipment: () => (equipmentPresent ? equipment : null),
+    objectives: () => {
+      if (!objectivesPresent) return null;
+      return {
+        get carrierId() {
+          return carrierId;
+        },
+        tryPickup: (playerId: string, pos: { x: number; y: number; z: number }) => {
+          calls.push('pickup:' + playerId + ':' + pos.x + ',' + pos.y + ',' + pos.z);
+          return pickupAnswer;
+        },
+      };
+    },
+    player: () => ({ position: playerPos, yaw: 0.5 }),
+    selfId: () => 'self',
+    carrying: () => claims,
+    doors: () => [door],
+    nearestDoor: (list, pos, yaw) => {
+      calls.push('nearest:' + list.length + ':' + pos.x + ':' + yaw);
+      return doorHere;
+    },
+    toggleDoor: (d) => {
+      calls.push('toggle:' + d.id);
+      d.open = toggleAnswer;
+      return toggleAnswer;
+    },
+    emit: (event) => {
+      calls.push('emit:' + event.kind + ':' + event.id);
+      emitted.push(event);
+    },
+    evidenceKnown: (evidence) => {
+      calls.push('known:' + evidence);
+      return knownEvidence;
+    },
+    equipmentContext: () => {
+      calls.push('context');
+      return context;
+    },
+    transport: () =>
+      transportPresent
+        ? {
+            send: (target: string, msg: unknown) => {
+              calls.push('send:' + target);
+              sent.push({ target, msg: msg as Record<string, unknown> });
+            },
+          }
+        : null,
+    recordEvidence: (evidence, tool, value, playerId, unreliable) => {
+      calls.push(
+        'record:' +
+          evidence +
+          ':' +
+          tool +
+          ':' +
+          value +
+          ':' +
+          playerId +
+          ':' +
+          unreliable,
+      );
+      recorded.push(
+        evidence + ':' + tool + ':' + value + ':' + playerId + ':' + unreliable,
+      );
+    },
+    toast: (message) => {
+      calls.push('toast:' + message);
+      toasts.push(message);
+    },
+    setLocalSound: (kind) => {
+      calls.push('sound:' + kind);
+      sounds.push(kind);
+    },
+  };
+
+  const digitKeys = [
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'Digit5',
+    'Digit6',
+    'Digit7',
+    'Digit8',
+    'Digit9',
+    'Digit0',
+  ];
+  const pressed = new Set(digitKeys);
+  const slotIndices: number[] = [];
+  actions.handleActions({
+    input: {
+      consumePress: (code) => pressed.delete(code),
+      takeWheel: () => 0,
+    },
+    player: { toggleFlashlight: () => calls.push('flash') },
+    selectSlot: (index) => {
+      slotIndices.push(index);
+      carriedTools.selectToolSlot(view, index);
+    },
+    cycleTool: () => undefined,
+    pickupObjective: () => false,
+    toggleDoor: () => false,
+    useTool: () => undefined,
+  });
+  check(
+    'Digit1..Digit0 select slots 0..9 and selectToolSlot equips the matching inventory slot',
+    slotIndices.join(',') === '0,1,2,3,4,5,6,7,8,9' && carrying === 'spiritbox',
+    slotIndices.join(',') + ' carrying=' + carrying,
+  );
+
+  calls.length = 0;
+  carrying = 'flashlight';
+  carriedTools.selectToolSlot(view, 0);
+  calls.length = 0;
+  carriedTools.selectToolSlot(view, 9);
+  equipmentPresent = false;
+  carriedTools.selectToolSlot(view, 0);
+  carriedTools.cycleToolSlot(view, 1);
+  equipmentPresent = true;
+  check(
+    'an empty slot or a missing equipment system is quiet',
+    calls.length === 0 && carrying === 'flashlight',
+    calls.join('|') || 'no calls',
+  );
+
+  calls.length = 0;
+  carrying = 'flashlight';
+  carriedTools.cycleToolSlot(view, 1);
+  const wheelForward = carrying;
+  carriedTools.cycleToolSlot(view, 1);
+  const wheelNext = carrying;
+  carriedTools.cycleToolSlot(view, 1);
+  const wheelWrap = carrying;
+  carriedTools.cycleToolSlot(view, -1);
+  const wheelBack = carrying;
+  carriedTools.cycleToolSlot(view, 0);
+  check(
+    'the wheel passes its steps through unchanged and walks the loadout both ways with wrap',
+    calls.join('|') === 'cycle:1|cycle:1|cycle:1|cycle:-1|cycle:0' &&
+      wheelForward === 'emf' &&
+      wheelNext === 'spiritbox' &&
+      wheelWrap === 'flashlight' &&
+      wheelBack === 'spiritbox',
+    calls.join('|') + ' ' + [wheelForward, wheelNext, wheelWrap, wheelBack].join(','),
+  );
+
+  carrierId = 'other';
+  pickupAnswer = true;
+  calls.length = 0;
+  claims.clear();
+  const carrierHeld = carriedTools.pickupObjective(view);
+  carrierId = null;
+  pickupAnswer = false;
+  calls.length = 0;
+  const outOfReach = carriedTools.pickupObjective(view);
+  const reachCalls = calls.join('|');
+  objectivesPresent = false;
+  calls.length = 0;
+  const noObjectives = carriedTools.pickupObjective(view);
+  objectivesPresent = true;
+  check(
+    'a carried item, an out-of-reach item and a missing objective system all refuse quietly',
+    carrierHeld === false &&
+      outOfReach === false &&
+      reachCalls === 'pickup:self:1,2,3' &&
+      noObjectives === false &&
+      claims.size === 0,
+    reachCalls || 'no calls',
+  );
+
+  pickupAnswer = true;
+  calls.length = 0;
+  const picked = carriedTools.pickupObjective(view);
+  check(
+    'a nearby free objective is picked up, toasted and claimed in that order',
+    picked === true &&
+      calls.join('|') ===
+        'pickup:self:1,2,3|toast:' +
+          t('toast.pickedUpObjective') +
+          '|claim:self:objective' &&
+      claims.get('self') === 'objective' &&
+      toasts[toasts.length - 1] === t('toast.pickedUpObjective'),
+    calls.join('|') + ' claim=' + claims.get('self'),
+  );
+
+  calls.length = 0;
+  doorHere = null;
+  const noDoor = carriedTools.toggleDoorUnderCrosshair(view);
+  const noDoorCalls = calls.join('|');
+  doorHere = door;
+  calls.length = 0;
+  emitted.length = 0;
+  toggleAnswer = true;
+  const toggled = carriedTools.toggleDoorUnderCrosshair(view);
+  const doorEvent = emitted[0];
+  check(
+    'a door under the crosshair toggles, then emits the ghost door event shape',
+    noDoor === false &&
+      noDoorCalls === 'nearest:1:1:0.5' &&
+      toggled === true &&
+      calls.join('|') === 'nearest:1:1:0.5|toggle:door-1|emit:door:door-1' &&
+      doorEvent?.kind === 'door' &&
+      doorEvent?.pos === door.pos &&
+      doorEvent?.id === door.id &&
+      Object.keys(doorEvent?.data ?? {}).join(',') === 'open,playerId' &&
+      doorEvent?.data?.open === true &&
+      doorEvent?.data?.playerId === 'self' &&
+      door.open === true,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  emitted.length = 0;
+  toggleAnswer = false;
+  door.open = true;
+  const closed = carriedTools.toggleDoorUnderCrosshair(view);
+  check(
+    'closing a door still emits the event with open false',
+    closed === true &&
+      emitted[0]?.data?.open === false &&
+      calls.join('|') === 'nearest:1:1:0.5|toggle:door-1|emit:door:door-1',
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  equipmentPresent = false;
+  carriedTools.useCarriedTool(view);
+  equipmentPresent = true;
+  carrying = null;
+  carriedTools.useCarriedTool(view);
+  carrying = 'emf';
+  check(
+    'using with no equipment or nothing in hand is quiet',
+    calls.length === 0,
+    calls.join('|') || 'no calls',
+  );
+
+  reading = {
+    evidence: 'emf5',
+    tool: 'emf',
+    value: 5,
+    label: 'EMF level 5',
+    unreliable: true,
+  };
+  knownEvidence = true;
+  transportPresent = true;
+  calls.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  toasts.length = 0;
+  sounds.length = 0;
+  carriedTools.useCarriedTool(view);
+  const msg = sent[0]?.msg;
+  check(
+    'a known positive reading uses, sounds, broadcasts, records and toasts in order',
+    calls.join('|') ===
+      'context|use:emf:self|sound:tool:emf|known:emf5|send:all|record:emf5:emf:5:self:true|toast:EMF level 5' &&
+      sent[0]?.target === 'all' &&
+      Object.keys(msg ?? {}).join(',') === 't,id,tool,value,unreliable' &&
+      msg?.t === 'evidence' &&
+      msg?.id === 'emf5' &&
+      msg?.tool === 'emf' &&
+      msg?.value === 5 &&
+      msg?.unreliable === true &&
+      recorded[0] === 'emf5:emf:5:self:true' &&
+      sounds[0] === 'tool:emf' &&
+      toasts[0] === 'EMF level 5',
+    calls.join('|'),
+  );
+
+  reading = {
+    evidence: 'emf5',
+    tool: 'emf',
+    value: 0,
+    label: 'EMF level 0',
+    negative: true,
+  };
+  calls.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  toasts.length = 0;
+  sounds.length = 0;
+  carriedTools.useCarriedTool(view);
+  check(
+    'a negative reading sounds the tool but broadcasts, records and toasts nothing',
+    calls.join('|') === 'context|use:emf:self|sound:tool:emf|known:emf5' &&
+      sounds[0] === 'tool:emf' &&
+      sent.length === 0 &&
+      recorded.length === 0 &&
+      toasts.length === 0,
+    calls.join('|'),
+  );
+
+  reading = {
+    evidence: 'pills',
+    tool: 'pills',
+    value: 1,
+    label: 'The pill settles your nerve.',
+  };
+  knownEvidence = false;
+  calls.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  toasts.length = 0;
+  sounds.length = 0;
+  carriedTools.useCarriedTool(view);
+  check(
+    'a non-journal reading with a label only toasts it after the sound',
+    calls.join('|') ===
+      'context|use:emf:self|sound:tool:emf|known:pills|toast:The pill settles your nerve.' &&
+      toasts[0] === 'The pill settles your nerve.' &&
+      sent.length === 0 &&
+      recorded.length === 0,
+    calls.join('|'),
+  );
+
+  reading = {
+    evidence: 'pills',
+    tool: 'pills',
+    value: 1,
+    label: '',
+  };
+  calls.length = 0;
+  toasts.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  carriedTools.useCarriedTool(view);
+  check(
+    'a non-journal reading without a label is silent past the sound',
+    calls.join('|') === 'context|use:emf:self|sound:tool:emf|known:pills' &&
+      toasts.length === 0 &&
+      sent.length === 0 &&
+      recorded.length === 0,
+    calls.join('|'),
+  );
+
+  reading = null;
+  calls.length = 0;
+  toasts.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  carriedTools.useCarriedTool(view);
+  check(
+    'a tool with no reading still plays its sound and stops',
+    calls.join('|') === 'context|use:emf:self|sound:tool:emf' &&
+      sounds[sounds.length - 1] === 'tool:emf' &&
+      toasts.length === 0 &&
+      sent.length === 0 &&
+      recorded.length === 0,
+    calls.join('|'),
+  );
+
+  reading = {
+    evidence: 'emf5',
+    tool: 'emf',
+    value: 5,
+    label: 'EMF level 5',
+  };
+  knownEvidence = true;
+  transportPresent = false;
+  calls.length = 0;
+  sent.length = 0;
+  recorded.length = 0;
+  toasts.length = 0;
+  carriedTools.useCarriedTool(view);
+  check(
+    'without a transport a known reading still records locally and toasts',
+    calls.join('|') ===
+      'context|use:emf:self|sound:tool:emf|known:emf5|record:emf5:emf:5:self:undefined|toast:EMF level 5' &&
+      sent.length === 0 &&
+      recorded.length === 1 &&
+      toasts.length === 1,
+    calls.join('|'),
+  );
+}
+
 /* ------------------------------------- the extracted crosshair seam stays out */
 
 const crosshair = await import('../src/game/crosshair.js');
