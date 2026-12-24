@@ -102,6 +102,30 @@ const orphaned = [...pageIds]
   .sort();
 row('page ids the interface never touches', String(orphaned.length));
 
+// The lobby pickers: segmented pill groups are the presentation, the real
+// selects stay as value holders (hidden) so lobby-refresh and e2e
+// selectOption keep working. The sync writes select.value + change.
+{
+  const picksOk =
+    ['lobby-map-picks', 'lobby-diff-picks', 'lobby-objective-picks'].every((id) =>
+      html.includes(`id="${id}"`),
+    ) &&
+    /syncLobbyPicks\(\)/.test(ui) &&
+    ui.includes("syncOne('lobby-map', 'lobby-map-picks')") &&
+    ui.includes("syncOne('lobby-diff', 'lobby-diff-picks')") &&
+    ui.includes("syncOne('lobby-objective', 'lobby-objective-picks')") &&
+    ui.includes("sel.dispatchEvent(new Event('change'") &&
+    /select\.pick-hidden/.test(html) &&
+    ['lobby-map', 'lobby-diff', 'lobby-objective'].every((id) =>
+      html.includes(`id="${id}" class="pick-hidden"`),
+    );
+  check(
+    'lobby contract pickers are pill groups driving the hidden selects',
+    picksOk,
+    'selects remain the value holders; pills write value + change',
+  );
+}
+
 /* ------------------------------------------------------------ the floor plan */
 
 console.log('\nTHE FLOOR PLAN');

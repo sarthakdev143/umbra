@@ -1037,9 +1037,46 @@ export class UIController {
       sel.appendChild(o);
     }
     if (current) sel.value = current;
+    // The segmented pickers mirror the selects: rebuilt from the live
+    // options on every refresh, so a host-side change or a guest's
+    // published choice lands in the pills exactly as in the select.
+    this.syncLobbyPicks();
     (q<HTMLButtonElement>('btn-start') as HTMLButtonElement).style.display = isHost
       ? ''
       : 'none';
+  }
+
+  /**
+   * Rebuild the lobby pill groups from the three selects' live options.
+   *
+   * The selects remain the value holders (lobby-refresh owns their options,
+   * values and change handlers); a pill click writes the select's value and
+   * dispatches its `change`, so the very same handler runs as a native pick.
+   * Disabled mirrors the select, so a guest cannot pick a tier the host owns.
+   */
+  private syncLobbyPicks(): void {
+    const syncOne = (selectId: string, groupId: string): void => {
+      const sel = document.getElementById(selectId) as HTMLSelectElement | null;
+      const group = document.getElementById(groupId);
+      if (!sel || !group) return;
+      group.innerHTML = '';
+      for (const option of Array.from(sel.options)) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'pick' + (option.value === sel.value ? ' on' : '');
+        pill.textContent = option.textContent ?? option.value;
+        pill.disabled = sel.disabled;
+        pill.addEventListener('click', () => {
+          sel.value = option.value;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          this.syncLobbyPicks();
+        });
+        group.appendChild(pill);
+      }
+    };
+    syncOne('lobby-map', 'lobby-map-picks');
+    syncOne('lobby-diff', 'lobby-diff-picks');
+    syncOne('lobby-objective', 'lobby-objective-picks');
   }
 
   showHud(on: boolean): void {

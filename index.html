@@ -429,6 +429,42 @@
         outline: none;
         border-color: var(--amber);
       }
+      /* The lobby contract pickers: segmented pill groups in the game's own
+         language. The real <select> stays as the value holder (hidden,
+         still driven by tests and lobby refreshes); the pills write its
+         value and fire its change, so every existing handler runs. */
+      .field select.pick-hidden {
+        display: none;
+      }
+      .picks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .picks .pick {
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--muted);
+        border: 1px solid var(--line-strong);
+        padding: 8px 11px;
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: 0.1em;
+        cursor: pointer;
+        border-radius: 0;
+      }
+      .picks .pick:hover:not(:disabled) {
+        border-color: var(--amber);
+        color: var(--text);
+      }
+      .picks .pick.on {
+        border-color: var(--amber);
+        color: var(--amber);
+        background: rgba(231, 179, 92, 0.1);
+      }
+      .picks .pick:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
 
       .hint {
         font-family: var(--mono);
@@ -1982,15 +2018,18 @@
               <div class="eyebrow" style="margin-bottom: var(--s2)"></div>
               <div class="field" style="margin-top: 0">
                 <label for="lobby-map"></label>
-                <select id="lobby-map"></select>
+                <select id="lobby-map" class="pick-hidden" tabindex="-1"></select>
+                <div class="picks" id="lobby-map-picks" role="group"></div>
               </div>
               <div class="field">
                 <label for="lobby-diff"></label>
-                <select id="lobby-diff"></select>
+                <select id="lobby-diff" class="pick-hidden" tabindex="-1"></select>
+                <div class="picks" id="lobby-diff-picks" role="group"></div>
               </div>
               <div class="field">
                 <label for="lobby-objective"></label>
-                <select id="lobby-objective"></select>
+                <select id="lobby-objective" class="pick-hidden" tabindex="-1"></select>
+                <div class="picks" id="lobby-objective-picks" role="group"></div>
               </div>
               <div class="err" id="lobby-err"></div>
               <p class="hint" style="margin-top: var(--s3)"></p>
