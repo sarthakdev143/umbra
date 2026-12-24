@@ -2021,10 +2021,10 @@ console.log('\\nTHE AVATAR WIRING');
 // snapshot handler applies identity + dead, and the per-frame pose loop
 // applies crouch/dead/pitch/flashlight.
 const avatarSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
-const avatarSnapBlock = avatarSrc.slice(
-  avatarSrc.indexOf('onSnapshot:'),
-  avatarSrc.indexOf('function updateRemoteAvatars'),
-);
+const avatarSnapSrc = readFileSync(repoPath('src', 'game', 'session-host.ts'), 'utf8');
+const avatarSnapAt = avatarSnapSrc.indexOf('onSnapshot:');
+const avatarSnapBlock =
+  avatarSnapAt >= 0 ? avatarSnapSrc.slice(avatarSnapAt, avatarSnapAt + 2200) : '';
 check(
   'snapshot handler applies avatar identity and dead state (source pin)',
   avatarSnapBlock.includes('setIdentity(') && avatarSnapBlock.includes('setDead('),

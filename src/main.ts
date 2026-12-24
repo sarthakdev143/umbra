@@ -63,6 +63,7 @@ import {
   recordContractNight,
   type PayoutPayload,
 } from './game/match-end';
+import { sessionHostCallbacks } from './game/session-host';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -1509,12 +1510,14 @@ function startSession(transport: Transport): void {
   G.session = new GameSession(
     transport,
     {
-      // The room says what the network is doing when it changes, so a night
-      // played over a struggling connection says so rather than pretending.
-      onNet: (status) => {
-        if (status.stale) G.ui?.toast(t('toast.connectionStruggling'));
-        else if (status.congested) G.ui?.toast(t('toast.connectionBackedUp'));
-      },
+      ...sessionHostCallbacks(G, {
+        contractIdOf,
+        applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
+        throwProp,
+        ensureAvatar,
+        killLocalPlayer,
+        refreshLobby,
+      }),
       onState: (state) => {
         G.objective = state.objective?.label ?? t('hud.objective.default');
         // The host chose the objective, so every client must use the same one.
@@ -1573,16 +1576,6 @@ function startSession(transport: Transport): void {
             state.resultReason ?? t('results.reason.over'),
           );
         }
-      },
-      onJournal: (entries) => {
-        G.journalEntries = entries;
-      },
-      onPayout: (payout) => {
-        // The host published the split; this machine takes the share that
-        // belongs to it and nobody else's. A payout left over from an earlier
-        // contract is not this night's, so it is not kept as this night's.
-        if (payout.contractId === contractIdOf()) G.payout = payout;
-        applyPayout(G, payoutCallbacks, payout);
       },
       onEvent: (event) => {
         if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
@@ -1777,18 +1770,6 @@ function startSession(transport: Transport): void {
         // A death is applied where the event arrives, not here: the host never
         // receives its own snapshot, and the snapshot's own events never carried
         // a death anyway.
-      },
-      onEvidence: () => {
-        // The reading is on the board. When the readings leave one ghost, the
-        // board offers to submit it, and the contract is won when an
-        // investigator says so rather than when the board notices.
-        if (!G.transport?.isHost) return;
-        if (G.phase !== 'in_game') return;
-        if (G.objectiveKind !== 'identify') return;
-        const solved = identifyGhost(G.ghostRoster, G.journalEntries);
-        if (solved) {
-          G.ui?.toast(t('toast.boardNames', { name: solved.name }));
-        }
       },
       onAct: (from, kind, payload) => {
         // Host-side validation for network acts: numbers must be finite, and a
@@ -2059,54 +2040,6 @@ function startSession(transport: Transport): void {
             pos: act.pos,
             radius: act.radius === undefined ? 1.2 : clampNum(act.radius, 2),
           });
-        }
-      },
-      onChat: (id, text) => G.ui?.chat(id, text),
-      onPlayersChanged: (players) => {
-        // The board and the chat say who spoke, and the lobby is closed during a
-        // contract, so the names have to come from here.
-        G.ui?.setPlayerNames(players);
-        refreshLobby();
-      },
-      onSnapshot: (players, ghost, events) => {
-        // The frame the host publishes with no ghost in it still clears the one
-        // a client was drawing, so the next beat does not leave it standing.
-        G.ghostState = ghost;
-        // The host raised these events itself and has already handled them through
-        // onEvent, so replaying them here would play every sound twice.
-        if (events && !G.transport?.isHost) {
-          for (const ev of events) {
-            if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
-          }
-          handleWorldEvents(
-            {
-              scene: G.render?.scene,
-              liveProps: G.liveProps,
-              doors: G.level?.doors,
-              selfId: G.selfId,
-              throwProp,
-              toast: (text) => G.ui?.toast(text),
-            },
-            events,
-          );
-        }
-        for (const p of players) {
-          // Bots arrive through the snapshot rather than through peer state.
-          if (p.id !== G.selfId) {
-            const existed = G.avatars.has(p.id);
-            const a = ensureAvatar(p.id);
-            if (!existed) {
-              const info = G.session?.match.players[p.id];
-              if (info) a.setIdentity(info.name, info.color);
-            }
-            a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
-            a.setDead(p.dead);
-            a.setVisible(true);
-            a.setCarrying(p.carrying ?? null);
-          }
-          if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
-            killLocalPlayer();
-          }
         }
       },
     },

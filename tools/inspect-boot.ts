@@ -336,6 +336,22 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(takeoverSrc),
 );
 
+/* ------------------------------------- the session-host seam stays out */
+
+const sessionHost = await import('../src/game/session-host.js');
+const sessionHostSrc = readFileSync(repoPath('src', 'game', 'session-host.ts'), 'utf8');
+check(
+  'the session-host seam is its own module, imported by the host, with no path back',
+  typeof sessionHost.sessionHostCallbacks === 'function' &&
+    /from ['"]\.\/game\/session-host(?:\.js)?['"]/.test(source) &&
+    /sessionHostCallbacks\(G,/.test(source) &&
+    !/function sessionHostCallbacks\b/.test(source) &&
+    !/\bG\./.test(sessionHostSrc) &&
+    sessionHostSrc.includes('setIdentity(') &&
+    sessionHostSrc.includes('applyPayout(') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionHostSrc),
+);
+
 /* --------------------------------------------- the teardown exits keep their order */
 
 console.log('\nTHE TEARDOWN ORDER');
@@ -839,6 +855,140 @@ console.log('\nTHE TAKEOVER ADOPTION ORDER');
     view.frozenGhostFrame === snapshot &&
       view.ghost === null &&
       calls.join('|') === 'publish',
+    calls.join('|'),
+  );
+}
+
+/* ------------------------------------------- the session-host callbacks keep their order */
+
+console.log('\nTHE SESSION-HOST CALLBACK ORDER');
+
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof sessionHost.sessionHostCallbacks>[0];
+  const view = {
+    payout: null as View['payout'],
+    ghostState: null as View['ghostState'],
+    journalEntries: [] as View['journalEntries'],
+    pendingEvents: [] as View['pendingEvents'],
+    liveProps: [] as View['liveProps'],
+    render: null,
+    level: null,
+    selfId: 'me',
+    transport: { isHost: false },
+    ui: {
+      toast: (text: string) => calls.push('toast:' + text),
+      chat: () => undefined,
+      setPlayerNames: () => undefined,
+    },
+    avatars: { has: (id: string) => id === 'known' },
+    session: {
+      match: {
+        players: {
+          known: {
+            id: 'known',
+            name: 'Known',
+            color: '#fff',
+            isHost: false,
+            isBot: false,
+            ready: true,
+          },
+        },
+      },
+    },
+    player: { dead: false },
+    ghostRoster: [],
+    objectiveKind: 'identify',
+    phase: 'in_game',
+  } as unknown as View;
+  const cb = sessionHost.sessionHostCallbacks(view, {
+    contractIdOf: () => 'night-1',
+    applyPayout: (payout) =>
+      calls.push(
+        'apply:' + (view.payout?.contractId ?? 'none') + ':' + payout.contractId,
+      ),
+    throwProp: () => calls.push('throw:ghost=' + (view.ghostState?.id ?? 'none')),
+    ensureAvatar: (id) => ({
+      setIdentity: (name) => calls.push(id + '.identity:' + name),
+      setTarget: () => calls.push(id + '.target'),
+      setDead: () => calls.push(id + '.dead'),
+      setVisible: () => calls.push(id + '.visible'),
+      setCarrying: () => calls.push(id + '.carrying'),
+    }),
+    killLocalPlayer: () => calls.push('kill'),
+    refreshLobby: () => calls.push('lobby'),
+  });
+  const payout = { total: 100, shares: { me: 100 }, contractId: 'night-1' };
+  cb.onPayout?.(payout);
+  cb.onPayout?.({ ...payout, contractId: 'night-2' });
+  check(
+    'the payout keeps this contract before match-end applies every payout',
+    calls.join('|') === 'apply:night-1:night-1|apply:night-1:night-2' &&
+      view.payout === payout,
+    calls.join('|'),
+  );
+  calls.length = 0;
+  const ghost = { id: 'spirit' } as unknown as NonNullable<View['ghostState']>;
+  const event = { kind: 'objectThrow' } as unknown as View['pendingEvents'][number];
+  cb.onSnapshot?.(
+    [
+      {
+        id: 'known',
+        pos: { x: 1, y: 2, z: 3 },
+        yaw: 0,
+        dead: false,
+        carrying: 'camera',
+      },
+      { id: 'me', pos: { x: 0, y: 0, z: 0 }, yaw: 0, dead: true, carrying: null },
+    ] as unknown as Parameters<NonNullable<typeof cb.onSnapshot>>[0],
+    ghost,
+    [event],
+  );
+  check(
+    'a guest snapshot stores the ghost, replays events, applies avatars, then kills the local player',
+    calls.join('|') ===
+      'throw:ghost=spirit|known.target|known.dead|known.visible|known.carrying|kill' &&
+      view.ghostState === ghost &&
+      view.pendingEvents.length === 1 &&
+      view.pendingEvents[0] === event,
+    calls.join('|'),
+  );
+  calls.length = 0;
+  view.pendingEvents.length = 0;
+  view.avatars = { has: () => false };
+  view.session = {
+    match: {
+      players: {
+        fresh: {
+          id: 'fresh',
+          name: 'Fresh',
+          color: '#abc',
+          isHost: false,
+          isBot: false,
+          ready: true,
+        },
+      },
+    },
+  };
+  view.transport = { isHost: true };
+  cb.onSnapshot?.(
+    [
+      {
+        id: 'fresh',
+        pos: { x: 1, y: 2, z: 3 },
+        yaw: 0,
+        dead: false,
+        carrying: null,
+      },
+    ] as unknown as Parameters<NonNullable<typeof cb.onSnapshot>>[0],
+    ghost,
+    [event],
+  );
+  check(
+    'a host snapshot does not replay its own events and identifies a new avatar before posing it',
+    calls.join('|') ===
+      'fresh.identity:Fresh|fresh.target|fresh.dead|fresh.visible|fresh.carrying' &&
+      view.pendingEvents.length === 0,
     calls.join('|'),
   );
 }
