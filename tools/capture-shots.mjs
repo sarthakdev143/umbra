@@ -49,10 +49,10 @@ const GHOST_WALL_MS = GHOST_GAME_SECONDS * 20_000;
 /**
  * How dark the torch-off room has to be, as mean 0..255 luma over the frame.
  *
- * The renderer's darkness lane has not landed at HEAD — the hemisphere light
- * still burns at the level's ambient fill — so this is a conservative
- * near-black bound, not a calibrated grade. Re-derive it once the darkness
- * lane lands; until then a room that is merely dimmed fails honestly.
+ * Calibrated on CI 51497098596: with practicals+moon graded torch-off the
+ * room measured 9.3 (torch-on 38.1, before grading 32.0). The bound stays
+ * at 12: near-black with margin for lamp-heavy rooms, and the 4x-darker
+ * ratio against torch-on does the real work.
  */
 const DARK_ROOM_MAX_LUMA = 12;
 
@@ -2171,6 +2171,14 @@ const COOP_BOOT_MS = 120_000;
 const COOP_LOBBY_MS = 120_000;
 const COOP_GAME_MS = 240_000;
 const COOP_POSE_MS = 120_000;
+/**
+ * Click budget for the coop pages. Two software-rendered contexts at ~1 fps
+ * starve Playwright's 30 s actionability wait (CI 51497098596: guest
+ * #btn-join click timed out at 30 s while every poll-based wait around it
+ * was fine). Coop clicks get the lobby-scale budget; the click itself is
+ * still a real Playwright click when the element is actionable.
+ */
+const COOP_CLICK_MS = 240_000;
 
 let hostCtx = null;
 let guestCtx = null;
@@ -2252,9 +2260,35 @@ try {
   };
   const clickOn = async (target, selector, label) => {
     try {
-      await target.click(selector, { timeout: 30_000 });
+      await target.click(selector, { timeout: COOP_CLICK_MS });
       return true;
     } catch (err) {
+      // Software rendering can keep an element "unstable" forever at ~1 fps
+      // (it repaints every frame). If the element exists, is visible and is
+      // enabled, a DOM click is the same real button activation the player
+      // path uses — the join/start flow that follows is still asserted
+      // end-to-end, so this cannot fake a pass.
+      const actionable = await coopEval(
+        target,
+        (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const box = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return (
+            box.width > 0 &&
+            box.height > 0 &&
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            !el.disabled
+          );
+        },
+        selector,
+      );
+      if (actionable === true) {
+        await target.evaluate((sel) => document.querySelector(sel)?.click(), selector);
+        return true;
+      }
       coopFail(label + ' clicked ' + selector, String(err).split('\n')[0]);
       return false;
     }
@@ -2313,7 +2347,7 @@ try {
       );
       if (joinPanelUp) {
         try {
-          await guestPage.fill('#join-code', inviteCode, { timeout: 30_000 });
+          await guestPage.fill('#join-code', inviteCode, { timeout: COOP_CLICK_MS });
         } catch (err) {
           coopFail('guest typed the invite code', String(err).split('\n')[0]);
         }
