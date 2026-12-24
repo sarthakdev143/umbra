@@ -48,6 +48,11 @@ import { clearHeldTool, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
+import {
+  spawnWitnessProp,
+  updateWitnessProps,
+  type LivePropEntry,
+} from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import {
   OBJECTIVE_LABELS,
@@ -881,13 +886,7 @@ const G = {
   menuTime: 0,
   levelLights: [] as LevelLight[],
   propFactories: null as Record<string, () => SpawnableProp> | null,
-  liveProps: [] as {
-    prop: SpawnableProp;
-    life: number;
-    hold: number;
-    fadeIn: number;
-    target: number;
-  }[],
+  liveProps: [] as LivePropEntry[],
   contractElapsed: 0,
   entering: false,
   ghostLinger: 0,
@@ -1704,7 +1703,15 @@ function startSession(transport: Transport): void {
                 (g) => g.id === tellGhost && g.evidence.includes(witnessed),
               ));
         if (witnessed && canLeave) {
-          spawnWitnessProp(event.kind, event.pos);
+          spawnWitnessProp(
+            {
+              scene: G.render?.scene,
+              factories: G.propFactories,
+              liveProps: G.liveProps,
+            },
+            event.kind,
+            event.pos,
+          );
           // The marks the ghost leaves in the world, beside its props.
           if (event.kind === 'ghostEvent') {
             const type = (event.data as { type?: string } | undefined)?.type;
@@ -3288,81 +3295,6 @@ function faceIntoTheBuilding(spawn: Vec3): void {
   // instead of a strip of ceiling.
   G.player.pitch = -0.08;
 }
-/**
- * Put the object behind a witnessed tell into the world: the doll the ghost manifests,
- * the candle it puts out, the ball it pushes.
- */
-function spawnWitnessProp(kind: string, pos?: Vec3): void {
-  const factories = G.propFactories;
-  if (!factories || !pos) return;
-  const id =
-    kind === 'ghostDoll'
-      ? 'doll'
-      : kind === 'ghostCandle'
-        ? 'candle'
-        : kind === 'ghostBall'
-          ? 'ball'
-          : null;
-  if (!id) return;
-  const make = factories[id];
-  if (!make) return;
-  const prop = make();
-  prop.setPosition(pos);
-  // A candle has a body that stays when its flame goes out, so it is lit
-  // through its own setLit(): the wax, dish and wick are there from the
-  // start, and the flame catches over the fade-in.
-  const candle = prop as SpawnableProp & { setLit?: (v: number) => void };
-  if (typeof candle.setLit === 'function') {
-    candle.setLit(0);
-  } else {
-    prop.setPresence(0);
-  }
-  G.render?.scene.add(prop.group);
-  G.liveProps.push({
-    prop,
-    life: 0,
-    hold: id === 'doll' ? 25 : id === 'candle' ? 12 : 20,
-    fadeIn: 0.8,
-    target: 1,
-  });
-}
-
-/** Fade the witnessed props in and out over their life. */
-function updateWitnessProps(dt: number): void {
-  for (let i = G.liveProps.length - 1; i >= 0; i--) {
-    const entry = G.liveProps[i];
-    entry.life += dt;
-    let presence = 0;
-    if (entry.life < entry.fadeIn) {
-      presence = entry.life / Math.max(0.01, entry.fadeIn);
-    } else if (entry.life < entry.fadeIn + entry.hold) {
-      presence = entry.target;
-    } else {
-      const out = (entry.life - entry.fadeIn - entry.hold) / 1.5;
-      presence = Math.max(0, entry.target * (1 - out));
-    }
-    // A candle's body is not what goes out: only its flame and the light it
-    // casts gutter away, so a snuffed candle stays in the room as dark wax
-    // and wick rather than vanishing with its glow.
-    const candle = entry.prop as SpawnableProp & {
-      setLit?: (v: number) => void;
-      flicker?: (t: number) => void;
-    };
-    if (typeof candle.setLit === 'function') {
-      candle.setLit(presence);
-      // The flame breathes every frame; entry.life is this candle's clock.
-      candle.flicker?.(entry.life);
-    } else {
-      entry.prop.setPresence(presence);
-    }
-    if (entry.life > entry.fadeIn + entry.hold + 1.5) {
-      G.render?.scene.remove(entry.prop.group);
-      entry.prop.dispose();
-      G.liveProps.splice(i, 1);
-    }
-  }
-}
-
 function addExteriorGround(): void {
   const scene = G.render?.scene;
   const bounds = G.level?.bounds;
@@ -4328,7 +4260,7 @@ function frame(now: number): void {
   // Only the nearest room lights are lit. Every extra light costs a shading
   // pass per pixel, and a building has a lot of them.
   cullLights();
-  updateWitnessProps(dt);
+  updateWitnessProps({ scene: G.render?.scene, liveProps: G.liveProps }, dt);
 
   // The menu shows the building itself: the framed room, drifting a
   // little around the corner it was framed from.

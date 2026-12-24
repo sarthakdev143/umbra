@@ -137,6 +137,22 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(evidenceDecalsSrc),
 );
 
+/* ---------------------------------- the extracted witness-prop seam stays out */
+
+const witnessProps = await import('../src/game/witness-props.js');
+const witnessPropsSrc = readFileSync(
+  repoPath('src', 'game', 'witness-props.ts'),
+  'utf8',
+);
+check(
+  'the witness-prop seam is its own module, imported by the host, with no path back',
+  typeof witnessProps.spawnWitnessProp === 'function' &&
+    typeof witnessProps.updateWitnessProps === 'function' &&
+    /from ['"]\.\/game\/witness-props(?:\.js)?['"]/.test(source) &&
+    !/function (?:spawnWitnessProp|updateWitnessProps)\b/.test(source) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(witnessPropsSrc),
+);
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();
