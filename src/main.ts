@@ -15,14 +15,7 @@ import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
-import {
-  FloorPlanMap,
-  floorName,
-  ghostSightingMarker,
-  type GhostSighting,
-  type MapMarker,
-  type PlanLevel,
-} from './ui/map';
+import { FloorPlanMap, type PlanLevel } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
 import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
@@ -64,6 +57,7 @@ import {
   updateRemoteAvatars,
   type RemoteAvatarsView,
 } from './game/remote-avatars';
+import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -3348,80 +3342,6 @@ function updatePerf(now: number): void {
   G.ui?.setPerf(formatPerf(perfMeter.latestReading(), FRAME_BUDGET));
 }
 
-/**
- * The floor plan.
- *
- * The plan opens with M and stays open while the investigator moves, so it
- * is a tool rather than a picture. It shows the floor the investigator is
- * on, the truck, the rest of the team, the ghost while it can be seen and
- * the objective that has been placed in the building.
- */
-/** Where this investigator last saw the ghost, and when. */
-let ghostSighting: GhostSighting | null = null;
-
-function updateFloorPlan(): void {
-  const map = G.map;
-  if (!map) return;
-  if (G.input.consumePress('KeyM')) {
-    if (G.phase === 'in_game') {
-      const open = !(G.ui?.isMapOpen() ?? false);
-      G.ui?.setMapOpen(open);
-      // The plan is read with the mouse, so it takes the pointer back.
-      if (open) G.input.releaseLock();
-      else G.input.requestLock();
-    } else {
-      G.ui?.toast(t('toast.planDuringContract'));
-    }
-  }
-  // Remember sightings even while the plan is shut: the mark is where
-  // this investigator last saw the ghost, not where the host can see it.
-  const seenGhost = G.ghostState;
-  if (seenGhost?.visible) {
-    ghostSighting = { pos: { ...seenGhost.pos }, at: performance.now() };
-  } else if (!seenGhost) {
-    ghostSighting = null;
-  }
-  if (!G.ui?.isMapOpen()) return;
-
-  const markers: MapMarker[] = [];
-  const player = G.player;
-  if (player) {
-    markers.push({ kind: 'player', pos: player.position, yaw: player.yaw });
-  }
-  // The rest of the team, so nobody gets left behind by accident.
-  for (const state of collectPlayerStates()) {
-    if (state.id === G.selfId) continue;
-    markers.push({ kind: 'ally', pos: state.pos });
-  }
-  // The ghost, where this investigator last saw it. The snapshot's
-  // visibility is computed against the host's own view, so the live
-  // position would hand every client the host's sightings; the frozen
-  // last-seen mark (and its recency window) is this client's knowledge.
-  const ghostMarker = ghostSightingMarker(ghostSighting, performance.now());
-  if (ghostMarker) markers.push(ghostMarker);
-  // The truck.
-  const van = G.level?.vanSpawn;
-  if (van) markers.push({ kind: 'van', pos: van });
-  // The objective that was placed in the building, but only once the
-  // investigator has it: the plan does not hand out where the bone is.
-  const item = G.objectives?.item;
-  if (item?.pos && G.objectives?.carrierId === G.selfId) {
-    markers.push({ kind: 'objective', pos: item.pos, label: G.objectiveKind });
-  }
-
-  const floor = player ? map.floorAt(player.position.y) : 0;
-  map.draw({ floor, markers });
-
-  const label = document.getElementById('map-summary');
-  if (label) {
-    const rooms = G.level?.rooms.filter((r) => (r.floor ?? 0) === floor).length ?? 0;
-    const floorLabel = floorName(floor);
-    label.textContent =
-      rooms === 1
-        ? t('map.summary.rooms.one', { floor: floorLabel })
-        : t('map.summary.rooms', { floor: floorLabel, rooms });
-  }
-}
 /** Reused merged light list for the sanity read; the reader keeps no reference. */
 const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
 
@@ -3519,6 +3439,34 @@ const ghostBeatView: GhostBeatView = {
   playerPosition: () => G.player?.position,
 };
 
+/**
+ * The host state the floor plan beat reads: every field is a live read or
+ * callback, so the plan follows the current level, investigator, sightings and
+ * objective while the map canvas and summary line stay in the host's DOM.
+ */
+const floorPlanView: FloorPlanView = {
+  map: () => G.map,
+  consumeMapPress: () => G.input.consumePress('KeyM'),
+  inGame: () => G.phase === 'in_game',
+  mapOpen: () => G.ui?.isMapOpen() ?? false,
+  setMapOpen: (open) => G.ui?.setMapOpen(open),
+  releasePointer: () => G.input.releaseLock(),
+  requestPointer: () => G.input.requestLock(),
+  toastPlanDuringContract: () => G.ui?.toast(t('toast.planDuringContract')),
+  player: () => G.player,
+  collectPlayers: collectPlayerStates,
+  selfId: () => G.selfId,
+  ghostState: () => G.ghostState,
+  objectives: () => G.objectives,
+  objectiveKind: () => G.objectiveKind,
+  level: () => G.level,
+  now: () => performance.now(),
+  setSummary: (text) => {
+    const label = document.getElementById('map-summary');
+    if (label) label.textContent = text;
+  },
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3542,7 +3490,7 @@ function frame(now: number): void {
   // delivers, so the ghost moves smoothly instead of jumping.
   G.session?.advance(dt);
   updateThePicture();
-  updateFloorPlan();
+  updateFloorPlan(floorPlanView);
   G.thrown?.update(dt);
   updateDoors(dt, G.player?.position);
 

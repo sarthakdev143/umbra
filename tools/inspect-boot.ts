@@ -22,6 +22,7 @@ import { createEconomy } from '../src/game/economy/index.js';
 import { GameSession } from '../src/game/session.js';
 import type { TeardownView } from '../src/game/teardown.js';
 import { t } from '../src/game/text/index.js';
+import { floorName } from '../src/ui/map.js';
 
 const failures: string[] = [];
 
@@ -669,6 +670,159 @@ check(
     'a dead investigator returns when the respawn timer elapses, never in challenge mode',
     respawned && respawns === 1 && player.dead,
     'respawns ' + respawns + ', dead ' + player.dead,
+  );
+}
+
+/* ------------------------------------- the extracted floor-plan seam stays out */
+
+const floorPlan = await import('../src/game/floor-plan-sync.js');
+const floorPlanSrc = readFileSync(
+  repoPath('src', 'game', 'floor-plan-sync.ts'),
+  'utf8',
+);
+check(
+  'the floor-plan seam is its own module, imported by the host, with no path back',
+  typeof floorPlan.updateFloorPlan === 'function' &&
+    /from ['"]\.\/game\/floor-plan-sync(?:\.js)?['"]/.test(source) &&
+    /updateFloorPlan\(floorPlanView\)/.test(source) &&
+    !/function updateFloorPlan\b/.test(source) &&
+    !/\bghostSighting\b/.test(source) &&
+    !/\bG\./.test(floorPlanSrc) &&
+    floorPlanSrc.includes('let ghostSighting: GhostSighting | null = null') &&
+    floorPlanSrc.includes('ghostSightingMarker(ghostSighting, view.now())') &&
+    floorPlanSrc.includes("markers.push({ kind: 'player'") &&
+    floorPlanSrc.includes("markers.push({ kind: 'ally'") &&
+    floorPlanSrc.includes("markers.push({ kind: 'van'") &&
+    floorPlanSrc.includes("kind: 'objective'") &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(floorPlanSrc),
+);
+
+{
+  type View = Parameters<typeof floorPlan.updateFloorPlan>[0];
+  type State = Parameters<NonNullable<ReturnType<View['map']>>['draw']>[0];
+  const draws: State[] = [];
+  const summaries: string[] = [];
+  let open = false;
+  let inGame = true;
+  let presses = 0;
+  let pointer = '';
+  let toasts = 0;
+  let now = 1000;
+  let ghost: { visible?: boolean; pos: { x: number; y: number; z: number } } | null = {
+    visible: true,
+    pos: { x: 1, y: 4, z: 2 },
+  };
+  let carrierId: string | null = 'me';
+  const player = { position: { x: 0, y: 4, z: 0 }, yaw: 0.5 };
+  const level = {
+    vanSpawn: { x: 9, y: 0, z: 9 },
+    rooms: [{ floor: 1 }, { floor: 1 }, { floor: 0 }],
+  };
+  const view: View = {
+    map: () => ({
+      floorAt: (y) => (y >= 3 ? 1 : 0),
+      draw: (state) => {
+        draws.push(state);
+      },
+    }),
+    consumeMapPress: () => {
+      if (presses === 0) return false;
+      presses--;
+      return true;
+    },
+    inGame: () => inGame,
+    mapOpen: () => open,
+    setMapOpen: (value) => {
+      open = value;
+    },
+    releasePointer: () => {
+      pointer = 'release';
+    },
+    requestPointer: () => {
+      pointer = 'request';
+    },
+    toastPlanDuringContract: () => {
+      toasts++;
+    },
+    player: () => player,
+    collectPlayers: () => [
+      { id: 'me', pos: { x: 0, y: 4, z: 0 } },
+      { id: 'ally', pos: { x: 2, y: 4, z: 2 } },
+    ],
+    selfId: () => 'me',
+    ghostState: () => ghost,
+    objectives: () => ({
+      item: { pos: { x: 5, y: 4, z: 6 } },
+      carrierId,
+    }),
+    objectiveKind: () => 'bone',
+    level: () => level,
+    now: () => now,
+    setSummary: (text) => {
+      summaries.push(text);
+    },
+  };
+  floorPlan.updateFloorPlan(view);
+  const closed = draws.length === 0 && summaries.length === 0;
+  ghost.visible = false;
+  ghost.pos = { x: 99, y: 4, z: 99 };
+  open = true;
+  now = 1001;
+  floorPlan.updateFloorPlan(view);
+  const kinds = draws[0]?.markers.map((m) => m.kind).join(',');
+  const ghostMark = draws[0]?.markers.find((m) => m.kind === 'ghost');
+  check(
+    'the floor plan remembers a closed sighting, then draws player, ally, ghost, van, objective on the right floor',
+    closed &&
+      kinds === 'player,ally,ghost,van,objective' &&
+      draws[0]?.floor === 1 &&
+      ghostMark?.pos.x === 1 &&
+      draws[0]?.markers[0]?.yaw === 0.5 &&
+      draws[0]?.markers[4]?.label === 'bone' &&
+      summaries[0] === t('map.summary.rooms', { floor: floorName(1), rooms: 2 }),
+    kinds + ' / ' + String(summaries[0]),
+  );
+
+  carrierId = 'other';
+  draws.length = 0;
+  now = 5002;
+  floorPlan.updateFloorPlan(view);
+  const noObjective = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'a stale ghost mark and a bone carried by someone else stay off the plan',
+    noObjective === 'player,ally,van',
+    noObjective ?? 'no draw',
+  );
+
+  ghost = null;
+  floorPlan.updateFloorPlan(view);
+  now = 5005;
+  ghost = { visible: false, pos: { x: 7, y: 4, z: 7 } };
+  draws.length = 0;
+  floorPlan.updateFloorPlan(view);
+  const cleared = draws[0]?.markers.map((m) => m.kind).join(',');
+  check(
+    'a missing ghost snapshot clears the last sighting',
+    cleared === 'player,ally,van',
+    cleared ?? 'no draw',
+  );
+
+  presses = 1;
+  inGame = true;
+  open = false;
+  pointer = '';
+  floorPlan.updateFloorPlan(view);
+  const opened = open && pointer === 'release';
+  presses = 1;
+  floorPlan.updateFloorPlan(view);
+  const shut = !open && pointer === 'request';
+  inGame = false;
+  presses = 1;
+  floorPlan.updateFloorPlan(view);
+  check(
+    'M toggles the plan with the pointer lock and is refused outside a contract',
+    opened && shut && toasts === 1 && open === false && pointer === 'request',
+    [opened, shut, toasts, open, pointer].join(' / '),
   );
 }
 
