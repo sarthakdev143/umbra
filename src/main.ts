@@ -38,13 +38,10 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import {
-  equipmentContext,
-  equipmentContextAt,
-  type EquipmentContextView,
-} from './game/equipment-context';
+import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
+import { updateBotFrame, type BotFrameView } from './game/bot-frame';
 import {
   collectPlayerStates as collectPlayerStatesFrom,
   type PlayerStatesView,
@@ -3414,56 +3411,6 @@ function updateFloorPlan(): void {
         : t('map.summary.rooms', { floor: floorLabel, rooms });
   }
 }
-/**
- * Per-frame scratch for the bot loop and the sanity light read. Both are
- * filled and consumed synchronously inside frame(): the bot behaviour
- * copies what it keeps (level, carrying, the smudge anchor) and reads
- * the rest only during its update, and lightLevelAt keeps no reference
- * to its list. So one context object serves every bot every frame
- * instead of a fresh literal, four closures, and a fresh teammate
- * snapshot per bot. The loop sets currentBot before each bot's
- * tick/update and clears it after (behaviour calls the delegating
- * closures only inside that update); useTool alone is rebuilt per bot
- * because it captures that bot's own kit.
- */
-const FALLBACK_VAN_POS: Vec3 = { x: 0, y: 1, z: 0 };
-const EMPTY_TOOLS: readonly string[] = [];
-let currentBot: BotController | null = null;
-const botRestoreSanity = (amount: number): boolean =>
-  currentBot !== null && currentBot.restoreSanity(amount);
-const botTeammates: Vec3[] = [];
-const botCtxScratch = {
-  level: G.level,
-  dt: 0,
-  ghostPos: G.ghostState?.pos ?? null,
-  ghostBlinded: G.ghostState?.mode === 'frozen',
-  ghostMode: G.ghostState?.mode,
-  ghostVisible: false,
-  noMedication: G.profile?.noMedication ?? false,
-  lastGhostPos: G.lastGhostPos,
-  contractComplete: false,
-  vanPos: FALLBACK_VAN_POS,
-  findPath: (nav: unknown, from: Vec3, to: Vec3) =>
-    G.levelGen?.findPath(nav as never, from, to) ?? null,
-  random: () => G.session?.rng.next() ?? Math.random(),
-  useTool: (
-    _toolId: string,
-  ):
-    | boolean
-    | {
-        evidence?: string;
-        tool?: string;
-        value?: number | string;
-        unreliable?: boolean;
-        recorded?: boolean;
-      } => false,
-  say: (text: string): void => {
-    if (currentBot) G.session?.chat(text, currentBot.id);
-  },
-  carrying: null as string | null,
-  tools: EMPTY_TOOLS,
-  teammatePositions: botTeammates,
-};
 /** Reused merged light list for the sanity read; the reader keeps no reference. */
 const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
 
@@ -3502,6 +3449,28 @@ const framePartsView: FramePartsView = {
   inGame: () => G.phase === 'in_game',
   objectiveComplete,
   reportObjective,
+};
+
+/** The host state the bot loop reads: live reads and session sinks. */
+const botFrameView: BotFrameView = {
+  bots: () => G.bots,
+  botEquipment: () => G.botEquipment,
+  equipment: () => G.equipment,
+  equipmentView: () => equipmentView,
+  level: () => G.level as unknown as LevelData,
+  findPath: (nav, from, to) => G.levelGen?.findPath(nav as never, from, to) ?? null,
+  random: sharedRandom,
+  ghostState: () => G.ghostState,
+  noMedication: () => G.profile?.noMedication ?? false,
+  lastGhostPos: () => G.lastGhostPos,
+  contractComplete: () => G.contractComplete,
+  vanPos: () => G.level?.spawnPoints[0],
+  playerFlashlightOn: () => G.player?.flashlightOn === true,
+  evidenceKnown: (evidence) => G.evidenceDefs.some((e) => e.id === evidence),
+  recordEvidence: (evidence, tool, value, playerId, unreliable) => {
+    G.session?.recordEvidence(evidence, tool, value, playerId, unreliable);
+  },
+  chat: (text, playerId) => G.session?.chat(text, playerId),
 };
 
 function frame(now: number): void {
@@ -3752,90 +3721,7 @@ function frame(now: number): void {
       // bots' live state vectors, so a bot updated earlier in this loop
       // is seen at its new place through the same references.
       const botFrameStates = collectPlayerStates();
-      for (const bot of G.bots) {
-        const botEquipment = G.botEquipment.get(bot.id) ?? G.equipment;
-        currentBot = bot;
-        // The bots carry the torch the way the player does: whether it is
-        // lit is the player's business, so the beam that can hold a ghost
-        // is the player's beam and not a beam the team cannot switch off.
-        // A player who turns their torch off (F) releases every ghost the
-        // bots were holding, which is also what the capture script does
-        // when it needs the ghost to come.
-        bot.state.flashlightOn = G.player?.flashlightOn === true;
-        botEquipment?.tick(
-          dt,
-          equipmentContextAt(equipmentView, bot.state.pos, botRestoreSanity, bot.id),
-        );
-        // A bot uses a tool where it stands and records what it learns.
-        // This closure is rebuilt per bot because it captures that bot's
-        // own kit; everything else on the context is the shared scratch.
-        botCtxScratch.useTool = (toolId: string) => {
-          const eq = botEquipment;
-          if (!eq) return false;
-          // A pill puts the investigator who took it back on their feet.
-          // The team shares its kit, but not its nerves.
-          const reading = eq.use(
-            toolId,
-            equipmentContextAt(equipmentView, bot.state.pos, botRestoreSanity, bot.id),
-          );
-          if (!reading || reading.negative) return false;
-          // Only a reading the journal knows about is evidence. The bot is
-          // told WHICH reading was recorded (BotToolResult) so it can name
-          // the evidence and the room instead of filing a generic line.
-          if (!G.evidenceDefs.some((e) => e.id === reading.evidence)) {
-            return {
-              evidence: reading.evidence,
-              tool: reading.tool,
-              value: reading.value,
-              unreliable: reading.unreliable,
-              recorded: false,
-            };
-          }
-          G.session?.recordEvidence(
-            reading.evidence,
-            reading.tool,
-            reading.value,
-            bot.id,
-            reading.unreliable,
-          );
-          return {
-            evidence: reading.evidence,
-            tool: reading.tool,
-            value: reading.value,
-            unreliable: reading.unreliable,
-            recorded: true,
-          };
-        };
-        // Every field is overwritten before the update reads it; see the
-        // scratch declaration above frame() for why reuse is sound.
-        botCtxScratch.level = G.level;
-        botCtxScratch.dt = dt;
-        botCtxScratch.ghostPos = G.ghostState?.pos ?? null;
-        botCtxScratch.ghostBlinded = G.ghostState?.mode === 'frozen';
-        // Confirmed hunt/manifestation only: without these the bots cannot
-        // tell "it is hunting" from "something is close" and cry wolf.
-        botCtxScratch.ghostMode = G.ghostState?.mode;
-        botCtxScratch.ghostVisible = G.ghostState?.visible === true;
-        botCtxScratch.noMedication = G.profile?.noMedication ?? false;
-        botCtxScratch.lastGhostPos = G.lastGhostPos;
-        botCtxScratch.contractComplete = G.contractComplete;
-        botCtxScratch.vanPos = G.level?.spawnPoints[0] ?? FALLBACK_VAN_POS;
-        // What the bot is holding, and what it has to hand — from its
-        // own kit, not the host player's.
-        botCtxScratch.carrying = botEquipment?.carrying ?? 'flashlight';
-        botCtxScratch.tools = botEquipment?.inventory ?? EMPTY_TOOLS;
-        // Where the rest of the team is, so the bots can group up. The
-        // list comes from every investigator in the room, this bot
-        // included, so it is filtered: a bot that finds itself as its
-        // nearest teammate never regroups and pulls the whole team to
-        // its own room.
-        botTeammates.length = 0;
-        for (const state of botFrameStates) {
-          if (!state.dead && state.id !== bot.id) botTeammates.push(state.pos);
-        }
-        bot.update(dt, botCtxScratch);
-      }
-      currentBot = null;
+      updateBotFrame(botFrameView, botFrameStates, dt);
     }
 
     updateRemoteAvatars(dt);

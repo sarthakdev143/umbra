@@ -1121,8 +1121,9 @@ section("The bot kit, wired like a player's.");
   // no-ops. main.ts is the app entry and cannot be imported here, so this
   // pins the wiring by source proximity, like inspect-equipment does.
   const mainSource = readFileSync('src/main.ts', 'utf8');
-  const loopAt = mainSource.indexOf('G.botEquipment.get(bot.id)');
-  const loopRegion = loopAt >= 0 ? mainSource.slice(loopAt, loopAt + 2500) : '';
+  const botFrameSource = readFileSync('src/game/bot-frame.ts', 'utf8');
+  const loopAt = botFrameSource.indexOf('botEquipment().get(bot.id)');
+  const loopRegion = loopAt >= 0 ? botFrameSource.slice(loopAt, loopAt + 2500) : '';
   const ctxSource = mainSource.includes('function equipmentContextAt(')
     ? mainSource
     : readFileSync('src/game/equipment-context.ts', 'utf8');
@@ -1132,7 +1133,7 @@ section("The bot kit, wired like a player's.");
     'bots tick and use tools through their own equipment instance',
     loopRegion.includes('botEquipment?.tick') &&
       loopRegion.includes('const eq = botEquipment'),
-    'bot loop in main.ts',
+    'bot loop in bot-frame.ts',
   );
   check(
     'the bot equipment context reaches the wallet, the session and the ghost',
@@ -1180,13 +1181,16 @@ section("The bot kit, wired like a player's.");
     'restoreSanity callback in main.ts equipmentContext',
   );
   // The precise bot ctx fields at the botCtx construction site.
-  const botCtxAt = mainSource.indexOf('const botCtx');
-  const botCtxRegion = botCtxAt >= 0 ? mainSource.slice(botCtxAt, botCtxAt + 1200) : '';
+  const botCtxAt = botFrameSource.indexOf('botCtxScratch.level = view.level()');
+  const botCtxRegion =
+    botCtxAt >= 0 ? botFrameSource.slice(botCtxAt, botCtxAt + 1200) : '';
   check(
     'the bot context carries ghostBlinded and noMedication from the host',
-    botCtxRegion.includes("ghostBlinded: G.ghostState?.mode === 'frozen'") &&
-      botCtxRegion.includes('noMedication: G.profile?.noMedication'),
-    'botCtx construction in main.ts',
+    botCtxRegion.includes("botCtxScratch.ghostBlinded = ghost?.mode === 'frozen'") &&
+      botCtxRegion.includes('botCtxScratch.noMedication = view.noMedication()') &&
+      mainSource.includes('ghostState: () => G.ghostState') &&
+      mainSource.includes('noMedication: () => G.profile?.noMedication ?? false'),
+    'botCtx fill in bot-frame.ts fed by main view',
   );
   // Voice link failures surface once per episode from the net layer;
   // main's only job is naming the peer and the plain-word reason.

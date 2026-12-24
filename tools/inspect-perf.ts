@@ -2440,13 +2440,17 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     botStart,
     frameSlice.indexOf('updateRemoteAvatars(dt);', botStart),
   );
+  const botFrameSrc = readFileSync(repoPath('src', 'game', 'bot-frame.ts'), 'utf8');
+  const updateAt = botFrameSrc.indexOf('export function updateBotFrame(');
+  const updateSlice = updateAt >= 0 ? botFrameSrc.slice(updateAt) : '';
   const collectCalls = botSlice.split('collectPlayerStates()').length - 1;
   check(
     'the bot loop reuses one context and one snapshot per frame',
     collectCalls === 1 &&
-      botSlice.includes('bot.update(dt, botCtxScratch)') &&
-      !botSlice.includes('const botCtx = {') &&
-      botSlice.includes('botTeammates.length = 0'),
+      botSlice.includes('updateBotFrame(botFrameView, botFrameStates, dt)') &&
+      updateSlice.includes('bot.update(dt, botCtxScratch)') &&
+      !updateSlice.includes('const botCtx = {') &&
+      updateSlice.includes('botTeammates.length = 0'),
     `${collectCalls} collectPlayerStates() call(s) in the bot loop, scratch context reused`,
   );
   check(
@@ -2519,6 +2523,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   // The director/objectives fill moved to the frame-parts seam; the
   // scratch-reuse pins follow it there. main stays pinned to CALL it.
   const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const botFrameSrc = readFileSync(repoPath('src', 'game', 'bot-frame.ts'), 'utf8');
   const framePartsSrc = readFileSync(repoPath('src', 'game', 'frame-parts.ts'), 'utf8');
   const framePartsStart = framePartsSrc.indexOf('export function updateFrameParts(');
   const frameSlice = framePartsSrc.slice(framePartsStart);
@@ -2545,7 +2550,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     equipAtSlice.includes('return equipmentCtxAtScratch') &&
       equipAtSlice.includes('equipmentCtxAtScratch.playerId =') &&
       !equipAtSlice.includes('hasLineOfSight(pos, to)') &&
-      mainSrc.includes('equipmentContextAt(equipmentView') &&
+      botFrameSrc.includes('equipmentContextAt(equipmentView') &&
       !mainSrc.includes('function equipmentContextAt('),
     'one scratch context serves every bot tick/use; lineOfSight reads the current position field; host calls the extracted module',
   );

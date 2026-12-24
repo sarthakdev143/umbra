@@ -245,6 +245,27 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(framePartsSrc),
 );
 
+/* ------------------------------------- the extracted bot-frame seam stays out */
+
+const botFrame = await import('../src/game/bot-frame.js');
+const botFrameSrc = readFileSync(repoPath('src', 'game', 'bot-frame.ts'), 'utf8');
+check(
+  'the bot-frame seam is its own module, imported by the host, with no path back',
+  typeof botFrame.updateBotFrame === 'function' &&
+    /from ['"]\.\/game\/bot-frame(?:\.js)?['"]/.test(source) &&
+    /updateBotFrame\(botFrameView,/.test(source) &&
+    !/function updateBotFrame\b/.test(source) &&
+    !/\bbotCtxScratch\b/.test(source) &&
+    !/\bbotTeammates\b/.test(source) &&
+    !/\bbotRestoreSanity\b/.test(source) &&
+    !/\bcurrentBot\b/.test(source) &&
+    !/\bG\./.test(botFrameSrc) &&
+    botFrameSrc.includes('const botCtxScratch') &&
+    botFrameSrc.includes('const botTeammates') &&
+    botFrameSrc.includes('const botRestoreSanity') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(botFrameSrc),
+);
+
 /* ------------------------------------- the extracted ghost-context seam stays out */
 
 const ghostContexts = await import('../src/game/ghost-context.js');
