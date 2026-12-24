@@ -57,13 +57,32 @@ function localBox(
 /** Width of a door jamb; the hinge sits just inside the left one. */
 const JAMB = 0.085;
 
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * Tints for the leaf's joinery. The whole leaf is one instanced geometry on
+ * the single `door` slot, so handles, hinges and panel mouldings are told
+ * apart by vertex colour (which multiplies the wood material) rather than by
+ * new material slots and draw calls.
+ */
+const LEAF_TINTS = {
+  core: new THREE.Color(0.5, 0.48, 0.46),
+  moulding: new THREE.Color(0.76, 0.74, 0.71),
+  field: new THREE.Color(0.9, 0.87, 0.84),
+  brass: new THREE.Color(2.3, 1.9, 1.15),
+  hinge: new THREE.Color(0.45, 0.44, 0.42),
+};
+
 /**
  * Hinge-local leaf geometries, one per leaf size.
  *
- * The leaf, its panels and its handle are one mesh built out from the hinge,
- * so turning the hinge swings the whole door as one piece. The handle is
- * painted with the leaf rather than carrying the metal material: a second
- * material would be a second draw call on every door in the building.
+ * The leaf is real joinery, not a slab: a recessed core behind stiles, rails
+ * and a centre muntin, four raised panels with a stepped field on both faces,
+ * lever handles on both faces and three hinge knuckles in the hinge gap. The
+ * whole assembly is one instanced mesh built out from the hinge, so turning
+ * the hinge swings it as one piece and every door of a size is one draw call.
  */
 const leafShapes = new Map<string, THREE.BufferGeometry>();
 
@@ -72,22 +91,97 @@ function leafShape(leafW: number, leafH: number): THREE.BufferGeometry {
   const cached = leafShapes.get(key);
   if (cached) return cached;
 
-  const slab = boxGeometry(leafW, leafH, 0.045);
-  slab.translate(leafW / 2, leafH / 2, 0);
-  const parts: { geo: THREE.BufferGeometry; color?: THREE.Color }[] = [{ geo: slab }];
-  const panelW = leafW - 0.16;
-  const panelH = leafH * 0.36;
-  for (const py of [leafH * 0.3, leafH * 0.68]) {
-    const panel = boxGeometry(panelW, panelH, 0.012);
-    panel.translate(leafW / 2, py, 0);
-    // The panels are a shade darker than the leaf, or the door reads as a
-    // flat slab of paint with no joinery on it.
-    parts.push({ geo: panel, color: new THREE.Color(0x8a8a8a) });
+  const parts: { geo: THREE.BufferGeometry; color?: THREE.Color }[] = [];
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    color?: THREE.Color,
+  ): void => {
+    const geo = boxGeometry(w, h, d);
+    geo.translate(x, y, z);
+    parts.push({ geo, color });
+  };
+
+  const stileW = clamp(leafW * 0.13, 0.07, 0.105);
+  const muntinW = 0.055;
+  const topRailH = 0.11;
+  const bottomRailH = clamp(leafH * 0.1, 0.16, 0.22);
+  const lockRailH = 0.13;
+  const lockY = leafH * 0.47;
+  const thickness = 0.045;
+  const cx = leafW / 2;
+
+  // Recessed core slab: the back of every panel opening.
+  addBox(leafW, leafH, 0.018, cx, leafH / 2, 0, LEAF_TINTS.core);
+  // Stiles, rails and the centre muntin stand proud of the core on both faces.
+  for (const x of [stileW / 2, leafW - stileW / 2]) {
+    addBox(stileW, leafH, thickness, x, leafH / 2, 0);
   }
-  const handle = new THREE.CylinderGeometry(0.016, 0.016, 0.11, 8);
-  handle.rotateX(Math.PI / 2);
-  handle.translate(leafW - 0.07, leafH * 0.45, 0.05);
-  parts.push({ geo: handle });
+  const railW = leafW - stileW * 2;
+  addBox(railW, topRailH, thickness, cx, leafH - topRailH / 2, 0);
+  addBox(railW, bottomRailH, thickness, cx, bottomRailH / 2, 0);
+  addBox(railW, lockRailH, thickness, cx, lockY, 0);
+  addBox(
+    muntinW,
+    leafH - topRailH - bottomRailH,
+    thickness,
+    cx,
+    (bottomRailH + (leafH - topRailH)) / 2,
+    0,
+  );
+
+  // Four raised panels with a stepped field; each box shows on both faces.
+  const colW = (railW - muntinW) / 2;
+  const rows = [
+    { y0: bottomRailH, y1: lockY - lockRailH / 2 },
+    { y0: lockY + lockRailH / 2, y1: leafH - topRailH },
+  ];
+  for (const colX of [stileW + colW / 2, leafW - stileW - colW / 2]) {
+    for (const row of rows) {
+      const cy = (row.y0 + row.y1) / 2;
+      const openH = row.y1 - row.y0;
+      const reveal = 0.014;
+      const mouldW = colW - reveal * 2;
+      const mouldH = openH - reveal * 2;
+      addBox(mouldW, mouldH, 0.024, colX, cy, 0, LEAF_TINTS.moulding);
+      addBox(mouldW - 0.05, mouldH - 0.05, 0.032, colX, cy, 0, LEAF_TINTS.field);
+    }
+  }
+
+  // Lever handles on both faces, on the lock stile at rail height.
+  const hx = leafW - stileW / 2;
+  const face = thickness / 2;
+  for (const side of [-1, 1]) {
+    const rose = new THREE.CylinderGeometry(0.03, 0.03, 0.01, 8);
+    rose.rotateX(Math.PI / 2);
+    rose.translate(hx, lockY, side * (face + 0.005));
+    parts.push({ geo: rose, color: LEAF_TINTS.brass });
+    const spindle = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 6);
+    spindle.rotateX(Math.PI / 2);
+    spindle.translate(hx, lockY, side * (face + 0.0275));
+    parts.push({ geo: spindle, color: LEAF_TINTS.brass });
+    // The lever lies along the face, pointing back toward the hinge.
+    addBox(
+      0.095,
+      0.018,
+      0.02,
+      hx - 0.038,
+      lockY,
+      side * (face + 0.048),
+      LEAF_TINTS.brass,
+    );
+  }
+
+  // Three hinge knuckles in the gap along the hinge edge.
+  for (const hy of [0.2, leafH / 2, leafH - 0.2]) {
+    const knuckle = new THREE.CylinderGeometry(0.012, 0.012, 0.1, 6);
+    knuckle.translate(-0.008, hy, 0);
+    parts.push({ geo: knuckle, color: LEAF_TINTS.hinge });
+  }
 
   const merged = mergeWorldGeometries(parts);
   leafShapes.set(key, merged);
@@ -102,7 +196,7 @@ function leafMatrixAt(door: DoorDef, angle: number): THREE.Matrix4 {
   return new THREE.Matrix4().compose(
     new THREE.Vector3(
       door.pos.x + hinge * cos,
-      door.pos.y + 0.01,
+      door.pos.y + 0.014,
       door.pos.z - hinge * sin,
     ),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(0, door.rotY + angle, 0)),
@@ -120,8 +214,9 @@ export const DOOR_SWING_SECONDS = 0.75;
 
 /**
  * How long a slammed door takes to shut, in seconds. A slam is a
- * jumpscare beat, not a swing: near-instant, but still eased so the
- * leaf does not teleport.
+ * jumpscare beat, not a swing: the leaf accelerates into the frame, hits
+ * hard at 80% of the beat, rebounds a few degrees and settles shut by the
+ * end of it.
  */
 export const DOOR_SLAM_SECONDS = 0.15;
 
@@ -143,7 +238,7 @@ export function buildDoor(
   const { centre, rotY, width, height, baseY } = placement;
   const frameT = WALL_THICKNESS + 0.05;
 
-  // Frame.
+  // Frame: two jambs and a head lining the opening through the wall.
   geo.add(
     'trim',
     localBox(
@@ -177,6 +272,52 @@ export function buildDoor(
   geo.add(
     'trim',
     localBox('trim', width, JAMB, frameT, 0, height - JAMB / 2, 0, rotY, centre, baseY),
+  );
+
+  // Architrave on both faces of the wall, casing the opening past the jambs.
+  const casing = 0.07;
+  const casingT = 0.02;
+  for (const side of [-1, 1]) {
+    const z = side * (WALL_THICKNESS / 2 + casingT / 2);
+    for (const sx of [-1, 1]) {
+      geo.add(
+        'trim',
+        localBox(
+          'trim',
+          casing,
+          height + casing,
+          casingT,
+          sx * (width / 2 + casing / 2),
+          (height + casing) / 2,
+          z,
+          rotY,
+          centre,
+          baseY,
+        ),
+      );
+    }
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        width + casing * 2,
+        casing,
+        casingT,
+        0,
+        height + casing / 2,
+        z,
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
+  }
+
+  // Threshold strip across the foot of the doorway.
+  geo.add(
+    'trim',
+    localBox('trim', width, 0.012, frameT, 0, 0.006, 0, rotY, centre, baseY),
+    new THREE.Color(0.72, 0.7, 0.66),
   );
 
   // Leaf, hinged on the left jamb: an open door stands ajar, a closed one sits
@@ -438,10 +579,29 @@ export function toggleDoor(door: DoorDef): boolean {
 }
 
 /**
- * Advances every swinging door toward its target with a smoothstep
- * ease over DOOR_SWING_SECONDS, writing instance matrices only for
- * doors still moving. Settled doors are dropped from the set and
- * never touched again until swung.
+ * Eased fraction of the way from `from` to `target` for the current swing.
+ *
+ * A normal swing is a cubic ease-in-out: the leaf starts from rest and
+ * settles without a jolt. A closing slam accelerates into the frame, reaches
+ * the stop at 80% of the beat, rebounds a few degrees and settles by the end,
+ * so the impact reads even at DOOR_SLAM_SECONDS. Both end on the exact target.
+ */
+function swingFraction(state: DoorState): number {
+  const k = Math.min(1, state.elapsed / (state.duration ?? DOOR_SWING_SECONDS));
+  const slam = state.duration <= DOOR_SLAM_SECONDS + 1e-6 && state.target < state.from;
+  if (!slam) {
+    return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  }
+  const impact = 0.8;
+  if (k <= impact) return Math.pow(k / impact, 2.2);
+  const since = (k - impact) / (1 - impact);
+  return 1 - 0.06 * Math.sin(Math.PI * since);
+}
+
+/**
+ * Advances every swinging door toward its target (see swingFraction),
+ * writing instance matrices only for doors still moving. Settled doors are
+ * dropped from the set and never touched again until swung.
  */
 export function updateDoors(dt: number, playerPos?: Vec3): void {
   // Proximity pass (local visual only): the local player's approach may
@@ -484,10 +644,9 @@ export function updateDoors(dt: number, playerPos?: Vec3): void {
       continue;
     }
     state.elapsed += dt;
-    const k = Math.min(1, state.elapsed / (state.duration ?? DOOR_SWING_SECONDS));
-    const eased = k * k * (3 - 2 * k);
+    const eased = swingFraction(state);
     state.angle = state.from + (state.target - state.from) * eased;
-    if (k >= 1) {
+    if (state.elapsed >= (state.duration ?? DOOR_SWING_SECONDS)) {
       state.angle = state.target;
       swingingDoors.delete(door);
     }
@@ -639,7 +798,7 @@ function buildView(
   }
 }
 
-/** Builds a window frame, glass and sill. The glass gets a collider. */
+/** Builds a window frame, cross muntins, dark glass, architrave and sill. The glass gets a collider. */
 export function buildWindow(
   geo: GeoBuilder,
   placement: OpeningPlacement,
@@ -647,9 +806,31 @@ export function buildWindow(
   outward: { x: number; z: number } = { x: 0, z: 1 },
 ): void {
   const { centre, rotY, width, height, sill, baseY } = placement;
-  const frameT = WALL_THICKNESS + 0.06;
-  const bar = 0.055;
+  const frameT = WALL_THICKNESS + 0.02;
+  const bar = 0.06;
+  const casing = 0.085;
+  const casingT = 0.02;
+  const muntin = 0.032;
+  const muntinT = 0.04;
 
+  // Outer frame: jambs, head and bottom rail spanning the wall thickness.
+  for (const sx of [-1, 1]) {
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        bar,
+        height,
+        frameT,
+        sx * (width / 2 - bar / 2),
+        sill + height / 2,
+        0,
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
+  }
   geo.add(
     'trim',
     localBox('trim', width, bar, frameT, 0, sill + bar / 2, 0, rotY, centre, baseY),
@@ -669,14 +850,19 @@ export function buildWindow(
       baseY,
     ),
   );
+
+  // Cross muntins dividing the glass into four panes.
+  const innerW = width - bar * 2;
+  const innerH = height - bar * 2;
+  const transomY = sill + bar + innerH * 0.52;
   geo.add(
     'trim',
     localBox(
       'trim',
-      bar,
-      height,
-      frameT,
-      -width / 2 + bar / 2,
+      muntin,
+      innerH,
+      muntinT,
+      0,
       sill + height / 2,
       0,
       rotY,
@@ -686,42 +872,16 @@ export function buildWindow(
   );
   geo.add(
     'trim',
-    localBox(
-      'trim',
-      bar,
-      height,
-      frameT,
-      width / 2 - bar / 2,
-      sill + height / 2,
-      0,
-      rotY,
-      centre,
-      baseY,
-    ),
-  );
-  // Central mullion.
-  geo.add(
-    'trim',
-    localBox(
-      'trim',
-      0.035,
-      height - bar * 2,
-      frameT * 0.7,
-      0,
-      sill + height / 2,
-      0,
-      rotY,
-      centre,
-      baseY,
-    ),
+    localBox('trim', innerW, muntin, muntinT, 0, transomY, 0, rotY, centre, baseY),
   );
 
-  // Glass.
+  // Dark glass: still translucent so the view behind it reads through, but
+  // tinted down toward night glass.
   const glass = localBox(
     'glass',
-    width - bar * 2,
-    height - bar * 2,
-    0.016,
+    innerW,
+    innerH,
+    0.014,
     0,
     sill + height / 2,
     0,
@@ -729,12 +889,77 @@ export function buildWindow(
     centre,
     baseY,
   );
-  geo.add('glass', glass);
+  geo.add('glass', glass, new THREE.Color(0.62, 0.68, 0.76));
 
-  // Interior sill board.
+  // Which wall face is the room: the side the world beyond is not on.
+  const outZ = outward.x * Math.sin(rotY) + outward.z * Math.cos(rotY);
+  const inside = outZ >= 0 ? -1 : 1;
+
+  // Interior sill board over the opening, and the apron under it.
+  const wallFace = WALL_THICKNESS / 2;
   geo.add(
     'trim',
-    localBox('trim', width + 0.12, 0.05, 0.2, 0, sill - 0.025, 0, rotY, centre, baseY),
+    localBox(
+      'trim',
+      width + 0.18,
+      0.045,
+      0.2,
+      0,
+      sill - 0.0225,
+      inside * (wallFace + 0.05),
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      width + casing * 2,
+      0.055,
+      0.018,
+      0,
+      sill - 0.0725,
+      inside * (wallFace + 0.009),
+      rotY,
+      centre,
+      baseY,
+    ),
+  );
+
+  // Interior architrave: side casings running up to the head casing.
+  for (const sx of [-1, 1]) {
+    geo.add(
+      'trim',
+      localBox(
+        'trim',
+        casing,
+        height + casing,
+        casingT,
+        sx * (width / 2 + casing / 2),
+        sill + (height + casing) / 2,
+        inside * (wallFace + casingT / 2),
+        rotY,
+        centre,
+        baseY,
+      ),
+    );
+  }
+  geo.add(
+    'trim',
+    localBox(
+      'trim',
+      width + casing * 2,
+      casing,
+      casingT,
+      0,
+      sill + height + casing / 2,
+      inside * (wallFace + casingT / 2),
+      rotY,
+      centre,
+      baseY,
+    ),
   );
 
   // The world beyond the window.

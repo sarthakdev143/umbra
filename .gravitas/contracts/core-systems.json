@@ -234,6 +234,14 @@
     {
       "id": "AC-058",
       "statement": "A remote investigator is a person, not a capsule: jointed limbs, jacket, kit, head with hair, and a torch whose lens follows the flashlight state - same API, within triangle budget."
+    },
+    {
+      "id": "AC-059",
+      "statement": "Every generated building can be entered: the entrance room front wall always carries its door, even when a corridor wraps in front of the room."
+    },
+    {
+      "id": "AC-060",
+      "statement": "Doors and windows read as joinery: panelled leaves, handles, hinges, casings and muntined glass, inside draw/triangle budgets, with door collision law unchanged (visual-only per ruling)."
     }
   ],
   "non_goals": [
@@ -773,6 +781,12 @@
       "command": ["node", "tools/run-inspect.mjs", "tools/inspect-avatar.ts"],
       "criterion_ids": ["AC-058"],
       "timeout": 600
+    },
+    {
+      "id": "VAL-051",
+      "command": ["node", "tools/run-inspect.mjs", "tools/inspect-doors.ts"],
+      "criterion_ids": ["AC-060"],
+      "timeout": 600
     }
   ],
   "required_validators": [
@@ -825,7 +839,8 @@
     "VAL-047",
     "VAL-048",
     "VAL-049",
-    "VAL-050"
+    "VAL-050",
+    "VAL-051"
   ],
   "completion_requirements": [
     "Every acceptance criterion has a fresh passing validator bound to this contract digest.",
