@@ -2547,10 +2547,25 @@ try {
   let toolKeyPressed = false;
   let carryingOk = false;
   if (inGame) {
-    const inventory = await coopAsk(guestPage, 'guest inventory', () =>
-      (window.__umbra?.G?.equipment?.inventory ?? []).slice(),
-    );
-    const slots = Array.isArray(inventory) ? inventory : [];
+    // Poll, do not ask once: coopEval races a 30 s timeout, and under two
+    // software-rendered contexts the guest main thread can starve past it
+    // while its loadout lands (CI 51566285418: the inventory ask timed out,
+    // no tool was ever selected, and the shot failed its subject check even
+    // though the guest avatar stood in frame). The poll ends only at a real
+    // non-empty loadout or the pose budget; the tool assertions below are
+    // unchanged.
+    let slots = [];
+    const inventoryDeadline = Date.now() + COOP_POSE_MS;
+    while (Date.now() < inventoryDeadline) {
+      const inventory = await coopAsk(guestPage, 'guest inventory', () =>
+        (window.__umbra?.G?.equipment?.inventory ?? []).slice(),
+      );
+      if (Array.isArray(inventory) && inventory.length > 0) {
+        slots = inventory;
+        break;
+      }
+      await wait(2000);
+    }
     const preferred = ['emf', 'camera', 'spiritbox', 'thermometer'];
     toolId =
       preferred.find((id) => slots.includes(id)) ??
