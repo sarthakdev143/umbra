@@ -39,12 +39,15 @@ const GHOST_GAME_SECONDS = 20;
 /**
  * The wall-clock backstop for that wait.
  *
- * Twenty frames a game second is the worst case: a machine that draws one
- * frame a second. The backstop is what stops a stalled renderer from waiting
- * for ever, and it is only ever reached when the ghost is never going to
- * manifest.
+ * Thirty frames a game second: the dt clamp (0.05 s) makes a game second
+ * cost twenty frames, and the software renderer draws about one frame a
+ * second, so a game second costs roughly twenty wall seconds — with
+ * margin, because at 0.9 fps the old twenty-per-second factor gave the
+ * 20 s budget only ~400 s against ~444 s needed (CI 51589377033). The
+ * backstop is what stops a stalled renderer from waiting for ever, and
+ * it is only ever reached when the ghost is never going to manifest.
  */
-const GHOST_WALL_MS = GHOST_GAME_SECONDS * 20_000;
+const GHOST_WALL_MS = GHOST_GAME_SECONDS * 30_000;
 
 /**
  * How dark the torch-off room has to be, as mean 0..255 luma over the frame.
@@ -607,12 +610,27 @@ const waitForGhost = async (label, gameBudget, wallCeiling) => {
       }
       if (!body.visible) return { why: 'the ghost body is not being drawn' };
       camera.updateMatrixWorld();
+      body.updateMatrixWorld(true);
       let inFrame = false;
+      // Project each mesh's geometry bounding-box centre, not its object
+      // origin: every ghost mesh sits at the group origin (the feet) with
+      // the silhouette baked into vertices, while the camera aims at the
+      // floating body's centre ~0.93 m higher (see the staging below), so
+      // the origins project below the gate at every radius and the wait
+      // could never pass (CI 51589377033: feet NDC y -0.506 at r=2.6,
+      // bbox centre +0.037).
       body.traverse((o) => {
-        if (!o.isMesh) return;
-        const p = o.getWorldPosition(o.position.clone());
-        if (p.distanceTo(camera.position) > 4) return;
-        const v = p.clone().project(camera);
+        if (!o.isMesh || !o.geometry) return;
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        const bb = o.geometry.boundingBox;
+        if (!bb) return;
+        const c = bb.min
+          .clone()
+          .add(bb.max)
+          .multiplyScalar(0.5)
+          .applyMatrix4(o.matrixWorld);
+        if (c.distanceTo(camera.position) > 4) return;
+        const v = c.clone().project(camera);
         if (Math.abs(v.x) <= 0.35 && Math.abs(v.y) <= 0.35) inFrame = true;
       });
       return {
@@ -636,6 +654,11 @@ const waitForGhost = async (label, gameBudget, wallCeiling) => {
         'the ghost was still ' +
         (now?.mode ?? 'unknown') +
         (now?.frozenBy ? ', held by the ' + now.frozenBy : '') +
+        ', visible ' +
+        (now?.visible === true) +
+        ', inFrame ' +
+        (now?.inFrame === true) +
+        (now?.why ? ' (' + now.why + ')' : '') +
         ', after ' +
         played.toFixed(1) +
         ' s of game time';
