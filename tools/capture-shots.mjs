@@ -747,6 +747,210 @@ await subject(
 await overlayToast('01-menu');
 await shot('menu');
 
+/**
+ * The menu as a store-page hero: the building, its grounds, the van parked
+ * outside and the moon, all in one frame with the wordmark still readable.
+ *
+ * The menu camera is exposed on G.menuCam and the lobby loop drifts around
+ * it every frame; the hero pose replaces it for this shot (explicit number
+ * 18, so the auto-numbered shots and 14-17 keep their files) and is put back
+ * right after so the lobby keeps its room framing. If menuCam is ever not
+ * exposed the capture leaves the camera on its own drift frame instead of
+ * teleporting. The picture is taken whatever the in-page checks say, and
+ * every missed subject is a named missing subject.
+ */
+const MENU_HERO_POSE = {
+  x: -16,
+  y: 1.7,
+  z: -1,
+  yaw: (-96.5 * Math.PI) / 180,
+  pitch: (26.5 * Math.PI) / 180,
+};
+const menuHeroFail = (what, why) => {
+  const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
+  missingSubjects.push(said);
+  note(said);
+};
+const menuHero = await ask(
+  'the 18-menu-hero frame',
+  async (pose) => {
+    const G = window.__umbra?.G;
+    const render = G?.render;
+    const camera = render?.camera;
+    const scene = render?.scene;
+    const level = G?.menuLevel;
+    const out = {
+      placed: false,
+      menuCam: !!(G?.menuCam && typeof G.menuCam === 'object'),
+      building: { present: false, why: 'the menu building is not there' },
+      van: { present: false, inFrame: false, why: 'the van is not there' },
+      moon: { present: false, why: 'the moon is not there' },
+      wordmark: { present: false, why: '', text: '', rect: null },
+      toast: { present: false, shown: false, overlap: false, text: '', rect: null },
+    };
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const box = (r) => ({
+      left: Math.round(r.left),
+      top: Math.round(r.top),
+      right: Math.round(r.right),
+      bottom: Math.round(r.bottom),
+    });
+    if (G && render && camera && scene) {
+      if (G.menuCam && typeof G.menuCam === 'object') {
+        window.__menuHeroPrev = { cam: { ...G.menuCam }, time: G.menuTime };
+        Object.assign(G.menuCam, pose);
+        G.menuTime = 0;
+        out.placed = true;
+        // One rendered frame so the lobby loop applies the pose before measuring.
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      }
+      camera.updateMatrixWorld(true);
+      const group = level?.group;
+      const wall = group?.getObjectByName('level:wall');
+      if (!level || !group) {
+        out.building.why = 'there is no menu level';
+      } else if (
+        group.parent !== scene ||
+        scene.getObjectByName('level:wall') !== wall
+      ) {
+        out.building.why = 'the menu level is not in the scene';
+      } else if (!wall || !wall.isMesh) {
+        out.building.why = 'the menu level has no level:wall mesh';
+      } else {
+        out.building.present = true;
+      }
+      const spawn = level?.vanSpawn;
+      const van = group?.getObjectByName('level:van');
+      if (!spawn || !van) {
+        out.van.why = 'the menu level has no level:van or vanSpawn';
+      } else if (!van.visible) {
+        out.van.why = 'level:van is hidden';
+      } else if (!van.getObjectByName('level:van:body')) {
+        out.van.why = 'level:van has no body mesh';
+      } else {
+        out.van.present = true;
+        van.updateMatrixWorld(true);
+        const centre = camera.position
+          .clone()
+          .set(spawn.x, spawn.y + 1, spawn.z)
+          .project(camera);
+        out.van.ndc = [r3(centre.x), r3(centre.y), r3(centre.z)];
+        out.van.inFrame =
+          Math.abs(centre.x) <= 0.9 &&
+          Math.abs(centre.y) <= 0.9 &&
+          centre.z > -1 &&
+          centre.z <= 1;
+        if (!out.van.inFrame) {
+          out.van.why = 'vanSpawn centre projects to NDC ' + out.van.ndc.join(', ');
+        }
+      }
+      const moon = scene.getObjectByName('sky:moon');
+      if (!moon) {
+        out.moon.why = 'the scene graph has no sky:moon';
+      } else if (moon.parent !== scene) {
+        out.moon.why = 'sky:moon is not attached to the scene';
+      } else {
+        out.moon.present = true;
+        const mp = moon.getWorldPosition(camera.position.clone()).project(camera);
+        out.moon.ndc = [r3(mp.x), r3(mp.y), r3(mp.z)];
+      }
+    }
+    const menu = document.getElementById('menu');
+    const brand = document.querySelector('#menu .brand');
+    let brandRect = null;
+    if (!brand) {
+      out.wordmark.why = 'the page has no #menu .brand';
+    } else {
+      const text = (brand.textContent ?? '').trim();
+      const rect = brand.getBoundingClientRect();
+      const style = window.getComputedStyle(brand);
+      brandRect = rect;
+      out.wordmark.text = text.slice(0, 40);
+      out.wordmark.rect = box(rect);
+      const shown =
+        !!menu?.classList.contains('active') &&
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        Number(style.opacity) > 0 &&
+        rect.width > 0 &&
+        rect.height > 0;
+      out.wordmark.present = text.length > 0 && shown;
+      if (!text) out.wordmark.why = 'the wordmark is empty';
+      else if (!shown) out.wordmark.why = 'the wordmark is not visible';
+    }
+    const toast = document.getElementById('toast');
+    if (toast) {
+      const tr = toast.getBoundingClientRect();
+      out.toast.present = true;
+      out.toast.text = (toast.textContent ?? '').trim().slice(0, 80);
+      out.toast.shown = toast.classList.contains('show');
+      out.toast.rect = box(tr);
+      out.toast.overlap = !!(
+        brandRect &&
+        brandRect.width > 0 &&
+        brandRect.height > 0 &&
+        tr.width > 0 &&
+        tr.height > 0 &&
+        tr.left < brandRect.right &&
+        tr.right > brandRect.left &&
+        tr.top < brandRect.bottom &&
+        tr.bottom > brandRect.top
+      );
+    }
+    return out;
+  },
+  MENU_HERO_POSE,
+);
+console.log('menu hero ' + JSON.stringify(menuHero));
+await shot('menu-hero', 18);
+await ask('restore the menu camera after 18-menu-hero', () => {
+  const G = window.__umbra?.G;
+  const prev = window.__menuHeroPrev;
+  if (!G || !prev) return false;
+  if (G.menuCam && typeof G.menuCam === 'object') {
+    Object.assign(G.menuCam, prev.cam);
+  } else {
+    G.menuCam = prev.cam;
+  }
+  G.menuTime = prev.time;
+  window.__menuHeroPrev = null;
+  return true;
+});
+if (!menuHero) {
+  menuHeroFail('the frame could not be checked', 'the page did not answer in 30 s');
+} else {
+  if (!menuHero.menuCam) {
+    note(
+      '18-menu-hero: G.menuCam is not exposed; photographed the existing menu drift frame instead of moving the camera',
+    );
+  }
+  if (!menuHero.building.present) {
+    menuHeroFail('the menu building is not in the scene', menuHero.building.why);
+  }
+  if (!menuHero.van.present) {
+    menuHeroFail('the van is not in the scene', menuHero.van.why);
+  } else if (!menuHero.van.inFrame) {
+    menuHeroFail('the van is outside the frame', menuHero.van.why);
+  }
+  if (!menuHero.moon.present) {
+    menuHeroFail('the moon is not in the scene graph', menuHero.moon.why);
+  }
+  if (!menuHero.wordmark.present) {
+    menuHeroFail('the wordmark is not legible', menuHero.wordmark.why);
+  }
+  if (menuHero.toast.overlap) {
+    menuHeroFail(
+      'the toast overlaps the wordmark',
+      'toast ' +
+        JSON.stringify(menuHero.toast.rect) +
+        ' "' +
+        menuHero.toast.text +
+        '" over wordmark ' +
+        JSON.stringify(menuHero.wordmark.rect),
+    );
+  }
+}
+
 await click('#btn-create');
 await subject(
   '02-lobby',
