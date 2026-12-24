@@ -2021,21 +2021,22 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
  * physics). buildLevel awaits the promise after generation and before
  * clearing the old geometry, touching the scene, or registering
  * colliders — the first point physics is actually needed — so a failed
- * load still aborts with the scene untouched, and enterMatch keeps its
- * old false-plus-toast outcome. main.ts is not node-driveable (DOM side
- * effects at module scope), so this pins the await structure by source
- * proximity; the browser path itself is CI-proven.
+ * load still aborts with the scene untouched, and the enter-match head keeps
+ * its old false-plus-toast outcome. main.ts is not node-driveable (DOM side
+ * effects at module scope), so this pins the await structure in the
+ * enter-match-head seam by source proximity; the browser path itself is
+ * CI-proven.
  */
 {
-  const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+  const headSrc = readFileSync(repoPath('src', 'game', 'enter-match-head.ts'), 'utf8');
   const buildSrc = readFileSync(repoPath('src', 'game', 'level-build.ts'), 'utf8');
-  const enterStart = mainSrc.indexOf('async function enterMatch');
-  const enterEnd = mainSrc.indexOf('function bellPosition', enterStart);
-  const enterSlice = mainSrc.slice(enterStart, enterEnd);
+  const enterStart = headSrc.indexOf('export async function beginEnterMatchHead');
+  const enterEnd = headSrc.indexOf('export function spawnEnterMatchPlayer', enterStart);
+  const enterSlice = headSrc.slice(enterStart, enterEnd);
   const buildStart = buildSrc.indexOf('export async function buildLevel(');
   const buildSlice = buildSrc.slice(buildStart, buildStart + 6000);
   const at = (text: string, marker: string): number => text.indexOf(marker);
-  const physicsStart = at(enterSlice, 'const physicsReady = ensurePhysics()');
+  const physicsStart = at(enterSlice, 'const physicsReady = view.ensurePhysics()');
   const buildCall = at(
     enterSlice,
     'await buildLevel(levelBuildView, mapId, seed, physicsReady)',
@@ -2043,10 +2044,12 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   const physicsCheck = at(enterSlice, '!(await physicsReady)');
   check(
     'enterMatch starts the physics load overlapped with the build, checks it after',
-    physicsStart >= 0 &&
+    enterStart >= 0 &&
+      enterEnd > enterStart &&
+      physicsStart >= 0 &&
       physicsStart < buildCall &&
       buildCall < physicsCheck &&
-      !enterSlice.includes('await ensurePhysics()'),
+      !enterSlice.includes('await view.ensurePhysics()'),
     'ensurePhysics() is created before buildLevel runs and awaited only after it returns',
   );
   const dataImport = at(buildSlice, "await import('./data/index.js')");

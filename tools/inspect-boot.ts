@@ -117,8 +117,16 @@ const startSessionWiringSrc = readFileSync(
   repoPath('src', 'game', 'start-session-wiring.ts'),
   'utf8',
 );
+const startSessionBuildSrc = readFileSync(
+  repoPath('src', 'game', 'start-session-build.ts'),
+  'utf8',
+);
 const enterMatchTailSrc = readFileSync(
   repoPath('src', 'game', 'enter-match-tail.ts'),
+  'utf8',
+);
+const enterMatchHeadSrc = readFileSync(
+  repoPath('src', 'game', 'enter-match-head.ts'),
   'utf8',
 );
 
@@ -132,9 +140,14 @@ const sessionEventsSrc = readFileSync(
 check(
   'the session-events seam is its own module, imported by the host, with no path back',
   typeof sessionEvents.sessionEventsCallbacks === 'function' &&
-    /from ['"]\.\/game\/session-events(?:\.js)?['"]/.test(source) &&
-    /sessionEventsCallbacks\(sessionEventsView,/.test(source) &&
+    /from ['"]\.\/game\/start-session-build(?:\.js)?['"]/.test(source) &&
+    /events: sessionEventsView,/.test(source) &&
+    /from ['"]\.\/session-events(?:\.js)?['"]/.test(startSessionBuildSrc) &&
+    /sessionEventsCallbacks\(view\.events, view\.eventsCallbacks\)/.test(
+      startSessionBuildSrc,
+    ) &&
     !/function sessionEventsCallbacks\b/.test(source) &&
+    !/function sessionEventsCallbacks\b/.test(startSessionBuildSrc) &&
     !/\bG\./.test(sessionEventsSrc) &&
     sessionEventsSrc.includes('handleWorldEvents(') &&
     sessionEventsSrc.includes('spawnWitnessProp(') &&
@@ -149,9 +162,14 @@ const sessionActsSrc = readFileSync(repoPath('src', 'game', 'session-acts.ts'), 
 check(
   'the session-acts seam is its own module, imported by the host, with no path back',
   typeof sessionActs.sessionActsCallbacks === 'function' &&
-    /from ['"]\.\/game\/session-acts(?:\.js)?['"]/.test(source) &&
-    /sessionActsCallbacks\(sessionActsView,/.test(source) &&
+    /from ['"]\.\/game\/start-session-build(?:\.js)?['"]/.test(source) &&
+    /acts: sessionActsView,/.test(source) &&
+    /from ['"]\.\/session-acts(?:\.js)?['"]/.test(startSessionBuildSrc) &&
+    /sessionActsCallbacks\(view\.acts, view\.actsCallbacks\)/.test(
+      startSessionBuildSrc,
+    ) &&
     !/function sessionActsCallbacks\b/.test(source) &&
+    !/function sessionActsCallbacks\b/.test(startSessionBuildSrc) &&
     !/\bG\./.test(sessionActsSrc) &&
     sessionActsSrc.includes('finiteVec') &&
     sessionActsSrc.includes('nearSender') &&
@@ -2134,6 +2152,10 @@ const moduleLoaderSrc = readFileSync(
   repoPath('src', 'game', 'module-loader.ts'),
   'utf8',
 );
+const bootSequenceSrc = readFileSync(
+  repoPath('src', 'game', 'boot-sequence.ts'),
+  'utf8',
+);
 const loaderImports = [
   './level/index.js',
   './economy/index.js',
@@ -2178,8 +2200,10 @@ const isolatedWarns = loaderWarnings.every((label) =>
 check(
   'the module-loader seam is its own module, imported by the host, with no path back',
   typeof moduleLoader.loadOptionalModules === 'function' &&
-    /from ['"]\.\/game\/module-loader(?:\.js)?['"]/.test(source) &&
-    /loadOptionalModules\(optionalModulesView\)/.test(source) &&
+    /from ['"]\.\/module-loader(?:\.js)?['"]/.test(bootSequenceSrc) &&
+    /loadOptionalModules\(view\.optionalModules\(\)\)/.test(bootSequenceSrc) &&
+    /optionalModules: \(\) => optionalModulesView/.test(source) &&
+    /bootSequence\(bootSequenceView\)/.test(source) &&
     !/function loadOptionalModules\b/.test(source) &&
     !/await import\('\.\/game\/(?:level|economy)\/index\.js'\)/.test(source) &&
     !/\bG\./.test(moduleLoaderSrc) &&
@@ -3319,7 +3343,7 @@ check(
     typeof physicsLoad.ensurePhysicsLoaded === 'function' &&
       /from ['"]\.\/game\/physics-load(?:\.js)?['"]/.test(source) &&
       /ensurePhysicsLoaded\(physicsLoadView\)/.test(source) &&
-      /const physicsReady = ensurePhysics\(\)/.test(source) &&
+      /const physicsReady = view\.ensurePhysics\(\)/.test(enterMatchHeadSrc) &&
       !/function ensurePhysicsLoaded\b/.test(source) &&
       !/\bG\./.test(physicsLoadSrc) &&
       !/from ['"][^'"]*main(?:\.ts)?['"]/.test(physicsLoadSrc) &&
@@ -4712,15 +4736,52 @@ check(
   'the menu-scene seam is its own module, imported by the host, with no path back',
   typeof menuScene.buildMenuScene === 'function' &&
     typeof menuScene.restoreMenuScene === 'function' &&
-    /from ['"]\.\/game\/menu-scene(?:\.js)?['"]/.test(source) &&
+    /from ['"]\.\/menu-scene(?:\.js)?['"]/.test(bootSequenceSrc) &&
     !/function (?:buildMenuScene|restoreMenuScene)\b/.test(source) &&
-    /buildMenuScene\(\{/.test(source) &&
+    /buildMenuScene\(\{/.test(bootSequenceSrc) &&
+    /bootSequence\(bootSequenceView\)/.test(source) &&
     menuRestoreSrc.includes('restoreMenuScene({') &&
     !/\bG\./.test(menuSceneSrc) &&
     menuSceneSrc.includes("getObjectByName('exterior:ground')") &&
     menuSceneSrc.includes('setTorchLit(true)') &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(menuSceneSrc),
 );
+
+/* ------------------------------------- the extracted boot-sequence seam stays out */
+
+{
+  const bootSequence = await import('../src/game/boot-sequence.js');
+  const envAt = bootSequenceSrc.indexOf(
+    "view.setLoading(52, t('loading.environment'))",
+  );
+  const applyEnvAt = bootSequenceSrc.indexOf(
+    "view.render()?.applyEnv('assets/hdri/moonless_golf_1k.hdr')",
+  );
+  const subsAt = bootSequenceSrc.indexOf(
+    "view.setLoading(70, t('loading.subsystems'))",
+  );
+  const modsAt = bootSequenceSrc.indexOf('loadOptionalModules(view.optionalModules())');
+  const locAt = bootSequenceSrc.indexOf("view.setLoading(88, t('loading.location'))");
+  const menuAt = bootSequenceSrc.indexOf('buildMenuScene({');
+  check(
+    'the boot-sequence seam is its own module, imported by the host, with no path back',
+    typeof bootSequence.bootSequence === 'function' &&
+      /from ['"]\.\/game\/boot-sequence(?:\.js)?['"]/.test(source) &&
+      /bootSequence\(bootSequenceView\)/.test(source) &&
+      /optionalModules: \(\) => optionalModulesView/.test(source) &&
+      !/function bootSequence\b/.test(source) &&
+      !/loadOptionalModules\(optionalModulesView\)/.test(source) &&
+      !/\bG\./.test(bootSequenceSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(bootSequenceSrc) &&
+      /mapCanvas: \(\) => document\.getElementById\('map-canvas'\)/.test(source) &&
+      envAt >= 0 &&
+      applyEnvAt > envAt &&
+      subsAt > applyEnvAt &&
+      modsAt > subsAt &&
+      locAt > modsAt &&
+      menuAt > locAt,
+  );
+}
 
 /* ------------------------------------- the extracted teardown seam stays out */
 
@@ -4990,7 +5051,8 @@ check(
     typeof hostHelpers.createFinishMatch === 'function' &&
     /from ['"]\.\/game\/host-helpers(?:\.js)?['"]/.test(source) &&
     /queueLocalSound\(G, kind\)/.test(source) &&
-    /sessionSeed\(location\.search\)/.test(source) &&
+    /search: \(\) => location\.search/.test(source) &&
+    /sessionSeed\(view\.search\(\)\)/.test(startSessionBuildSrc) &&
     /await sleep\(320\)/.test(source) &&
     /createFinishMatch\(G, finishMatchCallbacks\)/.test(source) &&
     !/function (?:sessionSeed|cueSound|sleep)\b/.test(source) &&
@@ -5114,10 +5176,10 @@ check(
     typeof levelBuild.faceIntoTheBuilding === 'function' &&
     typeof levelBuild.addExteriorGround === 'function' &&
     /from ['"]\.\/game\/level-build(?:\.js)?['"]/.test(source) &&
-    /buildLevel\(levelBuildView, mapId, seed, physicsReady\)/.test(source) &&
-    /planLevel\(G\.level\)/.test(source) &&
-    /insideSpawn\(levelBuildView\)/.test(source) &&
-    /faceIntoTheBuilding\(levelBuildView, spawn\)/.test(source) &&
+    /buildLevel\(levelBuildView, mapId, seed, physicsReady\)/.test(enterMatchHeadSrc) &&
+    /planLevel\(level\)/.test(enterMatchHeadSrc) &&
+    /insideSpawn\(levelBuildView\)/.test(enterMatchHeadSrc) &&
+    /faceIntoTheBuilding\(levelBuildView, spawn\)/.test(enterMatchHeadSrc) &&
     !/function (?:buildLevel|planLevel|insideSpawn|faceIntoTheBuilding|addExteriorGround)\b/.test(
       source,
     ) &&
@@ -5134,9 +5196,14 @@ const sessionHostSrc = readFileSync(repoPath('src', 'game', 'session-host.ts'), 
 check(
   'the session-host seam is its own module, imported by the host, with no path back',
   typeof sessionHost.sessionHostCallbacks === 'function' &&
-    /from ['"]\.\/game\/session-host(?:\.js)?['"]/.test(source) &&
-    /sessionHostCallbacks\(G,/.test(source) &&
+    /from ['"]\.\/game\/start-session-build(?:\.js)?['"]/.test(source) &&
+    /host: G,/.test(source) &&
+    /from ['"]\.\/session-host(?:\.js)?['"]/.test(startSessionBuildSrc) &&
+    /sessionHostCallbacks\(view\.host, view\.hostCallbacks\)/.test(
+      startSessionBuildSrc,
+    ) &&
     !/function sessionHostCallbacks\b/.test(source) &&
+    !/function sessionHostCallbacks\b/.test(startSessionBuildSrc) &&
     !/\bG\./.test(sessionHostSrc) &&
     sessionHostSrc.includes('setIdentity(') &&
     sessionHostSrc.includes('applyPayout(') &&
@@ -8058,6 +8125,37 @@ check(
   );
 }
 
+/* ------------------------------------- the start-session-build seam stays out */
+
+const startSessionBuild = await import('../src/game/start-session-build.js');
+{
+  const hostAt = startSessionBuildSrc.indexOf('sessionHostCallbacks(');
+  const stateAt = startSessionBuildSrc.indexOf(
+    'onState: (state) => applySessionState(',
+  );
+  const eventsAt = startSessionBuildSrc.indexOf('sessionEventsCallbacks(');
+  const actsAt = startSessionBuildSrc.indexOf('sessionActsCallbacks(');
+  const seedAt = startSessionBuildSrc.indexOf('sessionSeed(');
+  check(
+    'the start-session-build seam is its own module, imported by the host, with no path back',
+    typeof startSessionBuild.buildSession === 'function' &&
+      /from ['"]\.\/game\/start-session-build(?:\.js)?['"]/.test(source) &&
+      /const startSessionBuildView: StartSessionBuildView = \{/.test(source) &&
+      /buildSession\(transport, startSessionBuildView\)/.test(source) &&
+      !/new GameSession\(/.test(source) &&
+      !/\bG\./.test(startSessionBuildSrc) &&
+      !/\blocation\b/.test(startSessionBuildSrc) &&
+      !/\bwindow\b/.test(startSessionBuildSrc) &&
+      /return new GameSession\(/.test(startSessionBuildSrc) &&
+      hostAt >= 0 &&
+      stateAt > hostAt &&
+      eventsAt > stateAt &&
+      actsAt > eventsAt &&
+      seedAt > actsAt &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startSessionBuildSrc),
+  );
+}
+
 /* ------------------------------------- the start-session-wiring seam stays out */
 
 const sessionState = await import('../src/game/start-session-wiring.js');
@@ -8080,10 +8178,13 @@ const sessionState = await import('../src/game/start-session-wiring.js');
     typeof sessionState.applySessionState === 'function' &&
       /from ['"]\.\/game\/start-session-wiring(?:\.js)?['"]/.test(source) &&
       /const sessionStateView: SessionStateView = \{/.test(source) &&
-      /onState: \(state\) => applySessionState\(sessionStateView, state\)/.test(
-        source,
+      /state: sessionStateView,/.test(source) &&
+      /from ['"]\.\/start-session-wiring(?:\.js)?['"]/.test(startSessionBuildSrc) &&
+      /onState: \(state\) => applySessionState\(view\.state, state\)/.test(
+        startSessionBuildSrc,
       ) &&
       !/function applySessionState\b/.test(source) &&
+      !/function applySessionState\b/.test(startSessionBuildSrc) &&
       !/\bG\./.test(startSessionWiringSrc) &&
       startSessionWiringSrc.includes("t('hud.objective.default')") &&
       startSessionWiringSrc.includes("t('results.reason.over')") &&
@@ -8529,6 +8630,64 @@ check(
     'a night with no ghost definition skips the ghost factory and still resets and publishes',
     factoryReads === 0 && publishedWithoutGhost,
     calls.join('|'),
+  );
+}
+
+/* ------------------------------------- the enter-match-head seam stays out */
+
+{
+  const enterMatchHead = await import('../src/game/enter-match-head.js');
+  const guardAt = enterMatchHeadSrc.indexOf(
+    "if (view.phase() === 'in_game' || view.entering()) return 'already';",
+  );
+  const enteringAt = enterMatchHeadSrc.indexOf('view.setEntering(true)');
+  const physicsAt = enterMatchHeadSrc.indexOf(
+    'const physicsReady = view.ensurePhysics()',
+  );
+  const buildAt = enterMatchHeadSrc.indexOf(
+    'await buildLevel(levelBuildView, mapId, seed, physicsReady)',
+  );
+  const physicsFailAt = enterMatchHeadSrc.indexOf(
+    '!(await physicsReady) || view.playerControllerClass() === null',
+  );
+  const levelFailAt = enterMatchHeadSrc.indexOf('if (!view.level())');
+  const planAt = enterMatchHeadSrc.indexOf('view.map()?.setLevel(planLevel(level))');
+  const spawnAt = enterMatchHeadSrc.indexOf(
+    'const spawn = insideSpawn(levelBuildView)',
+  );
+  const playerAt = enterMatchHeadSrc.indexOf('new PlayerCtor(');
+  const placeAt = enterMatchHeadSrc.indexOf('player.placeAt({');
+  const faceAt = enterMatchHeadSrc.indexOf(
+    'faceIntoTheBuilding(levelBuildView, spawn)',
+  );
+  check(
+    'the enter-match-head seam is its own module, imported by the host, with no path back',
+    typeof enterMatchHead.beginEnterMatchHead === 'function' &&
+      typeof enterMatchHead.spawnEnterMatchPlayer === 'function' &&
+      /from ['"]\.\/game\/enter-match-head(?:\.js)?['"]/.test(source) &&
+      /const enterMatchHeadView: EnterMatchHeadView = \{/.test(source) &&
+      /beginEnterMatchHead\(enterMatchHeadView, mapId, seed\)/.test(source) &&
+      /spawnEnterMatchPlayer\(enterMatchHeadView\)/.test(source) &&
+      !/function (?:beginEnterMatchHead|spawnEnterMatchPlayer)\b/.test(source) &&
+      !/\bG\./.test(enterMatchHeadSrc) &&
+      /levelBuild: \(\) => levelBuildView/.test(source) &&
+      /ensurePhysics: \(\) => ensurePhysics\(\)/.test(source) &&
+      /playerControllerClass: \(\) => PlayerControllerClass/.test(source) &&
+      /footOffset: \(\) => playerFootOffset/.test(source) &&
+      /setEntering: \(entering\) => \{/.test(source) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(enterMatchHeadSrc) &&
+      guardAt >= 0 &&
+      enteringAt > guardAt &&
+      physicsAt > enteringAt &&
+      buildAt > physicsAt &&
+      physicsFailAt > buildAt &&
+      levelFailAt > physicsFailAt &&
+      planAt > levelFailAt &&
+      spawnAt > planAt &&
+      playerAt > spawnAt &&
+      placeAt > playerAt &&
+      faceAt > placeAt,
+    `guard ${guardAt}, physics ${physicsAt}, player ${playerAt}, face ${faceAt}`,
   );
 }
 

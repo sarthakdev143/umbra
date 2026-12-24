@@ -5,10 +5,10 @@ import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
 import { UIController } from './ui/ui';
-import { FloorPlanMap } from './ui/map';
-import { ThrownProps } from './game/props/thrown';
+import type { FloorPlanMap } from './ui/map';
+import type { ThrownProps } from './game/props/thrown';
 import type { Transport } from './net/protocol';
-import { GameSession } from './game/session';
+import type { GameSession } from './game/session';
 import type { PlayerController } from './game/player/controller';
 import type { RemoteAvatar } from './game/player/avatar';
 import type { GhostAvatar } from './game/player/ghost-avatar';
@@ -62,14 +62,8 @@ import {
   survivorsCount,
   type JudgementView,
 } from './game/judgement';
-import {
-  buildLevel,
-  faceIntoTheBuilding,
-  insideSpawn,
-  planLevel,
-  type LevelBuildView,
-} from './game/level-build';
-import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
+import type { LevelBuildView } from './game/level-build';
+import type { ModuleLoaderView } from './game/module-loader';
 import { refreshLobby, type LobbyRefreshView } from './game/lobby-refresh';
 import { openShop, type ShopView } from './game/shop';
 import { syncContractItem, type ContractPublishView } from './game/contract-publish';
@@ -80,9 +74,15 @@ import {
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
 import { runEnterMatchTail, type EnterMatchTailView } from './game/enter-match-tail';
+import {
+  beginEnterMatchHead,
+  spawnEnterMatchPlayer,
+  type EnterMatchHeadView,
+} from './game/enter-match-head';
 import { ensurePhysicsLoaded, type PhysicsLoadView } from './game/physics-load';
 import { loadAudioEngine, type AudioLoadView } from './game/audio-load';
 import { bootRenderer, type BootRendererView } from './game/boot-renderer';
+import { bootSequence, type BootSequenceView } from './game/boot-sequence';
 import { wireBootInput, type BootInputView } from './game/boot-input';
 import { createBootUiCallbacks, type BootUiView } from './game/boot-ui';
 import {
@@ -113,7 +113,6 @@ import {
 } from './game/carried-tools';
 import type { CrosshairView } from './game/crosshair';
 import { publishDebugHandle, type DebugHandleView } from './game/debug-handle';
-import { buildMenuScene } from './game/menu-scene';
 import { restoreMenu, type MenuRestoreView } from './game/menu-restore';
 import { leaveRoom, returnToTruck } from './game/teardown';
 import { applyPayout, type PayoutPayload } from './game/match-end';
@@ -121,7 +120,6 @@ import type { FinishMatchCallbacks } from './game/finish-match';
 import {
   createFinishMatch,
   cueSound as queueLocalSound,
-  sessionSeed,
   sleep,
 } from './game/host-helpers';
 import {
@@ -131,12 +129,12 @@ import {
   saveWallet,
   type PersistenceView,
 } from './game/persistence';
-import { sessionActsCallbacks, type SessionActsView } from './game/session-acts';
-import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
-import { sessionHostCallbacks } from './game/session-host';
+import type { SessionActsView } from './game/session-acts';
+import type { SessionEventsView } from './game/session-events';
 import { makeTransport, type StartSessionView } from './game/start-session';
+import { buildSession, type StartSessionBuildView } from './game/start-session-build';
 import { startSessionCore, type StartSessionCoreView } from './game/start-session-core';
-import { applySessionState, type SessionStateView } from './game/start-session-wiring';
+import type { SessionStateView } from './game/start-session-wiring';
 import {
   createRoom,
   joinRoom,
@@ -924,6 +922,34 @@ const bootRendererView: BootRendererView = {
   },
 };
 
+/** The host state and sinks the boot loading sequence reads or calls. */
+const bootSequenceView: BootSequenceView = {
+  mapCanvas: () => document.getElementById('map-canvas'),
+  setMap: (map) => {
+    G.map = map;
+  },
+  setThrown: (thrown) => {
+    G.thrown = thrown;
+  },
+  setLoading: (pct, message) => {
+    G.ui?.setLoading(pct, message);
+  },
+  render: () => G.render,
+  optionalModules: () => optionalModulesView,
+  levelGen: () => G.levelGen,
+  dataModule: () => G.dataModule,
+  menuLevel: () => G.menuLevel,
+  setMenuLevel: (level) => {
+    G.menuLevel = level as LevelLike;
+  },
+  setMenuMapId: (id) => {
+    G.menuMapId = id;
+  },
+  setMenuCam: (pose) => {
+    G.menuCam = pose;
+  },
+};
+
 /** The host state and sinks the boot-time input wiring reads or calls. */
 const bootInputView: BootInputView = {
   input: () => G.input,
@@ -962,13 +988,7 @@ async function boot(): Promise<void> {
   const ui = new UIController(createBootUiCallbacks(bootUiView));
   G.ui = ui;
 
-  // The floor plan is a tool, not a picture, so it is built once and follows
-  // whichever level is loaded.
-  const mapCanvas = document.getElementById('map-canvas');
-  if (mapCanvas) G.map = new FloorPlanMap(mapCanvas as HTMLCanvasElement);
-  G.thrown = new ThrownProps();
-
-  const render = await bootRenderer(bootRendererView);
+  await bootRenderer(bootRendererView);
 
   // Physics (Rapier) loads at the first match start, not at boot: the menu
   // never steps it. See ensurePhysics() at the enterMatch funnel.
@@ -976,28 +996,7 @@ async function boot(): Promise<void> {
   ui.setLoading(34, t('loading.audio'));
   await loadAudioEngine(audioLoadView);
 
-  ui.setLoading(52, t('loading.environment'));
-  await render.applyEnv('assets/hdri/moonless_golf_1k.hdr');
-
-  ui.setLoading(70, t('loading.subsystems'));
-  await loadOptionalModules(optionalModulesView);
-
-  ui.setLoading(88, t('loading.location'));
-  await buildMenuScene({
-    render: G.render,
-    levelGen: G.levelGen,
-    dataModule: G.dataModule,
-    menuLevel: G.menuLevel,
-    setMenuLevel: (level) => {
-      G.menuLevel = level as LevelLike;
-    },
-    setMenuMapId: (id) => {
-      G.menuMapId = id;
-    },
-    setMenuCam: (pose) => {
-      G.menuCam = pose;
-    },
-  });
+  await bootSequence(bootSequenceView);
 
   ui.setLoading(96, t('loading.ready'));
   wireBootInput(bootInputView);
@@ -1377,37 +1376,33 @@ function startSession(transport: Transport): void {
       return G.ui;
     },
   };
-  G.session = new GameSession(
-    transport,
-    {
-      ...sessionHostCallbacks(G, {
-        contractIdOf: () => contractIdOf(judgementView),
-        applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
-        throwProp: (event) => throwProp(deathThrowView, event),
-        ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
-        killLocalPlayer: () => killLocalPlayer(deathThrowView),
-        refreshLobby: () => refreshLobby(lobbyRefreshView),
-      }),
-      onState: (state) => applySessionState(sessionStateView, state),
-      ...sessionEventsCallbacks(sessionEventsView, {
-        throwProp: (event) => throwProp(deathThrowView, event),
-        killLocalPlayer: () => killLocalPlayer(deathThrowView),
-        finishMatch,
-      }),
-      ...sessionActsCallbacks(sessionActsView, {
-        finishMatch,
-        objectiveWonText: () => objectiveWonText(objectiveReportView),
-        dropRemoteCrucifix: dropCrucifix,
-        currentTier: () => currentTier(difficultyProfileView),
-      }),
+  const startSessionBuildView: StartSessionBuildView = {
+    host: G,
+    hostCallbacks: {
+      contractIdOf: () => contractIdOf(judgementView),
+      applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
+      throwProp: (event) => throwProp(deathThrowView, event),
+      ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
+      killLocalPlayer: () => killLocalPlayer(deathThrowView),
+      refreshLobby: () => refreshLobby(lobbyRefreshView),
     },
-    {
-      // The host names the night; a caller can fix it for deterministic tests
-      // and capture with ?seed=N. The seed is published in the state, so the
-      // same night is the same building on every machine.
-      seed: sessionSeed(location.search),
+    state: sessionStateView,
+    events: sessionEventsView,
+    eventsCallbacks: {
+      throwProp: (event) => throwProp(deathThrowView, event),
+      killLocalPlayer: () => killLocalPlayer(deathThrowView),
+      finishMatch,
     },
-  );
+    acts: sessionActsView,
+    actsCallbacks: {
+      finishMatch,
+      objectiveWonText: () => objectiveWonText(objectiveReportView),
+      dropRemoteCrucifix: dropCrucifix,
+      currentTier: () => currentTier(difficultyProfileView),
+    },
+    search: () => location.search,
+  };
+  G.session = buildSession(transport, startSessionBuildView);
 
   // The tier is the room's: the owner picks it in the lobby and every machine
   // plays by it, so the state the room publishes has to name it. The owner
@@ -1610,6 +1605,31 @@ const objectivePlacementView: ObjectivePlacementView = {
   scene: () => G.render?.scene,
 };
 
+/** The host state and sinks the enter-match head reads or writes. */
+const enterMatchHeadView: EnterMatchHeadView = {
+  phase: () => G.phase,
+  entering: () => G.entering,
+  setEntering: (entering) => {
+    G.entering = entering;
+  },
+  ensurePhysics: () => ensurePhysics(),
+  levelBuild: () => levelBuildView,
+  playerControllerClass: () => PlayerControllerClass,
+  toast: (message) => G.ui?.toast(message),
+  level: () => G.level,
+  map: () => G.map,
+  setSpawnPoint: (point) => {
+    G.spawnPoint = point;
+  },
+  setPlayer: (player) => {
+    G.player = player;
+  },
+  physics: () => G.physics,
+  render: () => G.render,
+  input: () => G.input,
+  footOffset: () => playerFootOffset,
+};
+
 /** The host state and sinks the post-spawn night opening reads or writes. */
 const enterMatchTailView: EnterMatchTailView = {
   difficultyProfile: () => difficultyProfileView,
@@ -1694,26 +1714,9 @@ const enterMatchTailView: EnterMatchTailView = {
  * @returns true when the match was entered (or is being entered by another call)
  */
 async function enterMatch(mapId: string, seed: number): Promise<boolean> {
-  if (G.phase === 'in_game' || G.entering) return true;
-  G.entering = true;
-  // Start the physics loads now so the Rapier chunk fetch and world
-  // creation overlap buildLevel's independent fronts (the level-data
-  // import and generation, which need no physics). buildLevel awaits
-  // the promise before it touches physics or the scene, and the check
-  // below keeps the old failure outcome: no match, same toast.
-  const physicsReady = ensurePhysics();
-  await buildLevel(levelBuildView, mapId, seed, physicsReady);
-  if (!(await physicsReady) || PlayerControllerClass === null) {
-    G.entering = false;
-    G.ui?.toast(t('toast.levelGeneratorUnavailable'));
-    return false;
-  }
-  const PlayerCtor = PlayerControllerClass;
-  if (!G.level) {
-    G.entering = false;
-    G.ui?.toast(t('toast.levelGeneratorUnavailable'));
-    return false;
-  }
+  const head = await beginEnterMatchHead(enterMatchHeadView, mapId, seed);
+  if (head === 'already') return true;
+  if (head === 'failed') return false;
 
   // Place the objective item, if this contract needs one.
   placeObjectiveItem(objectivePlacementView, mapId, seed);
@@ -1743,17 +1746,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   }
 
   // The plan follows the level: the same rooms the generator placed.
-  G.map?.setLevel(planLevel(G.level));
-
-  const spawn = insideSpawn(levelBuildView);
-  G.spawnPoint = spawn;
-  G.player = new PlayerCtor(G.physics!, G.render!, G.input, spawn);
-  G.player.placeAt({
-    x: spawn.x,
-    y: spawn.y + playerFootOffset,
-    z: spawn.z,
-  });
-  faceIntoTheBuilding(levelBuildView, spawn);
+  spawnEnterMatchPlayer(enterMatchHeadView);
 
   runEnterMatchTail(enterMatchTailView);
   return true;
