@@ -46,6 +46,19 @@ const GHOST_GAME_SECONDS = 6;
  */
 const GHOST_WALL_MS = GHOST_GAME_SECONDS * 20_000;
 
+/**
+ * How dark the torch-off room has to be, as mean 0..255 luma over the frame.
+ *
+ * The renderer's darkness lane has not landed at HEAD — the hemisphere light
+ * still burns at the level's ambient fill — so this is a conservative
+ * near-black bound, not a calibrated grade. Re-derive it once the darkness
+ * lane lands; until then a room that is merely dimmed fails honestly.
+ */
+const DARK_ROOM_MAX_LUMA = 12;
+
+/** The torch-off mean has to be at least this many times darker than torch-on. */
+const DARK_ROOM_RATIO = 4;
+
 const browser = await chromium.launch({
   headless: true,
   args: [
@@ -315,21 +328,26 @@ await mkdir(OUT, { recursive: true });
 
 let n = 0;
 let shots = 0;
+/** The bytes of the last screenshot taken, for the frame itself to judge. */
+let lastCapture = null;
 /**
  * Take the shot.
  *
  * The number is the shot's place in the list and never moves: a shot whose
  * subject was not there is still taken, so the artifacts are the same
- * twelve pictures whatever the game did, and the picture that shows nothing
- * is the evidence of it.
+ * pictures whatever the game did, and the picture that shows nothing is the
+ * evidence of it. A shot added after the original list passes its own number
+ * so it can be photographed in-world without moving an existing picture.
  *
  * @param {string} name the name of the shot
+ * @param {number} [number] explicit file number for an added shot
  * @returns {Promise<string>} the file it was written to
  */
-const shot = async (name) => {
-  const file = join(OUT, String(++n).padStart(2, '0') + '-' + name + '.png');
+const shot = async (name, number = ++n) => {
+  lastCapture = null;
+  const file = join(OUT, String(number).padStart(2, '0') + '-' + name + '.png');
   try {
-    await page.screenshot({ path: file });
+    lastCapture = await page.screenshot({ path: file });
     shots += 1;
     console.log('shot', file);
   } catch (err) {
@@ -492,6 +510,57 @@ const setTorch = async (on) => {
   );
   console.log('torch ' + (on ? 'on' : 'off') + ' ' + JSON.stringify(state));
   return state;
+};
+
+/**
+ * The mean luminance of a screenshot, 0..255, measured in the page.
+ *
+ * The browser's own image decoder turns the PNG bytes into pixels on a 2D
+ * canvas, so the capture needs no PNG decoder of its own, and the number
+ * judges the artifact a reader is shown, HUD and all. Rec. 709 luma is
+ * averaged over every pixel of the frame.
+ *
+ * @param {string} label what the measurement is about
+ * @param {*} png the screenshot bytes, or null
+ * @returns {Promise<object|null>} mean/max/width/height, or null
+ */
+const frameLuma = async (label, png) => {
+  if (!png) return null;
+  const measured = await ask(
+    'the luminance of ' + label,
+    async (base64) => {
+      const binary = window.atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const bitmap = await window.createImageBitmap(
+        new Blob([bytes], { type: 'image/png' }),
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      const px = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      let sum = 0;
+      let max = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const luma = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        sum += luma;
+        if (luma > max) max = luma;
+      }
+      const count = px.length / 4;
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        mean: Math.round((sum / count) * 100) / 100,
+        max: Math.round(max * 10) / 10,
+      };
+    },
+    png.toString('base64'),
+  );
+  console.log('luma ' + label + ' ' + JSON.stringify(measured));
+  return measured;
 };
 
 /**
@@ -1447,11 +1516,13 @@ const room = await ask('the room', () => {
     return !!nav.walkable[cz * nav.width + cx];
   };
   // The investigator's own floor: a room on another storey would put the
-  // picture of a ceiling.
-  const floor = player.position.y;
+  // picture of a ceiling. The body sits a capsule foot offset (1.01 m) above
+  // the finished floor the room names.
+  const bodyY = player.position.y;
+  const floorY = bodyY - 1.01;
   let best = null;
   for (const r of rooms) {
-    if (Math.abs(r.baseY - floor) > 0.8) continue;
+    if (Math.abs(r.baseY - floorY) > 0.8) continue;
     let count = 0;
     for (const prop of level.props ?? []) {
       if (
@@ -1493,7 +1564,7 @@ const room = await ask('the room', () => {
     if (spot) break;
   }
   if (!spot) return null;
-  player.placeAt({ x: spot.x, y: floor, z: spot.z });
+  player.placeAt({ x: spot.x, y: bodyY, z: spot.z });
   // The nerve is put back, so the picture is of the room and not of the
   // sanity effect.
   player.sanity = 100;
@@ -1501,6 +1572,15 @@ const room = await ask('the room', () => {
   // A little down, so the floor and the furniture are in the picture and not
   // only the ceiling.
   player.pitch = -0.16;
+  // Remembered so the room can be returned to after the exterior shots.
+  window.__roomSpot = {
+    x: spot.x,
+    y: bodyY,
+    z: spot.z,
+    baseY: r.baseY,
+    yaw: player.yaw,
+    pitch: player.pitch,
+  };
   const lights = (level.lights ?? []).filter(
     (l) =>
       l.pos.x >= r.rect.minX &&
@@ -1540,6 +1620,289 @@ await subject(
 await wait(4000);
 await diagnose('in the room');
 await shot('room');
+
+/**
+ * The dark room: the same room and pose, with the torch off.
+ *
+ * A horror game whose torch-off frame can still be read has no darkness on
+ * screen, so the subject judges the screenshots themselves: the torch-off
+ * mean luma must be at or below DARK_ROOM_MAX_LUMA and at least
+ * DARK_ROOM_RATIO times below the torch-on frame from the same pose. A lit
+ * room fails here by name.
+ */
+await ensurePointerLock('14-dark-room');
+const litLuma = await frameLuma('12-room torch-on', lastCapture);
+await setTorch(false);
+await wait(4000);
+await shot('dark-room', 14);
+const darkLuma = await frameLuma('14-dark-room torch-off', lastCapture);
+if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
+  const said =
+    '14-dark-room: could not measure the room frame against the torch-on one (' +
+    JSON.stringify({ lit: litLuma, dark: darkLuma }) +
+    ')';
+  missingSubjects.push(said);
+  note(said);
+} else if (
+  darkLuma.mean > DARK_ROOM_MAX_LUMA ||
+  darkLuma.mean * DARK_ROOM_RATIO > litLuma.mean
+) {
+  const ceiling = Math.min(
+    DARK_ROOM_MAX_LUMA,
+    Math.round((litLuma.mean / DARK_ROOM_RATIO) * 100) / 100,
+  );
+  const said =
+    '14-dark-room: the torch-off room is not dark (mean luma ' +
+    darkLuma.mean +
+    '/255 with the torch off, ' +
+    litLuma.mean +
+    '/255 with it on; needs <= ' +
+    ceiling +
+    ' and ' +
+    DARK_ROOM_RATIO +
+    'x darker than torch-on)';
+  missingSubjects.push(said);
+  note(said);
+}
+await setTorch(true);
+
+/**
+ * The van parked outside the front door.
+ *
+ * The investigator stands outside in front of the van and looks back at it,
+ * held in place because the exterior has no walkable floor under the body.
+ * The in-page scene query proves the van object is there and in frame; the
+ * picture is taken either way, and an absent van is a named missing subject.
+ */
+const vanView = await ask('the van outside the front door', () => {
+  const g = window.__umbra;
+  const G = g?.G;
+  const level = G?.level;
+  const player = g?.player;
+  const physics = G?.physics;
+  const camera = G?.render?.camera;
+  const spawn = level?.vanSpawn;
+  if (!level || !player || !physics || !camera || !spawn) {
+    return { why: 'the level has no van spawn or investigator' };
+  }
+  window.__vanHold = null;
+  const van = level.group?.getObjectByName('level:van') ?? null;
+  const target = { x: spawn.x, y: spawn.y, z: spawn.z };
+  let baseY = spawn.y;
+  let yaw = 0;
+  if (van) {
+    const world = van.getWorldPosition(van.position.clone());
+    target.x = world.x;
+    target.y = world.y;
+    target.z = world.z;
+    baseY = world.y;
+    yaw = van.rotation.y;
+  }
+  // Body centre above the floor the investigator already stands on. Every
+  // floor shares a footprint, so the room is the one whose base is nearest
+  // the body's height, not the first rectangle that contains it.
+  let room = null;
+  for (const r of level.rooms ?? []) {
+    if (
+      player.position.x < r.rect.minX ||
+      player.position.x > r.rect.maxX ||
+      player.position.z < r.rect.minZ ||
+      player.position.z > r.rect.maxZ
+    ) {
+      continue;
+    }
+    if (
+      !room ||
+      Math.abs(r.baseY - player.position.y) < Math.abs(room.baseY - player.position.y)
+    ) {
+      room = r;
+    }
+  }
+  const footOffset = room ? player.position.y - room.baseY : 1.01;
+  const bodyY = baseY + footOffset;
+  const eyeOffset = camera.position.y - player.position.y;
+  const eyeY = bodyY + eyeOffset;
+  // In front of the van's nose, where it faces away from the house.
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const aimY = baseY + 1.15;
+  let spot = null;
+  const offsets = [0.45, -0.45, 0.8, -0.8, 0.15, -0.15, 0];
+  const radii = [6.2, 5.4, 7.2, 8.2];
+  for (const radius of radii) {
+    if (spot) break;
+    for (const off of offsets) {
+      const c = Math.cos(off);
+      const s = Math.sin(off);
+      const dx = fx * c - fz * s;
+      const dz = fx * s + fz * c;
+      const x = target.x + dx * radius;
+      const z = target.z + dz * radius;
+      const gap = Math.hypot(target.x - x, target.z - z);
+      const reach = physics.firstHitDistance(
+        { x, y: eyeY, z },
+        { x: target.x, y: aimY, z: target.z },
+      );
+      if (reach < gap - 3.0) continue;
+      spot = { x, z, gap };
+    }
+  }
+  if (!spot) return { why: 'no spot outside with a clear view of the van' };
+  const place = () => player.placeAt({ x: spot.x, y: bodyY, z: spot.z });
+  place();
+  window.__vanHold = window.setInterval(place, 16);
+  player.yaw = Math.atan2(-(target.x - spot.x), -(target.z - spot.z));
+  player.pitch = Math.atan2(aimY - eyeY, spot.gap);
+  player.sanity = 100;
+  return {
+    x: Math.round(spot.x * 10) / 10,
+    z: Math.round(spot.z * 10) / 10,
+    distance: Math.round(spot.gap * 10) / 10,
+    aimY: Math.round(aimY * 10) / 10,
+    van: !!van,
+  };
+});
+console.log('van', JSON.stringify(vanView));
+await ensurePointerLock('15-van');
+await wait(2500);
+await subject(
+  '15-van',
+  'the van parked outside',
+  () => {
+    const g = window.__umbra;
+    const level = g?.G?.level;
+    const camera = g?.G?.render?.camera;
+    const van = level?.group?.getObjectByName('level:van');
+    if (!van) return 'the scene has no level:van object';
+    if (!van.visible) return 'the van is not visible';
+    if (!van.getObjectByName('level:van:body')) {
+      return 'the van has no body mesh';
+    }
+    if (!camera) return 'there is no camera';
+    camera.updateMatrixWorld();
+    van.updateMatrixWorld(true);
+    const centre = van.getWorldPosition(van.position.clone());
+    const v = centre.clone().project(camera);
+    if (Math.abs(v.x) > 0.9 || Math.abs(v.y) > 0.9 || v.z > 1) {
+      return 'the van is outside the frame';
+    }
+    return true;
+  },
+  30_000,
+);
+await shot('van', 15);
+await ask('release the van hold', () => {
+  if (window.__vanHold) window.clearInterval(window.__vanHold);
+  window.__vanHold = null;
+  return true;
+});
+
+/**
+ * A world evidence object: the witness candle the ghost leaves when it puts a
+ * light out. The prop is the game's own candle from its registered prop
+ * factories, staged on the floor in front of the investigator in the room,
+ * and ticked by the game's live-prop updater. The ghost-tell event path is
+ * roster-gated, so it cannot be relied on for this seeded capture.
+ */
+const evidenceSpot = await ask('stage the witness candle', () => {
+  const g = window.__umbra;
+  const G = g?.G;
+  const scene = G?.render?.scene;
+  const camera = G?.render?.camera;
+  const player = g?.player;
+  const level = G?.level;
+  const physics = G?.physics;
+  const make = G?.propFactories?.candle;
+  const spot = window.__roomSpot;
+  if (!scene || !camera || !player || !level || !physics || !make || !spot) {
+    return { why: 'the room spot or the candle factory is not there' };
+  }
+  player.placeAt({ x: spot.x, y: spot.y, z: spot.z });
+  player.yaw = spot.yaw;
+  player.pitch = spot.pitch;
+  player.sanity = 100;
+  const floorY = Number.isFinite(spot.baseY) ? spot.baseY : spot.y - 1.01;
+  const nav = level.nav;
+  const walkable = (x, z) => {
+    const cx = Math.floor((x - nav.origin.x) / nav.cell);
+    const cz = Math.floor((z - nav.origin.z) / nav.cell);
+    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+    return !!nav.walkable[cz * nav.width + cx];
+  };
+  const fx = -Math.sin(spot.yaw);
+  const fz = -Math.cos(spot.yaw);
+  const eye = camera.position;
+  const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
+  const radii = [1.6, 1.9, 1.3, 2.2];
+  let at = null;
+  for (const r of radii) {
+    if (at) break;
+    for (const off of offsets) {
+      const c = Math.cos(off);
+      const s = Math.sin(off);
+      const dx = fx * c - fz * s;
+      const dz = fx * s + fz * c;
+      const x = spot.x + dx * r;
+      const z = spot.z + dz * r;
+      if (!walkable(x, z)) continue;
+      const target = { x, y: floorY + 0.16, z };
+      const gap = Math.hypot(x - eye.x, target.y - eye.y, z - eye.z);
+      const reach = physics.firstHitDistance({ x: eye.x, y: eye.y, z: eye.z }, target);
+      if (reach < gap - 0.15) continue;
+      at = { x, z, r };
+      break;
+    }
+  }
+  if (!at) {
+    return { why: 'no walkable spot with a clear line in front of the room' };
+  }
+  const prop = make();
+  prop.setPosition({ x: at.x, y: floorY, z: at.z });
+  const candle = prop;
+  if (typeof candle.setLit === 'function') candle.setLit(1);
+  else prop.setPresence(1);
+  scene.add(prop.group);
+  G.liveProps.push({ prop, life: 1, hold: 120, fadeIn: 0.8, target: 1 });
+  const flameY = floorY + 0.17;
+  player.yaw = Math.atan2(-(at.x - spot.x), -(at.z - spot.z));
+  player.pitch = Math.atan2(flameY - eye.y, at.r);
+  return {
+    id: prop.id,
+    x: Math.round(at.x * 100) / 100,
+    y: Math.round(floorY * 100) / 100,
+    z: Math.round(at.z * 100) / 100,
+    distance: Math.round(at.r * 10) / 10,
+  };
+});
+console.log('evidence', JSON.stringify(evidenceSpot));
+await ensurePointerLock('16-evidence-world');
+await subject(
+  '16-evidence-world',
+  'a burning witness candle in the frame',
+  () => {
+    const g = window.__umbra;
+    const camera = g?.G?.render?.camera;
+    const entry = (g?.G?.liveProps ?? []).find((e) => e.prop?.id === 'candle');
+    if (!entry) return 'there is no witness candle in the world';
+    const group = entry.prop.group;
+    if (!group || !group.visible) return 'the witness candle is hidden';
+    if (!camera) return 'there is no camera';
+    const flame = group.getObjectByName('candle:flameBody');
+    if (!flame) return 'the candle has no flame mesh';
+    if (!flame.visible) return 'the candle flame is not visible';
+    camera.updateMatrixWorld();
+    group.updateMatrixWorld(true);
+    const p = flame.getWorldPosition(flame.position.clone());
+    const v = p.clone().project(camera);
+    if (Math.abs(v.x) > 0.9 || Math.abs(v.y) > 0.9 || v.z > 1) {
+      return 'the candle flame is outside the frame';
+    }
+    return true;
+  },
+  30_000,
+);
+await wait(2000);
+await shot('evidence-world', 16);
 
 /**
  * The end of the contract.
