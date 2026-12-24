@@ -23,13 +23,103 @@ export const RESULTS = {
   /** The heading above the list of what the contract paid. */
   'results.payout.title': 'What the contract paid',
   /** The heading above the list of what the team found. */
-  'results.evidence.title': 'Evidence',
-  /** The label above the line about the ghost of the night. */
-  'results.note.label': 'What it was',
-  /** The name of whoever wrote a reading down. */
-  'results.evidence.finder': ' \u2014 {who}',
+  'results.evidence.title': 'What the team found',
   /** The line under an empty list of readings. */
   'results.evidence.empty': 'Nothing was recorded.',
+  /** Who filed a reading, beside its name on the report. */
+  'results.evidence.finder': ' \u2014 {who}',
+  /** The label above the reveal of the ghost of the night. */
+  'results.note.label': 'What it was',
+  /** The ghost's body, in one line built from its silhouette. */
+  'results.reveal.silhouette': '{height} m tall, {eyes}.',
+  /** How the eyes sat in the hollow, by the shape the ghost wears. */
+  'results.reveal.eyes.pits': 'two round pits for eyes',
+  /** Eyes cut as horizontal slits. */
+  'results.reveal.eyes.slits': 'two narrow slits for eyes',
+  /** Eyes cut as vertical needles. */
+  'results.reveal.eyes.needles': 'two vertical needles for eyes',
+  /** A single eye in the hollow. */
+  'results.reveal.eyes.single': 'a single eye',
+  /** Eyes as hollow rings. */
+  'results.reveal.eyes.rings': 'two hollow rings for eyes',
+  /** Three eyes stacked in the hollow. */
+  'results.reveal.eyes.trio': 'three eyes stacked in the dark',
+  /** The line under the body that says how it carried itself. */
+  'results.reveal.trait': 'Seen whole: {traits}.',
+  /** The tallest frame in the roster. */
+  'results.reveal.clause.tallest': 'the tallest frame in the roster',
+  /** The shortest frame in the roster. */
+  'results.reveal.clause.shortest': 'the shortest frame in the roster',
+  /** Long horns growing from the cowl. */
+  'results.reveal.clause.hornsLong': 'long horns curving off the cowl',
+  /** Short horns growing from the cowl. */
+  'results.reveal.clause.hornsShort': 'short horns on the cowl',
+  /** A long veil behind the shoulders. */
+  'results.reveal.clause.veilLong': 'a long veil trailing behind it',
+  /** A veil flaring wide at the hem. */
+  'results.reveal.clause.veilWide': 'a veil flaring wide behind its shoulders',
+  /** A veil behind the shoulders. */
+  'results.reveal.clause.veil': 'a veil trailing behind its shoulders',
+  /** A second cowl beside the first. */
+  'results.reveal.clause.twin': 'a second cowl growing beside the first',
+  /** No arms at all under the robe. */
+  'results.reveal.clause.armless': 'no arms at all',
+  /** Hands hanging from the sleeves. */
+  'results.reveal.clause.hands': 'hands hanging from the sleeves',
+  /** A heavy shoulder mantle. */
+  'results.reveal.clause.collarHeavy': 'a heavy shoulder mantle',
+  /** A shoulder mantle. */
+  'results.reveal.clause.collar': 'a shoulder mantle',
+  /** A deep hunch. */
+  'results.reveal.clause.hunchDeep': 'a deep hunch',
+  /** A slight hunch. */
+  'results.reveal.clause.hunch': 'a slight hunch',
+  /** A lean to the left. */
+  'results.reveal.clause.leanLeft': 'a lean to the left',
+  /** A lean to the right. */
+  'results.reveal.clause.leanRight': 'a lean to the right',
+  /** A thin shoulder mantle. */
+  'results.reveal.clause.collarLight': 'a thin shoulder mantle',
+  /** A hem flaring wide across the floor. */
+  'results.reveal.clause.hemWide': 'a hem flaring wide across the floor',
+  /** A hem narrow enough to trail under the robe. */
+  'results.reveal.clause.hemNarrow': 'a narrow hem trailing under it',
+  /** A hem that dissolves into the air before reaching the floor. */
+  'results.reveal.clause.hemDissolving':
+    'a robe that dissolves before it reaches the floor',
+  /** A cowl sunk into the shoulders. */
+  'results.reveal.clause.cowlLow': 'a cowl sunk low into the shoulders',
+  /** A cowl stretched high above the shoulders. */
+  'results.reveal.clause.cowlHigh': 'a cowl drawn up high above the shoulders',
+  /** A wide cowl around the hollow. */
+  'results.reveal.clause.cowlWide': 'a wide cowl over the hollow',
+  /** A narrow cowl around the hollow. */
+  'results.reveal.clause.cowlNarrow': 'a narrow cowl over the hollow',
+  /** Shoulders that spread wider than the robe. */
+  'results.reveal.clause.shouldersWide': 'shoulders that spread wider than the robe',
+  /** A heavy, broad build. */
+  'results.reveal.clause.heavy': 'a heavy, broad build',
+  /** A thin frame. */
+  'results.reveal.clause.thin': 'a thin frame',
+  /** A ghost whose silhouette carries no mark of its own. */
+  'results.reveal.clause.plain': 'nothing but the hood and the dark',
+
+  /** The heading above the night's own numbers. */
+  'results.summary.label': 'The night',
+  /** How long the night took, in the summary of the report. */
+  'results.summary.time': 'The night took {time}.',
+  /** How many distinct kinds of reading the team filed. */
+  'results.summary.readings': 'Distinct evidence recorded: {count}',
+  /** The objective line when the team got it done. */
+  'results.summary.objectiveDone': 'Objective: {objective} \u2014 done',
+  /** The objective line when the team walked away from it. */
+  'results.summary.objectiveAbandoned': 'Objective: {objective} \u2014 abandoned',
+  /** The objective line when the team did not finish it. */
+  'results.summary.objectiveFailed': 'Objective: {objective} \u2014 not finished',
+  /** The investigators who came back out of the building. */
+  'results.summary.survived': 'Made it out: {names}',
+  /** The investigators who did not come back out. */
+  'results.summary.lost': 'Lost: {names}',
 
   /** The button that goes back to the truck. */
   'results.action.backToTruck': 'Return to the truck',
@@ -116,6 +206,8 @@ export const RESULTS = {
   'results.payout.total': 'A survivor’s total',
   /** The label over what this investigator was actually paid. */
   'results.payout.yourShare': 'You were paid',
+  /** The wallet before the night paid and after it, under the payout. */
+  'results.payout.walletChange': 'Wallet: {before} \u2192 {after}',
   /** What a night that paid nothing says it paid. */
   'results.payout.nothing': 'Nothing',
 } as const;

@@ -7,6 +7,12 @@
 
 import type { EvidenceId, JournalEntry, PlayerInfo } from '../core/types';
 import { CONFIG } from '../core/config';
+import { GHOST_ROSTER } from '../game/data/ghosts.js';
+import {
+  GHOST_SILHOUETTES,
+  type EyeShape,
+  type GhostSilhouette,
+} from '../game/player/ghost-avatar.js';
 import { joinNames, t, type TextKey } from '../game/text/index.js';
 
 export interface HudModel {
@@ -82,6 +88,19 @@ export interface ReportModel {
   evidence: { name: string; who: string; unreliable?: boolean }[];
   /** The line under an empty evidence list. */
   evidenceEmpty?: string;
+  /**
+   * The roster id of the ghost of the night, when the game passes it.
+   *
+   * Optional: the reveal falls back to matching the ghost's name from the
+   * facts against the roster.
+   */
+  ghostId?: string;
+  /** The wallet before the payout was applied, when the game passes it. */
+  walletBefore?: number;
+  /** The investigators who made it out alive, when the game passes them. */
+  survivors?: string[];
+  /** The investigators who did not make it out, when the game passes them. */
+  dead?: string[];
 }
 
 /**
@@ -334,6 +353,111 @@ const HOWTO_SECTIONS: readonly HowToSection[] = [
   },
 ];
 /* internal-tokens:end */
+
+/** The words for each shape the hollow of a cowl can wear. */
+const EYE_TEXT: Record<EyeShape, TextKey> = {
+  pits: 'results.reveal.eyes.pits',
+  slits: 'results.reveal.eyes.slits',
+  needles: 'results.reveal.eyes.needles',
+  single: 'results.reveal.eyes.single',
+  rings: 'results.reveal.eyes.rings',
+  trio: 'results.reveal.eyes.trio',
+};
+
+/** The words for each way the night's objective can end. */
+const OUTCOME_OBJECTIVE: Record<Outcome, TextKey> = {
+  win: 'results.summary.objectiveDone',
+  abort: 'results.summary.objectiveAbandoned',
+  loss: 'results.summary.objectiveFailed',
+};
+
+/** How each mechanical silhouette trait reads in the ghost reveal. */
+const TRAIT_TEXT = {
+  tallest: 'results.reveal.clause.tallest',
+  shortest: 'results.reveal.clause.shortest',
+  twin: 'results.reveal.clause.twin',
+  hornsLong: 'results.reveal.clause.hornsLong',
+  hornsShort: 'results.reveal.clause.hornsShort',
+  hemDissolving: 'results.reveal.clause.hemDissolving',
+  veilLong: 'results.reveal.clause.veilLong',
+  veilWide: 'results.reveal.clause.veilWide',
+  veil: 'results.reveal.clause.veil',
+  collarHeavy: 'results.reveal.clause.collarHeavy',
+  collar: 'results.reveal.clause.collar',
+  collarLight: 'results.reveal.clause.collarLight',
+  armless: 'results.reveal.clause.armless',
+  hands: 'results.reveal.clause.hands',
+  hunchDeep: 'results.reveal.clause.hunchDeep',
+  hunch: 'results.reveal.clause.hunch',
+  leanLeft: 'results.reveal.clause.leanLeft',
+  leanRight: 'results.reveal.clause.leanRight',
+  heavy: 'results.reveal.clause.heavy',
+  thin: 'results.reveal.clause.thin',
+  hemWide: 'results.reveal.clause.hemWide',
+  hemNarrow: 'results.reveal.clause.hemNarrow',
+  cowlLow: 'results.reveal.clause.cowlLow',
+  cowlHigh: 'results.reveal.clause.cowlHigh',
+  cowlWide: 'results.reveal.clause.cowlWide',
+  cowlNarrow: 'results.reveal.clause.cowlNarrow',
+  shouldersWide: 'results.reveal.clause.shouldersWide',
+  plain: 'results.reveal.clause.plain',
+} as const;
+
+/** Every row of the silhouette table, for comparing one ghost with the rest. */
+const SILHOUETTE_ROWS: readonly GhostSilhouette[] = Object.values(GHOST_SILHOUETTES);
+
+/** The traits a row earns; every rule reads the measurements, not the ghost. */
+function traitsFor(spec: GhostSilhouette): TextKey[] {
+  const traits: TextKey[] = [];
+  const heights = SILHOUETTE_ROWS.map((row) => row.height);
+  if (spec.height === Math.max(...heights)) traits.push(TRAIT_TEXT.tallest);
+  if (spec.height === Math.min(...heights)) traits.push(TRAIT_TEXT.shortest);
+  if (spec.twin) traits.push(TRAIT_TEXT.twin);
+  if (spec.horns >= 0.25) traits.push(TRAIT_TEXT.hornsLong);
+  else if (spec.horns > 0) traits.push(TRAIT_TEXT.hornsShort);
+  if (spec.hemHigh >= 0.3) traits.push(TRAIT_TEXT.hemDissolving);
+  if (spec.veil >= 0.8) traits.push(TRAIT_TEXT.veilLong);
+  else if (spec.veilFlare >= 0.4) traits.push(TRAIT_TEXT.veilWide);
+  else if (spec.veil >= 0.18) traits.push(TRAIT_TEXT.veil);
+  if (spec.collar >= 0.6) traits.push(TRAIT_TEXT.collarHeavy);
+  else if (spec.collar >= 0.3) traits.push(TRAIT_TEXT.collar);
+  else if (spec.collar > 0) traits.push(TRAIT_TEXT.collarLight);
+  if (spec.armLength === 0) traits.push(TRAIT_TEXT.armless);
+  else if (spec.hand) traits.push(TRAIT_TEXT.hands);
+  if (spec.hunch >= 0.2) traits.push(TRAIT_TEXT.hunchDeep);
+  else if (spec.hunch >= 0.12) traits.push(TRAIT_TEXT.hunch);
+  if (spec.lean <= -0.06) traits.push(TRAIT_TEXT.leanLeft);
+  else if (spec.lean >= 0.09) traits.push(TRAIT_TEXT.leanRight);
+  if (spec.bulk >= 1.12) traits.push(TRAIT_TEXT.heavy);
+  else if (spec.bulk <= 0.84) traits.push(TRAIT_TEXT.thin);
+  if (spec.hemFlare >= 1.22) traits.push(TRAIT_TEXT.hemWide);
+  else if (spec.hemFlare <= 0.8) traits.push(TRAIT_TEXT.hemNarrow);
+  if (spec.hoodRise <= 0.82) traits.push(TRAIT_TEXT.cowlLow);
+  else if (spec.hoodRise >= 1.05) traits.push(TRAIT_TEXT.cowlHigh);
+  if (spec.hoodWidth >= 1.08) traits.push(TRAIT_TEXT.cowlWide);
+  else if (spec.hoodWidth <= 0.85) traits.push(TRAIT_TEXT.cowlNarrow);
+  if (spec.shoulder >= 1.3) traits.push(TRAIT_TEXT.shouldersWide);
+  return traits;
+}
+
+/** The trait line: the rarest marks the row wears first, never the ghost's name. */
+function ghostTraitLine(spec: GhostSilhouette): string {
+  const own = traitsFor(spec);
+  const counts = new Map<TextKey, number>();
+  for (const row of SILHOUETTE_ROWS) {
+    for (const trait of traitsFor(row)) {
+      counts.set(trait, (counts.get(trait) ?? 0) + 1);
+    }
+  }
+  const clauses =
+    own.length === 0
+      ? [t(TRAIT_TEXT.plain)]
+      : [...own]
+          .sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0))
+          .slice(0, 3)
+          .map((trait) => t(trait));
+  return t('results.reveal.trait', { traits: joinNames(clauses) });
+}
 
 /** The belt as the panel lists it: the glyph, the name, what it is for. */
 const HOWTO_BELT: readonly (readonly [TextKey, TextKey, TextKey])[] = [
@@ -966,37 +1090,117 @@ export class UIController {
     const body = q('results-body');
     body.innerHTML = '';
 
+    const factsByLabel = new Map<string, string>();
+    for (const entry of model.facts) factsByLabel.set(entry.label, entry.value);
+    const fact = (key: TextKey): string => factsByLabel.get(t(key)) ?? '';
+
     const lead = document.createElement('div');
     lead.className = 'result-lead';
     lead.textContent = model.lead;
     body.appendChild(lead);
 
+    // One row per kind of evidence: the same reading filed by three
+    // investigators is one finding with three names, not three rows.
+    const findersByName = new Map<string, string[]>();
+    for (const reading of model.evidence) {
+      const finders = findersByName.get(reading.name) ?? [];
+      if (reading.who && !finders.includes(reading.who)) finders.push(reading.who);
+      findersByName.set(reading.name, finders);
+    }
+
+    // The reveal: who it was, the body built from its silhouette row, and
+    // the rarest marks that row earns against the rest of the roster.
+    const factGhost = fact('results.fact.ghost').trim();
+    const namedGhost = GHOST_ROSTER.find(
+      (ghost) => ghost.name.toLowerCase() === factGhost.toLowerCase(),
+    );
+    const ghostId =
+      model.ghostId &&
+      Object.prototype.hasOwnProperty.call(GHOST_SILHOUETTES, model.ghostId)
+        ? model.ghostId
+        : namedGhost?.id;
+    const silhouette = ghostId
+      ? (GHOST_SILHOUETTES as Record<string, GhostSilhouette>)[ghostId]
+      : undefined;
+    const rosterGhost = ghostId
+      ? GHOST_ROSTER.find((ghost) => ghost.id === ghostId)
+      : undefined;
+    const ghostName = rosterGhost?.name || factGhost || t('results.fact.unknownGhost');
+
+    const reveal = document.createElement('div');
+    reveal.className = 'result-note';
+    const revealLabel = document.createElement('span');
+    revealLabel.textContent = t('results.note.label');
+    reveal.appendChild(revealLabel);
+    const ghostTitle = document.createElement('div');
+    ghostTitle.textContent = ghostName;
+    ghostTitle.style.fontSize = '20px';
+    ghostTitle.style.letterSpacing = '0.08em';
+    ghostTitle.style.color = 'var(--amber)';
+    reveal.appendChild(ghostTitle);
+    if (silhouette) {
+      const bodyLine = document.createElement('p');
+      bodyLine.textContent = t('results.reveal.silhouette', {
+        height: silhouette.height.toFixed(2),
+        eyes: t(EYE_TEXT[silhouette.eyes.shape]),
+      });
+      reveal.appendChild(bodyLine);
+      const traitLine = document.createElement('p');
+      traitLine.textContent = ghostTraitLine(silhouette);
+      reveal.appendChild(traitLine);
+    }
+    if (model.note) {
+      const lore = document.createElement('p');
+      lore.textContent = model.note;
+      reveal.appendChild(lore);
+    }
+    body.appendChild(reveal);
+
+    // The night in its own words: how long it took, whether the objective
+    // was finished, how many distinct readings were filed, and who got out.
+    const summary = document.createElement('div');
+    summary.className = 'result-note';
+    const summaryLabel = document.createElement('span');
+    summaryLabel.textContent = t('results.summary.label');
+    summary.appendChild(summaryLabel);
+    const addSummaryLine = (line: string): void => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      summary.appendChild(p);
+    };
+    const timeValue = fact('results.fact.time');
+    if (timeValue) {
+      addSummaryLine(t('results.summary.time', { time: timeValue }));
+    }
+    const objective = fact('results.fact.objective');
+    if (objective) {
+      addSummaryLine(t(OUTCOME_OBJECTIVE[model.outcome], { objective }));
+    }
+    addSummaryLine(t('results.summary.readings', { count: findersByName.size }));
+    const survivors = (model.survivors ?? []).filter((name) => name.trim() !== '');
+    if (survivors.length > 0) {
+      addSummaryLine(t('results.summary.survived', { names: joinNames(survivors) }));
+    }
+    const dead = (model.dead ?? []).filter((name) => name.trim() !== '');
+    if (dead.length > 0) {
+      addSummaryLine(t('results.summary.lost', { names: joinNames(dead) }));
+    }
+    body.appendChild(summary);
+
     if (model.facts.length) {
       const grid = document.createElement('div');
       grid.className = 'result-grid';
-      for (const fact of model.facts) {
+      for (const entry of model.facts) {
         const cell = document.createElement('div');
         const label = document.createElement('span');
-        label.textContent = fact.label;
+        label.textContent = entry.label;
         const value = document.createElement('b');
-        value.textContent = fact.value;
+        value.textContent = entry.value;
         cell.appendChild(label);
         cell.appendChild(value);
         grid.appendChild(cell);
       }
       body.appendChild(grid);
-    }
-
-    if (model.note) {
-      const note = document.createElement('div');
-      note.className = 'result-note';
-      const label = document.createElement('span');
-      label.textContent = t('results.note.label');
-      const text = document.createElement('p');
-      text.textContent = model.note;
-      note.appendChild(label);
-      note.appendChild(text);
-      body.appendChild(note);
     }
 
     if (model.payout?.length) {
@@ -1040,6 +1244,15 @@ export class UIController {
         share.appendChild(value);
         pay.appendChild(share);
       }
+      const walletAfter = fact('results.fact.wallet');
+      if (model.walletBefore !== undefined && walletAfter) {
+        const walletLine = document.createElement('p');
+        walletLine.textContent = t('results.payout.walletChange', {
+          before: t('results.fact.moneyValue', { amount: model.walletBefore }),
+          after: walletAfter,
+        });
+        pay.appendChild(walletLine);
+      }
       body.appendChild(pay);
     }
 
@@ -1049,17 +1262,9 @@ export class UIController {
     rTitle.className = 'title';
     rTitle.textContent = t('results.evidence.title');
     readings.appendChild(rTitle);
-    if (model.evidence.length) {
+    if (findersByName.size > 0) {
       const list = document.createElement('ul');
-      // One row per kind of evidence: the same reading filed by three
-      // investigators is one finding with three names, not three rows.
-      const byName = new Map<string, string[]>();
-      for (const reading of model.evidence) {
-        const finders = byName.get(reading.name) ?? [];
-        if (reading.who && !finders.includes(reading.who)) finders.push(reading.who);
-        byName.set(reading.name, finders);
-      }
-      for (const [name, finders] of byName) {
+      for (const [name, finders] of findersByName) {
         const li = document.createElement('li');
         li.appendChild(document.createTextNode(name));
         if (finders.length > 0) {
