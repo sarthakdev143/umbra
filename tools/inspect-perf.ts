@@ -2523,14 +2523,23 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
       frameSlice.includes('reliableScratch.length = 0'),
     'objectives/director updates take the reused scratch contexts; events drained into the reused list',
   );
-  const equipAtStart = mainSrc.indexOf('function equipmentContextAt(');
-  const equipAtSlice = mainSrc.slice(equipAtStart, equipAtStart + 3000);
+  // equipmentContextAt moved to src/game/equipment-context.ts (seam
+  // extraction); the scratch ownership pins follow it there, and main is
+  // pinned to CALL it through the stable equipmentView instead.
+  const equipCtxSrc = readFileSync(
+    repoPath('src', 'game', 'equipment-context.ts'),
+    'utf8',
+  );
+  const equipAtStart = equipCtxSrc.indexOf('function equipmentContextAt(');
+  const equipAtSlice = equipCtxSrc.slice(equipAtStart, equipAtStart + 3000);
   check(
     'equipmentContextAt returns the reused scratch, filled per call',
     equipAtSlice.includes('return equipmentCtxAtScratch') &&
       equipAtSlice.includes('equipmentCtxAtScratch.playerId =') &&
-      !equipAtSlice.includes('hasLineOfSight(pos, to)'),
-    'one scratch context serves every bot tick/use; lineOfSight reads the current position field',
+      !equipAtSlice.includes('hasLineOfSight(pos, to)') &&
+      mainSrc.includes('equipmentContextAt(equipmentView') &&
+      !mainSrc.includes('function equipmentContextAt('),
+    'one scratch context serves every bot tick/use; lineOfSight reads the current position field; host calls the extracted module',
   );
 
   const equipment = createEquipmentSystem();
@@ -2603,8 +2612,16 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
  */
 {
   const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
-  const ctxStart = mainSrc.indexOf('function equipmentContext() {');
-  const ctxSlice = mainSrc.slice(ctxStart, ctxStart + 2200);
+  // equipmentContext() moved to src/game/equipment-context.ts with the
+  // equipment-context seam; its scratch return is pinned there. The pill
+  // spend-before-restore ordering now lives in main's equipmentView
+  // restoreSanity and is pinned in place (same regions, same order check).
+  const equipCtxSrc = readFileSync(
+    repoPath('src', 'game', 'equipment-context.ts'),
+    'utf8',
+  );
+  const ctxStart = equipCtxSrc.indexOf('function equipmentContext(');
+  const ctxSlice = equipCtxSrc.slice(ctxStart, ctxStart + 2200);
   const restoreAt = mainSrc.indexOf('restoreSanity: (amount: number)');
   const restoreRegion = restoreAt >= 0 ? mainSrc.slice(restoreAt, restoreAt + 600) : '';
   const spendAt = restoreRegion.indexOf("spend('pills')");
@@ -2612,6 +2629,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
   check(
     'local equipmentContext returns the reused scratch with spend before restore',
     ctxSlice.includes('return equipmentCtxScratch') &&
+      mainSrc.includes('equipmentContext(equipmentView)') &&
       spendAt >= 0 &&
       writeAt > spendAt,
     'restoreSanity closure spends the pill before writing sanity, exactly as the literal did',

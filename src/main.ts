@@ -46,6 +46,7 @@ import {
   type EquipmentContextView,
 } from './game/equipment-context';
 import { handleActions } from './game/actions';
+import { updateHud } from './game/crosshair';
 import { clearHeldTool, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
@@ -64,11 +65,9 @@ import {
 } from './game/match';
 import * as THREE from 'three';
 import type { Group } from 'three';
-import { getTool } from './game/data/equipment.js';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
 import {
-  doorTargetOpen,
   nearestDoorAt,
   snapDoor,
   toggleDoor,
@@ -4674,7 +4673,19 @@ function frame(now: number): void {
   // the game is paused too: the pause screen names the belt from the same
   // model, and a menu that opens before the first frame of the contract had
   // nothing on it until the player resumed.
-  if (G.phase === 'in_game') updateHud();
+  if (G.phase === 'in_game')
+    updateHud({
+      player: () => G.player,
+      doors: () => G.level?.doors ?? null,
+      equipment: () => G.equipment,
+      objectives: () => G.objectives,
+      objective: () => G.objective,
+      toolCatalogue: () => G.toolCatalogue,
+      journalEntries: () => G.journalEntries,
+      ghostRoster: () => G.ghostRoster,
+      evidenceDefs: () => G.evidenceDefs,
+      ui: () => G.ui,
+    });
 
   G.render?.render();
   // The frame is over: the meter reads the renderer, which has just counted
@@ -5571,44 +5582,24 @@ function useCarriedTool(): void {
 }
 
 /**
- * Reused context for equipmentContextAt (bot ticks and bot tool uses).
- * The equipment system reads its context synchronously in tick/use and
- * stores nothing of it, and its emit path reenters only event handling
- * (throwProp/swingDoor/toast), never equipment — so one object serves
- * every call, its closures reading the current fields at call time.
- * The local player's equipmentContext() below keeps its fresh literal.
+ * The host state the equipment context view reads: every field is a live
+ * read or callback so the reused scratch contexts see current state at
+ * call time, the same reads the scratch literals made directly before.
  */
-const equipmentFwdScratch = { x: 0, y: 0, z: -1 };
-const EMPTY_SIGNALS: ReadonlyMap<string, number> = new Map();
-const equipmentCtxAtScratch = {
-  playerId: '',
-  position: FALLBACK_POS,
-  forward: equipmentFwdScratch,
-  dt: 1 / 60,
-  time: 0,
-  ghostPos: null as Vec3 | null,
-  ghostDistance: Infinity,
-  ghostVisible: false,
-  ghostVisibleToCamera: false,
-  ghostEvidence: currentGhostEvidence(),
-  flashlightOn: false,
-  signals: EMPTY_SIGNALS,
-  sanity: 100,
-  tier: undefined as unknown as ReturnType<typeof currentTier>,
-  lineOfSight: (to: Vec3) =>
-    G.physics?.hasLineOfSight(equipmentCtxAtScratch.position, to) ?? true,
-  distanceToProp: () => Infinity,
-  nearestProp: () => null,
+const equipmentView: EquipmentContextView = {
+  selfId: () => G.selfId,
+  camera: () => G.render?.camera ?? null,
+  ghostPos: () => G.ghostState?.pos ?? null,
+  ghostVisibleToCamera: cameraCanSeeGhost,
+  ghostEvidence: currentGhostEvidence,
+  player: () => G.player,
+  signalsFor: (playerId) =>
+    G.ghost?.evidenceSignalsFor?.(playerId) ?? G.ghost?.evidenceSignals,
+  tier: currentTier,
   random: sharedRandom,
-  restoreSanity: undefined as ((amount: number) => boolean) | undefined,
-  // The shared wallet owns the consumables, whoever spends them.
-  spend: (id: string) => G.economy?.spend(id) ?? false,
-  emit: (event: {
-    kind: WorldEventKind;
-    pos?: Vec3;
-    id?: string;
-    data?: Record<string, unknown>;
-  }) => {
+  lineOfSight: (from, to) => G.physics?.hasLineOfSight(from, to) ?? true,
+  spend: (id) => G.economy?.spend(id) ?? false,
+  emit: (event) => {
     G.session?.emit({
       kind: event.kind,
       pos: event.pos,
@@ -5616,104 +5607,14 @@ const equipmentCtxAtScratch = {
       data: event.data,
     });
   },
-  deploySalt: (pos: Vec3) => {
-    // The team shares one wallet: a bot's pour spends from it like any
-    // investigator's, and the pile lands in the bot's own registry.
-    if (!G.economy?.spend('salt')) return false;
-    // A pile is poured, not broken: salt hitting the floor is the pour.
-    // The shatter is a pile the ghost walked over, which is a different
-    // thing and says so where it happens.
-    G.session?.emit({ kind: 'saltScatter', pos });
-    return true;
-  },
-  burnSmudge: (pos: Vec3, seconds: number) => {
-    if (!G.economy?.spend('smudge')) return false;
-    G.session?.emit({ kind: 'smudge', pos, id: equipmentCtxAtScratch.playerId });
+  smudge: (pos, seconds) => {
     G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
-    return true;
   },
-  extinguishCandle: (pos: Vec3) => {
-    G.session?.emit({ kind: 'lightFlicker', pos });
+  sendAct: (kind, payload) => {
+    if (!G.transport?.isHost) {
+      G.transport?.send('all', { t: 'act', kind, payload });
+    }
   },
-};
-
-/** The equipment context for a position other than the player's own. */
-function equipmentContextAt(
-  pos: Vec3,
-  restoreSanity?: (amount: number) => boolean,
-  playerId?: string,
-) {
-  const cam = G.render?.camera;
-  if (cam) {
-    equipmentFwdScratch.x = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
-    equipmentFwdScratch.y = -Math.sin(cam.rotation.x);
-    equipmentFwdScratch.z = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
-  } else {
-    equipmentFwdScratch.x = 0;
-    equipmentFwdScratch.y = 0;
-    equipmentFwdScratch.z = -1;
-  }
-  const ghostPos = G.ghostState?.pos ?? null;
-  const gdist = ghostPos
-    ? Math.hypot(ghostPos.x - pos.x, ghostPos.z - pos.z)
-    : Infinity;
-  equipmentCtxAtScratch.playerId = playerId ?? G.selfId;
-  equipmentCtxAtScratch.position = pos;
-  equipmentCtxAtScratch.time = performance.now() / 1000;
-  equipmentCtxAtScratch.ghostPos = ghostPos;
-  equipmentCtxAtScratch.ghostDistance = gdist;
-  equipmentCtxAtScratch.ghostVisible = gdist < 12;
-  // A ghost that cannot be filmed cannot be photographed either.
-  equipmentCtxAtScratch.ghostVisibleToCamera = cameraCanSeeGhost();
-  // What the ghost in the building leaves behind, so a tool that reaches
-  // past the published field can tell "too far" from "this ghost leaves
-  // no such evidence".
-  equipmentCtxAtScratch.ghostEvidence = currentGhostEvidence();
-  equipmentCtxAtScratch.flashlightOn = G.player?.flashlightOn ?? false;
-  // Measured from this investigator, not from whoever stands nearest
-  // the ghost: a bot's tools read the bot's own map.
-  equipmentCtxAtScratch.signals =
-    G.ghost?.evidenceSignalsFor?.(playerId ?? G.selfId) ??
-    G.ghost?.evidenceSignals ??
-    EMPTY_SIGNALS;
-  equipmentCtxAtScratch.sanity = G.player?.sanity ?? 100;
-  // The tier the contract is played on.
-  equipmentCtxAtScratch.tier = currentTier();
-  // Whoever is holding the tool gets their own nerve back: the pills are
-  // sold in the truck shop, so they have to do something.
-  equipmentCtxAtScratch.restoreSanity = restoreSanity;
-  return equipmentCtxAtScratch;
-}
-
-/**
- * Reused context for the local player's equipmentContext(): the
- * equipment system reads its context synchronously in tick/use and
- * stores nothing of it (wave-75 re-verified: the only assignment from
- * ctx is a spirit-box boolean), and its emit path reenters only event
- * handling, never equipment. Closures read live game state or the
- * scratch fields at call time; restoreSanity keeps its exact
- * spend-before-write ordering — a refused spend restores nothing.
- */
-const equipmentCtxScratch = {
-  playerId: '',
-  position: FALLBACK_POS,
-  forward: equipmentFwdScratch,
-  dt: 1 / 60,
-  time: 0,
-  ghostPos: null as Vec3 | null,
-  ghostDistance: Infinity,
-  ghostVisible: false,
-  ghostVisibleToCamera: false,
-  ghostEvidence: currentGhostEvidence(),
-  flashlightOn: false,
-  signals: EMPTY_SIGNALS,
-  sanity: 100,
-  tier: undefined as unknown as ReturnType<typeof currentTier>,
-  lineOfSight: (to: Vec3) =>
-    G.physics?.hasLineOfSight(equipmentCtxScratch.position, to) ?? true,
-  distanceToProp: () => Infinity,
-  nearestProp: () => null,
-  random: sharedRandom,
   // The pills put the investigator's nerve back. They were sold in the shop
   // and they did nothing at all: the equipment asked the context to restore
   // the sanity and the context had no way to answer.
@@ -5725,202 +5626,7 @@ const equipmentCtxScratch = {
     G.player.sanity = Math.min(CONFIG.sanity.max, G.player.sanity + amount);
     return true;
   },
-  // The wallet owns the consumables, so the tool that is raised or lit asks
-  // it first: a use the wallet cannot pay for is refused rather than given.
-  spend: (id: string) => G.economy?.spend(id) ?? false,
-  emit: (event: {
-    kind: WorldEventKind;
-    pos?: Vec3;
-    id?: string;
-    data?: Record<string, unknown>;
-  }) => {
-    G.session?.emit({
-      kind: event.kind,
-      pos: event.pos,
-      id: event.id,
-      data: event.data,
-    });
-  },
-  deploySalt: (pos: Vec3, radius: number) => {
-    // The wallet owns the consumables: what the player has is what they
-    // can throw, and a pour takes one use of the salt.
-    if (!G.economy?.spend('salt')) return false;
-    // A pile is poured, not broken: salt hitting the floor is the pour.
-    // The shatter is a pile the ghost walked over, which is a different
-    // thing and says so where it happens.
-    G.session?.emit({ kind: 'saltScatter', pos });
-    // The ghost lives on the host, so the pile has to travel there.
-    if (!G.transport?.isHost) {
-      G.transport?.send('all', {
-        t: 'act',
-        kind: 'salt',
-        payload: { pos, radius },
-      });
-    }
-    return true;
-  },
-  burnSmudge: (pos: Vec3, seconds: number) => {
-    // The stick is a consumable the wallet owns, so burning one spends it.
-    if (!G.economy?.spend('smudge')) return false;
-    G.session?.emit({ kind: 'smudge', pos, id: G.selfId });
-    // A burning smudge drives the ghost out of the room.
-    G.ghostFactory?.applySmudge?.(G.ghost as never, pos, seconds);
-    // The ghost lives on the host, so the act has to travel there.
-    if (!G.transport?.isHost) {
-      G.transport?.send('all', {
-        t: 'act',
-        kind: 'smudge',
-        payload: { pos, seconds },
-      });
-    }
-    return true;
-  },
-  extinguishCandle: (pos: Vec3) => {
-    G.session?.emit({ kind: 'lightFlicker', pos });
-  },
 };
-
-function equipmentContext() {
-  const p = G.player!;
-  const cam = G.render!.camera;
-  equipmentFwdScratch.x = -Math.sin(cam.rotation.y) * Math.cos(cam.rotation.x);
-  equipmentFwdScratch.y = -Math.sin(cam.rotation.x);
-  equipmentFwdScratch.z = -Math.cos(cam.rotation.y) * Math.cos(cam.rotation.x);
-  const ghostPos = G.ghostState ? G.ghostState.pos : null;
-  const gdist = ghostPos
-    ? Math.hypot(ghostPos.x - p.position.x, ghostPos.z - p.position.z)
-    : Infinity;
-  equipmentCtxScratch.playerId = G.selfId;
-  equipmentCtxScratch.position = p.position;
-  equipmentCtxScratch.time = performance.now() / 1000;
-  equipmentCtxScratch.ghostPos = ghostPos;
-  equipmentCtxScratch.ghostDistance = gdist;
-  equipmentCtxScratch.ghostVisible = gdist < 12;
-  // A ghost that cannot be filmed cannot be photographed either.
-  equipmentCtxScratch.ghostVisibleToCamera = cameraCanSeeGhost();
-  // What the ghost in the building leaves behind.
-  equipmentCtxScratch.ghostEvidence = currentGhostEvidence();
-  equipmentCtxScratch.flashlightOn = p.flashlightOn;
-  // Measured from the player holding the tool, not from the nearest one.
-  equipmentCtxScratch.signals =
-    G.ghost?.evidenceSignalsFor?.(G.selfId) ??
-    G.ghost?.evidenceSignals ??
-    EMPTY_SIGNALS;
-  equipmentCtxScratch.sanity = p.sanity;
-  // The tier the contract is played on.
-  equipmentCtxScratch.tier = currentTier();
-  return equipmentCtxScratch;
-}
-
-/**
- * The line under the crosshair that says what a key does.
- *
- * The torch is not used with the use key — it is switched with F — so the
- * prompt says what the key actually does, and it names the tool the way the
- * shop does rather than by its id.
- */
-function usePrompt(): string | null {
-  const carrying = G.equipment?.carrying;
-  if (carrying === 'flashlight') {
-    const on = G.player?.flashlightOn ?? false;
-    return '<kbd>F</kbd> ' + t(on ? 'hud.prompt.torchAway' : 'hud.prompt.torchOn');
-  }
-  // A door under the crosshair is the E press (when no pickup is in
-  // reach — pickup range is 1.6 m, the objective system's own).
-  if (G.player && G.level) {
-    const item = G.objectives?.item;
-    const pickupInReach =
-      item &&
-      !item.carried &&
-      !item.destroyed &&
-      G.objectives?.carrierId === null &&
-      Math.hypot(item.pos.x - G.player.position.x, item.pos.z - G.player.position.z) <=
-        1.6;
-    if (!pickupInReach) {
-      const door = nearestDoorAt(G.level.doors, G.player.position, G.player.yaw);
-      if (door) {
-        return (
-          '<kbd>E</kbd> ' +
-          t(doorTargetOpen(door) ? 'hud.prompt.doorClose' : 'hud.prompt.doorOpen')
-        );
-      }
-    }
-  }
-  if (!carrying) return null;
-  const name = G.toolCatalogue?.find((t) => t.id === carrying)?.name ?? carrying;
-  return '<kbd>E</kbd> ' + t('hud.prompt.use', { name: name.toLowerCase() });
-}
-
-/**
- * The read-out under the crosshair.
- *
- * The flashlight's said how much the battery held, which is not how much was
- * left in it, and the meter beside it is a percentage of a number the player
- * never sees. It says the seconds that are actually left.
- */
-function flashlightReadout(): { label: string; value: string } | null {
-  const readout = G.equipment?.readout() ?? null;
-  if (!readout || G.equipment?.carrying !== 'flashlight') return readout;
-  // The seconds the torch has left are the read-out's own sub line: the HUD
-  // counts them down from batterySeconds, so the value says what is in hand.
-  return { label: readout.label, value: t('hud.readout.inHand') };
-}
-
-function updateHud(): void {
-  const p = G.player;
-  if (!p) return;
-  const readout = flashlightReadout();
-  const found = new Set(G.journalEntries.map((e) => e.evidence));
-  // What to look for next: the readings that would rule the most ghosts out.
-  // The board works it out, and the panel in the corner says the same thing.
-  const next = usefulEvidence(G.ghostRoster, G.journalEntries)
-    .slice(0, 3)
-    .map((id) => G.evidenceDefs.find((e) => e.id === id)?.name ?? id);
-  G.ui?.updateHud({
-    sanity: p.sanity,
-    stamina: p.stamina,
-    battery: p.batteryPercent,
-    objective: G.objective,
-    objectiveSub: G.objectives?.carrierId
-      ? t('hud.objective.carrying')
-      : G.objectives?.item
-        ? t('hud.objective.hidden')
-        : t('hud.objective.identify'),
-    readout: readout ? { label: readout.label, value: readout.value } : null,
-    prompt: usePrompt(),
-    hotbar: (G.equipment?.inventory ?? []).map((id: string) => {
-      // The glyph used to be the first two letters of the tool id, which put
-      // "CA" on the belt for both the video camera and the candle and told
-      // a new player nothing. The catalogue knows the real glyph and the
-      // real name.
-      const tool = getTool(id);
-      return {
-        glyph: tool?.glyph ?? id.slice(0, 2).toUpperCase(),
-        active: id === G.equipment?.carrying,
-        title: tool?.name ?? id,
-      };
-    }),
-    evidence: G.evidenceDefs.map((e: { id: string; name: string }) => ({
-      id: e.id,
-      name: e.name,
-      found: found.has(e.id),
-    })),
-    damage: p.sanity < 25 ? (25 - p.sanity) / 25 : 0,
-    // How long the torch has left, and what to go looking for.
-    batterySeconds: G.player?.battery ?? 0,
-    evidenceNext: next,
-    // The newest team finding, so the corner panel can name it instead of
-    // showing the whole checklist (the Tab board keeps the full list).
-    lastFinding: (() => {
-      const last = G.journalEntries[G.journalEntries.length - 1];
-      if (!last) return null;
-      return {
-        id: last.evidence,
-        name: G.evidenceDefs.find((e) => e.id === last.evidence)?.name ?? last.evidence,
-      };
-    })(),
-  });
-}
 
 function applySettings(s: Settings): void {
   const r = G.render;

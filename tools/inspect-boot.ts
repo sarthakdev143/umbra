@@ -16,10 +16,11 @@
 
 import { readFileSync } from 'node:fs';
 import { repoPath } from './repo-root.js';
-import { UIController } from '../src/ui/ui.js';
+import { UIController, type HudModel } from '../src/ui/ui.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import { createEconomy } from '../src/game/economy/index.js';
 import { GameSession } from '../src/game/session.js';
+import { t } from '../src/game/text/index.js';
 
 const failures: string[] = [];
 
@@ -166,6 +167,28 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(worldEventsSrc),
 );
 
+/* ---------------------------------- the extracted equipment-context seam stays out */
+
+const equipmentContexts = await import('../src/game/equipment-context.js');
+const equipmentContextSrc = readFileSync(
+  repoPath('src', 'game', 'equipment-context.ts'),
+  'utf8',
+);
+check(
+  'the equipment-context seam is its own module, imported by the host, with no path back',
+  typeof equipmentContexts.equipmentContextAt === 'function' &&
+    typeof equipmentContexts.equipmentContext === 'function' &&
+    /from ['"]\.\/game\/equipment-context(?:\.js)?['"]/.test(source) &&
+    !/function equipmentContextAt\b/.test(source) &&
+    !/function equipmentContext\b/.test(source) &&
+    !/\bequipmentCtxAtScratch\b/.test(source) &&
+    !/\bequipmentCtxScratch\b/.test(source) &&
+    !/\bequipmentFwdScratch\b/.test(source) &&
+    equipmentContextSrc.includes('const equipmentCtxAtScratch') &&
+    equipmentContextSrc.includes('const equipmentCtxScratch') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(equipmentContextSrc),
+);
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');
@@ -178,6 +201,22 @@ check(
     /handleActions\(\{/.test(source) &&
     !/\bG\./.test(actionsSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(actionsSrc),
+);
+
+/* ------------------------------------- the extracted crosshair seam stays out */
+
+const crosshair = await import('../src/game/crosshair.js');
+const crosshairSrc = readFileSync(repoPath('src', 'game', 'crosshair.ts'), 'utf8');
+check(
+  'the crosshair seam is its own module, imported by the host, with no path back',
+  typeof crosshair.usePrompt === 'function' &&
+    typeof crosshair.flashlightReadout === 'function' &&
+    typeof crosshair.updateHud === 'function' &&
+    /from ['"]\.\/game\/crosshair(?:\.js)?['"]/.test(source) &&
+    /updateHud\(\{/.test(source) &&
+    !/function (?:usePrompt|flashlightReadout|updateHud)\b/.test(source) &&
+    !/\bG\./.test(crosshairSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(crosshairSrc),
 );
 
 /* ------------------------------------------- the action dispatch keeps its order */
@@ -246,6 +285,185 @@ actions.handleActions({
   useTool: () => undefined,
 });
 check('no player consumes no keys', noPlayerPressed.has('KeyE'));
+
+/* ------------------------------------------- the crosshair keeps its order */
+
+console.log('\nTHE CROSSHAIR PROMPT AND READOUT');
+
+const rigDoor = {
+  id: 'door-1',
+  pos: { x: 0, y: 0, z: -1 },
+  rotY: 0,
+  width: 1,
+  height: 2,
+  open: false,
+};
+const rigPlayer = {
+  position: { x: 0, y: 0, z: 0 },
+  yaw: 0,
+  sanity: 100,
+  stamina: 100,
+  batteryPercent: 100,
+  battery: 60,
+  flashlightOn: true,
+};
+
+function crosshairView(
+  opts: {
+    carrying?: string | null;
+    flashlightOn?: boolean;
+    doors?: boolean;
+    doorOpen?: boolean;
+    item?: { x: number; z: number; carried?: boolean; destroyed?: boolean } | null;
+    carrierId?: string | null;
+    readout?: { label: string; value: string } | null;
+    inventory?: string[];
+  } = {},
+) {
+  const carrying = opts.carrying === undefined ? 'emf' : opts.carrying;
+  const item = opts.item
+    ? {
+        pos: { x: opts.item.x, y: 0, z: opts.item.z },
+        carried: opts.item.carried ?? false,
+        destroyed: opts.item.destroyed ?? false,
+      }
+    : null;
+  const models: HudModel[] = [];
+  const view = {
+    player: () => ({ ...rigPlayer, flashlightOn: opts.flashlightOn ?? true }),
+    doors: () =>
+      opts.doors === false ? null : [{ ...rigDoor, open: opts.doorOpen ?? false }],
+    equipment: () => ({
+      carrying,
+      inventory: opts.inventory ?? (carrying ? [carrying] : []),
+      readout: () => opts.readout ?? null,
+    }),
+    objectives: () => ({ carrierId: opts.carrierId ?? null, item }),
+    objective: () => 'Identify the ghost',
+    toolCatalogue: () => [
+      { id: 'emf', name: 'EMF Reader' },
+      { id: 'flashlight', name: 'Flashlight' },
+    ],
+    journalEntries: () => [],
+    ghostRoster: () => [],
+    evidenceDefs: () => [],
+    ui: () => ({
+      updateHud: (model: HudModel) => {
+        models.push(model);
+      },
+    }),
+  };
+  return { view, models };
+}
+
+{
+  const lit = crosshairView({ carrying: 'flashlight', flashlightOn: true });
+  const prompt = crosshair.usePrompt(lit.view);
+  check(
+    'the carried torch takes the prompt before a door in front',
+    prompt === '<kbd>F</kbd> ' + t('hud.prompt.torchAway'),
+    String(prompt),
+  );
+  const dark = crosshairView({ carrying: 'flashlight', flashlightOn: false });
+  check(
+    'a dark torch prompt says turn on',
+    crosshair.usePrompt(dark.view) === '<kbd>F</kbd> ' + t('hud.prompt.torchOn'),
+  );
+  const readout = crosshair.flashlightReadout(
+    crosshairView({
+      carrying: 'flashlight',
+      readout: { label: 'Torch', value: '60 s' },
+    }).view,
+  );
+  check(
+    'the torch read-out shows the seconds in hand',
+    readout?.label === 'Torch' && readout?.value === t('hud.readout.inHand'),
+  );
+  const other = crosshair.flashlightReadout(
+    crosshairView({ carrying: 'emf', readout: { label: 'EMF', value: '2.0' } }).view,
+  );
+  check(
+    'another tool keeps its own read-out value',
+    other?.label === 'EMF' && other?.value === '2.0',
+  );
+}
+
+{
+  const doorRig = crosshairView({ carrying: null });
+  const prompt = crosshair.usePrompt(doorRig.view);
+  check(
+    'a door under the crosshair takes the prompt when no pickup is in reach',
+    prompt === '<kbd>E</kbd> ' + t('hud.prompt.doorOpen'),
+    String(prompt),
+  );
+  const openRig = crosshairView({
+    carrying: null,
+    doorOpen: true,
+    item: { x: 2, z: 0 },
+  });
+  check(
+    'an open door says close and a far pickup does not suppress it',
+    crosshair.usePrompt(openRig.view) === '<kbd>E</kbd> ' + t('hud.prompt.doorClose'),
+  );
+  const pickupRig = crosshairView({ carrying: null, item: { x: 1, z: 0 } });
+  check(
+    'a pickup in reach suppresses the door prompt',
+    crosshair.usePrompt(pickupRig.view) === null,
+    String(crosshair.usePrompt(pickupRig.view)),
+  );
+  const carriedRig = crosshairView({
+    carrying: null,
+    item: { x: 1, z: 0, carried: true },
+  });
+  check(
+    'a carried item does not suppress the door prompt',
+    crosshair.usePrompt(carriedRig.view) === '<kbd>E</kbd> ' + t('hud.prompt.doorOpen'),
+  );
+  const toolRig = crosshairView({ carrying: 'emf', doors: false });
+  check(
+    'the held tool is the last prompt branch and uses its catalogue name',
+    crosshair.usePrompt(toolRig.view) ===
+      '<kbd>E</kbd> ' + t('hud.prompt.use', { name: 'emf reader' }),
+    String(crosshair.usePrompt(toolRig.view)),
+  );
+}
+
+{
+  const hudRig = crosshairView({ carrying: 'flashlight', item: { x: 9, z: 9 } });
+  crosshair.updateHud(hudRig.view);
+  const model = hudRig.models[0];
+  const keys = [
+    'sanity',
+    'stamina',
+    'battery',
+    'objective',
+    'objectiveSub',
+    'readout',
+    'prompt',
+    'hotbar',
+    'evidence',
+    'damage',
+    'batterySeconds',
+    'evidenceNext',
+    'lastFinding',
+  ];
+  check(
+    'the HUD model carries the field shape the interface reads',
+    !!model && keys.every((key) => key in model),
+    model ? Object.keys(model).join(',') : 'no model',
+  );
+  check(
+    'the HUD sub-line names the hidden objective and the prompt matches the crosshair',
+    model?.objectiveSub === t('hud.objective.hidden') &&
+      model?.prompt === '<kbd>F</kbd> ' + t('hud.prompt.torchAway'),
+  );
+  const carryingRig = crosshairView({ carrying: null, carrierId: 'p1' });
+  crosshair.updateHud(carryingRig.view);
+  check(
+    'a carried objective names the carrier sub-line',
+    carryingRig.models[0]?.objectiveSub === t('hud.objective.carrying'),
+  );
+}
 
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
