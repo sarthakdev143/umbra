@@ -116,6 +116,27 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(heldToolSrc),
 );
 
+/* ---------------------------------- the extracted evidence-decal seam stays out */
+
+const evidenceDecals = await import('../src/game/evidence-decals.js');
+const evidenceDecalsSrc = readFileSync(
+  repoPath('src', 'game', 'evidence-decals.ts'),
+  'utf8',
+);
+check(
+  'the evidence-decal seam is its own module, imported by the host, with no path back',
+  typeof evidenceDecals.spawnEvidenceDecal === 'function' &&
+    typeof evidenceDecals.pourSaltDecal === 'function' &&
+    typeof evidenceDecals.breakSaltDecal === 'function' &&
+    typeof evidenceDecals.clearSaltDecals === 'function' &&
+    /from ['"]\.\/game\/evidence-decals(?:\.js)?['"]/.test(source) &&
+    !/function (?:spawnEvidenceDecal|pourSaltDecal|breakSaltDecal|clearSaltDecals)\b/.test(
+      source,
+    ) &&
+    !/\bsaltDecals\s*:/.test(source) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(evidenceDecalsSrc),
+);
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();

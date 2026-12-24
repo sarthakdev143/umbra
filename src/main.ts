@@ -38,8 +38,13 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import { createEvidenceDecal } from './game/equipment/meshes';
-import { clearHeldTool, disposeGroup, syncHeldTool } from './game/held-tool';
+import {
+  breakSaltDecal,
+  clearSaltDecals,
+  pourSaltDecal,
+  spawnEvidenceDecal,
+} from './game/evidence-decals';
+import { clearHeldTool, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -883,8 +888,6 @@ const G = {
     fadeIn: number;
     target: number;
   }[],
-  /** Salt piles poured this contract, as decals at their poured spots. */
-  saltDecals: [] as { pos: Vec3; group: THREE.Group }[],
   contractElapsed: 0,
   entering: false,
   ghostLinger: 0,
@@ -1705,9 +1708,19 @@ function startSession(transport: Transport): void {
           // The marks the ghost leaves in the world, beside its props.
           if (event.kind === 'ghostEvent') {
             const type = (event.data as { type?: string } | undefined)?.type;
-            if (type === 'writing') spawnEvidenceDecal('writing', event.pos);
+            if (type === 'writing')
+              spawnEvidenceDecal(
+                { scene: G.render?.scene, liveProps: G.liveProps },
+                'writing',
+                event.pos,
+              );
           }
-          if (event.kind === 'freeze') spawnEvidenceDecal('freezing', event.pos);
+          if (event.kind === 'freeze')
+            spawnEvidenceDecal(
+              { scene: G.render?.scene, liveProps: G.liveProps },
+              'freezing',
+              event.pos,
+            );
           const pos = event.pos ?? G.ghostState?.pos;
           const near =
             !pos ||
@@ -2387,7 +2400,8 @@ function restoreMenuScene(): void {
   // stand frozen in the menu's building.
   G.ghostAvatar?.despawn();
   // The held tool and poured salt belong to the night, not the menu.
-  clearSaltDecals();
+  clearSaltDecals({ scene: G.render?.scene, liveProps: G.liveProps });
+  clearHeldTool(G.render?.camera);
   syncHeldTool({
     camera: G.render?.camera,
     phase: G.phase,
@@ -3311,66 +3325,6 @@ function spawnWitnessProp(kind: string, pos?: Vec3): void {
     fadeIn: 0.8,
     target: 1,
   });
-}
-
-/**
- * Evidence marks in the world: writing on the book's page, a UV handprint
- * where the ghost touched, footprints leaving the room, breath fogging in
- * the cold. Spawned from witnessed tells beside the props, on the floor at
- * the tell's position, and faded by the witness-prop clock.
- */
-function spawnEvidenceDecal(kind: string, pos?: Vec3): void {
-  if (!pos) return;
-  const group = createEvidenceDecal(kind);
-  if (!group) return;
-  group.position.set(pos.x, pos.y, pos.z);
-  const die = (): void => {
-    G.render?.scene.remove(group);
-    disposeGroup(group);
-  };
-  const prop: SpawnableProp = {
-    id: `decal:${kind}`,
-    group,
-    setPosition: (p: Vec3) => group.position.set(p.x, p.y, p.z),
-    setPresence: (v: number) => {
-      group.visible = v > 0.02;
-    },
-    dispose: () => die(),
-  };
-  G.render?.scene.add(group);
-  G.liveProps.push({ prop, life: 0, hold: 25, fadeIn: 0.8, target: 1 });
-}
-
-/** A salt pile poured at `pos`: the salt decal, resting on that floor. */
-function pourSaltDecal(pos: Vec3): void {
-  const group = createEvidenceDecal('salt');
-  if (!group) return;
-  group.position.set(pos.x, pos.y, pos.z);
-  G.render?.scene.add(group);
-  G.saltDecals.push({ pos: { ...pos }, group });
-}
-
-/** The pile at `pos` was walked through: swap it for the disturbed mark. */
-function breakSaltDecal(pos: Vec3): void {
-  const idx = G.saltDecals.findIndex(
-    (d) => Math.hypot(d.pos.x - pos.x, d.pos.z - pos.z) < 0.6,
-  );
-  if (idx >= 0) {
-    const [old] = G.saltDecals.splice(idx, 1);
-    G.render?.scene.remove(old.group);
-    disposeGroup(old.group);
-  }
-  spawnEvidenceDecal('salt', pos);
-}
-
-/** Remove every salt decal (contract end / new building). */
-function clearSaltDecals(): void {
-  for (const d of G.saltDecals) {
-    G.render?.scene.remove(d.group);
-    disposeGroup(d.group);
-  }
-  G.saltDecals = [];
-  clearHeldTool(G.render?.camera);
 }
 
 /** Fade the witnessed props in and out over their life. */
@@ -5593,10 +5547,10 @@ function handleWorldEvents(events: WorldEvent[]): void {
   for (const ev of events) {
     if (ev.kind === 'saltScatter' && ev.pos) {
       // A pile poured: the salt decal lands where it was poured.
-      pourSaltDecal(ev.pos);
+      pourSaltDecal({ scene: G.render?.scene, liveProps: G.liveProps }, ev.pos);
     } else if (ev.kind === 'saltBreak' && ev.pos) {
       // The ghost walked through: the pile breaks into a disturbed mark.
-      breakSaltDecal(ev.pos);
+      breakSaltDecal({ scene: G.render?.scene, liveProps: G.liveProps }, ev.pos);
     } else if (ev.kind === 'objectThrow') throwProp(ev);
     else if (
       ev.kind === 'door' &&
