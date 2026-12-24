@@ -1581,6 +1581,349 @@ check(
     isolatedWarns,
 );
 
+/* ------------------------------------- the lobby-refresh seam stays out */
+
+const lobbyRefresh = await import('../src/game/lobby-refresh.js');
+const lobbyRefreshSrc = readFileSync(
+  repoPath('src', 'game', 'lobby-refresh.ts'),
+  'utf8',
+);
+const hostLeftErrorAt = source.indexOf("setLobbyError(t('toast.hostLeft'))");
+check(
+  'the lobby-refresh seam is its own module, imported by the host, with no path back',
+  typeof lobbyRefresh.refreshLobby === 'function' &&
+    /from ['"]\.\/game\/lobby-refresh(?:\.js)?['"]/.test(source) &&
+    /refreshLobby\(lobbyRefreshView\)/.test(source) &&
+    !/function (?:refreshLobby|refreshObjectiveOptions|refreshTierOptions|listMaps)\b/.test(
+      source,
+    ) &&
+    /setLobbyError\(t\('toast\.hostLeft'\)\)[\s\S]*refreshLobby\(lobbyRefreshView\)/.test(
+      source,
+    ) &&
+    hostLeftErrorAt >= 0 &&
+    !/\bG\./.test(lobbyRefreshSrc) &&
+    lobbyRefreshSrc.includes('objectivePool(view.difficulty())') &&
+    lobbyRefreshSrc.includes('OBJECTIVE_LABELS[kind]') &&
+    lobbyRefreshSrc.includes('objectiveOptionsSignature') &&
+    lobbyRefreshSrc.includes('tierOptionsSignature') &&
+    lobbyRefreshSrc.includes('diffSel.disabled = !view.transport()?.isHost') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(lobbyRefreshSrc),
+);
+
+{
+  const match = await import('../src/game/match.js');
+  type View = Parameters<typeof lobbyRefresh.refreshLobby>[0];
+  type Transport = NonNullable<ReturnType<View['transport']>>;
+  type Session = NonNullable<ReturnType<View['session']>>;
+  type Difficulty = Parameters<View['setDifficulty']>[0];
+  type ObjectiveKind = Parameters<View['setObjectiveKind']>[0];
+  type Maps = ReturnType<View['maps']>;
+  type Peers = ReturnType<View['voicePeers']>;
+  type Profile = ReturnType<View['profile']>;
+  type TierOptions = ReturnType<View['tierOptions']>;
+  const calls: string[] = [];
+  const makeSelect = (name: string) => {
+    const options: { value: string; textContent: string }[] = [];
+    let html = '';
+    let value = '';
+    let disabled = false;
+    return {
+      get value() {
+        return value;
+      },
+      set value(v: string) {
+        value = v;
+        calls.push(name + '.value=' + v);
+      },
+      get innerHTML() {
+        return html;
+      },
+      set innerHTML(v: string) {
+        html = v;
+        options.length = 0;
+        calls.push(name + '.clear');
+      },
+      get disabled() {
+        return disabled;
+      },
+      set disabled(v: boolean) {
+        disabled = v;
+        calls.push(name + '.disabled=' + v);
+      },
+      onchange: null as (() => void) | null,
+      options,
+      appendChild(child: { value: string; textContent: string | null }) {
+        options.push({ value: child.value, textContent: child.textContent ?? '' });
+        calls.push(name + '.append:' + child.value);
+        return child;
+      },
+    };
+  };
+  const mapSel = makeSelect('map');
+  const objSel = makeSelect('objective');
+  const diffSel = makeSelect('diff');
+  let transport: Transport | null = { roomId: 'ROOM-1', isHost: true };
+  const session: Session = {
+    match: {
+      players: {
+        me: {
+          id: 'me',
+          name: 'Me',
+          color: '#fff',
+          isHost: true,
+          isBot: false,
+          ready: true,
+        },
+      },
+    },
+    setDifficulty: (d) => calls.push('session.setDifficulty:' + d),
+  };
+  let sessionOpen = true;
+  let phase = 'lobby' as ReturnType<View['phase']>;
+  let maps: Maps = [
+    { id: 'mansion', name: 'Mansion', subtitle: 'Blackwood Manor' },
+    { id: 'school', name: 'School' },
+  ];
+  let peers: Peers = [
+    { id: 'a', talking: true },
+    { id: 'b', talking: false },
+    { id: 'c', talking: true },
+  ];
+  let profile: Profile = { description: 'Medium rules' };
+  let mapId = 'mansion';
+  let objectiveKind = 'bone' as ObjectiveKind;
+  let difficulty = 'medium' as Difficulty;
+  let tierOptions: TierOptions = [
+    { value: 'easy', label: 'Easy' },
+    { value: 'medium', label: 'Medium' },
+  ];
+  let shown: {
+    code: string;
+    players: Session['match']['players'];
+    isHost: boolean;
+    maps: string[];
+    speaking: string[];
+    lead: string | undefined;
+  } | null = null;
+  const view: View = {
+    transport: () => transport,
+    session: () => (sessionOpen ? session : null),
+    phase: () => phase,
+    maps: () => maps,
+    voicePeers: () => peers,
+    profile: () => profile,
+    ui: () => ({
+      showLobby: (code, players, isHost, lobbyMaps, speaking, lead) => {
+        calls.push('showLobby');
+        shown = {
+          code,
+          players,
+          isHost,
+          maps: lobbyMaps.map((m) => m.id),
+          speaking: [...(speaking ?? [])],
+          lead,
+        };
+      },
+    }),
+    mapId: () => mapId,
+    setMapId: (id) => {
+      mapId = id;
+      calls.push('setMap:' + id);
+    },
+    objectiveKind: () => objectiveKind,
+    setObjectiveKind: (kind) => {
+      objectiveKind = kind;
+      calls.push('setObjective:' + kind);
+    },
+    difficulty: () => difficulty,
+    setDifficulty: (d) => {
+      difficulty = d;
+      calls.push('setDifficulty:' + d);
+    },
+    applyDifficultyProfile: () => calls.push('applyProfile'),
+    tierOptions: () => tierOptions,
+    mapSelect: () => mapSel as unknown as HTMLSelectElement,
+    objectiveSelect: () => objSel as unknown as HTMLSelectElement,
+    difficultySelect: () => diffSel as unknown as HTMLSelectElement,
+    createOption: () => {
+      calls.push('createOption');
+      return { value: '', textContent: '' } as unknown as HTMLOptionElement;
+    },
+  };
+  const mediumPool = match.objectivePool('medium');
+  const challengePool = match.objectivePool('challenge');
+
+  lobbyRefresh.refreshLobby(view);
+  const firstCalls = [
+    'showLobby',
+    'map.value=mansion',
+    'objective.clear',
+    ...mediumPool.flatMap((kind) => ['createOption', 'objective.append:' + kind]),
+    'objective.value=bone',
+    'diff.clear',
+    'createOption',
+    'diff.append:easy',
+    'createOption',
+    'diff.append:medium',
+    'diff.value=medium',
+    'diff.disabled=false',
+  ];
+  check(
+    'the lobby refresh draws the screen, map, contract pool and tiers in order',
+    calls.join('|') === firstCalls.join('|') &&
+      shown?.code === 'ROOM-1' &&
+      shown.isHost === true &&
+      shown.players === session.match.players &&
+      shown.maps.join(',') === 'mansion,school' &&
+      shown.speaking.join(',') === 'a,c' &&
+      shown.lead === 'Medium rules' &&
+      objSel.options.map((o) => o.value + ':' + o.textContent).join('|') ===
+        mediumPool.map((kind) => kind + ':' + match.OBJECTIVE_LABELS[kind]).join('|') &&
+      diffSel.options.map((o) => o.value + ':' + o.textContent).join('|') ===
+        'easy:Easy|medium:Medium' &&
+      mapSel.options.length === 0 &&
+      mapSel.value === 'mansion' &&
+      objSel.value === 'bone' &&
+      diffSel.value === 'medium' &&
+      diffSel.disabled === false,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  mapSel.value = 'school';
+  calls.length = 0;
+  mapSel.onchange?.();
+  const mapChanged = calls.join('|') === 'setMap:school' && mapId === 'school';
+  calls.length = 0;
+  objSel.value = 'photo';
+  calls.length = 0;
+  objSel.onchange?.();
+  const objectiveChanged =
+    calls.join('|') === 'setObjective:photo' && objectiveKind === 'photo';
+  check(
+    'the lobby selects call back into the host state',
+    mapChanged && objectiveChanged,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  lobbyRefresh.refreshLobby(view);
+  check(
+    'a refresh keeps the chosen map and contract and reuses the cached option lists',
+    calls.join('|') ===
+      [
+        'showLobby',
+        'map.value=school',
+        'objective.value=photo',
+        'diff.value=medium',
+        'diff.disabled=false',
+      ].join('|') &&
+      mapSel.value === 'school' &&
+      objSel.value === 'photo' &&
+      objSel.options.length === mediumPool.length &&
+      diffSel.options.length === 2,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  diffSel.value = 'challenge';
+  calls.length = 0;
+  diffSel.onchange?.();
+  check(
+    'a tier change applies the profile, tells the session, and drops contracts the tier forbids',
+    calls.join('|') ===
+      [
+        'setDifficulty:challenge',
+        'applyProfile',
+        'session.setDifficulty:challenge',
+        'objective.clear',
+        ...challengePool.flatMap((kind) => [
+          'createOption',
+          'objective.append:' + kind,
+        ]),
+        'setObjective:identify',
+        'objective.value=identify',
+      ].join('|') &&
+      difficulty === 'challenge' &&
+      objectiveKind === 'identify' &&
+      objSel.value === 'identify' &&
+      !challengePool.includes('photo') &&
+      objSel.options.map((o) => o.value).join(',') === challengePool.join(','),
+    calls.join('|'),
+  );
+
+  transport = { roomId: 'ROOM-1', isHost: false };
+  objectiveKind = 'photo';
+  profile = null;
+  peers = [];
+  calls.length = 0;
+  lobbyRefresh.refreshLobby(view);
+  check(
+    'a guest shows the host contract even when its tier forbids it and locks the tier select',
+    calls.join('|') ===
+      [
+        'showLobby',
+        'map.value=school',
+        'objective.clear',
+        ...challengePool.flatMap((kind) => [
+          'createOption',
+          'objective.append:' + kind,
+        ]),
+        'createOption',
+        'objective.append:photo',
+        'objective.value=photo',
+        'diff.value=challenge',
+        'diff.disabled=true',
+      ].join('|') &&
+      objectiveKind === 'photo' &&
+      objSel.value === 'photo' &&
+      objSel.options.map((o) => o.value).join(',') ===
+        [...challengePool, 'photo'].join(',') &&
+      shown?.isHost === false &&
+      shown.speaking.length === 0 &&
+      shown.lead === undefined,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  phase = 'in_game';
+  lobbyRefresh.refreshLobby(view);
+  const inGameQuiet = calls.length === 0;
+  calls.length = 0;
+  phase = 'post_game';
+  lobbyRefresh.refreshLobby(view);
+  const postGameQuiet = calls.length === 0;
+  calls.length = 0;
+  phase = 'lobby';
+  transport = null;
+  lobbyRefresh.refreshLobby(view);
+  const noTransportQuiet = calls.length === 0;
+  calls.length = 0;
+  transport = { roomId: 'ROOM-1', isHost: false };
+  sessionOpen = false;
+  lobbyRefresh.refreshLobby(view);
+  const noSessionQuiet = calls.length === 0;
+  sessionOpen = true;
+  check(
+    'the lobby refresh waits for a room in the lobby phase',
+    inGameQuiet && postGameQuiet && noTransportQuiet && noSessionQuiet,
+    calls.join('|') || 'no calls',
+  );
+
+  maps = [];
+  tierOptions = [];
+  calls.length = 0;
+  lobbyRefresh.refreshLobby(view);
+  check(
+    'an empty map table falls back to the two starter locations and no tier table keeps the old tiers',
+    shown?.maps.join(',') === 'grafton,tanglewood' &&
+      diffSel.options.length === 2 &&
+      diffSel.value === 'challenge' &&
+      diffSel.disabled === true,
+    shown?.maps.join(',') ?? 'no lobby',
+  );
+}
+
 {
   const calls: string[] = [];
   const warns: string[] = [];

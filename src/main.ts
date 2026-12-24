@@ -58,6 +58,7 @@ import {
 } from './game/equipment-beat';
 import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
 import { loadOptionalModules, type ModuleLoaderView } from './game/module-loader';
+import { refreshLobby, type LobbyRefreshView } from './game/lobby-refresh';
 import {
   POSE_KEY,
   publishPose,
@@ -87,7 +88,6 @@ import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import {
   OBJECTIVE_LABELS,
-  objectivePool,
   type ObjectiveKind,
   type PublishedContract,
 } from './game/match';
@@ -1554,7 +1554,7 @@ function startSession(transport: Transport): void {
         throwProp,
         ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
         killLocalPlayer,
-        refreshLobby,
+        refreshLobby: () => refreshLobby(lobbyRefreshView),
       }),
       onState: (state) => {
         G.objective = state.objective?.label ?? t('hud.objective.default');
@@ -1594,7 +1594,7 @@ function startSession(transport: Transport): void {
           G.mapId = state.mapId;
         }
         G.journalEntries = state.journal ?? [];
-        refreshLobby();
+        refreshLobby(lobbyRefreshView);
         if (state.phase === 'in_game' && G.phase !== 'in_game') {
           // A client rebuilds the host's level deterministically from the shared seed.
           void enterMatch(state.mapId, state.seed);
@@ -1689,7 +1689,7 @@ function startSession(transport: Transport): void {
       delete G.session.match.players[id];
       G.session.publishState();
     }
-    refreshLobby();
+    refreshLobby(lobbyRefreshView);
   });
   transport.onUserValue(POSE_KEY, (id) => {
     if (id === G.selfId) return;
@@ -1710,122 +1710,9 @@ function startSession(transport: Transport): void {
   }
 
   transport.send('all', { t: 'hello', name: G.name, color: G.color });
-  refreshLobby();
+  refreshLobby(lobbyRefreshView);
 }
 
-function refreshLobby(): void {
-  if (!G.transport || !G.session) return;
-  // During a match the lobby is replaced by the HUD.
-  if (G.phase === 'in_game' || G.phase === 'post_game') return;
-  const maps = listMaps();
-  const speaking = new Set(
-    (G.voice?.peers ?? []).filter((p) => p.talking).map((p) => p.id),
-  );
-  G.ui?.showLobby(
-    G.transport.roomId,
-    G.session.match.players,
-    G.transport.isHost,
-    maps,
-    speaking,
-    // The tier says what the night is: the lobby shows the rule the
-    // investigators are playing by, not just its name.
-    G.profile?.description,
-  );
-  const mapSel = document.getElementById('lobby-map') as HTMLSelectElement | null;
-  if (mapSel) {
-    mapSel.value = G.mapId;
-    mapSel.onchange = () => {
-      G.mapId = mapSel.value;
-    };
-  }
-  const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
-  if (objSel) {
-    refreshObjectiveOptions();
-    objSel.onchange = () => {
-      G.objectiveKind = objSel.value as ObjectiveKind;
-    };
-  }
-  const diffSel = document.getElementById('lobby-diff') as HTMLSelectElement | null;
-  if (diffSel) {
-    refreshTierOptions(diffSel);
-    diffSel.value = G.difficulty;
-    // The owner picks the tier. The other machines are told which tier it is,
-    // so the pick is the owner's and nobody else's.
-    diffSel.disabled = !G.transport.isHost;
-    diffSel.onchange = () => {
-      G.difficulty = diffSel.value as typeof G.difficulty;
-      applyDifficultyProfile();
-      // The room is told, so every machine plays by the tier the owner chose.
-      G.session?.setDifficulty(G.difficulty);
-      // A harder tier changes which contracts are on offer.
-      refreshObjectiveOptions();
-    };
-  }
-}
-
-/**
- * The contracts on offer.
- *
- * The tier decides which contracts a team can take, and the pool says so. The
- * lobby ignored it and offered every objective at every tier, so the harder
- * contracts carried the ones the rules meant to keep out of them.
- */
-let objectiveOptionsSignature = '';
-function refreshObjectiveOptions(): void {
-  const objSel = document.getElementById('lobby-objective') as HTMLSelectElement | null;
-  if (!objSel) return;
-  const pool = objectivePool(G.difficulty);
-  const host = G.transport?.isHost ?? false;
-  // The host chooses the contract. On the other machines it is the host's
-  // choice that is shown, even when it is not one the local tier allows.
-  const kinds =
-    host || pool.includes(G.objectiveKind) ? pool : [...pool, G.objectiveKind];
-  const signature = kinds.join('|');
-  if (signature !== objectiveOptionsSignature) {
-    objectiveOptionsSignature = signature;
-    objSel.innerHTML = '';
-    for (const kind of kinds) {
-      const o = document.createElement('option');
-      o.value = kind;
-      o.textContent = OBJECTIVE_LABELS[kind];
-      objSel.appendChild(o);
-    }
-  }
-  // A tier that no longer allows the chosen contract takes it back.
-  if (host && !pool.includes(G.objectiveKind)) {
-    G.objectiveKind = pool[0] ?? 'identify';
-  }
-  objSel.value = G.objectiveKind;
-}
-
-/**
- * The tiers on offer.
- *
- * The rules table owns the tier names, so the lobby is rebuilt from it rather
- * than reading a list the page kept, which could say another thing.
- */
-let tierOptionsSignature = '';
-function refreshTierOptions(sel: HTMLSelectElement): void {
-  const options = G.rulesModule?.tierOptions?.() ?? [];
-  // Without the rules module there is no table to read the tiers out of.
-  if (options.length === 0) return;
-  const signature = options.map((o) => o.value + ':' + o.label).join('|');
-  if (signature !== tierOptionsSignature) {
-    tierOptionsSignature = signature;
-    sel.innerHTML = '';
-    for (const option of options) {
-      const o = document.createElement('option');
-      o.value = option.value;
-      o.textContent = option.label;
-      sel.appendChild(o);
-    }
-  }
-}
-
-/**
- * The locations on offer. Read from the authored map table when the data module is
- * available, with a small fallback so the lobby is never empty.
- */
 /**
  * Re-read the difficulty profile. The rules module is loaded asynchronously, so the
  * profile is refreshed whenever the difficulty changes rather than captured once.
@@ -1838,13 +1725,36 @@ function applyDifficultyProfile(): void {
   }
 }
 
-function listMaps(): { id: string; name: string }[] {
-  if (G.maps.length) return G.maps;
-  return [
-    { id: 'grafton', name: 'Grafton Farmhouse' },
-    { id: 'tanglewood', name: 'Tanglewood Drive' },
-  ];
-}
+/** The host state, page selects and lobby sink the refresh reads. */
+const lobbyRefreshView: LobbyRefreshView = {
+  transport: () => G.transport,
+  session: () => G.session,
+  phase: () => G.phase,
+  maps: () => G.maps,
+  voicePeers: () => G.voice?.peers ?? [],
+  profile: () => G.profile,
+  ui: () => G.ui,
+  mapId: () => G.mapId,
+  setMapId: (id) => {
+    G.mapId = id;
+  },
+  objectiveKind: () => G.objectiveKind,
+  setObjectiveKind: (kind) => {
+    G.objectiveKind = kind;
+  },
+  difficulty: () => G.difficulty,
+  setDifficulty: (difficulty) => {
+    G.difficulty = difficulty;
+  },
+  applyDifficultyProfile: () => applyDifficultyProfile(),
+  tierOptions: () => G.rulesModule?.tierOptions?.() ?? [],
+  mapSelect: () => document.getElementById('lobby-map') as HTMLSelectElement | null,
+  objectiveSelect: () =>
+    document.getElementById('lobby-objective') as HTMLSelectElement | null,
+  difficultySelect: () =>
+    document.getElementById('lobby-diff') as HTMLSelectElement | null,
+  createOption: () => document.createElement('option'),
+};
 
 /* ----------------------------------------------------------- match start */
 
@@ -3975,7 +3885,7 @@ function restoreMenu(): void {
 
 const teardownCallbacks = {
   restoreMenuScene: restoreMenu,
-  refreshLobby,
+  refreshLobby: () => refreshLobby(lobbyRefreshView),
 };
 
 const payoutCallbacks = { saveWallet };
