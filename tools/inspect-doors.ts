@@ -209,18 +209,26 @@ function windowCase(
   const trimMesh = group.getObjectByName('level:trim') as THREE.Mesh | undefined;
   const glassMesh = group.getObjectByName('level:glass') as THREE.Mesh | undefined;
   const names = group.children.map((c) => c.name).sort();
-  const allowed = [
+  // No view cards, trees, fences or sea lines: the window assembly is joinery
+  // and glass only, and the real grounds (exterior.ts) show through the pane.
+  const viewCardNames = [
     'level:exterior',
-    'level:glass',
     'level:leaf',
     'level:metalDark',
     'level:sky',
-    'level:trim',
   ];
+  const viewCardNamesPresent = names.filter((n) => viewCardNames.includes(n));
+  const viewCardMaterials = group.children
+    .map((c) => (c as THREE.Mesh).material as THREE.Material | undefined)
+    .map((m) => m?.name ?? '')
+    .filter((n) => n === 'sky' || n === 'exterior');
   check(
-    `${label}: only existing material slots are used (no new draw call)`,
-    names.every((n) => allowed.includes(n)),
-    names.join(', '),
+    `${label}: no view-card meshes or materials in the window assembly`,
+    viewCardNamesPresent.length === 0 &&
+      viewCardMaterials.length === 0 &&
+      names.length === 2 &&
+      names.every((n) => n === 'level:glass' || n === 'level:trim'),
+    `${names.join(', ')}${viewCardMaterials.length ? `; view materials: ${viewCardMaterials.join(', ')}` : ''}`,
   );
   check(
     `${label}: trim and glass meshes exist and are finite`,
@@ -262,7 +270,9 @@ function windowCase(
     paneHalfW = Math.max(paneHalfW, Math.abs(dx * nz - dz * nx));
     paneHalfH = Math.max(paneHalfH, Math.abs(glassPos.getY(i) - midY));
     paneHalfT = Math.max(paneHalfT, Math.abs(dx * nx + dz * nz));
-    if (tint.getX(i) > 0.9) darkTint = false;
+    if (tint.getX(i) > 0.85 || tint.getY(i) > 0.85 || tint.getZ(i) > 0.85) {
+      darkTint = false;
+    }
   }
   check(
     `${label}: the glass pane fills the opening and is dark-tinted in the glass slot`,
@@ -270,8 +280,11 @@ function windowCase(
       Math.abs(paneHalfH * 2 - innerH) < 0.002 &&
       paneHalfT * 2 <= 0.02 &&
       glassMat.name === 'glass' &&
+      glassMat.transparent === true &&
+      glassMat.opacity > 0 &&
+      glassMat.opacity <= 0.5 &&
       darkTint,
-    `pane ${(paneHalfW * 2).toFixed(2)} x ${(paneHalfH * 2).toFixed(2)} x ${(paneHalfT * 2).toFixed(3)}, tint dark ${darkTint}`,
+    `pane ${(paneHalfW * 2).toFixed(2)} x ${(paneHalfH * 2).toFixed(2)} x ${(paneHalfT * 2).toFixed(3)}, tint dark ${darkTint}, opacity ${glassMat.opacity}`,
   );
 
   // The merge has put the trim in world space, so project it back into the
@@ -541,6 +554,61 @@ for (const spec of MAP_SPECS) {
     problems.push(`${instances} instances for ${level.doors.length} doors`);
   }
   if (tris > MAP_TRI_BUDGET) problems.push(`${tris} leaf tris over ${MAP_TRI_BUDGET}`);
+  // Windows look out on the real grounds (exterior.ts), not view cards. Prove
+  // per floor that the terrain ring surrounds that floor's rooms with room to
+  // spare: windows are cut only in room walls facing outside, so every window
+  // on every floor looks over the ring rather than off its edge. The ring is
+  // a continuous plane 5 cm below the ground floor, so any downward ray from a
+  // window hits terrain; above the horizon the renderer's night sky shows.
+  const levelMeshes: THREE.Mesh[] = [];
+  level.group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) levelMeshes.push(obj as THREE.Mesh);
+  });
+  const cardMeshes = levelMeshes.filter((m) => {
+    const mat = m.material as THREE.Material;
+    return (
+      m.name === 'level:sky' ||
+      m.name === 'level:exterior' ||
+      mat.name === 'sky' ||
+      mat.name === 'exterior'
+    );
+  });
+  const groundMesh = level.group.getObjectByName('level:exterior:ground') as
+    THREE.Mesh | undefined;
+  const floorCoverage: string[] = [];
+  let ringCoversEveryFloor = groundMesh !== undefined;
+  if (groundMesh) {
+    const gb = new THREE.Box3().setFromObject(groundMesh);
+    const groundY = level.rooms.find((r) => r.floor === 0)?.baseY ?? 0;
+    ringCoversEveryFloor = gb.max.y <= groundY - 0.04 && gb.min.y >= groundY - 0.1;
+    const floors = [...new Set(level.rooms.map((r) => r.floor))].sort((a, b) => a - b);
+    for (const floor of floors) {
+      const rooms = level.rooms.filter((r) => r.floor === floor);
+      let margin = Infinity;
+      for (const room of rooms) {
+        margin = Math.min(
+          margin,
+          room.rect.minX - WALL_THICKNESS - gb.min.x,
+          gb.max.x - (room.rect.maxX + WALL_THICKNESS),
+          room.rect.minZ - WALL_THICKNESS - gb.min.z,
+          gb.max.z - (room.rect.maxZ + WALL_THICKNESS),
+        );
+      }
+      floorCoverage.push(
+        `floor ${floor} (${rooms.length} rooms, ${margin.toFixed(1)} m ring margin)`,
+      );
+      if (!(margin >= 20)) ringCoversEveryFloor = false;
+    }
+    ringCoversEveryFloor = ringCoversEveryFloor && floors.length > 0;
+  }
+  check(
+    `map "${spec.id}": no window view cards; terrain ring covers every floor's windows`,
+    cardMeshes.length === 0 && ringCoversEveryFloor,
+    cardMeshes.length
+      ? `${cardMeshes.length} view-card mesh(es): ${cardMeshes.map((m) => m.name).join(', ')}`
+      : floorCoverage.join('; ') || 'no exterior ground mesh',
+  );
+
   mapDoors += level.doors.length;
   mapLeafMeshes += leafMeshes.length;
   mapErrors += problems.length;
