@@ -28,7 +28,7 @@ import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import type { PlayerController } from './game/player/controller';
-import { RemoteAvatar } from './game/player/avatar';
+import type { RemoteAvatar } from './game/player/avatar';
 import { GhostAvatar } from './game/player/ghost-avatar';
 import {
   deductionProgress,
@@ -51,6 +51,11 @@ import {
   collectPlayerStates as collectPlayerStatesFrom,
   type PlayerStatesView,
 } from './game/player-states';
+import {
+  ensureAvatar,
+  updateRemoteAvatars,
+  type RemoteAvatarsView,
+} from './game/remote-avatars';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -1614,7 +1619,7 @@ function startSession(transport: Transport): void {
         contractIdOf,
         applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
         throwProp,
-        ensureAvatar,
+        ensureAvatar: (id) => ensureAvatar(remoteAvatarsView, id),
         killLocalPlayer,
         refreshLobby,
       }),
@@ -1755,7 +1760,7 @@ function startSession(transport: Transport): void {
   });
   transport.onUserValue(POSE_KEY, (id) => {
     if (id === G.selfId) return;
-    ensureAvatar(id);
+    ensureAvatar(remoteAvatarsView, id);
   });
 
   // The host is an investigator too: register it in the room straight away.
@@ -1773,17 +1778,6 @@ function startSession(transport: Transport): void {
 
   transport.send('all', { t: 'hello', name: G.name, color: G.color });
   refreshLobby();
-}
-
-function ensureAvatar(id: string): RemoteAvatar {
-  let a = G.avatars.get(id);
-  if (!a) {
-    a = new RemoteAvatar(0x8fa3b8, t('common.player.defaultName'));
-    a.group.visible = false;
-    G.render?.scene.add(a.group);
-    G.avatars.set(id, a);
-  }
-  return a;
 }
 
 function refreshLobby(): void {
@@ -3144,6 +3138,18 @@ const collectPlayerStates = (): PlayerState[] =>
   collectPlayerStatesFrom(playerStatesView);
 
 /**
+ * The host state the remote avatar beat reads: each field is a live read, so
+ * an avatar built on a pose or snapshot goes into the host's map (read by
+ * teardown, peer-leave and the snapshot check) and mounts into the live scene.
+ */
+const remoteAvatarsView: RemoteAvatarsView = {
+  remotePoses: () => G.session?.remotePoses() ?? {},
+  selfId: () => G.selfId,
+  avatars: () => G.avatars,
+  scene: () => G.render?.scene,
+};
+
+/**
  * The host state the ghost context view reads: every field is a live read or
  * callback, so the reused scratch context sees current state at call time,
  * the same reads the scratch literals made directly before. The torch and
@@ -3709,7 +3715,7 @@ function frame(now: number): void {
       updateBotFrame(botFrameView, botFrameStates, dt);
     }
 
-    updateRemoteAvatars(dt);
+    updateRemoteAvatars(remoteAvatarsView, dt);
 
     // The ghost's body follows its simulation.
     updateGhostAvatar(ghostBeatView, dt);
@@ -3741,23 +3747,6 @@ function frame(now: number): void {
   // overlay prints and decide what the next frame should cost.
   governQuality();
   G.input.endFrame();
-}
-
-function updateRemoteAvatars(dt: number): void {
-  const poses = G.session?.remotePoses() ?? {};
-  for (const id in poses) {
-    if (id === G.selfId) continue;
-    const a = ensureAvatar(id);
-    const p = poses[id] as Pose;
-    a.setTarget(p.x, p.y, p.z, p.yaw);
-    a.setCrouch(p.crouch);
-    a.setDead(p.dead);
-    a.setPitch(p.pitch);
-    a.setFlashlight(p.flashlightOn);
-    a.setCarrying(p.carryingTool ?? null);
-    a.setVisible(true);
-  }
-  for (const a of G.avatars.values()) a.update(dt);
 }
 
 /**

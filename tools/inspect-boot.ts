@@ -448,6 +448,121 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted remote-avatars seam stays out */
+
+const remoteAvatars = await import('../src/game/remote-avatars.js');
+const remoteAvatarsSrc = readFileSync(
+  repoPath('src', 'game', 'remote-avatars.ts'),
+  'utf8',
+);
+check(
+  'the remote-avatars seam is its own module, imported by the host, with no path back',
+  typeof remoteAvatars.ensureAvatar === 'function' &&
+    typeof remoteAvatars.updateRemoteAvatars === 'function' &&
+    /from ['"]\.\/game\/remote-avatars(?:\.js)?['"]/.test(source) &&
+    /updateRemoteAvatars\(remoteAvatarsView, dt\)/.test(source) &&
+    /ensureAvatar\(remoteAvatarsView, id\)/.test(source) &&
+    !/function (?:ensureAvatar|updateRemoteAvatars)\b/.test(source) &&
+    !/\bG\./.test(remoteAvatarsSrc) &&
+    remoteAvatarsSrc.includes('new RemoteAvatar(0x8fa3b8') &&
+    remoteAvatarsSrc.includes('setCarrying(p.carryingTool ?? null)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(remoteAvatarsSrc),
+);
+
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof remoteAvatars.updateRemoteAvatars>[0];
+  type Avatar = ReturnType<typeof remoteAvatars.ensureAvatar>;
+  const scene = {
+    add: (o: { visible?: boolean }) => calls.push('add:' + String(o.visible)),
+  };
+  const built = new Map<string, Avatar>();
+  const buildView: View = {
+    remotePoses: () => ({}),
+    selfId: () => 'me',
+    avatars: () => built,
+    scene: () => scene as never,
+  };
+  const first = remoteAvatars.ensureAvatar(buildView, 'new');
+  const again = remoteAvatars.ensureAvatar(buildView, 'new');
+  check(
+    'ensureAvatar builds one hidden avatar into the scene and reuses it',
+    first === again &&
+      built.get('new') === first &&
+      first.group.visible === false &&
+      calls.join('|') === 'add:false',
+    calls.join('|') || 'no calls',
+  );
+  first.dispose();
+
+  const drive: string[] = [];
+  const makeAvatar = (tag: string): Avatar =>
+    ({
+      setTarget: (x: number, y: number, z: number, yaw: number) =>
+        drive.push(tag + '.target:' + [x, y, z, yaw].join(',')),
+      setCrouch: (on: boolean) => drive.push(tag + '.crouch:' + on),
+      setDead: (dead: boolean) => drive.push(tag + '.dead:' + dead),
+      setPitch: (pitch: number) => drive.push(tag + '.pitch:' + pitch),
+      setFlashlight: (on: boolean) => drive.push(tag + '.flash:' + on),
+      setCarrying: (tool: string | null) => drive.push(tag + '.carry:' + tool),
+      setVisible: (on: boolean) => drive.push(tag + '.visible:' + on),
+      update: (dt: number) => drive.push(tag + '.update:' + dt),
+    }) as unknown as Avatar;
+  const avatars = new Map<string, Avatar>();
+  const far = makeAvatar('far');
+  const bare = makeAvatar('bare');
+  avatars.set('far', far);
+  avatars.set('bare', bare);
+  const pose = {
+    x: 1,
+    y: 2,
+    z: 3,
+    yaw: 0.5,
+    pitch: 0.1,
+    crouch: true,
+    sprint: false,
+    dead: true,
+    sanity: 100,
+    stamina: 100,
+    flashlightOn: true,
+    age: 0,
+  };
+  const driveView: View = {
+    remotePoses: () => ({
+      me: pose,
+      far: { ...pose, carryingTool: 'camera' },
+      bare: pose,
+    }),
+    selfId: () => 'me',
+    avatars: () => avatars,
+    scene: () => null,
+  };
+  remoteAvatars.updateRemoteAvatars(driveView, 0.25);
+  check(
+    'updateRemoteAvatars skips self, drives each pose field in order, then advances every avatar',
+    drive.join('|') ===
+      [
+        'far.target:1,2,3,0.5',
+        'far.crouch:true',
+        'far.dead:true',
+        'far.pitch:0.1',
+        'far.flash:true',
+        'far.carry:camera',
+        'far.visible:true',
+        'bare.target:1,2,3,0.5',
+        'bare.crouch:true',
+        'bare.dead:true',
+        'bare.pitch:0.1',
+        'bare.flash:true',
+        'bare.carry:null',
+        'bare.visible:true',
+        'far.update:0.25',
+        'bare.update:0.25',
+      ].join('|'),
+    drive.join('|'),
+  );
+}
+
 /* ------------------------------------- the extracted action-dispatch seam stays out */
 
 const actions = await import('../src/game/actions.js');

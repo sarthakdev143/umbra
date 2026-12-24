@@ -2016,11 +2016,11 @@ psHostT.close();
 
 console.log('\\nTHE AVATAR WIRING');
 
-// Source pin (wave 68): pose/snapshot application is main-side and not
-// node-driveable from here, so assert the wiring sites textually: the
-// snapshot handler applies identity + dead, and the per-frame pose loop
-// applies crouch/dead/pitch/flashlight.
-const avatarSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+// Source pin (wave 68): pose/snapshot application sits in the extracted
+// seams and is not node-driveable from here, so assert the wiring sites
+// textually: the snapshot handler applies identity + dead, and the per-frame
+// pose loop applies crouch/dead/pitch/flashlight.
+const avatarSrc = readFileSync(repoPath('src', 'game', 'remote-avatars.ts'), 'utf8');
 const avatarSnapSrc = readFileSync(repoPath('src', 'game', 'session-host.ts'), 'utf8');
 const avatarSnapAt = avatarSnapSrc.indexOf('onSnapshot:');
 const avatarSnapBlock =
@@ -2032,7 +2032,6 @@ check(
 );
 const avatarPoseBlock = avatarSrc.slice(
   avatarSrc.indexOf('function updateRemoteAvatars'),
-  avatarSrc.indexOf('function updateAudio'),
 );
 check(
   'updateRemoteAvatars applies crouch/dead/pitch/flashlight (source pin)',
