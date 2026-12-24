@@ -19,7 +19,6 @@ import {
   reliableEvidence,
   usefulEvidence,
 } from './game/deduction';
-import { DEFAULT_LOADOUT } from './game/equipment';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import { updateFrameParts, type FramePartsView } from './game/frame-parts';
@@ -49,6 +48,7 @@ import {
   type EquipmentBeatView,
 } from './game/equipment-beat';
 import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
+import { applyLoadout, type LoadoutView } from './game/loadout';
 import {
   buildLevel,
   faceIntoTheBuilding,
@@ -125,7 +125,7 @@ import { updateWitnessProps, type LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import { OBJECTIVE_LABELS, type ObjectiveKind } from './game/match';
 import type { Group } from 'three';
-import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
+import { createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
 import {
   nearestDoorAt,
@@ -1142,6 +1142,19 @@ const persistenceView: PersistenceView = {
   ui: () => G.ui,
 };
 
+/** The host state and sinks the match-start loadout setup reads or calls. */
+const loadoutView: LoadoutView = {
+  economyModule: () => G.economyModule,
+  economy: () => G.economy,
+  tierKit: () => G.profile?.startLoadout ?? [],
+  equipment: () => G.equipment,
+  toast: (message) => G.ui?.toast(message),
+  saveWallet: () => saveWallet(persistenceView),
+  setTorchBattery: (capacity, drainPerSecond) => {
+    G.player?.setTorchBattery(capacity, drainPerSecond);
+  },
+};
+
 /** The host state and sinks the optional-module boot reads and fills. */
 const optionalModulesView: ModuleLoaderView = {
   setLevelGen: (module) => {
@@ -1893,74 +1906,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   G.equipment = createEquipmentSystem();
   // A new contract is a new investigator: no crucifix is raised yet.
   resetCrucifixSpent();
-  // The truck hands out the kit: the nine tools the investigator starts
-  // with, and the crucifix that holds a hunting ghost off. The tool that
-  // holds a hunting ghost off belongs to every investigator, because the
-  // ghost is simulated on the host and an investigator who cannot raise one
-  // cannot help the team hold it off.
-  //
-  // The kit goes into the wallet as well as into the hand, so the shop, the
-  // wallet and the loadout agree about what the player owns. That matters
-  // most for the consumables: the salt in the kit comes with the uses the
-  // shop's own copy promises, and the counter the investigator throws from
-  // is the wallet's, so buying salt raises the salt they have.
-  const starterKit = G.economyModule?.TRUCK_KIT ?? [...DEFAULT_LOADOUT, 'crucifix'];
-  const starterRefused = G.economy?.grantKit(starterKit) ?? [];
-  if (starterRefused.length > 0) {
-    // The loadout below is built from the kit lists whether the wallet
-    // granted them or not, so a silent refusal is inventory/wallet
-    // divergence. Named in the console and shown to the player as a
-    // count - the ids themselves are wallet-internal.
-    console.warn('[main] truck kit refused by the wallet:', starterRefused.join(', '));
-    G.ui?.toast(t('toast.kitRefused', { count: starterRefused.length }));
-  }
-  saveWallet(persistenceView);
-  // The loadout is what the player owns, not a fixed list.
-  // The loadout is the standard kit PLUS whatever the player bought, so buying a
-  // tool adds to the loadout instead of replacing it.
-  const owned = Object.entries(G.economy?.owned ?? {})
-    .filter(([, n]) => n > 0)
-    .map(([id]) => id);
-  // A challenge contract hands out the whole kit: the team starts with
-  // every tool it needs, and without the pills it could not undo a bad
-  // sanity run even if it wanted to.
-  const tierKit = G.profile?.startLoadout ?? [];
-  // The kit goes into the wallet as well as into the hand, so the shop and
-  // the loadout agree about what the team has. The wallet takes it from the
-  // tier table itself, so the wallet and the tier cannot be told different
-  // kits.
-  if (tierKit.length) {
-    // grantKit is the single grant path (there is no tier wrapper to
-    // swallow its refusal list): tierKit is the profile's own list, off
-    // the tier table, so wallet and tier cannot be told different kits.
-    const tierRefused = G.economy?.grantKit(tierKit) ?? [];
-    if (tierRefused.length > 0) {
-      console.warn('[main] tier kit refused by the wallet:', tierRefused.join(', '));
-      G.ui?.toast(t('toast.kitRefused', { count: tierRefused.length }));
-    }
-    // The kit is in the wallet now, so the wallet is written down now: a
-    // reload before the shop is visited must not take the kit away again.
-    saveWallet(persistenceView);
-  }
-  const kit = Array.from(
-    new Set([...DEFAULT_LOADOUT, ...starterKit, ...(owned as string[]), ...tierKit]),
-  );
-  G.equipment?.setLoadout(kit);
-  G.equipment?.equip('flashlight');
-
-  // The player's upgrade levels change how the tools behave.
-  const levels = G.economy?.upgrades ?? {};
-  if (Object.keys(levels).length) {
-    G.equipment?.setUpgrades(levels as Record<string, number>);
-  }
-
-  // The torch's battery is bought in the shop, so the torch in the player's
-  // hand has to be given the capacity that was bought.
-  const torchStats = applyUpgrades(levels as Record<string, number>);
-  const capacity = torchStats['flashlight.batteryCapacity'];
-  if (capacity !== undefined) {
-    G.player?.setTorchBattery(capacity, torchStats['flashlight.drainRate']);
-  }
+  applyLoadout(loadoutView);
 
   // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
   // heartbeat, breathing, the sanity drone) and the world-event sounds.

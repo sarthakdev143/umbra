@@ -17,7 +17,11 @@
 import { readFileSync } from 'node:fs';
 import { repoPath } from './repo-root.js';
 import { UIController, type HudModel } from '../src/ui/ui.js';
-import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import {
+  DEFAULT_LOADOUT,
+  applyUpgrades,
+  createEquipmentSystem,
+} from '../src/game/equipment/index.js';
 import { createEconomy } from '../src/game/economy/index.js';
 import { GameSession } from '../src/game/session.js';
 import type { TeardownView } from '../src/game/teardown.js';
@@ -5792,6 +5796,128 @@ check(
     noRecordCalls === 0 && noModuleCalls === 0 && noUiCalls === 0 && shown.length === 0,
     [noRecordCalls, noModuleCalls, noUiCalls].join(' / '),
   );
+}
+
+/* ------------------------------------- the loadout seam stays out */
+
+const loadout = await import('../src/game/loadout.js');
+const loadoutSrc = readFileSync(repoPath('src', 'game', 'loadout.ts'), 'utf8');
+check(
+  'the loadout seam is its own module, imported by the host, with no path back',
+  typeof loadout.applyLoadout === 'function' &&
+    /from ['"]\.\/game\/loadout(?:\.js)?['"]/.test(source) &&
+    /applyLoadout\(loadoutView\)/.test(source) &&
+    !/function applyLoadout\b/.test(source) &&
+    !/\bG\./.test(loadoutSrc) &&
+    loadoutSrc.includes('tierKit()') &&
+    loadoutSrc.includes('grantKit(starterKit)') &&
+    loadoutSrc.includes('grantKit(tierKit)') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(loadoutSrc),
+);
+
+{
+  type View = Parameters<typeof loadout.applyLoadout>[0];
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '));
+  };
+  let starterKit: readonly string[] = [...DEFAULT_LOADOUT, 'crucifix', 'bogus-starter'];
+  let tierKit: readonly string[] = ['pills', 'bogus-tier'];
+  let owned: Record<string, number> = { salt: 2, camera: 1, none: 0 };
+  let levels: Record<string, number> = { flashlight: 1 };
+  const refused = new Set(['bogus-starter', 'bogus-tier']);
+  const view: View = {
+    economyModule: () => ({ TRUCK_KIT: starterKit }),
+    economy: () => ({
+      get owned() {
+        calls.push('owned');
+        return owned;
+      },
+      get upgrades() {
+        calls.push('upgrades');
+        return levels;
+      },
+      grantKit: (ids) => {
+        calls.push('grant:' + ids.join(','));
+        return ids.filter((id) => refused.has(id));
+      },
+    }),
+    tierKit: () => {
+      calls.push('tierKit');
+      return tierKit;
+    },
+    equipment: () => ({
+      setLoadout: (items) => calls.push('setLoadout:' + items.join(',')),
+      equip: (id) => calls.push('equip:' + id),
+      setUpgrades: (l) => calls.push('setUpgrades:' + Object.keys(l).join(',')),
+    }),
+    toast: (message) => calls.push('toast:' + message),
+    saveWallet: () => calls.push('save'),
+    setTorchBattery: (capacity, drain) => calls.push('torch:' + capacity + ':' + drain),
+  };
+  loadout.applyLoadout(view);
+  const fullCalls = calls.slice();
+  const fullWarns = warns.slice();
+  const expectedKit = Array.from(
+    new Set([...DEFAULT_LOADOUT, ...starterKit, 'salt', 'camera', ...tierKit]),
+  ).join(',');
+  const torchStats = applyUpgrades(levels);
+  const expectedFull = [
+    'grant:' + starterKit.join(','),
+    'toast:' + t('toast.kitRefused', { count: 1 }),
+    'save',
+    'owned',
+    'tierKit',
+    'grant:' + tierKit.join(','),
+    'toast:' + t('toast.kitRefused', { count: 1 }),
+    'save',
+    'setLoadout:' + expectedKit,
+    'equip:flashlight',
+    'upgrades',
+    'setUpgrades:flashlight',
+    'torch:' +
+      torchStats['flashlight.batteryCapacity'] +
+      ':' +
+      torchStats['flashlight.drainRate'],
+  ].join('|');
+  check(
+    'both kit grants warn and toast refusals in the money-critical order before the loadout is worn',
+    fullCalls.join('|') === expectedFull &&
+      fullWarns.join('|') ===
+        '[main] truck kit refused by the wallet: bogus-starter|' +
+          '[main] tier kit refused by the wallet: bogus-tier',
+    fullCalls.join('|') + ' / ' + fullWarns.join('|'),
+  );
+
+  calls.length = 0;
+  warns.length = 0;
+  starterKit = [...DEFAULT_LOADOUT, 'crucifix'];
+  tierKit = [];
+  owned = {};
+  levels = {};
+  loadout.applyLoadout(view);
+  const quietStats = applyUpgrades({});
+  const expectedQuiet = [
+    'grant:' + starterKit.join(','),
+    'save',
+    'owned',
+    'tierKit',
+    'setLoadout:' + Array.from(new Set([...DEFAULT_LOADOUT, ...starterKit])).join(','),
+    'equip:flashlight',
+    'upgrades',
+    'torch:' +
+      quietStats['flashlight.batteryCapacity'] +
+      ':' +
+      quietStats['flashlight.drainRate'],
+  ].join('|');
+  check(
+    'a quiet loadout grants once, saves once, skips absent upgrades and still sets the torch battery',
+    calls.join('|') === expectedQuiet && warns.length === 0,
+    calls.join('|') + ' / ' + warns.join('|'),
+  );
+  console.warn = oldWarn;
 }
 
 /** Every method the host calls on a system, read out of the host's own source. */

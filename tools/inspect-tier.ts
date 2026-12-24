@@ -944,14 +944,14 @@ check(
   );
 }
 
-// Source proximity (main.ts cannot be imported here): both enterMatch
-// grant sites must capture the refused list and warn with the ids named,
-// because the loadout is built from the kit lists whether the wallet
+// Source proximity (the loadout module cannot be imported here): both
+// enterMatch grant sites must capture the refused list and warn with the ids
+// named, because the loadout is built from the kit lists whether the wallet
 // granted them or not - silent refusal is inventory/wallet divergence.
 {
-  const mainSource = readFileSync('src/main.ts', 'utf8');
-  const enterAt = mainSource.indexOf('const starterKit');
-  const enterRegion = enterAt >= 0 ? mainSource.slice(enterAt, enterAt + 1800) : '';
+  const loadoutSource = readFileSync('src/game/loadout.ts', 'utf8');
+  const enterAt = loadoutSource.indexOf('const starterKit');
+  const enterRegion = enterAt >= 0 ? loadoutSource.slice(enterAt, enterAt + 1800) : '';
   check(
     'enterMatch surfaces starter-kit refusals instead of discarding them',
     enterRegion.includes('grantKit(starterKit)') &&
