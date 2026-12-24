@@ -378,6 +378,64 @@ function sofaModel(): PropModel {
   p.push(taperPart('fabric', 0.81, 0.34, 0.16, 0.92, 0.415, 0.7, -0.19, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, -0.935, 0.5, 0, 0, C.fabric));
   p.push(rboxPart('fabric', 0.19, 0.46, 0.88, 0.08, 0.935, 0.5, 0, 0, C.fabric));
+  // Scatter cushions and a throw over one arm: the sofa reads as lived in
+  // under the torch from across the room.
+  p.push(
+    rboxPart(
+      'fabric',
+      0.34,
+      0.32,
+      0.14,
+      0.065,
+      -0.55,
+      0.79,
+      -0.1,
+      0.28,
+      new THREE.Color(0x7a4a36),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.32,
+      0.3,
+      0.14,
+      0.065,
+      0.52,
+      0.78,
+      -0.1,
+      -0.24,
+      new THREE.Color(0x8a7444),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.21,
+      0.05,
+      0.5,
+      0.02,
+      0.935,
+      0.75,
+      0.02,
+      0,
+      new THREE.Color(0x4a5a52),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'fabric',
+      0.12,
+      0.36,
+      0.42,
+      0.03,
+      0.99,
+      0.57,
+      0.04,
+      0,
+      new THREE.Color(0x4a5a52),
+    ),
+  );
   legs(p, 1.86, 0.82, 0.15, 0.032, 0.045);
   return {
     parts: p,
@@ -493,6 +551,36 @@ function deskModel(): PropModel {
     ),
   );
   legs(p, 1.36, 0.66, 0.72, 0.03, 0.038, 'trim', 0.05);
+  // An open exercise book and a pencil, so a row of desks reads as a class.
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.38,
+      0.008,
+      0.24,
+      0.004,
+      -0.22,
+      0.787,
+      0.02,
+      0,
+      new THREE.Color(0x5a3b2a),
+    ),
+  );
+  p.push(boxPart('paper', 0.17, 0.012, 0.22, -0.31, 0.797, 0.02, 0, C.paper));
+  p.push(boxPart('paper', 0.17, 0.012, 0.22, -0.13, 0.797, 0.02, 0, C.paper));
+  p.push(
+    boxPart(
+      'trim',
+      0.17,
+      0.012,
+      0.016,
+      0.22,
+      0.792,
+      0.12,
+      0,
+      new THREE.Color(0xc79a3a),
+    ),
+  );
   return {
     parts: p,
     half: { x: 0.73, y: 0.38, z: 0.37 },
@@ -782,6 +870,23 @@ function shelfModel(): PropModel {
   for (const y of [0.08, 0.55, 1.02, 1.49, 1.92]) {
     p.push(boxPart('metal', w, 0.025, d, 0, y, 0, 0, C.metal));
   }
+  // Stored boxes on the shelves, so a rack reads as storage and not as an
+  // empty frame.
+  const boxes: Array<[number, number, number, number, number, number]> = [
+    [-0.32, 0.08, 0.5, 0.26, 0.32, 0xa98358],
+    [0.28, 0.55, 0.42, 0.22, 0.3, 0x9a7b56],
+    [-0.35, 1.02, 0.3, 0.2, 0.26, 0xa98358],
+    [0.3, 1.49, 0.36, 0.18, 0.28, 0x8f7250],
+  ];
+  for (const [bx, by, bw, bh, bd, shade] of boxes) {
+    const cy = by + 0.0125 + bh / 2;
+    p.push(
+      rboxPart('cardboard', bw, bh, bd, 0.012, bx, cy, 0, 0, new THREE.Color(shade)),
+    );
+    p.push(
+      boxPart('paper', bw * 0.38, bh * 0.22, 0.006, bx, cy, bd / 2 + 0.003, 0, C.paper),
+    );
+  }
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -798,16 +903,29 @@ function bedModel(): PropModel {
   // A bed is a frame, not a slab: two side rails and a foot rail with the
   // mattress nested inside them, a headboard with a padded panel, and a
   // duvet turned back at the top so the sheet shows as a separate band.
+  const blanket = new THREE.Color(0x7c4a3f);
+  const throwCloth = new THREE.Color(0x3f5a52);
   p.push(boxPart('trim', 0.07, 0.26, 2.06, -0.785, 0.31, 0, 0, C.wood));
   p.push(boxPart('trim', 0.07, 0.26, 2.06, 0.785, 0.31, 0, 0, C.wood));
   p.push(boxPart('trim', 1.64, 0.26, 0.07, 0, 0.31, 1.0, 0, C.wood));
   p.push(boxPart('trim', 1.72, 0.74, 0.08, 0, 0.59, -1.07, 0, C.woodDark));
+  // Headboard posts with caps: a dressed bed reads from the door.
+  for (const sx of [-1, 1]) {
+    p.push(boxPart('trim', 0.08, 1.14, 0.1, sx * 0.8, 0.57, -1.08, 0, C.woodDark));
+    p.push(rboxPart('trim', 0.13, 0.06, 0.14, 0.02, sx * 0.8, 1.16, -1.08, 0, C.wood));
+  }
   p.push(rboxPart('fabric', 1.46, 0.46, 0.05, 0.02, 0, 0.62, -1.01, 0, C.fabric));
   p.push(rboxPart('fabric', 1.47, 0.24, 1.96, 0.06, 0, 0.53, 0, 0, C.paper));
-  p.push(rboxPart('fabric', 1.54, 0.16, 1.3, 0.06, 0, 0.71, 0.32, 0, C.fabric));
+  p.push(rboxPart('fabric', 1.54, 0.16, 1.3, 0.06, 0, 0.71, 0.32, 0, blanket));
   p.push(rboxPart('fabric', 1.54, 0.07, 0.26, 0.03, 0, 0.755, -0.32, 0, C.paper));
+  // A folded throw across the foot, in a second colour.
+  p.push(rboxPart('fabric', 1.5, 0.06, 0.32, 0.025, 0, 0.762, 0.9, 0, throwCloth));
   p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, -0.34, 0.72, -0.76, 0, C.paper));
   p.push(rboxPart('fabric', 0.6, 0.15, 0.34, 0.07, 0.34, 0.72, -0.76, 0, C.paper));
+  for (const sx of [-0.34, 0.34]) {
+    p.push(boxPart('fabric', 0.02, 0.012, 0.3, sx, 0.798, -0.76, 0, C.fabricDark));
+    p.push(boxPart('fabric', 0.5, 0.012, 0.018, sx, 0.798, -0.76, 0, C.fabricDark));
+  }
   legs(p, 1.5, 1.94, 0.18, 0.035, 0.05);
   return {
     parts: p,
@@ -1087,6 +1205,31 @@ function stoveModel(): PropModel {
     );
   }
   p.push(rboxPart('metalDark', w, 0.03, 0.05, 0.008, 0, h + 0.015, -d / 2 + 0.03));
+  // A kettle on the back burner: the silhouette that says kitchen range.
+  const enamel = new THREE.Color(0x4e6660);
+  p.push(
+    cylPart('metal', 0.075, 0.095, 0.15, 14, 0.12, h + 0.075, -0.14, 0, 0, 0, enamel),
+  );
+  p.push(
+    cylPart('metal', 0.055, 0.075, 0.025, 14, 0.12, h + 0.16, -0.14, 0, 0, 0, enamel),
+  );
+  p.push(
+    cylPart('metal', 0.015, 0.026, 0.12, 8, 0.03, h + 0.06, -0.14, 0, 0, 0.9, enamel),
+  );
+  p.push(spherePart('metal', 0.022, 0.12, h + 0.185, -0.14, 8, C.metal));
+  p.push(
+    part(
+      'metalDark',
+      new THREE.TorusGeometry(0.065, 0.012, 6, 12, Math.PI),
+      0.12,
+      h + 0.155,
+      -0.14,
+      0,
+      0,
+      0,
+      C.metal,
+    ),
+  );
   return {
     parts: p,
     half: { x: w / 2, y: h / 2, z: d / 2 },
@@ -1276,11 +1419,51 @@ function bathtubModel(): PropModel {
   const w = 1.74;
   const d = 0.78;
   const h = 0.58;
-  p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, 0.04, 0, 0, C.ceramic));
-  p.push(rboxPart('ceramic', 0.08, h, d, 0.03, -w / 2 + 0.04, h / 2, 0, 0, C.ceramic));
-  p.push(rboxPart('ceramic', 0.08, h, d, 0.03, w / 2 - 0.04, h / 2, 0, 0, C.ceramic));
+  const lift = 0.14;
+  const top = lift + h;
+  const iron = new THREE.Color(0x38342f);
+  // A freestanding roll-top tub on four claw feet, so its silhouette is not
+  // another white cabinet.
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      p.push(
+        cylPart(
+          'metalDark',
+          0.045,
+          0.075,
+          0.15,
+          8,
+          sx * (w / 2 - 0.2),
+          0.075,
+          sz * (d / 2 - 0.18),
+          0,
+          0,
+          0,
+          iron,
+        ),
+      );
+    }
+  }
+  p.push(rboxPart('ceramic', w, 0.08, d, 0.02, 0, lift + 0.04, 0, 0, C.ceramic));
   p.push(
-    rboxPart('ceramic', w - 0.16, h, 0.08, 0.03, 0, h / 2, -d / 2 + 0.04, 0, C.ceramic),
+    rboxPart('ceramic', 0.08, h, d, 0.03, -w / 2 + 0.04, lift + h / 2, 0, 0, C.ceramic),
+  );
+  p.push(
+    rboxPart('ceramic', 0.08, h, d, 0.03, w / 2 - 0.04, lift + h / 2, 0, 0, C.ceramic),
+  );
+  p.push(
+    rboxPart(
+      'ceramic',
+      w - 0.16,
+      h,
+      0.08,
+      0.03,
+      0,
+      lift + h / 2,
+      -d / 2 + 0.04,
+      0,
+      C.ceramic,
+    ),
   );
   p.push(
     rboxPart(
@@ -1290,13 +1473,30 @@ function bathtubModel(): PropModel {
       0.08,
       0.03,
       0,
-      h * 0.28,
+      lift + h * 0.28,
       d / 2 - 0.04,
       0,
       C.ceramic,
     ),
   );
-  p.push(cylPart('metal', 0.018, 0.018, 0.22, 8, -w / 2 + 0.22, h + 0.08, 0));
+  // Rolled lip around the top edge.
+  for (const sz of [-1, 1]) {
+    p.push(
+      rboxPart(
+        'ceramic',
+        w,
+        0.045,
+        0.09,
+        0.02,
+        0,
+        top + 0.015,
+        sz * (d / 2 - 0.04),
+        0,
+        C.ceramic,
+      ),
+    );
+  }
+  p.push(cylPart('metal', 0.018, 0.018, 0.22, 8, -w / 2 + 0.22, top + 0.08, 0));
   p.push(
     cylPart(
       'metal',
@@ -1305,7 +1505,7 @@ function bathtubModel(): PropModel {
       0.12,
       8,
       -w / 2 + 0.22,
-      h + 0.16,
+      top + 0.16,
       0.06,
       Math.PI / 2,
       0,
@@ -1315,7 +1515,7 @@ function bathtubModel(): PropModel {
   );
   return {
     parts: p,
-    half: { x: w / 2, y: h / 2, z: d / 2 },
+    half: { x: w / 2, y: (top + 0.04) / 2, z: d / 2 },
     collide: true,
     throwable: false,
     movable: false,
@@ -2166,6 +2366,401 @@ function benchModel(): PropModel {
   };
 }
 
+/* --- signature room props --- */
+
+function sideTableModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.58;
+  const d = 0.44;
+  const h = 0.58;
+  p.push(rboxPart('trim', w, 0.045, d, 0.015, 0, h - 0.0225, 0, 0, C.wood));
+  p.push(
+    rboxPart('trim', w - 0.04, 0.03, d - 0.04, 0.01, 0, h - 0.06, 0, 0, C.woodDark),
+  );
+  p.push(rboxPart('trim', w - 0.1, 0.025, d - 0.1, 0.008, 0, 0.2, 0, 0, C.wood));
+  legs(p, w - 0.08, d - 0.08, h - 0.05, 0.024, 0.032, 'trim', 0.04);
+  // A stack of books left on the lamp table.
+  p.push(
+    boxPart(
+      'cardboard',
+      0.24,
+      0.03,
+      0.17,
+      -0.06,
+      h + 0.015,
+      0.01,
+      0.18,
+      new THREE.Color(0x6b3f2a),
+    ),
+  );
+  p.push(boxPart('paper', 0.22, 0.02, 0.15, -0.06, h + 0.04, 0.01, 0.18, C.paper));
+  p.push(
+    boxPart(
+      'cardboard',
+      0.2,
+      0.028,
+      0.14,
+      -0.05,
+      h + 0.064,
+      -0.01,
+      -0.12,
+      new THREE.Color(0x3f4e5a),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: 0.33, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function counterModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.78;
+  const h = 0.92;
+  const d = 0.62;
+  p.push(
+    rboxPart('trim', w, h - 0.12, d, 0.012, 0, 0.12 + (h - 0.12) / 2, 0, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', w - 0.06, 0.12, d - 0.08, 0.006, 0, 0.06, -0.03, 0, C.woodDark),
+  );
+  p.push(
+    rboxPart('stone', w + 0.02, 0.05, d + 0.02, 0.012, 0, h - 0.025, 0, 0, C.stone),
+  );
+  for (const sx of [-1, 1]) {
+    p.push(
+      rboxPart(
+        'trim',
+        0.36,
+        0.62,
+        0.03,
+        0.008,
+        sx * 0.19,
+        0.47,
+        d / 2 - 0.01,
+        0,
+        C.woodDark,
+      ),
+    );
+    p.push(
+      cylPart(
+        'metal',
+        0.013,
+        0.017,
+        0.026,
+        8,
+        sx * 0.19,
+        0.47,
+        d / 2 + 0.014,
+        Math.PI / 2,
+        0,
+        0,
+        C.metal,
+      ),
+    );
+  }
+  // The worktop is in use: a chopping board and a lidded pot.
+  p.push(rboxPart('trim', 0.32, 0.025, 0.22, 0.01, -0.1, h + 0.0125, 0, 0, C.woodDark));
+  p.push(
+    cylPart(
+      'metal',
+      0.1,
+      0.11,
+      0.12,
+      14,
+      0.15,
+      h + 0.06,
+      0,
+      0,
+      0,
+      0,
+      new THREE.Color(0x4a5158),
+    ),
+  );
+  p.push(
+    cylPart('metalDark', 0.105, 0.105, 0.02, 14, 0.15, h + 0.13, 0, 0, 0, 0, C.metal),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: (h + 0.14) / 2, z: d / 2 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function mirrorModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 0.74;
+  const h = 1.0;
+  p.push(rboxPart('trim', w, h, 0.035, 0.012, 0, 0, 0, 0, C.woodDark));
+  p.push(rboxPart('trim', w, 0.07, 0.05, 0.012, 0, h / 2 - 0.035, 0.005, 0, C.wood));
+  p.push(rboxPart('trim', w, 0.07, 0.05, 0.012, 0, -h / 2 + 0.035, 0.005, 0, C.wood));
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.05, 0.012, -w / 2 + 0.035, 0, 0.005, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.05, 0.012, w / 2 - 0.035, 0, 0.005, 0, C.wood),
+  );
+  p.push(
+    rboxPart(
+      'glass',
+      w - 0.16,
+      h - 0.16,
+      0.014,
+      0.006,
+      0,
+      0,
+      0.022,
+      0,
+      new THREE.Color(0xb9cdd4),
+    ),
+  );
+  p.push(
+    part(
+      'glass',
+      boxGeometry(0.035, 0.66, 0.006),
+      -0.11,
+      0.02,
+      0.031,
+      0,
+      0,
+      -0.55,
+      new THREE.Color(0xdbe8ea),
+    ),
+  );
+  p.push(
+    part(
+      'glass',
+      boxGeometry(0.02, 0.5, 0.006),
+      0.03,
+      0.02,
+      0.031,
+      0,
+      0,
+      -0.55,
+      new THREE.Color(0xdbe8ea),
+    ),
+  );
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: 0.04 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function blackboardModel(): PropModel {
+  const p: PropPart[] = [];
+  const w = 2.06;
+  const h = 1.08;
+  const slate = new THREE.Color(0x232a28);
+  const chalk = new THREE.Color(0xc8c8bc);
+  p.push(rboxPart('trim', w, h, 0.04, 0.012, 0, 0, 0, 0, C.woodDark));
+  p.push(rboxPart('paper', w - 0.18, h - 0.18, 0.02, 0.006, 0, 0, 0.022, 0, slate));
+  p.push(rboxPart('trim', w, 0.07, 0.06, 0.015, 0, h / 2 - 0.035, 0.01, 0, C.wood));
+  p.push(rboxPart('trim', w, 0.07, 0.06, 0.015, 0, -h / 2 + 0.035, 0.01, 0, C.wood));
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.06, 0.015, -w / 2 + 0.035, 0, 0.01, 0, C.wood),
+  );
+  p.push(
+    rboxPart('trim', 0.07, h - 0.14, 0.06, 0.015, w / 2 - 0.035, 0, 0.01, 0, C.wood),
+  );
+  // Chalk tray, two sticks of chalk and the eraser.
+  p.push(
+    rboxPart('trim', w - 0.2, 0.035, 0.08, 0.01, 0, -h / 2 - 0.005, 0.04, 0, C.wood),
+  );
+  p.push(
+    boxPart(
+      'paper',
+      0.08,
+      0.018,
+      0.018,
+      -0.4,
+      -h / 2 + 0.022,
+      0.045,
+      0,
+      new THREE.Color(0xe2e0d6),
+    ),
+  );
+  p.push(
+    boxPart(
+      'paper',
+      0.06,
+      0.018,
+      0.018,
+      -0.28,
+      -h / 2 + 0.022,
+      0.05,
+      0,
+      new THREE.Color(0xe2e0d6),
+    ),
+  );
+  p.push(
+    rboxPart(
+      'cardboard',
+      0.14,
+      0.04,
+      0.055,
+      0.012,
+      0.45,
+      -h / 2 + 0.022,
+      0.045,
+      0,
+      new THREE.Color(0x6a5a4c),
+    ),
+  );
+  // Chalked working lines on the board.
+  p.push(boxPart('paper', 0.62, 0.012, 0.004, -0.42, 0.25, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.46, 0.012, 0.004, -0.5, 0.16, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.52, 0.012, 0.004, -0.47, 0.07, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.38, 0.012, 0.004, 0.42, 0.25, 0.034, 0, chalk));
+  p.push(boxPart('paper', 0.28, 0.012, 0.004, 0.47, 0.13, 0.034, 0, chalk));
+  return {
+    parts: p,
+    half: { x: w / 2, y: h / 2, z: 0.06 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function runnerModel(): PropModel {
+  const p: PropPart[] = [];
+  const length = 4.4;
+  const width = 1.1;
+  const border = new THREE.Color(0x4a2624);
+  const field = new THREE.Color(0x6f5340);
+  const gold = new THREE.Color(0xb59a6c);
+  const ink = new THREE.Color(0x3d3a34);
+  p.push(rboxPart('fabric', length, 0.024, width, 0.015, 0, 0.012, 0, 0, border));
+  p.push(
+    rboxPart('fabric', length - 0.36, 0.012, width - 0.34, 0.01, 0, 0.026, 0, 0, field),
+  );
+  for (const sx of [-1, 1]) {
+    p.push(
+      rboxPart('fabric', 0.18, 0.014, width - 0.34, 0.004, sx * 1.85, 0.029, 0, 0, ink),
+    );
+  }
+  for (let i = -2; i <= 2; i++) {
+    p.push(
+      rboxPart('fabric', 0.24, 0.014, 0.24, 0.02, i * 0.72, 0.03, 0, Math.PI / 4, gold),
+    );
+  }
+  return {
+    parts: p,
+    half: { x: length / 2, y: 0.04, z: width / 2 },
+    collide: false,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function barrelModel(): PropModel {
+  const p: PropPart[] = [];
+  const wood = new THREE.Color(0x765234);
+  const woodDark = new THREE.Color(0x5a3d27);
+  p.push(
+    lathePart(
+      'trim',
+      [
+        [0, 0],
+        [0.25, 0],
+        [0.29, 0.1],
+        [0.32, 0.34],
+        [0.29, 0.58],
+        [0.24, 0.66],
+        [0, 0.66],
+      ],
+      16,
+      0,
+      0,
+      0,
+      wood,
+    ),
+  );
+  // Iron hoops around the staves.
+  p.push(cylPart('metalDark', 0.292, 0.3, 0.04, 16, 0, 0.07, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('metalDark', 0.326, 0.328, 0.045, 16, 0, 0.34, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('metalDark', 0.298, 0.306, 0.04, 16, 0, 0.59, 0, 0, 0, 0, C.dark));
+  p.push(cylPart('trim', 0.22, 0.22, 0.02, 16, 0, 0.668, 0, 0, 0, 0, woodDark));
+  p.push(cylPart('metalDark', 0.026, 0.026, 0.03, 8, 0.08, 0.685, 0, 0, 0, 0, C.dark));
+  return {
+    parts: p,
+    half: { x: 0.33, y: 0.34, z: 0.33 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
+function coatStandModel(): PropModel {
+  const p: PropPart[] = [];
+  const coat = new THREE.Color(0x3b4654);
+  const coatDark = new THREE.Color(0x2b333d);
+  const scarf = new THREE.Color(0x8a3f34);
+  const hat = new THREE.Color(0x2e2a26);
+  p.push(cylPart('trim', 0.022, 0.028, 1.72, 8, 0, 0.86, 0, 0, 0, 0, C.woodDark));
+  // Tripod feet splayed to the floor.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.4;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    p.push(
+      cylPart(
+        'trim',
+        0.018,
+        0.036,
+        0.36,
+        6,
+        dx * 0.12,
+        0.16,
+        dz * 0.12,
+        -dz * 0.42,
+        0,
+        dx * 0.42,
+        C.woodDark,
+      ),
+    );
+  }
+  // Pegs around the crown.
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.2;
+    p.push(
+      boxPart(
+        'metal',
+        0.16,
+        0.022,
+        0.022,
+        Math.cos(a) * 0.1,
+        1.57 + (i % 2) * 0.07,
+        Math.sin(a) * 0.1,
+        -a,
+        C.metal,
+      ),
+    );
+  }
+  // A coat left hanging, a scarf and a hat on the pole.
+  p.push(wavyPanel('fabric', 0.46, 1.0, 4, 0.045, 0.15, 1.08, 0.06, 0.35, coat));
+  p.push(rboxPart('fabric', 0.48, 0.16, 0.22, 0.06, 0.06, 1.56, 0.03, 0.35, coatDark));
+  p.push(rboxPart('fabric', 0.06, 0.82, 0.025, 0.01, 0.16, 1.04, 0.17, 0.35, scarf));
+  p.push(cylPart('fabric', 0.19, 0.19, 0.025, 14, 0.02, 1.7, 0, 0.12, 0, 0, hat));
+  p.push(
+    cylPart('fabric', 0.105, 0.115, 0.13, 12, 0.02, 1.775, 0.008, 0.12, 0, 0, hat),
+  );
+  return {
+    parts: p,
+    half: { x: 0.4, y: 0.95, z: 0.4 },
+    collide: true,
+    throwable: false,
+    movable: false,
+  };
+}
+
 /* ------------------------------------------------------------- model registry */
 
 type ModelFactory = () => PropModel;
@@ -2214,6 +2809,13 @@ const MODELS: Record<string, ModelFactory> = {
   crate: crateModel,
   workbench: workbenchModel,
   bench: benchModel,
+  side_table: sideTableModel,
+  counter: counterModel,
+  mirror: mirrorModel,
+  blackboard: blackboardModel,
+  runner: runnerModel,
+  barrel: barrelModel,
+  coat_stand: coatStandModel,
 };
 
 const modelCache = new Map<string, PropModel>();
@@ -2746,7 +3348,9 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
   // One picture on a wall the doors leave alone, where the layout did not
   // already hang one.
   const hasPicture = (spec.walls ?? []).some((run) =>
-    run.items.some((i) => i.kind === 'picture'),
+    run.items.some(
+      (i) => i.kind === 'picture' || i.kind === 'mirror' || i.kind === 'blackboard',
+    ),
   );
   if (!hasPicture) {
     const picHalf = halfOf('picture');
@@ -2805,17 +3409,17 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
   /* --- the house and the rooms of a home --- */
   foyer: {
     name: 'Foyer',
-    purpose: 'The way in: a hall table, a mirror and the door to the street.',
+    purpose: 'The way in: a bench, a coat stand and the door to the street.',
     surface: 'tile',
     walls: [
       { side: 'west', items: [{ kind: 'dresser' }, { kind: 'plant' }] },
       { side: 'east', items: [{ kind: 'bookshelf' }] },
-      {
-        side: 'north',
-        items: [{ kind: 'picture', y: 1.65 }],
-      },
     ],
-    centre: [{ kind: 'rug', z: 0.5, scale: 0.9 }],
+    centre: [
+      { kind: 'bench', z: -1.25, rotY: 0 },
+      { kind: 'coat_stand', x: 0.55, z: -0.2, rotY: 0 },
+      { kind: 'rug', z: 1.2, scale: 0.6, rotY: 0 },
+    ],
     clutter: [{ kind: 'shoe', byDoor: true }],
   },
   hallway: (style) => ({
@@ -2827,7 +3431,7 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
           ? 'A ward corridor: a trolley, a bench and painted walls.'
           : style === 'prison'
             ? 'A prison corridor: a bench, a gate and a strip light.'
-            : 'The spine of the house: a runner, pictures and a table.',
+            : 'The spine of the house: a long runner and pictures.',
     surface:
       style === 'school' || style === 'hospital' || style === 'prison'
         ? 'tile'
@@ -2859,9 +3463,8 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
                     { kind: 'picture', y: 1.6 },
                   ],
                 },
-                { side: 'south', items: [{ kind: 'dresser' }] },
               ],
-    centre: [{ kind: 'rug', scale: 0.6 }],
+    centre: [{ kind: 'runner', rotY: 0 }],
     clutter: [{ kind: 'shoe', byDoor: true }],
   }),
   living_room: {
@@ -2870,14 +3473,16 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
       'Where the household sits: a sofa facing the fire, chairs and a low table.',
     surface: 'carpet',
     walls: [
-      { side: 'north', items: [{ kind: 'sofa' }, { kind: 'plant' }] },
+      { side: 'north', items: [{ kind: 'plant' }] },
       { side: 'east', items: [{ kind: 'television' }] },
       { side: 'west', items: [{ kind: 'bookshelf' }] },
     ],
     centre: [
-      { kind: 'rug', z: 0.5, scale: 1.1 },
+      { kind: 'rug', z: 0.8, scale: 1.1, rotY: 0 },
       { kind: 'coffee_table', z: 0.5 },
       { kind: 'armchair', x: -1.5, z: 0.7, rotY: 0.9 },
+      { kind: 'sofa', z: -1.2, rotY: 0 },
+      { kind: 'side_table', x: 1.7, z: -1.2, rotY: 0 },
     ],
     clutter: [
       { kind: 'cup', on: 'coffee_table', dx: 0.12, dz: 0.05 },
@@ -2916,14 +3521,24 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
         ? [
             {
               side: 'north',
-              items: [{ kind: 'stove' }, { kind: 'sink' }, { kind: 'shelf' }],
+              items: [
+                { kind: 'sink' },
+                { kind: 'shelf' },
+                { kind: 'counter' },
+                { kind: 'stove' },
+              ],
             },
             { side: 'east', items: [{ kind: 'dresser' }] },
           ]
         : [
             {
               side: 'north',
-              items: [{ kind: 'sink' }, { kind: 'stove' }, { kind: 'fridge' }],
+              items: [
+                { kind: 'sink' },
+                { kind: 'stove' },
+                { kind: 'counter' },
+                { kind: 'fridge' },
+              ],
             },
             { side: 'east', items: [{ kind: 'dresser' }] },
             { side: 'west', items: [{ kind: 'shelf' }] },
@@ -2994,6 +3609,7 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
             { side: 'north', items: [{ kind: 'shower' }] },
             { side: 'east', items: [{ kind: 'toilet' }] },
             { side: 'west', items: [{ kind: 'sink_basin' }] },
+            { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
           ]
         : style === 'school' || style === 'hospital'
           ? [
@@ -3006,13 +3622,17 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
                 ],
               },
               { side: 'east', items: [{ kind: 'toilet' }] },
+              { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
             ]
           : [
-              { side: 'north', items: [{ kind: 'bathtub' }] },
               { side: 'east', items: [{ kind: 'toilet' }] },
               { side: 'west', items: [{ kind: 'sink_basin' }] },
+              { side: 'south', items: [{ kind: 'mirror', y: 1.55 }] },
             ],
-    centre: [{ kind: 'rug', clutter: true }],
+    centre:
+      style === 'prison' || style === 'school' || style === 'hospital'
+        ? [{ kind: 'rug', clutter: true }]
+        : [{ kind: 'bathtub', rotY: 0 }],
     clutter: [{ kind: 'bottle', on: 'sink_basin' }],
   }),
   study: {
@@ -3086,11 +3706,17 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
     purpose: 'Where the house keeps what it does not use: boxes and an old trunk.',
     surface: 'wood',
     walls: [
-      { side: 'north', items: [{ kind: 'crate' }, { kind: 'crate' }] },
+      {
+        side: 'north',
+        items: [{ kind: 'shelf' }, { kind: 'crate' }, { kind: 'crate' }],
+      },
       { side: 'west', items: [{ kind: 'wardrobe' }] },
       { side: 'east', items: [{ kind: 'dresser' }] },
     ],
-    centre: [{ kind: 'crate', clutter: true }],
+    centre: [
+      { kind: 'barrel', x: 1.3, z: 0.3 },
+      { kind: 'crate', clutter: true },
+    ],
     clutter: [{ kind: 'book', on: 'crate', dx: 0.1, dz: 0 }],
   },
   basement: {
@@ -3102,8 +3728,9 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
       { side: 'west', items: [{ kind: 'boiler' }] },
     ],
     centre: [
-      { kind: 'crate', clutter: true },
-      { kind: 'urn', clutter: true },
+      { kind: 'barrel' },
+      { kind: 'crate', x: -1.3, clutter: true },
+      { kind: 'urn', x: 1.3, clutter: true },
     ],
     clutter: [{ kind: 'can', on: 'shelf', dx: 0.2, dz: 0 }],
   },
@@ -3182,7 +3809,7 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
       at: { z: 0.3 },
     },
     walls: [
-      { side: 'north', items: [{ kind: 'picture', y: 1.75, scale: 1.8 }] },
+      { side: 'north', items: [{ kind: 'blackboard', y: 1.55 }] },
       { side: 'east', items: [{ kind: 'bookshelf' }] },
     ],
     clutter: [{ kind: 'book', on: 'desk', dx: 0.18, dz: 0.05 }],
@@ -3682,7 +4309,7 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
       { side: 'west', items: [{ kind: 'shelf' }] },
       { side: 'north', items: [{ kind: 'crate' }] },
     ],
-    centre: [{ kind: 'crate', clutter: true }],
+    centre: [{ kind: 'barrel' }, { kind: 'crate', x: 1.2, z: 0.4, clutter: true }],
     clutter: [{ kind: 'can', on: 'shelf', dx: 0.15, dz: 0 }],
   },
   workshop: {

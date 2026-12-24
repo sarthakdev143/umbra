@@ -6,7 +6,8 @@ import {
   isWalkable,
 } from '../src/game/level/index.js';
 import type { LevelData, PlacedRoom } from '../src/game/level/index.js';
-import type { DoorDef } from '../src/game/data/schema.js';
+import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
+import { buildProp } from '../src/game/level/props.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { CELL, FLOOR_HEIGHT, WALL_THICKNESS } from '../src/game/level/rooms.js';
 
@@ -485,6 +486,48 @@ if (!spawnRoom) {
     doorsMissed.join(', ') || `${level.rooms.length - 1} rooms`,
   );
 
+  /* --------------------------------------------------- room identity */
+
+  // The signature props each high-traffic archetype has to show in torchlight,
+  // by building style. A room is a place a player can name out loud when its
+  // signature kinds are there in every map and on every seed.
+  const SIGNATURES: Record<string, (style: MapSpec['buildingStyle']) => string[]> = {
+    bedroom: () => ['bed'],
+    master_bedroom: () => ['bed'],
+    living_room: () => ['sofa', 'side_table'],
+    kitchen: () => ['stove', 'counter'],
+    bathroom: (style) =>
+      style === 'prison' || style === 'school' || style === 'hospital'
+        ? ['mirror']
+        : ['bathtub', 'mirror'],
+    classroom: () => ['blackboard', 'desk'],
+    hallway: () => ['runner'],
+    foyer: () => ['coat_stand', 'bench'],
+    basement: () => ['shelf', 'barrel'],
+    attic: () => ['shelf', 'barrel'],
+    storage: () => ['shelf', 'barrel'],
+  };
+  // The colliding props this round added or moved (bench is newly placed in
+  // the foyer): every doorway has to stay 0.85 m clear of their footprint in
+  // XZ. Pre-existing furniture is held to the generator's own doorway rule.
+  const SIGNATURE_DOOR_KINDS = new Set([
+    'side_table',
+    'counter',
+    'coat_stand',
+    'bench',
+    'barrel',
+  ]);
+  const sigStats: Record<
+    string,
+    {
+      rooms: number;
+      kinds: Record<string, number>;
+      missing: number;
+      failures: string[];
+    }
+  > = {};
+  const doorStats = { checked: 0, min: Infinity, failures: [] as string[] };
+
   /* ----------------------------------------------------------- the van */
 
   // Every map at several seeds carries the parked investigator van at its
@@ -727,12 +770,90 @@ if (!spawnRoom) {
         problems.length === 0,
         problems.length ? problems.join('; ') : detail,
       );
+
+      for (const room of lv.rooms) {
+        const req = SIGNATURES[room.type];
+        if (!req) continue;
+        const roomProps = lv.props.filter(
+          (p) =>
+            p.pos.x >= room.rect.minX &&
+            p.pos.x <= room.rect.maxX &&
+            p.pos.z >= room.rect.minZ &&
+            p.pos.z <= room.rect.maxZ &&
+            Math.round((p.pos.y - 1.0) / FLOOR_HEIGHT) === room.floor,
+        );
+        const stat = (sigStats[room.type] ??= {
+          rooms: 0,
+          kinds: {},
+          missing: 0,
+          failures: [],
+        });
+        stat.rooms++;
+        for (const p of roomProps) {
+          stat.kinds[p.kind] = (stat.kinds[p.kind] ?? 0) + 1;
+        }
+        const roomKinds = new Set(roomProps.map((p) => p.kind));
+        for (const kind of req(mapSpec.buildingStyle)) {
+          if (roomKinds.has(kind)) continue;
+          stat.missing++;
+          if (stat.failures.length < 6) {
+            stat.failures.push(
+              `${mapSpec.id}/${vanSeed} ${room.type}#${room.floor} ${room.size.x}x${room.size.z} missing ${kind}`,
+            );
+          }
+        }
+        const roomDoors = doorsOf(lv.doors, room);
+        for (const p of roomProps) {
+          if (!SIGNATURE_DOOR_KINDS.has(p.kind)) continue;
+          const model = buildProp(p.kind);
+          if (!model || !model.collide || model.throwable) continue;
+          const cos = Math.abs(Math.cos(p.rotY));
+          const sin = Math.abs(Math.sin(p.rotY));
+          const hx = (cos * model.half.x + sin * model.half.z) * p.scale;
+          const hz = (sin * model.half.x + cos * model.half.z) * p.scale;
+          for (const door of roomDoors) {
+            const dx =
+              door.pos.x - Math.max(p.pos.x - hx, Math.min(door.pos.x, p.pos.x + hx));
+            const dz =
+              door.pos.z - Math.max(p.pos.z - hz, Math.min(door.pos.z, p.pos.z + hz));
+            const gap = Math.hypot(dx, dz);
+            doorStats.checked++;
+            doorStats.min = Math.min(doorStats.min, gap);
+            if (gap < 0.85 - 1e-6) {
+              doorStats.failures.push(
+                `${mapSpec.id}/${vanSeed} ${p.kind} in ${room.type}#${room.floor} ${gap.toFixed(2)} m from a door`,
+              );
+            }
+          }
+        }
+      }
     }
   }
   check(
     'VAN every map at three seeds was checked',
     vansChecked === MAP_SPECS.length * VAN_SEEDS.length,
     `${vansChecked} map-seed combinations`,
+  );
+
+  const sigTypes = Object.keys(SIGNATURES);
+  const sigRooms = sigTypes.reduce((n, t) => n + (sigStats[t]?.rooms ?? 0), 0);
+  const sigMissing = sigTypes.reduce((n, t) => n + (sigStats[t]?.missing ?? 0), 0);
+  const sigFailures = sigTypes.flatMap((t) => sigStats[t]?.failures ?? []);
+  const sigUnused = sigTypes.filter((t) => (sigStats[t]?.rooms ?? 0) === 0);
+  check(
+    'SIG every room of the signature archetypes carries its required props',
+    sigRooms > 0 && sigMissing === 0,
+    sigMissing === 0
+      ? `${sigRooms} rooms across ${sigTypes.length} archetypes` +
+          (sigUnused.length > 0 ? `, unused: ${sigUnused.join(', ')}` : '')
+      : `${sigMissing} missing: ${sigFailures.slice(0, 8).join('; ')}`,
+  );
+  check(
+    'SIG-D new colliding signature props leave every doorway 0.85 m clear',
+    doorStats.checked > 0 && doorStats.failures.length === 0,
+    doorStats.failures.length === 0
+      ? `${doorStats.checked} door-prop pairs, min gap ${doorStats.min.toFixed(2)} m`
+      : doorStats.failures.slice(0, 8).join('; '),
   );
 
   /* ------------------------------------------------------------ exterior */
@@ -1056,6 +1177,22 @@ if (!spawnRoom) {
       {
         props: { total: level.props.length, throwables, kinds: counts.size },
         propDrops: { ...dropCounts, total: dropTotal },
+        signatures: Object.fromEntries(
+          sigTypes.map((t) => [
+            t,
+            {
+              rooms: sigStats[t]?.rooms ?? 0,
+              kinds: sigStats[t]?.kinds ?? {},
+              missing: sigStats[t]?.missing ?? 0,
+            },
+          ]),
+        ),
+        signatureDoorways: {
+          checked: doorStats.checked,
+          minGap: Number.isFinite(doorStats.min)
+            ? Math.round(doorStats.min * 100) / 100
+            : null,
+        },
         spawnRoom: {
           type: spawn.type,
           x: spawn.pos.x,
