@@ -40,6 +40,12 @@ import {
 import { DEFAULT_LOADOUT } from './game/equipment';
 import { clearSaltDecals, spawnEvidenceDecal } from './game/evidence-decals';
 import { handleWorldEvents } from './game/world-events';
+import {
+  equipmentContext,
+  equipmentContextAt,
+  type EquipmentContextView,
+} from './game/equipment-context';
+import { handleActions } from './game/actions';
 import { clearHeldTool, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
@@ -4313,7 +4319,15 @@ function frame(now: number): void {
     G.player?.update(dt);
     G.physics?.stepWorld(dt);
     updateAudio(dt);
-    handleActions(dt);
+    handleActions({
+      input: G.input,
+      player: G.player,
+      selectSlot: selectToolSlot,
+      cycleTool: cycleToolSlot,
+      pickupObjective,
+      toggleDoor: toggleDoorUnderCrosshair,
+      useTool: useCarriedTool,
+    });
 
     // Publish our own pose so other peers can render this avatar, at the
     // configured input rate (CONFIG.net.inputHz): accumulator-gated so
@@ -4417,7 +4431,7 @@ function frame(now: number): void {
       dt,
     );
 
-    G.equipment?.tick(dt, equipmentContext());
+    G.equipment?.tick(dt, equipmentContext(equipmentView));
 
     // The crucifix burns down near the ghost, and the host holds the raised
     // crucifixes of the whole team: the host has to be told when this one is
@@ -4554,7 +4568,7 @@ function frame(now: number): void {
         bot.state.flashlightOn = G.player?.flashlightOn === true;
         botEquipment?.tick(
           dt,
-          equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
+          equipmentContextAt(equipmentView, bot.state.pos, botRestoreSanity, bot.id),
         );
         // A bot uses a tool where it stands and records what it learns.
         // This closure is rebuilt per bot because it captures that bot's
@@ -4566,7 +4580,7 @@ function frame(now: number): void {
           // The team shares its kit, but not its nerves.
           const reading = eq.use(
             toolId,
-            equipmentContextAt(bot.state.pos, botRestoreSanity, bot.id),
+            equipmentContextAt(equipmentView, bot.state.pos, botRestoreSanity, bot.id),
           );
           if (!reading || reading.negative) return false;
           // Only a reading the journal knows about is evidence. The bot is
@@ -5482,105 +5496,78 @@ function throwProp(ev: WorldEvent): void {
   thrown.throwAt(scene, propId, to);
 }
 
-function handleActions(dt: number): void {
-  const input = G.input;
-  if (!G.player) return;
+function selectToolSlot(index: number): void {
+  const tool = G.equipment?.inventory[index];
+  if (tool) G.equipment?.equip(tool);
+}
 
-  if (input.consumePress('KeyF')) G.player.toggleFlashlight();
+function cycleToolSlot(steps: number): void {
+  G.equipment?.cycleSelection(steps);
+}
 
-  // Number keys select a tool from the loadout. The standard kit alone is nine
-  // tools and the shop adds more, so the wheel walks through everything the
-  // investigator is carrying.
-  const slotKeys = [
-    'Digit1',
-    'Digit2',
-    'Digit3',
-    'Digit4',
-    'Digit5',
-    'Digit6',
-    'Digit7',
-    'Digit8',
-    'Digit9',
-    'Digit0',
-  ];
-  const inv = G.equipment?.inventory ?? [];
-  for (let i = 0; i < slotKeys.length; i++) {
-    if (input.consumePress(slotKeys[i])) {
-      const tool = inv[i];
-      if (tool) G.equipment?.equip(tool);
+function pickupObjective(): boolean {
+  const objectives = G.objectives;
+  if (!objectives || objectives.carrierId !== null) return false;
+  if (!objectives.tryPickup(G.selfId, G.player!.position)) return false;
+  G.ui?.toast(t('toast.pickedUpObjective'));
+  G.carrying.set(G.selfId, 'objective');
+  return true;
+}
+
+function toggleDoorUnderCrosshair(): boolean {
+  const player = G.player!;
+  const door = nearestDoorAt(G.level?.doors ?? [], player.position, player.yaw);
+  if (!door) return false;
+  // Doors are cosmetic (no colliders, no gameplay state rides them), so the
+  // toggle needs no host validation: it swings locally through swingDoor's
+  // claim and mirrors the ghost door event shape for every other machine.
+  const open = toggleDoor(door);
+  G.session?.emit({
+    kind: 'door',
+    pos: door.pos,
+    id: door.id,
+    data: { open, playerId: G.selfId },
+  });
+  return true;
+}
+
+function useCarriedTool(): void {
+  const eq = G.equipment;
+  if (!eq || !eq.carrying) return;
+  const reading = eq.use(eq.carrying, equipmentContext(equipmentView));
+  // The sound of the tool in the investigator's own hands. The director
+  // plays it: nothing else ever told the audio that a tool was used.
+  G.localSound = { kind: 'tool:' + eq.carrying };
+  if (reading) {
+    // Only a reading the journal knows about is evidence. The medication
+    // says what it did and the camera says what it saw, but neither is a
+    // reading on the board: a reading the board does not know would rule
+    // every ghost in the roster out.
+    const known = G.evidenceDefs.some((e) => e.id === reading.evidence);
+    if (known && !reading.negative) {
+      // The broadcast reaches every other player; the finder records it
+      // locally because a broadcast never echoes back to its sender.
+      G.transport?.send('all', {
+        t: 'evidence',
+        id: reading.evidence,
+        tool: reading.tool,
+        value: reading.value,
+        unreliable: reading.unreliable,
+      });
+      G.session?.recordEvidence(
+        reading.evidence,
+        reading.tool,
+        reading.value,
+        G.selfId,
+        reading.unreliable,
+      );
+      G.ui?.toast(reading.label);
+    } else if (!known && reading.label) {
+      // Something the tool said that is not a reading. The investigator
+      // still hears it: a pill that does nothing has to say so.
+      G.ui?.toast(reading.label);
     }
   }
-  const wheel = input.takeWheel();
-  if (wheel !== 0) G.equipment?.cycleSelection(wheel);
-  if (input.consumePress('KeyE')) {
-    // Use the held tool.
-    // The objective item takes priority over the held tool, and a door
-    // under the crosshair takes priority over both — in that order.
-    let handled = false;
-    if (G.objectives && G.objectives.carrierId === null) {
-      if (G.objectives.tryPickup(G.selfId, G.player.position)) {
-        G.ui?.toast(t('toast.pickedUpObjective'));
-        G.carrying.set(G.selfId, 'objective');
-        handled = true;
-      }
-    }
-    if (!handled) {
-      const door = nearestDoorAt(G.level?.doors ?? [], G.player.position, G.player.yaw);
-      if (door) {
-        // Doors are cosmetic (no colliders, no gameplay state rides
-        // them), so the toggle needs no host validation: it swings
-        // locally through swingDoor's claim and mirrors the ghost
-        // door event shape for every other machine.
-        const open = toggleDoor(door);
-        G.session?.emit({
-          kind: 'door',
-          pos: door.pos,
-          id: door.id,
-          data: { open, playerId: G.selfId },
-        });
-        handled = true;
-      }
-    }
-
-    const eq = G.equipment;
-    if (!handled && eq && eq.carrying) {
-      const reading = eq.use(eq.carrying, equipmentContext());
-      // The sound of the tool in the investigator's own hands. The director
-      // plays it: nothing else ever told the audio that a tool was used.
-      G.localSound = { kind: 'tool:' + eq.carrying };
-      if (reading) {
-        // Only a reading the journal knows about is evidence. The medication
-        // says what it did and the camera says what it saw, but neither is
-        // a reading on the board: a reading the board does not know would
-        // rule every ghost in the roster out.
-        const known = G.evidenceDefs.some((e) => e.id === reading.evidence);
-        if (known && !reading.negative) {
-          // The broadcast reaches every other player; the finder records it locally
-          // because a broadcast never echoes back to its sender.
-          G.transport?.send('all', {
-            t: 'evidence',
-            id: reading.evidence,
-            tool: reading.tool,
-            value: reading.value,
-            unreliable: reading.unreliable,
-          });
-          G.session?.recordEvidence(
-            reading.evidence,
-            reading.tool,
-            reading.value,
-            G.selfId,
-            reading.unreliable,
-          );
-          G.ui?.toast(reading.label);
-        } else if (!known && reading.label) {
-          // Something the tool said that is not a reading. The investigator
-          // still hears it: a pill that does nothing has to say so.
-          G.ui?.toast(reading.label);
-        }
-      }
-    }
-  }
-  void dt;
 }
 
 /**

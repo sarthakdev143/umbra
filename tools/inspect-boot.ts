@@ -166,6 +166,87 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(worldEventsSrc),
 );
 
+/* ------------------------------------- the extracted action-dispatch seam stays out */
+
+const actions = await import('../src/game/actions.js');
+const actionsSrc = readFileSync(repoPath('src', 'game', 'actions.ts'), 'utf8');
+check(
+  'the action-dispatch seam is its own module, imported by the host, with no path back',
+  typeof actions.handleActions === 'function' &&
+    /from ['"]\.\/game\/actions(?:\.js)?['"]/.test(source) &&
+    !/function handleActions\b/.test(source) &&
+    /handleActions\(\{/.test(source) &&
+    !/\bG\./.test(actionsSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(actionsSrc),
+);
+
+/* ------------------------------------------- the action dispatch keeps its order */
+
+console.log('\nTHE ACTION DISPATCH ORDER');
+
+function actionRig(pickup: boolean, door: boolean) {
+  const calls: string[] = [];
+  const pressed = new Set(['KeyF', 'Digit2', 'KeyE']);
+  let wheel = 1;
+  const view: Parameters<typeof actions.handleActions>[0] = {
+    input: {
+      consumePress: (code) => pressed.delete(code),
+      takeWheel: () => {
+        const steps = wheel;
+        wheel = 0;
+        return steps;
+      },
+    },
+    player: { toggleFlashlight: () => calls.push('flash') },
+    selectSlot: (index) => calls.push(`slot${index}`),
+    cycleTool: (steps) => calls.push(`wheel${steps}`),
+    pickupObjective: () => {
+      calls.push('pickup');
+      return pickup;
+    },
+    toggleDoor: () => {
+      calls.push('door');
+      return door;
+    },
+    useTool: () => calls.push('use'),
+  };
+  actions.handleActions(view);
+  return { calls, pressed };
+}
+
+const pickupRig = actionRig(true, true);
+check(
+  'the action dispatch reads flash, slot, wheel, then pickup over door and tool',
+  pickupRig.calls.join(',') === 'flash,slot1,wheel1,pickup',
+  pickupRig.calls.join(','),
+);
+const doorRig = actionRig(false, true);
+check(
+  'a door under the crosshair takes KeyE before the held tool',
+  doorRig.calls.join(',') === 'flash,slot1,wheel1,pickup,door',
+  doorRig.calls.join(','),
+);
+const toolRig = actionRig(false, false);
+check(
+  'the held tool is the last KeyE branch',
+  toolRig.calls.join(',') === 'flash,slot1,wheel1,pickup,door,use',
+  toolRig.calls.join(','),
+);
+const noPlayerPressed = new Set(['KeyE']);
+actions.handleActions({
+  input: {
+    consumePress: (code) => noPlayerPressed.delete(code),
+    takeWheel: () => 0,
+  },
+  player: null,
+  selectSlot: () => undefined,
+  cycleTool: () => undefined,
+  pickupObjective: () => false,
+  toggleDoor: () => false,
+  useTool: () => undefined,
+});
+check('no player consumes no keys', noPlayerPressed.has('KeyE'));
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();

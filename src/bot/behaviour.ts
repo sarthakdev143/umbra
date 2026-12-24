@@ -137,46 +137,151 @@ export interface BotBehaviour {
 
 /* --------------------------------------------------------------- tuning */
 
-/** Distance (m) at which the ghost becomes a threat and the bot runs. */
-const FLEE_DISTANCE = 6;
-/** Distance (m) beyond which the ghost is no longer a threat. */
-const SAFE_DISTANCE = 14;
-/** Sanity at or below which the bot runs for its life. */
-const PANIC_SANITY = 40;
 /** Distance (m) within which a held tool can pick up a reading. */
 const TOOL_RANGE = 9;
 /** Seconds between two tool uses. */
 const TOOL_COOLDOWN = 1.2;
-/**
- * Distance (m) within which a ghost is close enough to be met with a smudge.
- *
- * The team shares its supplies, so a teammate burning a stick spends a stick.
- * That is the right trade: the stick buys the team a room the ghost is not in.
- */
-const DEFEND_RANGE = 8;
-/** Seconds between two defensive uses. */
-const DEFENCE_COOLDOWN = 12;
-/**
- * Sanity at or below which the investigator takes a pill.
- *
- * An investigator who is losing their mind cannot read a thermometer, and a
- * teammate that never looks after itself is not a teammate.
- */
-const PILL_SANITY = 35;
 /** Seconds a ghost noise stays worth investigating. */
 const EVENT_MEMORY = 30;
 /** Distance (m) at which a destination counts as reached. */
 const ARRIVE = 1.5;
 /** Distance (m) within which a path waypoint counts as reached. */
 const WAYPOINT = 0.35;
-/** Distance (m) within which the bot stops trying to rejoin the team. */
-const GROUP_RADIUS = 6;
-/** Distance (m) beyond which the bot turns back to the team. */
-const GROUP_LEASH = 22;
 /** Seconds without progress before the bot assumes it is stuck. */
 const STUCK_TIME = 3;
 /** Metres of progress that count as "not stuck" over STUCK_TIME seconds. */
 const STUCK_DISTANCE = 0.75;
+
+/**
+ * How one temperament handles the same house.
+ *
+ * Thresholds and room weights move with the voice, so the steady bot keeps
+ * the old baseline and the others respond to the same ghost differently:
+ * nervy backs off, smudges and pills sooner and stays closer to the team;
+ * sharp works the ghost room harder; dry hangs back and roams further solo.
+ */
+interface VoiceProfile {
+  /** Distance (m) at which the ghost becomes a threat and the bot runs. */
+  fleeDistance: number;
+  /** Distance (m) beyond which the ghost is no longer a threat. */
+  safeDistance: number;
+  /** Sanity at or below which the bot runs for its life. */
+  panicSanity: number;
+  /**
+   * Distance (m) within which a ghost is close enough to be met with a
+   * smudge. The team shares its supplies, so a teammate burning a stick
+   * spends a stick; the stick buys the team a room the ghost is not in.
+   */
+  defendRange: number;
+  /** Seconds between two defensive uses. */
+  defenceCooldown: number;
+  /**
+   * Sanity at or below which the investigator takes a pill. An investigator
+   * who is losing their mind cannot read a thermometer.
+   */
+  pillSanity: number;
+  /** Distance (m) within which the bot stops trying to rejoin the team. */
+  groupRadius: number;
+  /** Distance (m) beyond which the bot turns back to the team. */
+  groupLeash: number;
+  /** Room scoring weights for explore mode. */
+  explore: {
+    unvisited: number;
+    visited: number;
+    event: number;
+    team: number;
+    distance: number;
+    leash: number;
+  };
+}
+
+const VOICE_PROFILE: Readonly<Record<BotVoice, VoiceProfile>> = {
+  steady: {
+    fleeDistance: 6,
+    safeDistance: 14,
+    panicSanity: 40,
+    defendRange: 8,
+    defenceCooldown: 12,
+    pillSanity: 35,
+    groupRadius: 6,
+    groupLeash: 22,
+    explore: {
+      unvisited: 16,
+      visited: -14,
+      event: 70,
+      team: 18,
+      distance: 0.7,
+      leash: 2.5,
+    },
+  },
+  sharp: {
+    fleeDistance: 5.5,
+    safeDistance: 13,
+    panicSanity: 38,
+    defendRange: 7.5,
+    defenceCooldown: 11,
+    pillSanity: 38,
+    groupRadius: 7,
+    groupLeash: 24,
+    explore: {
+      unvisited: 18,
+      visited: -12,
+      event: 90,
+      team: 12,
+      distance: 0.5,
+      leash: 2.0,
+    },
+  },
+  nervy: {
+    fleeDistance: 8,
+    safeDistance: 16,
+    panicSanity: 50,
+    defendRange: 10,
+    defenceCooldown: 10,
+    pillSanity: 45,
+    groupRadius: 4,
+    groupLeash: 16,
+    explore: {
+      unvisited: 12,
+      visited: -10,
+      event: 55,
+      team: 32,
+      distance: 0.85,
+      leash: 4.0,
+    },
+  },
+  dry: {
+    fleeDistance: 5,
+    safeDistance: 12,
+    panicSanity: 32,
+    defendRange: 6.5,
+    defenceCooldown: 14,
+    pillSanity: 28,
+    groupRadius: 9,
+    groupLeash: 28,
+    explore: {
+      unvisited: 24,
+      visited: -20,
+      event: 45,
+      team: 8,
+      distance: 0.45,
+      leash: 1.2,
+    },
+  },
+};
+
+/**
+ * Each temperament's tool preference order.
+ *
+ * The kit is shared but the investigators reach for different readers first,
+ * so two bots in the same room do not file the same reading in lockstep.
+ */
+const VOICE_TOOL_ORDER: Readonly<Record<BotVoice, readonly ToolId[]>> = {
+  steady: ['emf', 'spiritbox', 'dots', 'camera', 'thermometer', 'uv', 'book'],
+  sharp: ['spiritbox', 'emf', 'dots', 'camera', 'uv', 'thermometer', 'book'],
+  nervy: ['thermometer', 'dots', 'camera', 'book', 'uv', 'emf', 'spiritbox'],
+  dry: ['book', 'camera', 'dots', 'uv', 'thermometer', 'spiritbox', 'emf'],
+};
 
 /** Walk speeds in m/s. */
 const SPEED_EXPLORE = 1.8;
@@ -465,6 +570,8 @@ export class BotBehaviourEngine implements BotBehaviour {
   private sayCooldown = 0;
   /** Temperament this investigator speaks with. */
   private readonly voice: BotVoice;
+  /** The thresholds and room weights that temperament uses. */
+  private readonly profile: VoiceProfile;
   /** Evidence types this investigator has already reported. */
   private readonly reported = new Set<string>();
   /** Recent lines, so this investigator does not repeat itself. */
@@ -483,6 +590,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     this.pos = { x: spawn.x, y: spawn.y, z: spawn.z };
     this.carrying = tool ?? null;
     this.voice = voiceFor(name);
+    this.profile = VOICE_PROFILE[this.voice];
     this.lastVisit.x = spawn.x;
     this.lastVisit.z = spawn.z;
   }
@@ -579,7 +687,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     }
     // Nothing scary: stay with the team rather than wandering off alone.
     const mate = this.nearestTeammate(ctx);
-    if (mate && dist2(this.pos, mate) > GROUP_RADIUS) {
+    if (mate && dist2(this.pos, mate) > this.profile.groupRadius) {
       this.mode = 'regroup';
       this.targetRoomId = null;
       this.setTarget(mate, ctx);
@@ -646,24 +754,25 @@ export class BotBehaviourEngine implements BotBehaviour {
     return rooms[0].pos;
   }
 
-  /** How good a room is as a next destination. */
+  /** How good a room is as a next destination, weighed by temperament. */
   private scoreRoom(room: PlacedRoom, mate: Vec3 | null): number {
+    const weights = this.profile.explore;
     let score = 0;
-    if (this.visited.has(room.id)) score -= 14;
-    else score += 16;
+    if (this.visited.has(room.id)) score += weights.visited;
+    else score += weights.unvisited;
     // The room the ghost was heard in is the interesting one.
-    if (this.eventRoomId === room.id) score += 70;
+    if (this.eventRoomId === room.id) score += weights.event;
     // Rooms the team has been in are safer to walk through.
     for (let i = 0; i < this.teamRooms.length; i++) {
       if (this.teamRooms[i] === room.id) {
-        score += 18;
+        score += weights.team;
         break;
       }
     }
-    score -= dist2(this.pos, room.pos) * 0.7;
+    score -= dist2(this.pos, room.pos) * weights.distance;
     if (mate) {
-      const leash = dist2(mate, room.pos) - GROUP_LEASH;
-      if (leash > 0) score -= leash * 2.5;
+      const leash = dist2(mate, room.pos) - this.profile.groupLeash;
+      if (leash > 0) score -= leash * weights.leash;
     }
     return score;
   }
@@ -777,9 +886,14 @@ export class BotBehaviourEngine implements BotBehaviour {
 
   private threatened(ghostDist: number): boolean {
     // Close enough to run.
-    if (ghostDist < FLEE_DISTANCE) return true;
+    if (ghostDist < this.profile.fleeDistance) return true;
     // Low sanity only matters while the ghost is still around.
-    if (this.sanity <= PANIC_SANITY && ghostDist < SAFE_DISTANCE) return true;
+    if (
+      this.sanity <= this.profile.panicSanity &&
+      ghostDist < this.profile.safeDistance
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -852,7 +966,7 @@ export class BotBehaviourEngine implements BotBehaviour {
 
     // A ghost this close is met with the smoke, which drives it out of the
     // room. The team shares its supplies, so the stick is the team's.
-    if (ghostDist <= DEFEND_RANGE && this.defenceTimer <= 0) {
+    if (ghostDist <= this.profile.defendRange && this.defenceTimer <= 0) {
       if (ctx.tools?.includes('smudge')) {
         const anchor = this.smudgeAnchor;
         // Precise when the host says: a blinded ghost needs no second
@@ -867,7 +981,7 @@ export class BotBehaviourEngine implements BotBehaviour {
         if (!stillSmokedOut) {
           use('smudge');
           this.smudgeAnchor = ctx.ghostPos ? { ...ctx.ghostPos } : null;
-          this.defenceTimer = DEFENCE_COOLDOWN;
+          this.defenceTimer = this.profile.defenceCooldown;
           this.toolTimer = TOOL_COOLDOWN;
           this.say(ctx, 'smudge', true);
           return;
@@ -880,7 +994,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     // at all, so burning one would loop forever at low sanity and never
     // reach the reading tools below — skip it and read instead.
     if (
-      this.sanity <= PILL_SANITY &&
+      this.sanity <= this.profile.pillSanity &&
       ctx.noMedication !== true &&
       ctx.tools?.includes('pills')
     ) {
@@ -958,21 +1072,23 @@ export class BotBehaviourEngine implements BotBehaviour {
   /** Warn the team once per episode about nerve and a nearby ghost. */
   private warn(ctx: BotContext, ghostDist: number): void {
     if (this.mode === 'dead' || this.mode === 'extract') return;
-    if (this.sanity <= PANIC_SANITY) {
+    const panic = this.profile.panicSanity;
+    const safe = this.profile.safeDistance;
+    if (this.sanity <= panic) {
       if (!this.lowSanityWarned && this.say(ctx, 'sanity')) {
         this.lowSanityWarned = true;
       }
-    } else if (this.sanity > PANIC_SANITY + 5) {
+    } else if (this.sanity > panic + 5) {
       this.lowSanityWarned = false;
     }
     if (
-      ghostDist < SAFE_DISTANCE &&
-      ghostDist >= FLEE_DISTANCE &&
-      this.sanity > PANIC_SANITY &&
+      ghostDist < safe &&
+      ghostDist >= this.profile.fleeDistance &&
+      this.sanity > panic &&
       this.mode !== 'flee'
     ) {
       if (!this.nearWarned && this.say(ctx, 'near')) this.nearWarned = true;
-    } else if (ghostDist > SAFE_DISTANCE + 2) {
+    } else if (ghostDist > safe + 2) {
       this.nearWarned = false;
     }
   }
@@ -998,9 +1114,12 @@ export class BotBehaviourEngine implements BotBehaviour {
     // Near the ghost, the tools that read the ghost are worth reaching for.
     // Away from it, only the tools that read the room say anything at all.
     const pool = ghostDist <= TOOL_RANGE ? [...near, ...far] : far;
-    const tools = pool.length > 0 ? pool : DEFAULT_TOOLS;
-    const tool = tools[this.toolIndex % tools.length];
-    this.toolIndex = (this.toolIndex + 1) % tools.length;
+    const base = pool.length > 0 ? pool : DEFAULT_TOOLS;
+    // Each temperament cycles its own order through the available readers.
+    const tools = VOICE_TOOL_ORDER[this.voice].filter((t) => base.includes(t));
+    const ordered = tools.length > 0 ? tools : DEFAULT_TOOLS;
+    const tool = ordered[this.toolIndex % ordered.length]!;
+    this.toolIndex = (this.toolIndex + 1) % ordered.length;
     this.carrying = tool;
     return tool;
   }

@@ -67,6 +67,37 @@ function makeLevel(): LevelData {
   } as unknown as LevelData;
 }
 
+/** Several rooms on one floor, for route and grouping checks. */
+function makeRoomsLevel(rooms: Array<{ id: string; x: number; z: number }>): LevelData {
+  const nav = {
+    origin: { x: -32, y: 0, z: -32 },
+    cell: 0.4,
+    width: 160,
+    depth: 160,
+    walkable: new Uint8Array(160 * 160).fill(1),
+  };
+  return {
+    rooms: rooms.map((r) => ({
+      id: r.id,
+      type: 'room',
+      name: r.id,
+      pos: { x: r.x, y: 0, z: r.z },
+      baseY: 0,
+      size: { x: 2, y: 2.4, z: 2 },
+      rect: { minX: r.x - 1, maxX: r.x + 1, minZ: r.z - 1, maxZ: r.z + 1 },
+      doors: [],
+    })),
+    props: [],
+    doors: [],
+    lights: [],
+    practicals: [],
+    nav,
+    bounds: { min: { x: -32, y: 0, z: -32 }, max: { x: 32, y: 3, z: 32 } },
+    spawnPoints: [{ x: 0, y: 0, z: 0 }],
+    atmosphere: {},
+  } as unknown as LevelData;
+}
+
 /** The equipment's context, with a player whose nerve can be measured. */
 function makeEquipmentContext(over: Partial<EquipmentContext> = {}): EquipmentContext {
   return {
@@ -490,6 +521,169 @@ section('The investigators.');
   );
 }
 
+section('The temperaments.');
+
+const NAMED = ['Riley', 'Morgan', 'Casey', 'Rowan'];
+
+{
+  // Same room, same kit, same ghost: each temperament reaches for a
+  // different reader first. Four voices, four first tools.
+  const names = ['emf', 'spiritbox', 'thermometer', 'uv'] as const;
+  const kit = [...names] as ToolId[];
+  const firsts = NAMED.map((name) => {
+    const rig = makeRig({ x: 2, y: 0, z: 0 }, kit);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    bot.update(1 / 30, rig.ctx);
+    return rig.used[0] ?? 'none';
+  });
+  check(
+    'each temperament reaches for a different first tool',
+    new Set(firsts).size === NAMED.length &&
+      firsts.every((t) => names.includes(t as (typeof names)[number])),
+    NAMED.map((n, i) => `${n}=${firsts[i]}`).join(', '),
+  );
+}
+
+{
+  // Far from the ghost only room readers work, and every temperament
+  // still cycles its own order rather than one shared script.
+  const kit: ToolId[] = ['thermometer', 'uv', 'book'];
+  const sequences = NAMED.map((name) => {
+    const rig = makeRig({ x: 40, y: 0, z: 0 }, kit);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    for (let i = 0; i < 111; i++) bot.update(1 / 30, rig.ctx);
+    return rig.used.join(',');
+  });
+  check(
+    'each temperament cycles the shared room kit in its own order',
+    new Set(sequences).size === NAMED.length && sequences.every((s) => s.length > 0),
+    NAMED.map((n, i) => `${n}=${sequences[i]}`).join(' | '),
+  );
+}
+
+{
+  // Threat distance: the ghost at 6.5 m is already too close for nervy
+  // and still outside the others' flee range.
+  const ghostAt = (dist: number, name: string): string => {
+    const rig = makeRig({ x: dist, y: 0, z: 0 }, []);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    bot.update(1 / 30, rig.ctx);
+    return bot.mode;
+  };
+  const modes = NAMED.map((n) => ghostAt(6.5, n));
+  check(
+    'nervy flees a ghost at 6.5 m while steadier temperaments hold',
+    modes[2] === 'flee' &&
+      modes[0] !== 'flee' &&
+      modes[1] !== 'flee' &&
+      modes[3] !== 'flee',
+    NAMED.map((n, i) => `${n}=${modes[i]}`).join(', '),
+  );
+}
+
+{
+  // Smudge reach: at 9 m only nervy's defensive range covers the ghost.
+  const burned = NAMED.map((name) => {
+    const rig = makeRig({ x: 9, y: 0, z: 0 }, ['emf', 'smudge']);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    bot.update(1 / 30, rig.ctx);
+    return rig.used.includes('smudge');
+  });
+  check(
+    'only nervy burns a smudge at 9 m',
+    burned[2] === true &&
+      burned[0] === false &&
+      burned[1] === false &&
+      burned[3] === false,
+    NAMED.map((n, i) => `${n}=${burned[i] ? 'smudge' : 'hold'}`).join(', '),
+  );
+}
+
+{
+  // Pill threshold: at sanity 40 a pill is nervy's call alone.
+  const pilled = NAMED.map((name) => {
+    const rig = makeRig({ x: 40, y: 0, z: 0 }, ['emf', 'pills']);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    (bot as unknown as { sanity: number }).sanity = 40;
+    bot.update(1 / 30, rig.ctx);
+    return rig.used.includes('pills');
+  });
+  check(
+    'at sanity 40 only nervy takes a pill',
+    pilled[2] === true &&
+      pilled[0] === false &&
+      pilled[1] === false &&
+      pilled[3] === false,
+    NAMED.map((n, i) => `${n}=${pilled[i] ? 'pill' : 'read'}`).join(', '),
+  );
+}
+
+{
+  // Grouping: a teammate 8 m away pulls three back and leaves dry solo.
+  const modes = NAMED.map((name) => {
+    const rig = makeRig(null, []);
+    rig.ctx.teammatePositions = [{ x: 8, y: 0, z: 0 }];
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    bot.update(1 / 30, rig.ctx);
+    return bot.mode;
+  });
+  check(
+    'a teammate at 8 m regroups three temperaments and lets dry explore',
+    modes[0] === 'regroup' &&
+      modes[1] === 'regroup' &&
+      modes[2] === 'regroup' &&
+      modes[3] === 'explore',
+    NAMED.map((n, i) => `${n}=${modes[i]}`).join(', '),
+  );
+}
+
+{
+  // Room choice: with the team's room already visited and a fresh room
+  // opposite, nervy goes back to the team while steady walks to the fresh room.
+  const targetX = (name: string): number => {
+    const rig = makeRig(null, []);
+    rig.ctx.level = makeRoomsLevel([
+      { id: 'den', x: 3, z: 0 },
+      { id: 'study', x: -3, z: 0 },
+    ]);
+    rig.ctx.teammatePositions = [{ x: 3, y: 0, z: 0 }];
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    // The bot has already walked the den on an earlier sweep.
+    (bot as unknown as { visited: Set<string> }).visited.add('den');
+    bot.update(1 / 30, rig.ctx);
+    return bot.pos.x;
+  };
+  const steadyX = targetX('Riley');
+  const nervyX = targetX('Casey');
+  check(
+    'the same two rooms send steady to the fresh room and nervy back to the team',
+    steadyX < 0 && nervyX > 0,
+    `steady x ${steadyX.toFixed(3)}, nervy x ${nervyX.toFixed(3)}`,
+  );
+}
+
+{
+  // Every temperament still does the job: burns smoke and reads with a
+  // reader when the ghost is in the room.
+  const outcomes = NAMED.map((name) => {
+    const rig = makeRig({ x: 1.5, y: 0, z: 0 }, ['emf', 'smudge', 'pills']);
+    const bot = createBotBehaviour({ x: 0, y: 0, z: 0 }, 'emf', name);
+    for (let i = 0; i < 60; i++) bot.update(1 / 30, rig.ctx);
+    return {
+      smudge: rig.used.includes('smudge'),
+      read: rig.used.some((t) => t === 'emf'),
+    };
+  });
+  check(
+    'every temperament meets a close ghost with smoke and still reads',
+    outcomes.every((o) => o.smudge && o.read),
+    NAMED.map(
+      (n, i) =>
+        `${n}=${outcomes[i].smudge ? 'smoke' : '-'}/${outcomes[i].read ? 'read' : '-'}`,
+    ).join(', '),
+  );
+}
+
 section("The bot kit, wired like a player's.");
 
 {
@@ -598,8 +792,11 @@ section("The bot kit, wired like a player's.");
   const mainSource = readFileSync('src/main.ts', 'utf8');
   const loopAt = mainSource.indexOf('G.botEquipment.get(bot.id)');
   const loopRegion = loopAt >= 0 ? mainSource.slice(loopAt, loopAt + 2500) : '';
-  const ctxAt = mainSource.indexOf('function equipmentContextAt(');
-  const ctxRegion = ctxAt >= 0 ? mainSource.slice(ctxAt, ctxAt + 6500) : '';
+  const ctxSource = mainSource.includes('function equipmentContextAt(')
+    ? mainSource
+    : readFileSync('src/game/equipment-context.ts', 'utf8');
+  const ctxAt = ctxSource.indexOf('function equipmentContextAt(');
+  const ctxRegion = ctxAt >= 0 ? ctxSource.slice(ctxAt, ctxAt + 6500) : '';
   check(
     'bots tick and use tools through their own equipment instance',
     loopRegion.includes('botEquipment?.tick') &&
@@ -610,8 +807,8 @@ section("The bot kit, wired like a player's.");
     'the bot equipment context reaches the wallet, the session and the ghost',
     ctxRegion.includes("spend('salt')") &&
       ctxRegion.includes("spend('smudge')") &&
-      ctxRegion.includes('applySmudge'),
-    'equipmentContextAt callbacks in main.ts',
+      (ctxRegion.includes('applySmudge') || mainSource.includes('applySmudge')),
+    'equipmentContextAt callbacks',
   );
   const spawnAt = mainSource.indexOf('function spawnBots(');
   const spawnRegion = spawnAt >= 0 ? mainSource.slice(spawnAt, spawnAt + 2200) : '';
