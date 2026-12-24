@@ -1,0 +1,159 @@
+/**
+ * The tool in the local player's hand, as a device in the frame.
+ *
+ * The equipment meshes rest on y = 0 (their placed convention), so the
+ * camera anchor lifts each into a held pose: small tools gripped low-right,
+ * long tools (torch, UV, thermometer probe, smudge bundle) angled up from
+ * the hand. Rebuilt only when the carried tool changes; disposed with its
+ * geometries when swapped or when the contract ends.
+ *
+ * The host hands in the camera, phase, carried tool and player each sync, so
+ * this module owns only the pose and the mounted mesh and needs nothing back
+ * from main.ts.
+ */
+
+import type * as THREE from 'three';
+import { CONFIG } from '../core/config';
+import type { Phase } from '../core/types';
+import { createToolMesh } from './equipment/meshes';
+
+/** The local player fields the held pose reads (the controller satisfies this). */
+export interface HeldToolPlayer {
+  yaw: number;
+  pitch: number;
+  crouch: boolean;
+  speed: number;
+  dead: boolean;
+}
+
+/** The host state a held-tool sync reads for this frame. */
+export interface HeldToolView {
+  camera: THREE.Camera | null | undefined;
+  phase: Phase;
+  carrying: string | null;
+  player: HeldToolPlayer | null;
+}
+
+interface HeldTool {
+  id: string;
+  group: THREE.Group;
+}
+
+const heldPose = {
+  baseX: 0,
+  baseY: 0,
+  baseRotX: 0,
+  baseRotY: 0,
+  yaw: 0,
+  pitch: 0,
+  swayYaw: 0,
+  swayPitch: 0,
+  bobPhase: 0,
+  bob: 0,
+  crouch: 0,
+};
+
+let heldTool: HeldTool | null = null;
+
+export function syncHeldTool(view: HeldToolView, dt = 0): void {
+  const camera = view.camera;
+  const carrying = view.carrying;
+  if (!camera || view.phase !== 'in_game') {
+    clearHeldTool(camera);
+    return;
+  }
+  if (heldTool?.id !== carrying) {
+    clearHeldTool(camera);
+    if (!carrying) return;
+    const group = createToolMesh(carrying);
+    if (!group) return;
+    const long = new Set(['flashlight', 'uv', 'thermometer', 'smudge']);
+    const lifted = long.has(carrying);
+    // y: underside to a gripped pose; x/z: low-right of the crosshair;
+    // rotation: long tools pitch up toward centre, boxy tools show their face.
+    heldPose.baseX = lifted ? 0.22 : 0.26;
+    heldPose.baseY = lifted ? -0.34 : -0.3;
+    heldPose.baseRotX = lifted ? -0.5 : -0.35;
+    heldPose.baseRotY = lifted ? 0.32 : 0.45;
+    heldPose.yaw = view.player?.yaw ?? 0;
+    heldPose.pitch = view.player?.pitch ?? 0;
+    heldPose.swayYaw = 0;
+    heldPose.swayPitch = 0;
+    heldPose.bobPhase = 0;
+    heldPose.bob = 0;
+    heldPose.crouch = view.player?.crouch ? 1 : 0;
+    group.position.set(heldPose.baseX, heldPose.baseY, -0.55);
+    group.rotation.set(heldPose.baseRotX, heldPose.baseRotY, 0);
+    group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
+    camera.add(group);
+    heldTool = { id: carrying, group };
+  }
+  const tool = heldTool;
+  const p = view.player;
+  if (!tool || !p) return;
+  tool.group.visible = !p.dead;
+  if (dt <= 0) return;
+
+  // Walk bob follows the camera's cadence, capped so the grip never drifts
+  // more than ~2cm off its anchor.
+  const moving = p.speed > 0.4 && !p.dead;
+  const bobTarget = moving ? Math.min(1, p.speed / CONFIG.world.sprintSpeed) : 0;
+  heldPose.bob += (bobTarget - heldPose.bob) * Math.min(1, dt * 8);
+  heldPose.bobPhase += dt * (moving ? 7.5 + p.speed * 1.6 : 1.2);
+  const bobX = Math.sin(heldPose.bobPhase) * 0.012 * heldPose.bob;
+  const bobY = Math.sin(heldPose.bobPhase * 2) * 0.012 * heldPose.bob;
+
+  // The tool lags a look turn slightly: offset chases the negated look rate,
+  // clamped to ~2 degrees per axis so it never crosses the crosshair.
+  const yawRate = (p.yaw - heldPose.yaw) / dt;
+  const pitchRate = (p.pitch - heldPose.pitch) / dt;
+  heldPose.yaw = p.yaw;
+  heldPose.pitch = p.pitch;
+  const lagYaw = Math.max(-0.035, Math.min(0.035, -yawRate * 0.02));
+  const lagPitch = Math.max(-0.035, Math.min(0.035, -pitchRate * 0.02));
+  heldPose.swayYaw += (lagYaw - heldPose.swayYaw) * Math.min(1, dt * 10);
+  heldPose.swayPitch += (lagPitch - heldPose.swayPitch) * Math.min(1, dt * 10);
+
+  // Crouching drops the hand with the body; death hides the device.
+  const crouchTarget = p.crouch ? 1 : 0;
+  heldPose.crouch += (crouchTarget - heldPose.crouch) * Math.min(1, dt * 8);
+
+  tool.group.position.set(
+    heldPose.baseX + bobX,
+    heldPose.baseY + bobY - heldPose.crouch * 0.05,
+    -0.55,
+  );
+  tool.group.rotation.set(
+    heldPose.baseRotX + heldPose.swayPitch,
+    heldPose.baseRotY + heldPose.swayYaw,
+    Math.sin(heldPose.bobPhase) * 0.006 * heldPose.bob,
+  );
+}
+
+/** Detach and dispose the carried tool, if one is mounted. */
+export function clearHeldTool(camera: THREE.Camera | null | undefined): void {
+  if (!heldTool) return;
+  camera?.remove(heldTool.group);
+  disposeGroup(heldTool.group);
+  heldTool = null;
+}
+
+/** Dispose every geometry/material under a group (held tool, salt decals). */
+export function disposeGroup(group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) {
+      for (const m of mat) m.dispose();
+    } else if (mat) {
+      mat.dispose();
+    }
+  });
+}

@@ -38,7 +38,8 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import { createEvidenceDecal, createToolMesh } from './game/equipment/meshes';
+import { createEvidenceDecal } from './game/equipment/meshes';
+import { clearHeldTool, disposeGroup, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
@@ -882,12 +883,6 @@ const G = {
     fadeIn: number;
     target: number;
   }[],
-  /**
-   * The tool in the local player's hand, built from the equipment meshes
-   * and parented to the camera. The meshes rest on y = 0 (placed-tool
-   * convention), so the anchor lifts them into a held pose per tool.
-   */
-  heldTool: null as { id: string; group: THREE.Group } | null,
   /** Salt piles poured this contract, as decals at their poured spots. */
   saltDecals: [] as { pos: Vec3; group: THREE.Group }[],
   contractElapsed: 0,
@@ -2393,7 +2388,12 @@ function restoreMenuScene(): void {
   G.ghostAvatar?.despawn();
   // The held tool and poured salt belong to the night, not the menu.
   clearSaltDecals();
-  syncHeldTool();
+  syncHeldTool({
+    camera: G.render?.camera,
+    phase: G.phase,
+    carrying: G.equipment?.carrying ?? null,
+    player: G.player,
+  });
   // The menu building keeps its authored fill: a torch switched off at
   // the end of the contract must not leave the menu graded dark.
   render.setTorchLit(true);
@@ -3314,132 +3314,6 @@ function spawnWitnessProp(kind: string, pos?: Vec3): void {
 }
 
 /**
- * The tool in the local player's hand, as a device in the frame.
- *
- * The equipment meshes rest on y = 0 (their placed convention), so the
- * camera anchor lifts each into a held pose: small tools gripped low-right,
- * long tools (torch, UV, thermometer probe, smudge bundle) angled up from
- * the hand. Rebuilt only when the carried tool changes; disposed with its
- * geometries when swapped or when the contract ends.
- */
-const heldPose = {
-  baseX: 0,
-  baseY: 0,
-  baseRotX: 0,
-  baseRotY: 0,
-  yaw: 0,
-  pitch: 0,
-  swayYaw: 0,
-  swayPitch: 0,
-  bobPhase: 0,
-  bob: 0,
-  crouch: 0,
-};
-
-function syncHeldTool(dt = 0): void {
-  const camera = G.render?.camera;
-  const carrying = G.equipment?.carrying ?? null;
-  if (!camera || G.phase !== 'in_game') {
-    if (G.heldTool) {
-      camera?.remove(G.heldTool.group);
-      disposeGroup(G.heldTool.group);
-      G.heldTool = null;
-    }
-    return;
-  }
-  if (G.heldTool?.id !== carrying) {
-    if (G.heldTool) {
-      camera.remove(G.heldTool.group);
-      disposeGroup(G.heldTool.group);
-      G.heldTool = null;
-    }
-    if (!carrying) return;
-    const group = createToolMesh(carrying);
-    if (!group) return;
-    const long = new Set(['flashlight', 'uv', 'thermometer', 'smudge']);
-    const lifted = long.has(carrying);
-    // y: underside to a gripped pose; x/z: low-right of the crosshair;
-    // rotation: long tools pitch up toward centre, boxy tools show their face.
-    heldPose.baseX = lifted ? 0.22 : 0.26;
-    heldPose.baseY = lifted ? -0.34 : -0.3;
-    heldPose.baseRotX = lifted ? -0.5 : -0.35;
-    heldPose.baseRotY = lifted ? 0.32 : 0.45;
-    heldPose.yaw = G.player?.yaw ?? 0;
-    heldPose.pitch = G.player?.pitch ?? 0;
-    heldPose.swayYaw = 0;
-    heldPose.swayPitch = 0;
-    heldPose.bobPhase = 0;
-    heldPose.bob = 0;
-    heldPose.crouch = G.player?.crouch ? 1 : 0;
-    group.position.set(heldPose.baseX, heldPose.baseY, -0.55);
-    group.rotation.set(heldPose.baseRotX, heldPose.baseRotY, 0);
-    group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-      }
-    });
-    camera.add(group);
-    G.heldTool = { id: carrying, group };
-  }
-  const tool = G.heldTool;
-  const p = G.player;
-  if (!tool || !p) return;
-  tool.group.visible = !p.dead;
-  if (dt <= 0) return;
-
-  // Walk bob follows the camera's cadence, capped so the grip never drifts
-  // more than ~2cm off its anchor.
-  const moving = p.speed > 0.4 && !p.dead;
-  const bobTarget = moving ? Math.min(1, p.speed / CONFIG.world.sprintSpeed) : 0;
-  heldPose.bob += (bobTarget - heldPose.bob) * Math.min(1, dt * 8);
-  heldPose.bobPhase += dt * (moving ? 7.5 + p.speed * 1.6 : 1.2);
-  const bobX = Math.sin(heldPose.bobPhase) * 0.012 * heldPose.bob;
-  const bobY = Math.sin(heldPose.bobPhase * 2) * 0.012 * heldPose.bob;
-
-  // The tool lags a look turn slightly: offset chases the negated look rate,
-  // clamped to ~2 degrees per axis so it never crosses the crosshair.
-  const yawRate = (p.yaw - heldPose.yaw) / dt;
-  const pitchRate = (p.pitch - heldPose.pitch) / dt;
-  heldPose.yaw = p.yaw;
-  heldPose.pitch = p.pitch;
-  const lagYaw = Math.max(-0.035, Math.min(0.035, -yawRate * 0.02));
-  const lagPitch = Math.max(-0.035, Math.min(0.035, -pitchRate * 0.02));
-  heldPose.swayYaw += (lagYaw - heldPose.swayYaw) * Math.min(1, dt * 10);
-  heldPose.swayPitch += (lagPitch - heldPose.swayPitch) * Math.min(1, dt * 10);
-
-  // Crouching drops the hand with the body; death hides the device.
-  const crouchTarget = p.crouch ? 1 : 0;
-  heldPose.crouch += (crouchTarget - heldPose.crouch) * Math.min(1, dt * 8);
-
-  tool.group.position.set(
-    heldPose.baseX + bobX,
-    heldPose.baseY + bobY - heldPose.crouch * 0.05,
-    -0.55,
-  );
-  tool.group.rotation.set(
-    heldPose.baseRotX + heldPose.swayPitch,
-    heldPose.baseRotY + heldPose.swayYaw,
-    Math.sin(heldPose.bobPhase) * 0.006 * heldPose.bob,
-  );
-}
-
-/** Dispose every geometry/material under a group (held tool, salt decals). */
-function disposeGroup(group: THREE.Object3D): void {
-  group.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) {
-      for (const m of mat) m.dispose();
-    } else if (mat) {
-      mat.dispose();
-    }
-  });
-}
-
-/**
  * Evidence marks in the world: writing on the book's page, a UV handprint
  * where the ghost touched, footprints leaving the room, breath fogging in
  * the cold. Spawned from witnessed tells beside the props, on the floor at
@@ -3496,11 +3370,7 @@ function clearSaltDecals(): void {
     disposeGroup(d.group);
   }
   G.saltDecals = [];
-  if (G.heldTool) {
-    G.render?.camera.remove(G.heldTool.group);
-    disposeGroup(G.heldTool.group);
-    G.heldTool = null;
-  }
+  clearHeldTool(G.render?.camera);
 }
 
 /** Fade the witnessed props in and out over their life. */
@@ -4633,7 +4503,15 @@ function frame(now: number): void {
     // The frame the other players receive says what this one is holding, so a
     // ghost can react to the tools in their hands.
     if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
-    syncHeldTool(dt);
+    syncHeldTool(
+      {
+        camera: G.render?.camera,
+        phase: G.phase,
+        carrying: G.equipment?.carrying ?? null,
+        player: G.player,
+      },
+      dt,
+    );
 
     G.equipment?.tick(dt, equipmentContext());
 

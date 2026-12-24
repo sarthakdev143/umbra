@@ -102,6 +102,20 @@ console.log('\nWHAT THE HOST CALLS');
 
 const source = readFileSync(repoPath('src', 'main.ts'), 'utf8');
 
+/* ------------------------------------- the extracted held-tool seam stays out */
+
+const heldTool = await import('../src/game/held-tool.js');
+const heldToolSrc = readFileSync(repoPath('src', 'game', 'held-tool.ts'), 'utf8');
+check(
+  'the held-tool seam is its own module, imported by the host, with no path back',
+  typeof heldTool.syncHeldTool === 'function' &&
+    typeof heldTool.clearHeldTool === 'function' &&
+    typeof heldTool.disposeGroup === 'function' &&
+    /from ['"]\.\/game\/held-tool(?:\.js)?['"]/.test(source) &&
+    !/function syncHeldTool\b/.test(source) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(heldToolSrc),
+);
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();
