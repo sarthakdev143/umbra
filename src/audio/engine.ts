@@ -88,9 +88,32 @@ function normalizeId(id: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
+/**
+ * Engine cue id -> the manifest id of the recording cast for that cue.
+ *
+ * The manifest names files by asset (`door_open_creak`); the game asks by
+ * cue (`doorCreak` -> `doorcreak`). Without this table the recorded-first
+ * probe can never match a door, switch or break cue, so the synthesiser
+ * always won and the fetched recordings shipped unheard. Each row is a
+ * deliberate casting: the recording replaces the synth for that cue only,
+ * and the synth remains the fallback when the file is absent.
+ */
+const RECORDED_ALIASES: Readonly<Record<string, string>> = {
+  doorcreak: 'door_open_creak',
+  doorslam: 'door_slam',
+  glassbreak: 'glass_break',
+  switchclick: 'switch_click',
+  toydrop: 'toy_drop',
+  bodyfall: 'body_fall_heavy',
+  ghostfootstep: 'ghost_footstep',
+  radiostatic: 'radio_static',
+};
+
 /** A manifest key's step aliases: footstep_gravel and footsteps_gravel are one sound. */
 function sampleKeyVariants(key: string): string[] {
   const keys = [key];
+  const alias = RECORDED_ALIASES[key];
+  if (alias) keys.push(alias);
   if (key.startsWith('footsteps_')) {
     keys.push('footstep_' + key.slice('footsteps_'.length));
   } else if (key.startsWith('footstep_')) {

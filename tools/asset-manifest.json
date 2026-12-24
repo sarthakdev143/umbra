@@ -473,6 +473,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "ghost_footstep",
       "category": "ghost",
       "file": "ghost_footstep.mp3",
@@ -515,6 +516,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "door_open_creak",
       "category": "doors",
       "file": "door_open_creak.mp3",
@@ -557,6 +559,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "door_slam",
       "category": "doors",
       "file": "door_slam.mp3",
@@ -781,6 +784,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "glass_break",
       "category": "glass",
       "file": "glass_break.mp3",
@@ -879,6 +883,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "body_fall_heavy",
       "category": "impact",
       "file": "body_fall_heavy.mp3",
@@ -1145,6 +1150,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "radio_static",
       "category": "voices",
       "file": "radio_static.mp3",
@@ -1327,6 +1333,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "switch_click",
       "category": "devices",
       "file": "switch_click.mp3",
@@ -1439,6 +1446,7 @@
       "license": "Mixkit Sound Effects Free License"
     },
     {
+      "played": true,
       "id": "toy_drop",
       "category": "props",
       "file": "toy_drop.mp3",
@@ -1551,7 +1559,7 @@
   ],
   "playback": {
     "recordedFilesPlayedByTheGame": true,
-    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. footsteps_gravel and footsteps_grass are played for their surfaces; every other published recording is fetched but unplayed.",
+    "why": "The engine resolves a sound id to a recorded file published in this manifest first (src/audio/engine.ts) and decodes it with decodeAudioData; synthesis is the fallback only when the file is absent or fails to fetch/decode. Entries marked played:true are cast to engine cues via RECORDED_ALIASES + direct id matches in engine.ts (10 recordings: 2 footstep surfaces, door creak/slam, glass break, switch click, toy drop, body fall, ghost footstep, radio static). Every other published recording is fetched but unplayed; ghost voice registers, spirit-box responses and ambience beds remain synthesised by design.",
     "bedsAreSynthesised": true,
     "bedNote": "No recorded ambience track is engine-known or played. The engine's beds are all synthesised (src/audio/ambience.ts): 13 amb_* map beds and 3 state beds, made from noise and tones; the eight locations name the amb_* beds. The eight recorded tracks formerly listed in recordedBedIds were deleted in f2cb98d and are gone from this manifest.",
     "recordedBedIds": [],

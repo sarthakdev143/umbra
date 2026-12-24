@@ -15,6 +15,7 @@ import { MAP_SPECS } from '../src/game/data/maps';
 import { getGenerator } from '../src/audio/synthesis';
 import { EVENT_TABLE, resolveEventSounds } from '../src/game/audio-director/events';
 import { GHOST_RULES } from '../src/game/ghosts/rules';
+import { readFileSync } from 'node:fs';
 
 /** The reach a sound carries when nothing says otherwise: "the usual 20 m". */
 const USUAL_REACH = 20;
@@ -89,6 +90,43 @@ check(
   'a death carries the body fall',
   (EVENT_TABLE.playerDeath?.sounds ?? []).some((s) => s.id === 'bodyFall'),
 );
+
+// Recorded casting: the engine's recorded-first probe matches manifest ids
+// by direct key or RECORDED_ALIASES, so a cue is heard recorded only when
+// its alias target exists in the manifest AND is marked played. Pin every
+// alias row so the casting cannot silently rot back to all-synthesis.
+{
+  const engineSrc = readFileSync('src/audio/engine.ts', 'utf8');
+  const manifest = JSON.parse(readFileSync('tools/asset-manifest.json', 'utf8')) as {
+    audio: { id: string; played?: boolean }[];
+  };
+  const byId = new Map(manifest.audio.map((a) => [a.id, a]));
+  const aliasBlock =
+    engineSrc.match(/RECORDED_ALIASES[^=]*=\s*\{([\s\S]*?)\};/)?.[1] ?? '';
+  const aliases = [...aliasBlock.matchAll(/(\w+):\s*'([\w_]+)'/g)].map((m) => ({
+    cue: m[1] ?? '',
+    target: m[2] ?? '',
+  }));
+  check(
+    'recorded aliases cast at least the door/switch/break cues',
+    aliases.length >= 8 &&
+      aliases.some((a) => a.cue === 'doorcreak' && a.target === 'door_open_creak') &&
+      aliases.some((a) => a.cue === 'switchclick' && a.target === 'switch_click'),
+    aliases.map((a) => a.cue + '->' + a.target).join(', '),
+  );
+  for (const { cue, target } of aliases) {
+    check(
+      `alias ${cue} casts played recording ${target}`,
+      byId.get(target)?.played === true,
+      target,
+    );
+  }
+  check(
+    'unplayed manifest recordings stay honestly unplayed',
+    manifest.audio.filter((a) => a.played === true).length === aliases.length + 2,
+    'played entries cover aliases plus the two footstep surfaces',
+  );
+}
 
 // Reverse coverage: every world-event kind the ghost behaviours, tells and
 // controller actually emit resolves to a non-empty sound list, so no
