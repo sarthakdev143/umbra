@@ -3683,6 +3683,42 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(sessionHostSrc),
 );
 
+/* ------------------------------------- the start-session seam stays out */
+
+const startSession = await import('../src/game/start-session.js');
+const startSessionSrc = readFileSync(
+  repoPath('src', 'game', 'start-session.ts'),
+  'utf8',
+);
+const relayAt = startSessionSrc.indexOf('if (relay)');
+const trysteroAt = startSessionSrc.indexOf("await import('../net/trystero-transport')");
+const closeAt = startSessionSrc.indexOf('ws.close();');
+const rethrowAt = closeAt >= 0 ? startSessionSrc.indexOf('throw err;', closeAt) : -1;
+check(
+  'the start-session seam is its own module, imported by the host, with no path back',
+  typeof startSession.makeTransport === 'function' &&
+    /from ['"]\.\/game\/start-session(?:\.js)?['"]/.test(source) &&
+    /makeTransport\(startSessionView, base, true\)/.test(source) &&
+    /makeTransport\(startSessionView, code, false\)/.test(source) &&
+    !/function makeTransport\b/.test(source) &&
+    !/from ['"]\.\/net\/ws-transport(?:\.js)?['"]/.test(source) &&
+    !/\bG\./.test(startSessionSrc) &&
+    !/\blocation\b/.test(startSessionSrc) &&
+    !/\bwindow\b/.test(startSessionSrc) &&
+    startSessionSrc.includes('new WsTransport(') &&
+    startSessionSrc.includes('opening: host') &&
+    startSessionSrc.includes("t('menu.join.error.relayUnreachable')") &&
+    startSessionSrc.includes("t('menu.join.error.relayTimeout')") &&
+    startSessionSrc.includes('60000') &&
+    startSessionSrc.includes('maxUsers: 4') &&
+    startSessionSrc.includes("code.split('~')[0]") &&
+    relayAt >= 0 &&
+    trysteroAt > relayAt &&
+    closeAt >= 0 &&
+    rethrowAt > closeAt &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startSessionSrc),
+);
+
 /* --------------------------------------------- the teardown exits keep their order */
 
 console.log('\nTHE TEARDOWN ORDER');

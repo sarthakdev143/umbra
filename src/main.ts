@@ -7,7 +7,6 @@ import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import { FloorPlanMap } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
-import { WsTransport } from './net/ws-transport';
 import { makeRoomCode, type Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import type { PlayerController } from './game/player/controller';
@@ -113,6 +112,7 @@ import {
 import { sessionActsCallbacks, type SessionActsView } from './game/session-acts';
 import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
 import { sessionHostCallbacks } from './game/session-host';
+import { makeTransport, type StartSessionView } from './game/start-session';
 import { t } from './game/text';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
@@ -1128,74 +1128,6 @@ async function boot(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-/**
- * Transport factory.
- *
- * Default is Trystero: direct WebRTC, no server to run. Passing ?relay=<ws-url> switches
- * to the relay in server/index.mjs, which is what CI uses so the multiplayer test does
- * not depend on public signalling relays being reachable.
- */
-async function makeTransport(code: string, host: boolean): Promise<Transport> {
-  const params = new URLSearchParams(location.search);
-  const relay = params.get('relay');
-  if (relay) {
-    const ws = new WsTransport({
-      url: relay,
-      room: code,
-      name: G.name,
-      color: G.color,
-      // The machine that opens a room is alone in it for a moment, and that
-      // is right. The machine that joins one has to find it already there:
-      // a code that names a room nobody is in names no room, and the relay
-      // makes one on request, so a joiner would sit in a room of their own
-      // for ever. The transport refuses that, and it can only refuse it if
-      // it is told which of the two it is doing.
-      opening: host,
-    });
-    // A relay that cannot be reached used to resolve exactly like one that
-    // had been reached, so the player sat in a room that was never going to
-    // happen and was told nothing. It fails out loud now.
-    await new Promise<void>((resolve, reject) => {
-      const off = ws.on('status', (s) => {
-        if (s.state === 'connected') {
-          off();
-          resolve();
-        } else if (s.state === 'failed') {
-          off();
-          reject(new Error(s.detail ?? t('menu.join.error.relayUnreachable')));
-        }
-      });
-      // A runner with a full load on it can take a while to answer, and so
-      // can a player on a slow connection. Six seconds was short enough to
-      // fail a join that was about to work, and twenty was short enough to
-      // fail one that had already worked on a loaded machine.
-      setTimeout(() => {
-        off();
-        reject(new Error(t('menu.join.error.relayTimeout')));
-      }, 60000);
-    }).catch((err: unknown) => {
-      // A join that failed left its socket open, so the relay held a
-      // connection for a room nobody was ever going to be in.
-      ws.close();
-      throw err;
-    });
-    return ws;
-  }
-  // Trystero is loaded on first use, not at boot: it is a few hundred kB
-  // of WebRTC plumbing the menu never needs. A chunk that fails to load
-  // rejects exactly like an unreachable transport, into the same join
-  // error the relay path produces — never a boot failure.
-  const trystero = await import('./net/trystero-transport').catch(() => {
-    throw new Error(t('menu.join.error.unreachable'));
-  });
-  return trystero.TrysteroTransport.create({
-    baseRoomId: code.split('~')[0],
-    joinRoomId: code,
-    host,
-    maxUsers: 4,
-  });
-}
-
 /** The host state and sinks wallet and career persistence reads or calls. */
 const persistenceView: PersistenceView = {
   storage: () => localStorage,
@@ -1287,11 +1219,18 @@ function sleep(ms: number): Promise<void> {
 
 /* --------------------------------------------------------------- session */
 
+/** The host state and page query the transport factory reads. */
+const startSessionView: StartSessionView = {
+  name: () => G.name,
+  color: () => G.color,
+  relay: () => new URLSearchParams(location.search).get('relay'),
+};
+
 async function createRoom(solo: boolean): Promise<void> {
   const base = makeRoomCode();
   G.ui?.setBusy(true);
   try {
-    const transport = await makeTransport(base, true);
+    const transport = await makeTransport(startSessionView, base, true);
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
@@ -1306,7 +1245,7 @@ async function createRoom(solo: boolean): Promise<void> {
 
 async function joinRoom(code: string): Promise<void> {
   try {
-    const transport = await makeTransport(code, false);
+    const transport = await makeTransport(startSessionView, code, false);
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
