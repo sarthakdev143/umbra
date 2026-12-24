@@ -2125,6 +2125,215 @@ check(
   );
 }
 
+/* ------------------------------------- the objective-report seam stays out */
+
+const objectiveReport = await import('../src/game/objective-report.js');
+const objectiveReportSrc = readFileSync(
+  repoPath('src', 'game', 'objective-report.ts'),
+  'utf8',
+);
+check(
+  'the objective-report seam is its own module, imported by the host, with no path back',
+  typeof objectiveReport.objectiveComplete === 'function' &&
+    typeof objectiveReport.objectiveWonText === 'function' &&
+    typeof objectiveReport.reportObjective === 'function' &&
+    /from ['"]\.\/game\/objective-report(?:\.js)?['"]/.test(source) &&
+    /objectiveComplete\(objectiveReportView\)/.test(source) &&
+    /objectiveWonText\(objectiveReportView\)/.test(source) &&
+    /reportObjective\(objectiveReportView,/.test(source) &&
+    !/function (?:objectiveComplete|objectiveWonText|reportObjective)\b/.test(source) &&
+    !/\bG\./.test(objectiveReportSrc) &&
+    objectiveReportSrc.includes("kind: 'objective'") &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(objectiveReportSrc),
+);
+
+{
+  type View = Parameters<typeof objectiveReport.objectiveComplete>[0];
+  const reads: string[] = [];
+  const calls: string[] = [];
+  let kind = 'bone' as ReturnType<View['objectiveKind']>;
+  let carrier: string | null = null;
+  let hasObjectives = true;
+  let delivered = true;
+  let van: { x: number; y: number; z: number } | undefined = { x: 0, y: 1, z: 0 };
+  const self = 'me';
+  let photographed = false;
+  let smudged = false;
+  let phase: ReturnType<View['phase']> = 'in_game';
+  let reported: 'done' | 'lost' | null = null;
+  let host = true;
+  const view: View = {
+    objectiveKind: () => {
+      reads.push('kind');
+      return kind;
+    },
+    objectives: () => {
+      reads.push('objectives');
+      if (!hasObjectives) return null;
+      return {
+        get carrierId() {
+          reads.push('carrier');
+          return carrier;
+        },
+        isDelivered: (pos) => {
+          reads.push('delivered:' + pos.x + ',' + pos.y + ',' + pos.z);
+          return delivered;
+        },
+      };
+    },
+    selfId: () => {
+      reads.push('self');
+      return self;
+    },
+    vanSpawn: () => {
+      reads.push('van');
+      return van;
+    },
+    photographed: () => {
+      reads.push('photographed');
+      return photographed;
+    },
+    smudged: () => {
+      reads.push('smudged');
+      return smudged;
+    },
+    phase: () => phase,
+    reported: () => reported,
+    setReported: (state) => {
+      reported = state;
+      calls.push('reported:' + state);
+    },
+    transport: () => ({
+      isHost: host,
+      send: (target, msg) => {
+        const act = msg.t === 'act' ? msg : undefined;
+        const payload = act?.payload as { state?: string } | undefined;
+        calls.push(
+          'send:' +
+            target +
+            ':' +
+            msg.t +
+            ':' +
+            (act?.kind ?? '') +
+            ':' +
+            payload?.state,
+        );
+      },
+    }),
+    finishMatch: (outcome, reason) => {
+      calls.push('finish:' + outcome + ':' + reason);
+      return Promise.resolve();
+    },
+  };
+
+  kind = 'identify';
+  delivered = true;
+  carrier = 'me';
+  const identifyWon = objectiveReport.objectiveComplete(view);
+  const identifyReads = reads.join('|');
+  reads.length = 0;
+  kind = 'bone';
+  carrier = 'me';
+  van = undefined;
+  const boneWon = objectiveReport.objectiveComplete(view);
+  const boneReads = reads.join('|');
+  reads.length = 0;
+  kind = 'urn';
+  carrier = 'other';
+  van = { x: 4, y: 1, z: 4 };
+  const otherCarried = objectiveReport.objectiveComplete(view);
+  reads.length = 0;
+  kind = 'relic';
+  hasObjectives = false;
+  carrier = 'me';
+  const noSystem = objectiveReport.objectiveComplete(view);
+  reads.length = 0;
+  hasObjectives = true;
+  kind = 'escape';
+  carrier = 'me';
+  delivered = false;
+  const escapeMissing = objectiveReport.objectiveComplete(view);
+  reads.length = 0;
+  kind = 'photo';
+  photographed = true;
+  const photoWon = objectiveReport.objectiveComplete(view);
+  const photoReads = reads.join('|');
+  reads.length = 0;
+  kind = 'smudge';
+  smudged = true;
+  const smudgeWon = objectiveReport.objectiveComplete(view);
+  const smudgeReads = reads.join('|');
+  check(
+    'objectiveComplete keeps the per-kind rules and short-circuit order',
+    !identifyWon &&
+      identifyReads === 'kind' &&
+      boneWon &&
+      boneReads === 'kind|objectives|carrier|self|van|delivered:0,1,0' &&
+      !otherCarried &&
+      !noSystem &&
+      !escapeMissing &&
+      photoWon &&
+      photoReads === 'kind|photographed' &&
+      smudgeWon &&
+      smudgeReads === 'kind|smudged',
+    [identifyReads, boneReads, photoReads, smudgeReads].join(' / '),
+  );
+
+  kind = 'identify';
+  const identifyText = objectiveReport.objectiveWonText(view);
+  const texts = ['bone', 'urn', 'relic', 'photo', 'smudge', 'escape'].map((value) => {
+    kind = value as ReturnType<View['objectiveKind']>;
+    return objectiveReport.objectiveWonText(view);
+  });
+  check(
+    'objectiveWonText keeps the per-kind results lines',
+    identifyText === t('results.reason.identifiedUnknown') &&
+      texts[0] === t('results.reason.carried') &&
+      texts[1] === t('results.reason.carried') &&
+      texts[2] === t('results.reason.carried') &&
+      texts[3] === t('results.reason.photographed') &&
+      texts[4] === t('results.reason.smudged') &&
+      texts[5] === t('results.reason.escaped'),
+    [identifyText, ...texts].join('|'),
+  );
+
+  kind = 'bone';
+  phase = 'lobby';
+  reported = null;
+  calls.length = 0;
+  objectiveReport.reportObjective(view, 'done');
+  const lobbyCalls = calls.join('|');
+  phase = 'in_game';
+  host = true;
+  reported = null;
+  calls.length = 0;
+  objectiveReport.reportObjective(view, 'done');
+  objectiveReport.reportObjective(view, 'lost');
+  const hostCalls = calls.join('|');
+  const hostState = reported;
+  host = false;
+  reported = null;
+  calls.length = 0;
+  objectiveReport.reportObjective(view, 'done');
+  const guestCalls = calls.join('|');
+  const guestState = reported;
+  host = true;
+  reported = null;
+  calls.length = 0;
+  objectiveReport.reportObjective(view, 'lost');
+  const lostCalls = calls.join('|');
+  check(
+    'reportObjective guards one report, finishes directly on the host and sends to the host otherwise',
+    lobbyCalls === '' &&
+      hostCalls === 'reported:done|finish:win:' + t('results.reason.carried') &&
+      hostState === 'done' &&
+      guestCalls === 'reported:done|send:all:act:objective:done' &&
+      guestState === 'done' &&
+      lostCalls === 'reported:lost|finish:loss:' + t('results.reason.objectiveLost'),
+    lobbyCalls + ' / ' + hostCalls + ' / ' + guestCalls + ' / ' + lostCalls,
+  );
+}
+
 {
   const calls: string[] = [];
   const warns: string[] = [];

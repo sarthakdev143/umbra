@@ -67,6 +67,12 @@ import {
   type ContractPublishView,
 } from './game/contract-publish';
 import {
+  objectiveComplete,
+  objectiveWonText,
+  reportObjective,
+  type ObjectiveReportView,
+} from './game/objective-report';
+import {
   POSE_KEY,
   publishPose,
   rescueFallenPlayer,
@@ -1633,7 +1639,7 @@ function startSession(transport: Transport): void {
       }),
       ...sessionActsCallbacks(sessionActsView, {
         finishMatch,
-        objectiveWonText,
+        objectiveWonText: () => objectiveWonText(objectiveReportView),
         dropRemoteCrucifix,
         currentTier,
       }),
@@ -1776,6 +1782,23 @@ const contractPublishView: ContractPublishView = {
   survivors: () => survivorsCount(),
   contract: () => G.contract,
   objectives: () => G.objectives,
+};
+
+/** The host state and callbacks the objective outcome helpers read or call. */
+const objectiveReportView: ObjectiveReportView = {
+  objectiveKind: () => G.objectiveKind,
+  objectives: () => G.objectives,
+  selfId: () => G.selfId,
+  vanSpawn: () => G.level?.spawnPoints[0],
+  photographed: () => G.objectivePhotographed,
+  smudged: () => G.objectiveSmudged,
+  phase: () => G.phase,
+  reported: () => G.objectiveReported,
+  setReported: (state) => {
+    G.objectiveReported = state;
+  },
+  transport: () => G.transport,
+  finishMatch,
 };
 
 async function startMatch(): Promise<void> {
@@ -2949,8 +2972,8 @@ const framePartsView: FramePartsView = {
   syncContractItem: () => syncContractItem(contractPublishView),
   publishState: () => G.session?.publishState(),
   inGame: () => G.phase === 'in_game',
-  objectiveComplete,
-  reportObjective,
+  objectiveComplete: () => objectiveComplete(objectiveReportView),
+  reportObjective: (state) => reportObjective(objectiveReportView, state),
 };
 
 /** The host state the per-frame audio beat reads: live reads and the respawn sink. */
@@ -3263,68 +3286,6 @@ function frame(now: number): void {
 }
 
 /**
- * End the contract. The host decides the outcome and tells everyone; the results screen
- * then returns the group to the truck for the next contract.
- */
-/**
- * Whether the contract's objective has been met.
- *
- * The rules live in src/game/objectives/rules.ts, where every objective the
- * lobby offers has one, and where they can be measured. Every objective the
- * lobby offers must be winnable, otherwise a player can pick one and be
- * unable to finish it.
- */
-function objectiveComplete(): boolean {
-  const kind = G.objectiveKind;
-  if (kind === 'identify') {
-    // The contract is won when the team submits the ghost from the board, not
-    // the moment the board notices: the reading that names it is the last
-    // thing the investigator does, not the last thing the game does.
-    return false;
-  }
-  if (kind === 'bone' || kind === 'urn' || kind === 'relic') {
-    return (
-      !!G.objectives &&
-      G.objectives.carrierId === G.selfId &&
-      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
-    );
-  }
-  if (kind === 'photo') {
-    return G.objectivePhotographed;
-  }
-  if (kind === 'smudge') {
-    return G.objectiveSmudged;
-  }
-  if (kind === 'escape') {
-    // Getting out of the building with the objective done.
-    return (
-      !!G.objectives &&
-      G.objectives.carrierId === G.selfId &&
-      G.objectives.isDelivered(G.level?.spawnPoints[0] ?? { x: 0, y: 1, z: 0 })
-    );
-  }
-  return false;
-}
-
-/** The line on the results screen for the objective that was completed. */
-function objectiveWonText(): string {
-  switch (G.objectiveKind) {
-    case 'bone':
-    case 'urn':
-    case 'relic':
-      return t('results.reason.carried');
-    case 'photo':
-      return t('results.reason.photographed');
-    case 'smudge':
-      return t('results.reason.smudged');
-    case 'escape':
-      return t('results.reason.escaped');
-    default:
-      return t('results.reason.identifiedUnknown');
-  }
-}
-
-/**
  * The evidence the ghost in the building leaves behind.
  *
  * The ghost publishes every field over a fixed range, so a field at zero
@@ -3455,28 +3416,9 @@ function buildPayout(
 }
 
 /**
- * Tell the host that this machine finished the objective.
- *
- * The host owns the outcome and the money: the investigator who carried the
- * bone out of the building knows the objective is done, but the contract is
- * ended and paid by the host, so the news travels there.
+ * End the contract. The host decides the outcome and tells everyone; the results screen
+ * then returns the group to the truck for the next contract.
  */
-function reportObjective(state: 'done' | 'lost'): void {
-  if (G.phase !== 'in_game') return;
-  // One report a contract: the host ends the contract, so a second one
-  // would only be noise.
-  if (G.objectiveReported !== null) return;
-  G.objectiveReported = state;
-  if (G.transport?.isHost) {
-    void finishMatch(
-      state === 'done' ? 'win' : 'loss',
-      state === 'done' ? objectiveWonText() : t('results.reason.objectiveLost'),
-    );
-    return;
-  }
-  G.transport?.send('all', { t: 'act', kind: 'objective', payload: { state } });
-}
-
 async function finishMatch(
   outcome: 'win' | 'loss' | 'abort',
   reason: string,
