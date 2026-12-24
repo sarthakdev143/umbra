@@ -18,9 +18,12 @@ import {
   FloorPlanMap,
   GHOST_MARKER_RECENCY_MS,
   ghostSightingMarker,
+  layoutFloorPlanLabels,
+  type PlanPlate,
 } from '../src/ui/map.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { generateLevel } from '../src/game/level/index.js';
+import { planLevel } from '../src/game/level-build.js';
 
 const failures: string[] = [];
 
@@ -200,6 +203,113 @@ console.log('\nTHE FLOOR PLAN');
     'every multi-floor building carries its stairs for the plan',
     ok,
     counts.join('; '),
+  );
+}
+
+// Every room on the shown floor gets a label placed: a narrow room names
+// itself from outside its walls with a leader line instead of being skipped.
+// The canvas face is monospace, so 0.6em per character is its text width.
+{
+  const measure = (text: string, size: number): number => text.length * size * 0.6;
+  let rooms = 0;
+  let labelled = 0;
+  let ok = true;
+  for (const spec of MAP_SPECS) {
+    const plan = planLevel(generateLevel(spec, 20251214) as never);
+    const floors = [...new Set(plan.rooms.map((r) => r.floor))].sort((a, b) => a - b);
+    for (const floor of floors) {
+      const floorRooms = plan.rooms.filter((r) => r.floor === floor);
+      const layout = layoutFloorPlanLabels(plan, floor, 844, 327, [], measure);
+      rooms += floorRooms.length;
+      labelled += layout.rooms.length;
+      ok =
+        ok &&
+        layout.rooms.length === floorRooms.length &&
+        layout.rooms.every(
+          (l) => l.text.length > 0 && l.plate.w > 0 && l.plate.h > 0 && l.size >= 7,
+        );
+    }
+  }
+  const tanglewood = planLevel(
+    generateLevel(
+      MAP_SPECS.find((m) => m.id === 'tanglewood')!,
+      20251214,
+    ) as never,
+  );
+  const tRooms = tanglewood.rooms.filter((r) => r.floor === 0);
+  const tLayout = layoutFloorPlanLabels(tanglewood, 0, 844, 327, [], measure);
+  const foyer = tLayout.rooms[tRooms.findIndex((r) => r.type === 'foyer')];
+  const foyerPlaced = foyer !== undefined && foyer.leader !== null;
+  check(
+    'every room on the shown floor has a label placed',
+    ok && rooms > 0 && labelled === rooms && foyerPlaced,
+    `${labelled}/${rooms} rooms; narrow foyer has leader line: ${foyerPlaced}`,
+  );
+}
+
+// Marks and room names share the plan: a marker plate (the dot or star and
+// its own label) may not intersect any room-name plate at the captured seed.
+{
+  const measure = (text: string, size: number): number => text.length * size * 0.6;
+  const intersects = (a: PlanPlate, b: PlanPlate): boolean =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  let checked = 0;
+  let collisions = 0;
+  const audit = (
+    level: ReturnType<typeof planLevel>,
+    floor: number,
+    markers: Parameters<typeof layoutFloorPlanLabels>[4],
+  ): void => {
+    const layout = layoutFloorPlanLabels(level, floor, 844, 327, markers, measure);
+    checked++;
+    for (const marker of layout.markers) {
+      for (const label of layout.rooms) {
+        if (intersects(marker, label.plate)) collisions++;
+      }
+    }
+  };
+  for (const spec of MAP_SPECS) {
+    const level = planLevel(generateLevel(spec, 20251214) as never);
+    const floors = [...new Set(level.rooms.map((r) => r.floor))].sort((a, b) => a - b);
+    for (const floor of floors) {
+      audit(level, floor, [{ kind: 'van', pos: level.vanSpawn }]);
+      for (const room of level.rooms.filter((r) => r.floor === floor)) {
+        for (const fx of [0.15, 0.5, 0.85]) {
+          for (const fz of [0.15, 0.5, 0.85]) {
+            const pos = {
+              x: room.rect.minX + (room.rect.maxX - room.rect.minX) * fx,
+              y: room.baseY,
+              z: room.rect.minZ + (room.rect.maxZ - room.rect.minZ) * fz,
+            };
+            for (const marker of [
+              { kind: 'ally', pos },
+              { kind: 'ally', pos, label: 'sam' },
+              { kind: 'player', pos, yaw: 0 },
+              { kind: 'objective', pos, label: 'bone' },
+              { kind: 'ghost', pos },
+            ] as const) {
+              audit(level, floor, [marker]);
+            }
+          }
+        }
+      }
+    }
+  }
+  const tanglewood = planLevel(
+    generateLevel(
+      MAP_SPECS.find((m) => m.id === 'tanglewood')!,
+      20251214,
+    ) as never,
+  );
+  audit(tanglewood, 0, [
+    { kind: 'van', pos: tanglewood.vanSpawn },
+    { kind: 'ally', pos: { x: 29.6, y: 0, z: 23 } },
+    { kind: 'objective', pos: { x: 27, y: 0, z: 26 }, label: 'bone' },
+  ]);
+  check(
+    'marker plates do not intersect room labels at seed 20251214',
+    collisions === 0,
+    `${checked} marker layouts, ${collisions} overlaps`,
   );
 }
 
