@@ -759,12 +759,15 @@ await shot('menu');
  * teleporting. The picture is taken whatever the in-page checks say, and
  * every missed subject is a named missing subject.
  */
+// Raise the look and drift the camera onto the building wing so the whole
+// roofline sits below the menu hint (y>520) while the moon, the lit neighbor
+// window and the van stay in frame. The lobby adds its 0.45 m drift to z.
 const MENU_HERO_POSE = {
   x: -16,
   y: 1.7,
-  z: -1,
-  yaw: (-96.5 * Math.PI) / 180,
-  pitch: (26.5 * Math.PI) / 180,
+  z: 0.5,
+  yaw: (-102 * Math.PI) / 180,
+  pitch: (31.5 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
@@ -1504,8 +1507,12 @@ const ghost = await ask('ghost placement', () => {
   // aimed up at the ceiling and the picture was of a lamp. The ghost is
   // held instead, and it is held where the investigator can see it.
   const floorY = eyeY - 1.62;
+  // hold() copies the player's body-centre height, so the ghost floats ~1 m
+  // above the floor. Aim at that floating body and step back, so the tallest
+  // roster silhouette clears the objective above and the toolbelt below.
+  const aimY = floorY + 1.9;
   let spot = null;
-  for (const r of [2.2, 2.6, 1.8, 3.0, 3.4]) {
+  for (const r of [2.6, 3.0, 3.4, 2.2, 1.8]) {
     for (let i = 0; i < 24 && !spot; i++) {
       const a = (i / 24) * Math.PI * 2;
       const x = px - Math.sin(a) * r;
@@ -1515,7 +1522,7 @@ const ghost = await ask('ghost placement', () => {
       // of a wall.
       const reach = physics.firstHitDistance(
         { x: px, y: eyeY, z: pz },
-        { x, y: floorY + 1.15, z },
+        { x, y: aimY, z },
       );
       if (reach < r - 0.3) continue;
       spot = { x, z, r };
@@ -1527,7 +1534,6 @@ const ghost = await ask('ghost placement', () => {
     return null;
   }
   const gx = spot.x;
-  const gy = floorY;
   const gz = spot.z;
 
   player.placeAt({ x: px, y: py, z: pz });
@@ -1541,7 +1547,7 @@ const ghost = await ask('ghost placement', () => {
   //
   // The ghost's origin is its feet, so aiming at its position points the
   // camera at the floorboards and the picture is of a wall.
-  player.pitch = Math.atan2(gy + 1.15 - eyeY, spot.r);
+  player.pitch = Math.atan2(aimY - eyeY, spot.r);
 
   // The ghost is held where it is, so it cannot wander out of the picture, and
   // on the floor the investigator is standing on, so the picture is of a ghost
@@ -2037,8 +2043,10 @@ const evidenceSpot = await ask('stage the witness candle', () => {
   const fx = -Math.sin(spot.yaw);
   const fz = -Math.cos(spot.yaw);
   const eye = camera.position;
+  // A 20 cm candle caps near 32 px for a standing eye; at this range a
+  // crouched eye (shot below) frames it roughly 55 px tall in the centre.
   const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
-  const radii = [1.6, 1.9, 1.3, 2.2];
+  const radii = [0.9, 1.1, 1.3, 1.6];
   let at = null;
   for (const r of radii) {
     if (at) break;
@@ -2081,6 +2089,49 @@ const evidenceSpot = await ask('stage the witness candle', () => {
 });
 console.log('evidence', JSON.stringify(evidenceSpot));
 await ensurePointerLock('16-evidence-world');
+// Crouch lowers the eye from 1.66 m to 1.01 m so the floor candle reads.
+const crouched = await page.keyboard
+  .down('KeyC')
+  .then(() => true)
+  .catch((err) => {
+    note('could not hold KeyC for 16-evidence-world: ' + String(err).split('\n')[0]);
+    return false;
+  });
+if (crouched) {
+  try {
+    await page.waitForFunction(
+      () => {
+        const g = window.__umbra;
+        const cam = g?.G?.render?.camera;
+        const baseY = window.__roomSpot?.baseY;
+        return (
+          g?.player?.crouch === true &&
+          !!cam &&
+          Number.isFinite(baseY) &&
+          cam.position.y <= baseY + 1.02
+        );
+      },
+      { timeout: 30_000 },
+    );
+  } catch (err) {
+    note('16-evidence-world: crouch did not settle: ' + String(err).split('\n')[0]);
+  }
+}
+// Re-aim from the settled eye so the flame sits at the centre of the frame.
+await ask('aim 16-evidence-world at the candle', () => {
+  const g = window.__umbra;
+  const player = g?.player;
+  const camera = g?.G?.render?.camera;
+  const entry = (g?.G?.liveProps ?? []).find((e) => e.prop?.id === 'candle');
+  const group = entry?.prop?.group;
+  if (!player || !camera || !group) return false;
+  const x = group.position.x;
+  const z = group.position.z;
+  player.yaw = Math.atan2(-(x - player.position.x), -(z - player.position.z));
+  const range = Math.hypot(x - camera.position.x, z - camera.position.z);
+  player.pitch = Math.atan2(group.position.y + 0.17 - camera.position.y, range);
+  return true;
+});
 await subject(
   '16-evidence-world',
   'a burning witness candle in the frame',
@@ -2108,6 +2159,27 @@ await subject(
 );
 await wait(2000);
 await shot('evidence-world', 16);
+if (crouched) {
+  try {
+    await page.keyboard.up('KeyC');
+    await page.waitForFunction(
+      () => {
+        const g = window.__umbra;
+        const cam = g?.G?.render?.camera;
+        const baseY = window.__roomSpot?.baseY;
+        return (
+          g?.player?.crouch === false &&
+          !!cam &&
+          Number.isFinite(baseY) &&
+          cam.position.y >= baseY + 1.65
+        );
+      },
+      { timeout: 30_000 },
+    );
+  } catch (err) {
+    note('16-evidence-world: stand-up did not settle: ' + String(err).split('\n')[0]);
+  }
+}
 
 /**
  * The end of the contract.
