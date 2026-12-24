@@ -23,6 +23,10 @@ import type { BotContext } from '../src/bot/behaviour.ts';
 import { createBot } from '../src/bot/index.ts';
 import { createEconomy } from '../src/game/economy/index.ts';
 import type { EquipmentContext } from '../src/game/equipment/types.ts';
+import { generateLevel } from '../src/game/level/index.ts';
+import { MAP_SPECS } from '../src/game/data/maps.ts';
+import { insideSpawn, type LevelBuildView } from '../src/game/level-build.ts';
+import { spawnBots, type SpawnBotsView } from '../src/game/spawn-bots.ts';
 import type { LevelData } from '../src/game/level/types.ts';
 import type { ToolId } from '../src/core/types.ts';
 
@@ -1158,6 +1162,12 @@ section("The bot kit, wired like a player's.");
     spawnRegion.includes('G.economy?.upgrades') && spawnRegion.includes('setUpgrades'),
     'spawnBots in spawn-bots.ts + view in main.ts',
   );
+  check(
+    'the bot spawn reads the host spawn from the host view',
+    spawnModuleRegion.includes('view.hostSpawn()') &&
+      spawnViewRegion.includes('hostSpawn: () => G.spawnPoint'),
+    'hostSpawn in spawnBotsView (main.ts) read by spawn-bots.ts',
+  );
   const rosterAt = mainSource.indexOf('G.session.match.players[bot.id]');
   const rosterRegion = rosterAt >= 0 ? mainSource.slice(rosterAt, rosterAt + 400) : '';
   check(
@@ -1361,6 +1371,126 @@ section("The bot kit, wired like a player's.");
     'the bot snapshot carries the bot held tool',
     botRegion.includes('carrying: bot.state.carrying'),
     'collectPlayerStates bot block in player-states.ts',
+  );
+}
+
+section('The spawn.');
+
+{
+  const runSpawnBots = (
+    level: LevelData,
+    host: { x: number; y: number; z: number },
+  ) => {
+    const spawned: { x: number; y: number; z: number }[] = [];
+    const bots: { id: string; name: string }[] = [];
+    const view = {
+      botFactory: () => ({
+        createBot: (options: {
+          id: string;
+          name: string;
+          spawn: { x: number; y: number; z: number };
+        }) => {
+          spawned.push({ x: options.spawn.x, y: options.spawn.y, z: options.spawn.z });
+          return { id: options.id, name: options.name };
+        },
+        botName: (index: number) => 'Bot' + index,
+      }),
+      level: () => level,
+      hostSpawn: () => host,
+      humanCount: () => 0,
+      upgrades: () => ({}),
+      inventory: () => [],
+      spendPill: () => true,
+      resetBots: () => {
+        bots.length = 0;
+        return bots;
+      },
+      botEquipment: () => new Map(),
+      publishBot: () => {},
+    } as unknown as SpawnBotsView;
+    spawnBots(view);
+    return spawned;
+  };
+  const HOST_CLEARANCE = 4;
+  const BOT_SEPARATION = 1.5;
+  const SEEDS = [20251214, 987654321, 424242];
+  const bad: string[] = [];
+  let minHost = Infinity;
+  let minGap = Infinity;
+  let combos = 0;
+  for (const spec of MAP_SPECS) {
+    for (const seed of SEEDS) {
+      const level = generateLevel(spec, seed);
+      const host = insideSpawn({ level: () => level } as unknown as LevelBuildView);
+      const spawned = runSpawnBots(level, host);
+      combos++;
+      if (spawned.length !== 3) bad.push(`${spec.id}/${seed}: ${spawned.length} bots`);
+      for (let i = 0; i < spawned.length; i++) {
+        const at = spawned[i]!;
+        const d = Math.hypot(at.x - host.x, at.z - host.z);
+        minHost = Math.min(minHost, d);
+        if (d < HOST_CLEARANCE) {
+          bad.push(`${spec.id}/${seed} bot ${i} ${d.toFixed(2)} m from host`);
+        }
+        for (let j = i + 1; j < spawned.length; j++) {
+          const other = spawned[j]!;
+          const gap = Math.hypot(at.x - other.x, at.z - other.z);
+          minGap = Math.min(minGap, gap);
+          if (gap < BOT_SEPARATION) {
+            bad.push(`${spec.id}/${seed} bots ${i}/${j} ${gap.toFixed(2)} m apart`);
+          }
+        }
+      }
+      const again = runSpawnBots(level, host);
+      if (
+        again.length !== spawned.length ||
+        again.some((p, i) => p.x !== spawned[i]!.x || p.z !== spawned[i]!.z)
+      ) {
+        bad.push(`${spec.id}/${seed}: same seed moved the bots`);
+      }
+    }
+  }
+  check(
+    'every map/seed keeps bots 4 m from the host, 1.5 m apart and 3 in number',
+    bad.length === 0 && combos === MAP_SPECS.length * SEEDS.length,
+    bad.length > 0
+      ? bad.slice(0, 4).join(' | ')
+      : `${combos} map/seeds, min host ${minHost.toFixed(2)} m, min gap ${minGap.toFixed(2)} m`,
+  );
+
+  // A cramped 3.2 m room cannot satisfy the clearance at all: the fallback
+  // must still spawn every bot on the farthest free cells, never zero.
+  const tiny = {
+    nav: {
+      origin: { x: 0, y: 0, z: 0 },
+      cell: 0.4,
+      width: 8,
+      depth: 8,
+      walkable: new Uint8Array(64).fill(1),
+    },
+    spawnPoints: [{ x: 0, y: 0, z: 0 }],
+  } as unknown as LevelData;
+  const host = { x: 1.6, y: 0, z: 1.6 };
+  const spawned = runSpawnBots(tiny, host);
+  const hostD = spawned.map((p) => Math.hypot(p.x - host.x, p.z - host.z));
+  let tinyGap = Infinity;
+  for (let i = 0; i < spawned.length; i++) {
+    for (let j = i + 1; j < spawned.length; j++) {
+      tinyGap = Math.min(
+        tinyGap,
+        Math.hypot(spawned[i]!.x - spawned[j]!.x, spawned[i]!.z - spawned[j]!.z),
+      );
+    }
+  }
+  // Interior strided cells are centred from 0.6 to 2.6, so the farthest
+  // cell centre from the host at (1.6, 1.6) is a corner 1.41 m away.
+  const corner = Math.hypot(2.6 - host.x, 2.6 - host.z);
+  check(
+    'a cramped room falls back to the farthest free cells and still spawns 3 bots',
+    spawned.length === 3 &&
+      hostD.every((d) => d >= corner - 0.02) &&
+      tinyGap >= BOT_SEPARATION,
+    `${spawned.length} bots at ${hostD.map((d) => d.toFixed(2)).join(', ')} m from host, min gap ${tinyGap.toFixed(2)} m`,
   );
 }
 

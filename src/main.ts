@@ -1753,6 +1753,7 @@ const shopView: ShopView = {
 const spawnBotsView: SpawnBotsView = {
   botFactory: () => G.botFactory,
   level: () => G.level,
+  hostSpawn: () => G.spawnPoint,
   humanCount: () => G.transport?.peers.size ?? 0,
   upgrades: () => G.economy?.upgrades ?? {},
   inventory: () => G.equipment?.inventory ?? [],

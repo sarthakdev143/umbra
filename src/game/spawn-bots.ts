@@ -63,6 +63,8 @@ export interface SpawnBotsView {
   botFactory(): SpawnBotsFactory | null | undefined;
   /** The building the bots start in, when built. */
   level(): SpawnBotsLevel | null | undefined;
+  /** Where the host player starts, when placed. */
+  hostSpawn(): Vec3 | null | undefined;
   /** How many humans are already in the room. */
   humanCount(): number;
   /** The host player's upgrade ranks, applied to each bot kit. */
@@ -83,29 +85,70 @@ export interface SpawnBotsView {
 const BOT_COLORS = ['#6ea8fe', '#e8836b', '#7fb069', '#c39bd3'];
 
 /**
- * A handful of walkable spots inside the building, for the AI investigators to
- * start on.
+ * The opening eye is 1.66 m up (playerHeight + eyeOffset) with a 72° vertical
+ * FOV: a 1.74 m investigator 4 m ahead spans ~24° (a third of the frame); at
+ * 3 m the torso alone takes most of it. Four metres clears every bot out of
+ * the host's face while the strided grid still has spare cells on every map.
  */
-function walkableSpots(level: SpawnBotsLevel, count: number): Vec3[] {
+const HOST_CLEARANCE = 4;
+
+/** Two 0.64 m-wide investigators stay clear of each other by 1.5 m. */
+const BOT_SEPARATION = 1.5;
+
+/**
+ * A handful of walkable spots inside the building, for the AI investigators to
+ * start on. Strided walkable cells in grid order that clear the host spawn and
+ * each other are taken first; if the layout is too cramped for that, the
+ * remaining slots take the unused cell farthest from everything placed so far,
+ * so a bot is never dropped.
+ */
+function walkableSpots(
+  level: SpawnBotsLevel,
+  count: number,
+  host: Vec3 | null,
+): Vec3[] {
   const nav = level.nav;
   if (!nav || !nav.walkable) {
     return (level.spawnPoints ?? []).slice(0, count);
   }
-  const out: Vec3[] = [];
+  const candidates: Vec3[] = [];
   const cell = nav.cell;
   const step = Math.max(
     1,
     Math.floor(Math.sqrt((nav.width * nav.depth) / (count * 8))),
   );
-  for (let cz = 1; cz < nav.depth - 1 && out.length < count; cz += step) {
-    for (let cx = 1; cx < nav.width - 1 && out.length < count; cx += step) {
+  for (let cz = 1; cz < nav.depth - 1; cz += step) {
+    for (let cx = 1; cx < nav.width - 1; cx += step) {
       if (!nav.walkable[cz * nav.width + cx]) continue;
-      out.push({
+      candidates.push({
         x: nav.origin.x + (cx + 0.5) * cell,
         y: nav.origin.y,
         z: nav.origin.z + (cz + 0.5) * cell,
       });
     }
+  }
+  const gap = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.z - b.z);
+  const out: Vec3[] = [];
+  for (const p of candidates) {
+    if (out.length >= count) break;
+    if (host && gap(p, host) < HOST_CLEARANCE) continue;
+    if (out.some((q) => gap(p, q) < BOT_SEPARATION)) continue;
+    out.push(p);
+  }
+  while (out.length < count) {
+    let best: Vec3 | null = null;
+    let bestGap = -1;
+    for (const p of candidates) {
+      if (out.includes(p)) continue;
+      let nearest = host ? gap(p, host) : Infinity;
+      for (const q of out) nearest = Math.min(nearest, gap(p, q));
+      if (nearest > bestGap) {
+        bestGap = nearest;
+        best = p;
+      }
+    }
+    if (!best) break;
+    out.push(best);
   }
   return out;
 }
@@ -129,7 +172,7 @@ export function spawnBots(view: SpawnBotsView): void {
   // purchases happen truck-side before the contract, so the ranks at
   // spawn are the ranks for the whole night.
   const botLevels = view.upgrades();
-  const spots = walkableSpots(level, wanted + 1);
+  const spots = walkableSpots(level, wanted + 1, view.hostSpawn() ?? null);
   for (let i = 0; i < wanted; i++) {
     const at = spots[i] ?? { x: 0, y: 1, z: 0 };
     const botColor = BOT_COLORS[i % BOT_COLORS.length];
