@@ -55,6 +55,8 @@ import {
   type GhostEventKind,
 } from '../src/game/ghosts/behaviours.js';
 import { generateContract } from '../src/game/contracts/index.js';
+import { createEquipmentSystem } from '../src/game/equipment/index.js';
+import type { EquipmentContext } from '../src/game/equipment/index.js';
 import { generateLevel, MENU_LEVEL_SEED } from '../src/game/level/index.js';
 import { MAP_SPECS, getMap } from '../src/game/data/maps.js';
 import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
@@ -2402,6 +2404,215 @@ console.log('\nThe states.');
 }
 
 {
+  // Claim d: only a ghost whose evidence names EMF 5 may leave an EMF 5
+  // reading. The field is published for every ghost, the level 5 reading is
+  // not: a ghost without it that shows one rules itself out of the board.
+  const level = roomLevel('attic', 20);
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const leaks: string[] = [];
+  for (const ghost of GHOST_ROSTER) {
+    if (ghost.evidence.includes('emf5')) continue;
+    const rt = createEvidenceRuntime();
+    updateEvidence(rt, ghost, { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+    const field = rt.emfLevel;
+    pulseEvidence(rt, 'emf', 2);
+    updateEvidence(rt, ghost, { x: 0, y: 0, z: 0 }, player.pos, level, 1 / 60);
+    if (rt.signals.get('emf5') !== 0 || rt.emfLevel !== field) {
+      leaks.push(
+        `${ghost.id}: emf5 ${rt.signals.get('emf5')}, level ${rt.emfLevel} against field ${field}`,
+      );
+    }
+  }
+  check(
+    'no ghost without EMF 5 in its evidence ever reports EMF 5, even when touched',
+    leaks.length === 0,
+    leaks.join('; ') ||
+      `all ${GHOST_ROSTER.filter((g) => !g.evidence.includes('emf5')).length} such ghosts stay silent`,
+  );
+
+  const dotsStreak = createEvidenceRuntime();
+  updateEvidence(
+    dotsStreak,
+    def('aswang'),
+    { x: 0, y: 0, z: 0 },
+    player.pos,
+    level,
+    1 / 60,
+  );
+  const dotsField = dotsStreak.emfLevel;
+  pulseEvidence(dotsStreak, 'emf', 2);
+  updateEvidence(
+    dotsStreak,
+    def('aswang'),
+    { x: 0, y: 0, z: 0 },
+    player.pos,
+    level,
+    1 / 60,
+  );
+  check(
+    'the D.O.T.S. ghost cannot fabricate an EMF 5 reading',
+    dotsStreak.signals.get('emf5') === 0 && dotsStreak.emfLevel === dotsField,
+    `emf5 ${dotsStreak.signals.get('emf5')}, level ${dotsStreak.emfLevel} against field ${dotsField}`,
+  );
+}
+
+{
+  // Claim b: the Yurei does not answer the spirit box, and the published
+  // signal must stay silent for the host, a player's own map and the
+  // no-runtime fallback a client uses without knowing the ghost's id.
+  const level = roomLevel('hallway', 20);
+  const player = makePlayer('p1', { x: 2, y: 0, z: 0 });
+  const ghostPos = { x: 0, y: 0, z: 0 };
+
+  const yureiRt = createEvidenceRuntime();
+  updateEvidence(yureiRt, def('yurei'), ghostPos, player.pos, level, 1 / 60);
+  const spiritRt = createEvidenceRuntime();
+  updateEvidence(spiritRt, def('spirit'), ghostPos, player.pos, level, 1 / 60);
+  check(
+    'the Yurei does not answer the spirit box, and a spirit-box ghost does',
+    yureiRt.signals.get('spiritbox') === 0 &&
+      !yureiRt.spiritboxActive &&
+      (spiritRt.signals.get('spiritbox') ?? 0) > 0 &&
+      spiritRt.spiritboxActive,
+    `Yurei ${yureiRt.signals.get('spiritbox')} (active ${yureiRt.spiritboxActive}) against spirit ${spiritRt.signals.get('spiritbox')?.toFixed(2)}`,
+  );
+
+  const rig = makeRig(level, [player]);
+  const yurei = createGhostController(def('yurei'), rig.ctx);
+  yurei.position.x = 0;
+  yurei.position.y = 0;
+  yurei.position.z = 0;
+  rig.ctx.time += rig.ctx.dt;
+  yurei.update(rig.ctx.dt, rig.ctx);
+  const shared = yurei.evidenceSignals.get('spiritbox') ?? 0;
+  const own = yurei.evidenceSignalsFor('p1').get('spiritbox') ?? 0;
+  const fallback = yurei.evidenceSignalsFor('no-runtime').get('spiritbox') ?? 0;
+  check(
+    'the Yurei publishes no spirit-box signal, including the fallback clients read',
+    shared === 0 && own === 0 && fallback === 0,
+    `shared ${shared}, player ${own}, fallback ${fallback}`,
+  );
+
+  // A client without the ghost's evidence list questions the box from the
+  // published signal map alone. The Yurei's map must never answer.
+  const boxAnswers = (signals: ReadonlyMap<string, number>): boolean => {
+    const eq = createEquipmentSystem();
+    eq.setLoadout(['spiritbox']);
+    eq.equip('spiritbox');
+    let n = 0;
+    let answered = false;
+    const ctx: EquipmentContext = {
+      playerId: 'p1',
+      position: player.pos,
+      forward: { x: 0, y: 0, z: -1 },
+      dt: 1 / 60,
+      time: 0,
+      ghostPos,
+      ghostDistance: 2,
+      ghostVisible: false,
+      flashlightOn: false,
+      signals,
+      sanity: 100,
+      lineOfSight: () => true,
+      distanceToProp: () => Infinity,
+      nearestProp: () => null,
+      random: () => (n++ % 2 === 0 ? 0.9 : 0.05),
+      emit: (event) => {
+        if (event.kind === 'spiritBox' && event.data?.response === true) {
+          answered = true;
+        }
+      },
+      deploySalt: () => true,
+      burnSmudge: () => true,
+      extinguishCandle: () => {},
+    };
+    for (let i = 0; i < 240; i++) eq.tick(1 / 60, ctx);
+    const reading = eq.use('spiritbox', ctx);
+    return answered || Boolean(reading && !reading.negative);
+  };
+  check(
+    'a client lacking the ghost evidence list never gets a spirit-box answer from the Yurei',
+    !boxAnswers(yureiRt.signals) && boxAnswers(spiritRt.signals),
+    'Yurei silent, spirit-box ghost answers',
+  );
+}
+
+{
+  // Claim c: the Mimic's fake orb makes its full list a superset of Hantu,
+  // Onryo and Kormos. The tells separate them, and the Mimic never leaves
+  // any of those tells itself, even standing in salt or beside a candle.
+  const level = roomLevel('hallway', 20);
+  const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
+  const ghostPos = { x: 0, y: 0, z: 0 };
+  const pile = [{ pos: { x: 0, y: 0, z: 0 }, radius: 1.5 }];
+
+  const tellSignals = (id: string, pulse: string, pulseSeconds = 2) => {
+    const rt = createEvidenceRuntime();
+    pulseEvidence(rt, pulse, pulseSeconds);
+    updateEvidence(rt, def(id), ghostPos, player.pos, level, 1 / 60, [player], pile);
+    return {
+      ball: rt.signals.get('ball') ?? 0,
+      salt: rt.signals.get('salt') ?? 0,
+      candle: rt.signals.get('candle') ?? 0,
+      fingerprints: rt.signals.get('fingerprints') ?? 0,
+    };
+  };
+  const hantu = tellSignals('hantu', 'salt');
+  const onryo = tellSignals('onryo', 'candle');
+  const kormos = tellSignals('kormos', 'fingerprints');
+  const mimic = tellSignals('the_mimic', 'candle');
+  check(
+    'the Mimic leaves none of the Hantu salt, Onryo candle or Kormos fingerprint tells',
+    hantu.salt === 1 &&
+      onryo.candle > 0 &&
+      kormos.fingerprints > 0 &&
+      mimic.ball === 1 &&
+      mimic.salt === 0 &&
+      mimic.candle === 0 &&
+      mimic.fingerprints === 0,
+    `Hantu salt ${hantu.salt}, Onryo candle ${onryo.candle}, Kormos prints ${kormos.fingerprints}; Mimic ball ${mimic.ball}, salt ${mimic.salt}, candle ${mimic.candle}, prints ${mimic.fingerprints}`,
+  );
+
+  const saltRoom = makeLevel(
+    [makeRoom('room', 'hallway', 0, 0, 8)],
+    [],
+    [
+      {
+        id: 'salt-1',
+        kind: 'salt',
+        pos: { x: 1, y: 0, z: 0 },
+        rotY: 0,
+        scale: 1,
+        throwable: false,
+        movable: false,
+      },
+    ],
+  );
+  const saltRig = makeRig(saltRoom, [player]);
+  const eventPool = (id: string): GhostEventKind[] => {
+    const pool: GhostEventKind[] = [];
+    fillEventPool(def(id), saltRig.ctx, ghostPos, pool);
+    return pool;
+  };
+  const hantuPool = eventPool('hantu');
+  const mimicPool = eventPool('the_mimic');
+  check(
+    'the salt-steal tell belongs to the Hantu and never enters the Mimic event pool',
+    hantuPool.includes('saltSteal') && !mimicPool.includes('saltSteal'),
+    `Hantu [${hantuPool.join(', ')}], Mimic [${mimicPool.join(', ')}]`,
+  );
+  const mimicEvidence: readonly string[] = def('the_mimic').evidence;
+  check(
+    'the Mimic evidence names only its own orb, not the Hantu, Onryo or Kormos tells',
+    ['salt', 'candle', 'fingerprints'].every((tell) => !mimicEvidence.includes(tell)) &&
+      def('hantu').evidence.includes('salt') &&
+      def('onryo').evidence.includes('candle') &&
+      def('kormos').evidence.includes('fingerprints'),
+    `Mimic [${mimicEvidence.join(', ')}]`,
+  );
+}
+
+{
   // Tool readings are measured from the investigator holding the tool. A
   // second investigator standing on the ghost does not put a freezing
   // reading in the thermometer of the one ten metres away — and when that
@@ -2773,6 +2984,12 @@ function tellsOf(id: string, level: LevelData, seconds = 20): string[] {
     'a ghost whose evidence does not name the doll never manifests one',
     !noDoll.includes('ghostDoll'),
     noDoll.join(', ') || 'it performed no tell at all',
+  );
+  const mimicCandle = tellsOf('the_mimic', candleRoom());
+  check(
+    'the Mimic never puts a flame out, so the Onryo candle tell stays a separator',
+    !mimicCandle.includes('ghostCandle'),
+    mimicCandle.join(', ') || 'it performed no candle tell',
   );
 }
 

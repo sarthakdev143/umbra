@@ -14,7 +14,11 @@
  */
 
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
-import { identifyGhost } from '../src/game/deduction.js';
+import {
+  consistentGhosts,
+  identifyGhost,
+  narrowGhosts,
+} from '../src/game/deduction.js';
 
 console.log('\nFULL LIST FITS ANOTHER FULL LIST (the board question)');
 let broken = 0;
@@ -179,4 +183,137 @@ if (unnamedByFull.length > 0) {
   console.error('FAIL: not named even by full list: ' + unnamedByFull.join(', '));
   process.exitCode = 1;
 }
+console.log('');
+
+/* ------------------------- the deduction invariants (pinned) ------------ */
+
+/** Logs one pinned invariant the way the census above reports. */
+function invariant(label: string, ok: boolean, detail = ''): void {
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+  if (!ok) {
+    console.error('FAIL: ' + label + (detail ? ' — ' + detail : ''));
+    process.exitCode = 1;
+  }
+}
+
+console.log('\nTHE DEDUCTION INVARIANTS (pinned)');
+const ALL_EVIDENCE = [...new Set(GHOST_ROSTER.flatMap((ghost) => ghost.evidence))];
+
+// (1) A lie on the board never rules out the ghost that is really there: every
+// foreign reading is marked unreliable, and the true ghost still survives both
+// the displayed candidates and the strict consistency list.
+const lieProblems: string[] = [];
+for (const ghost of GHOST_ROSTER) {
+  const board = [
+    ...ghost.evidence.map((evidence) => ({ evidence })),
+    ...ALL_EVIDENCE.filter((e) => !ghost.evidence.includes(e)).map((evidence) => ({
+      evidence,
+      unreliable: true,
+    })),
+  ];
+  if (!narrowGhosts(GHOST_ROSTER, board).some((g) => g.id === ghost.id)) {
+    lieProblems.push(ghost.id + ' ruled out of narrowGhosts');
+  }
+  if (!consistentGhosts(GHOST_ROSTER, board).some((g) => g.id === ghost.id)) {
+    lieProblems.push(ghost.id + ' ruled out of consistentGhosts');
+  }
+}
+invariant(
+  'an unreliable reading never rules the true ghost out of the candidates',
+  lieProblems.length === 0,
+  lieProblems.join('; ') ||
+    'all ' +
+      GHOST_ROSTER.length +
+      ' ghosts survive every foreign reading marked unreliable',
+);
+
+// (3) Every ghost is still a candidate on its true evidence trio and each
+// further true reading only narrows the field: no ghost is ever added back.
+const monotoneProblems: string[] = [];
+for (const ghost of GHOST_ROSTER) {
+  const trio = ghost.evidence.slice(0, 3);
+  const trioIds = new Set(consistentGhosts(GHOST_ROSTER, trio).map((g) => g.id));
+  if (!trioIds.has(ghost.id)) {
+    monotoneProblems.push(ghost.id + ' missing from its own trio');
+  }
+  let previous = new Set(GHOST_ROSTER.map((g) => g.id));
+  for (let i = 0; i < ghost.evidence.length; i++) {
+    const step = ghost.evidence.slice(0, i + 1);
+    const now = new Set(narrowGhosts(GHOST_ROSTER, step).map((g) => g.id));
+    if (!now.has(ghost.id)) {
+      monotoneProblems.push(ghost.id + ' missing after ' + ghost.evidence[i]);
+    }
+    for (const id of now) {
+      if (!previous.has(id)) {
+        monotoneProblems.push(id + ' added back by ' + ghost.evidence[i]);
+      }
+    }
+    previous = now;
+  }
+}
+invariant(
+  'the true evidence trio keeps the true ghost and adding a true reading never adds candidates',
+  monotoneProblems.length === 0,
+  monotoneProblems.join('; ') ||
+    'all ' + GHOST_ROSTER.length + ' ghosts narrow monotonically along their full list',
+);
+
+// (4) Mimic vs Hantu/Onryo/Kormos: the shared canonical trio alone leaves both
+// the true ghost and the Mimic as candidates. The documented tell (salt /
+// candle / fingerprints) separates them, and the Mimic carries none of them.
+const SEPARATORS: ReadonlyArray<readonly [string, string]> = [
+  ['hantu', 'salt'],
+  ['onryo', 'candle'],
+  ['kormos', 'fingerprints'],
+];
+const separatorProblems: string[] = [];
+const mimic = GHOST_ROSTER.find((ghost) => ghost.id === 'the_mimic');
+if (!mimic) separatorProblems.push('the_mimic missing from roster');
+for (const [id, tell] of SEPARATORS) {
+  const ghost = GHOST_ROSTER.find((g) => g.id === id);
+  if (!ghost) {
+    separatorProblems.push(id + ' missing from roster');
+    continue;
+  }
+  const trio = ghost.evidence.slice(0, 3);
+  const trioIds = consistentGhosts(GHOST_ROSTER, trio)
+    .map((g) => g.id)
+    .sort();
+  const expected = ['the_mimic', id].sort();
+  if (trioIds.join(',') !== expected.join(',')) {
+    separatorProblems.push(
+      id +
+        ' trio fits [' +
+        trioIds.join(', ') +
+        '], expected [' +
+        expected.join(', ') +
+        ']',
+    );
+  }
+  if (!ghost.evidence.includes(tell) || trio.includes(tell)) {
+    separatorProblems.push(
+      id + ' does not list ' + tell + ' as a tell beyond the trio',
+    );
+  }
+  const separated = consistentGhosts(GHOST_ROSTER, [...trio, tell]).map((g) => g.id);
+  if (separated.join(',') !== id) {
+    separatorProblems.push(
+      id + ' + ' + tell + ' leaves [' + separated.join(', ') + '], expected only ' + id,
+    );
+  }
+  if (mimic) {
+    if (mimic.evidence.includes(tell)) {
+      separatorProblems.push('the Mimic carries the ' + tell + ' tell itself');
+    }
+    if (!trio.every((e) => mimic.evidence.includes(e))) {
+      separatorProblems.push('the Mimic is not a superset of ' + id + "'s trio");
+    }
+  }
+}
+invariant(
+  'the Mimic is separated from Hantu, Onryo and Kormos only by their salt, candle and fingerprints tells',
+  separatorProblems.length === 0,
+  separatorProblems.join('; ') ||
+    'each trio fits exactly {ghost, the_mimic} and its tell names only the ghost',
+);
 console.log('');
