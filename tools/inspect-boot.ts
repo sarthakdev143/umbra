@@ -153,6 +153,19 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(witnessPropsSrc),
 );
 
+/* ---------------------------------- the extracted world-event seam stays out */
+
+const worldEvents = await import('../src/game/world-events.js');
+const worldEventsSrc = readFileSync(repoPath('src', 'game', 'world-events.ts'), 'utf8');
+check(
+  'the world-event seam is its own module, imported by the host, with no path back',
+  typeof worldEvents.handleWorldEvents === 'function' &&
+    /from ['"]\.\/game\/world-events(?:\.js)?['"]/.test(source) &&
+    !/function handleWorldEvents\b/.test(source) &&
+    !/\bsealedToastAt\b/.test(source) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(worldEventsSrc),
+);
+
 /** Every method the host calls on a system, read out of the host's own source. */
 function callsOn(field: string): Set<string> {
   const out = new Set<string>();

@@ -38,12 +38,8 @@ import {
   usefulEvidence,
 } from './game/deduction';
 import { DEFAULT_LOADOUT } from './game/equipment';
-import {
-  breakSaltDecal,
-  clearSaltDecals,
-  pourSaltDecal,
-  spawnEvidenceDecal,
-} from './game/evidence-decals';
+import { clearSaltDecals, spawnEvidenceDecal } from './game/evidence-decals';
+import { handleWorldEvents } from './game/world-events';
 import { clearHeldTool, syncHeldTool } from './game/held-tool';
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
@@ -66,11 +62,9 @@ import { getTool } from './game/data/equipment.js';
 import { applyUpgrades, createEquipmentSystem } from './game/equipment/index.js';
 import { lightLevelAt } from './game/sanity.js';
 import {
-  DOOR_SLAM_SECONDS,
   doorTargetOpen,
   nearestDoorAt,
   snapDoor,
-  swingDoor,
   toggleDoor,
   updateDoors,
 } from './game/level/doors.js';
@@ -1577,7 +1571,17 @@ function startSession(transport: Transport): void {
         if (G.pendingEvents.length < 64) G.pendingEvents.push(event);
         // The event was raised on this machine, so it is shown here rather than
         // waiting for the snapshot to come back around.
-        handleWorldEvents([event]);
+        handleWorldEvents(
+          {
+            scene: G.render?.scene,
+            liveProps: G.liveProps,
+            doors: G.level?.doors,
+            selfId: G.selfId,
+            throwProp,
+            toast: (text) => G.ui?.toast(text),
+          },
+          [event],
+        );
         // Somebody died. This is how the ghost says so.
         //
         // The snapshot carries the dead flag of the player who is reading that
@@ -2057,7 +2061,17 @@ function startSession(transport: Transport): void {
           for (const ev of events) {
             if (G.pendingEvents.length < 64) G.pendingEvents.push(ev);
           }
-          handleWorldEvents(events);
+          handleWorldEvents(
+            {
+              scene: G.render?.scene,
+              liveProps: G.liveProps,
+              doors: G.level?.doors,
+              selfId: G.selfId,
+              throwProp,
+              toast: (text) => G.ui?.toast(text),
+            },
+            events,
+          );
         }
         for (const p of players) {
           // Bots arrive through the snapshot rather than through peer state.
@@ -5462,56 +5476,6 @@ function throwProp(ev: WorldEvent): void {
   const to = target?.pos ?? ev.pos;
   if (!to) return;
   thrown.throwAt(scene, propId, to);
-}
-
-/**
- * Play the sounds carried by world events and keep the ambience bed in sync.
- */
-/** Last sealed-relic toast, ms; KeyE mashing must not spam the refusal. */
-let sealedToastAt = 0;
-
-function handleWorldEvents(events: WorldEvent[]): void {
-  // The audio director owns the sounds: it maps every world event to a sound
-  // and plays it where it happened. This path used to play them as well, so
-  // every door and every heartbeat was heard twice, and the two copies were
-  // not even the same sound. What is left here is the part that is not a
-  // sound: the prop that leaves the room and the door the ghost moved.
-  for (const ev of events) {
-    if (ev.kind === 'saltScatter' && ev.pos) {
-      // A pile poured: the salt decal lands where it was poured.
-      pourSaltDecal({ scene: G.render?.scene, liveProps: G.liveProps }, ev.pos);
-    } else if (ev.kind === 'saltBreak' && ev.pos) {
-      // The ghost walked through: the pile breaks into a disturbed mark.
-      breakSaltDecal({ scene: G.render?.scene, liveProps: G.liveProps }, ev.pos);
-    } else if (ev.kind === 'objectThrow') throwProp(ev);
-    else if (
-      ev.kind === 'door' &&
-      typeof ev.id === 'string' &&
-      typeof ev.data?.open === 'boolean'
-    ) {
-      const door = G.level?.doors.find((d) => d.id === ev.id);
-      if (door)
-        swingDoor(
-          door,
-          ev.data.open,
-          ev.data.slam === true ? DOOR_SLAM_SECONDS : undefined,
-        );
-    } else if (ev.kind === 'objectiveSealed') {
-      // The relic refused a pickup: tell the player who tried, and only
-      // them. The event carries its attempter; one relayed or unstamped
-      // is treated as local (the objective system always stamps playerId,
-      // so unstamped means raised here). Bots never attempt pickups, so
-      // no bot refusal can toast on the host screen. Throttled to 4 s:
-      // ui.toast replaces its own text and resets its 2.4 s timer, so
-      // mashing KeyE would otherwise keep the refusal up forever.
-      const who = ev.data?.playerId;
-      const now = performance.now();
-      if ((who === undefined || who === G.selfId) && now - sealedToastAt > 4000) {
-        sealedToastAt = now;
-        G.ui?.toast(t('objective.relic.sealed'));
-      }
-    }
-  }
 }
 
 function handleActions(dt: number): void {
