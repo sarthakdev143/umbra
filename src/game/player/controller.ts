@@ -83,9 +83,12 @@ export class PlayerController {
   private breathPhase = 0;
   /** Whether the last sweep ended on ground; the vertical velocity reads it. */
   private grounded = false;
-  /** Eye height, eased between standing and crouching so the view does not snap. */
-  private eyeHeight: number = CONFIG.world.playerHeight;
-  /** Live capsule half-height, eased with the crouch like the eye height. */
+  /**
+   * Live capsule half-height, eased between crouch and standing. The eye
+   * height is derived from it (one scalar), so the two cannot drift apart —
+   * including while death holds the capsule frozen and crouch input is still
+   * sampled.
+   */
   private capsuleHalfHeight: number = CAPSULE_HALF_HEIGHT;
   /** True while a low obstruction is holding the stand-up down. */
   private headBlocked = false;
@@ -160,8 +163,9 @@ export class PlayerController {
   /** Put the camera where updateCamera would put it for this body position. */
   private snapCamera(pos: { x: number; y: number; z: number }): void {
     const cam = this.render.camera;
-    const footOffset = this.capsuleHalfHeight + CONFIG.world.playerRadius;
-    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
+    // Eye height is derived from the eased capsule half-height, so the eye
+    // and the collider always move together.
+    const height = this.capsuleHalfHeight + CONFIG.world.eyeOffset;
     cam.position.set(pos.x, pos.y + height, pos.z);
     cam.rotation.set(0, 0, 0);
     cam.rotateY(this.yaw + this.sway.x);
@@ -334,19 +338,12 @@ export class PlayerController {
 
     const pos = this.body.translation();
     // The eye follows the held capsule, not just the crouch input: while
-    // a low ceiling holds the stand-up down, the eye stays down with it
-    // instead of rising into the obstruction the body cannot enter.
-    const eyeTarget =
-      this.crouch || this.headBlocked
-        ? CONFIG.world.playerCrouchHeight
-        : CONFIG.world.playerHeight;
-    this.eyeHeight += (eyeTarget - this.eyeHeight) * Math.min(1, dt * 10);
-
-    // The rigid body's origin is the CENTRE of the capsule, so the feet sit a
-    // capsule-height below it. The camera must be measured from the feet, or the
-    // investigator's head ends up a metre too high — level with the ceiling.
-    const footOffset = this.capsuleHalfHeight + CONFIG.world.playerRadius;
-    const height = this.eyeHeight + CONFIG.world.eyeOffset - footOffset;
+    // a low ceiling holds the stand-up down, the capsule half-height stays
+    // crouched and the eye stays down with it instead of rising into the
+    // obstruction the body cannot enter. The rigid body's origin is the
+    // CENTRE of the capsule, so the feet sit a capsule-height below it and
+    // the camera is measured from the feet.
+    const height = this.capsuleHalfHeight + CONFIG.world.eyeOffset;
 
     cam.position.set(pos.x + bobX, pos.y + height + bobY, pos.z);
     cam.rotation.set(0, 0, 0);

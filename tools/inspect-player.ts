@@ -129,6 +129,28 @@ console.log('\nThe fall: vertical motion through the sweep.');
   );
 }
 
+// There is no terminal velocity below the rescue rule: a fall from 30 m
+// reaches ~24 m/s, ~0.4 m in one 1/60 s tick — four times the 10 cm slab.
+// The vertical sweep must stop that fall on the slab, not step over it.
+{
+  const rig = await makeRig(FOOT_REST + 30);
+  inputState.crouch = false;
+  let minY = Infinity;
+  let maxSpeed = 0;
+  let prevY = rig.player.position.y;
+  rig.drive(4, (p) => {
+    minY = Math.min(minY, p.position.y);
+    maxSpeed = Math.max(maxSpeed, Math.abs(p.position.y - prevY) / DT);
+    prevY = p.position.y;
+  });
+  const restY = rig.player.position.y;
+  check(
+    'a terminal-speed fall is swept and stopped by a thin floor',
+    maxSpeed > 20 && minY >= FOOT_REST - 0.05 && Math.abs(restY - FOOT_REST) < 0.06,
+    `peak ${maxSpeed.toFixed(1)} m/s, lowest ${minY.toFixed(3)}, rest ${restY.toFixed(3)} (floor rest ${FOOT_REST.toFixed(2)})`,
+  );
+}
+
 /* ------------------------------------------------------------ the corpse */
 
 console.log('\nThe corpse: death stops the fall where it happens.');
@@ -150,13 +172,74 @@ console.log('\nThe corpse: death stops the fall where it happens.');
   );
 }
 
+// Permadeath never respawns, so the corpse must also stay clear of the
+// fall-rescue rule in main.ts (below floor - 1.2 or spawn - 3 triggers
+// placeAt) for a full 8 s contract window. Runs the rescue rule here so a
+// regression that lets the body sink fails as a rescue count, not silence.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  rig.player.dead = true;
+  const startY = rig.player.position.y;
+  const spawn = { x: 0, y: FOOT_REST, z: 0 };
+  let rescues = 0;
+  let maxDrift = 0;
+  rig.drive(8, (p) => {
+    if (p.position.y < FLOOR_TOP - 1.2 || p.position.y < spawn.y - 3) {
+      rescues++;
+      p.placeAt(spawn);
+    }
+    maxDrift = Math.max(maxDrift, Math.abs(p.position.y - startY));
+  });
+  check(
+    'a corpse at rest survives 8 s of permadeath with no rescue loop',
+    rescues === 0 && maxDrift < 0.002,
+    `rescues ${rescues}, drift ${maxDrift.toFixed(4)}m from ${startY.toFixed(3)} in 8s`,
+  );
+}
+
+// Even a corpse that has already fallen out of the world (killed below the
+// rescue line) is rescued at most once, then rests at the spawn for the rest
+// of the 8 s — never a one-rescue-per-frame loop.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  rig.drive(0.3);
+  rig.player.dead = true;
+  rig.player.placeAt({ x: 0, y: -5, z: 0 });
+  const spawn = { x: 0, y: FOOT_REST, z: 0 };
+  let rescues = 0;
+  let settledY = NaN;
+  let maxDriftAfter = 0;
+  rig.drive(8, (p) => {
+    if (p.position.y < FLOOR_TOP - 1.2 || p.position.y < spawn.y - 3) {
+      rescues++;
+      p.placeAt(spawn);
+    }
+    if (rescues > 0) {
+      if (Number.isNaN(settledY)) settledY = p.position.y;
+      maxDriftAfter = Math.max(maxDriftAfter, Math.abs(p.position.y - settledY));
+    }
+  });
+  check(
+    'a corpse rescued once from below the floor stays there without repeating',
+    rescues === 1 &&
+      maxDriftAfter < 0.002 &&
+      Math.abs(rig.player.position.y - FOOT_REST) < 0.06,
+    `rescues ${rescues} in 8s, drift after rescue ${maxDriftAfter.toFixed(4)}m, y ${rig.player.position.y.toFixed(3)}`,
+  );
+}
+
 /* ------------------------------------------------------------ the crouch */
 
 console.log('\nThe crouch: collider and eye height together.');
 
 // Crouching shrinks the capsule (doorways and low cover stop being lies)
 // and the eye eases down to match instead of snapping in one frame. The
-// feet stay planted on the floor through the whole motion.
+// feet stay planted on the floor through the whole motion. The eye height
+// is one derived scalar from the eased capsule half-height, so the two
+// move together in both directions and cannot drift apart.
 {
   const rig = await makeRig(FOOT_REST);
   inputState.crouch = false;
@@ -164,14 +247,31 @@ console.log('\nThe crouch: collider and eye height together.');
   const standingHalf = capsuleHalfHeight(rig.player);
   const standingEye = rig.camera.position.y;
 
+  let maxEyeSyncError = 0;
+  let maxFeetError = 0;
+  let prevY = rig.player.position.y;
+  const sample = (): void => {
+    const half = capsuleHalfHeight(rig.player);
+    // updateCamera runs before the physics step and reads the previous
+    // frame's centre: cam.y = prevCentre + eyeHeight + eyeOffset - foot.
+    const expectedCamY = prevY + half + CONFIG.world.eyeOffset;
+    maxEyeSyncError = Math.max(
+      maxEyeSyncError,
+      Math.abs(rig.camera.position.y - expectedCamY),
+    );
+    const restY = FLOOR_TOP + half + CONFIG.world.playerRadius;
+    maxFeetError = Math.max(maxFeetError, Math.abs(rig.player.position.y - restY));
+  };
+
   inputState.crouch = true;
   const eyePath: number[] = [rig.camera.position.y];
   const centrePath: number[] = [rig.player.position.y];
   rig.drive(1, (p) => {
+    sample();
+    prevY = p.position.y;
     eyePath.push(rig.camera.position.y);
     centrePath.push(p.position.y);
   });
-  inputState.crouch = false;
 
   const crouchedHalf = capsuleHalfHeight(rig.player);
   let maxFrameJump = 0;
@@ -207,8 +307,68 @@ console.log('\nThe crouch: collider and eye height together.');
   const crouchRest = FLOOR_TOP + crouchedHalf + CONFIG.world.playerRadius;
   check(
     'the feet stay planted through the crouch resize',
-    Math.abs(rig.player.position.y - crouchRest) < 0.06,
-    `centre y ${rig.player.position.y.toFixed(3)} against crouched rest ${crouchRest.toFixed(2)}`,
+    Math.abs(rig.player.position.y - crouchRest) < 0.06 && maxFeetError < 0.02,
+    `centre y ${rig.player.position.y.toFixed(3)} against crouched rest ${crouchRest.toFixed(2)}, worst frame error ${maxFeetError.toFixed(4)}m`,
+  );
+  check(
+    'the eye height stays derived from the capsule height through crouch',
+    maxEyeSyncError < 0.005,
+    `worst eye-height derivation error ${maxEyeSyncError.toFixed(4)}m`,
+  );
+
+  // Stand back up: the same scalar eases both ways, the feet stay down and
+  // the eye returns to standing without a step.
+  inputState.crouch = false;
+  let maxStandJump = 0;
+  let maxStandDrop = 0;
+  let prevEye = rig.camera.position.y;
+  rig.drive(1, (p) => {
+    sample();
+    prevY = p.position.y;
+    const d = rig.camera.position.y - prevEye;
+    maxStandJump = Math.max(maxStandJump, Math.abs(d));
+    maxStandDrop = Math.max(maxStandDrop, -d);
+    prevEye = rig.camera.position.y;
+  });
+  const stoodHalf = capsuleHalfHeight(rig.player);
+  check(
+    'standing back up eases the eye and restores the capsule with no snap',
+    Math.abs(stoodHalf - standingHalf) < 0.02 &&
+      Math.abs(rig.camera.position.y - standingEye) < 0.03 &&
+      maxStandJump < 0.16 &&
+      maxStandDrop < 0.01 &&
+      maxFeetError < 0.02 &&
+      maxEyeSyncError < 0.005,
+    `half-height ${stoodHalf.toFixed(3)}, eye ${rig.camera.position.y.toFixed(3)} (standing ${standingEye.toFixed(3)}), largest frame ${maxStandJump.toFixed(3)}m, largest drop ${maxStandDrop.toFixed(3)}m, worst feet ${maxFeetError.toFixed(4)}m, worst sync ${maxEyeSyncError.toFixed(4)}m`,
+  );
+}
+
+/* ------------------------------------------------------ the dead crouch */
+
+console.log('\nThe dead crouch: input while dead cannot drift the eye.');
+
+// Crouch input is still sampled while dead (the capsule is frozen). The eye
+// must not ease to the crouched height on its own: otherwise respawning
+// standing snaps the eye to the crouched height and pops back up.
+{
+  const rig = await makeRig(FOOT_REST);
+  inputState.crouch = false;
+  rig.drive(0.5);
+  rig.player.dead = true;
+  inputState.crouch = true;
+  rig.drive(1);
+  inputState.crouch = false;
+  rig.player.dead = false;
+  rig.player.placeAt({ x: 0, y: FOOT_REST, z: 0 });
+  const expectedEye =
+    FOOT_REST + CONFIG.world.playerHeight + CONFIG.world.eyeOffset - PLAYER_FOOT_OFFSET;
+  const snapEye = rig.camera.position.y;
+  rig.drive(0.25);
+  const laterEye = rig.camera.position.y;
+  check(
+    'crouch input while dead cannot drift the eye from the capsule',
+    Math.abs(snapEye - expectedEye) < 0.02 && Math.abs(laterEye - expectedEye) < 0.02,
+    `eye after respawn ${snapEye.toFixed(3)}, after 0.25s ${laterEye.toFixed(3)} (standing ${expectedEye.toFixed(3)})`,
   );
 }
 
