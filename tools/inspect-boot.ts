@@ -1921,6 +1921,154 @@ check(
     isolatedWarns,
 );
 
+/* ------------------------------------- the presence seam stays out */
+
+const presence = await import('../src/game/presence.js');
+const presenceSrc = readFileSync(repoPath('src', 'game', 'presence.ts'), 'utf8');
+const peerLeaveAt = presenceSrc.indexOf("transport.on('peer-leave'");
+const hostLeftErrorAt = presenceSrc.indexOf("setLobbyError(t('toast.hostLeft'))");
+const rosterDeleteAt = presenceSrc.indexOf('delete session.match.players[id]');
+const publishAfterDelete =
+  rosterDeleteAt >= 0
+    ? presenceSrc.indexOf('session.publishState()', rosterDeleteAt)
+    : -1;
+const refreshAfterPublish =
+  publishAfterDelete >= 0
+    ? presenceSrc.indexOf('view.refreshLobby()', publishAfterDelete)
+    : -1;
+check(
+  'the presence seam is its own module, imported by the host, with no path back',
+  typeof presence.registerPresence === 'function' &&
+    typeof presence.createRoom === 'function' &&
+    typeof presence.joinRoom === 'function' &&
+    /from ['"]\.\/game\/presence(?:\.js)?['"]/.test(source) &&
+    /registerPresence\(transport, presenceView\)/.test(source) &&
+    /createRoom\(presenceView, (?:false|true)\)/.test(source) &&
+    /joinRoom\(presenceView, (?:code|room)\)/.test(source) &&
+    !/function (?:createRoom|joinRoom|registerPresence)\b/.test(source) &&
+    !/\bG\./.test(presenceSrc) &&
+    presenceSrc.includes('POSE_KEY') &&
+    presenceSrc.includes("'peer-join'") &&
+    presenceSrc.includes("'self-change'") &&
+    presenceSrc.includes("'peer-leave'") &&
+    presenceSrc.includes("t('common.player.defaultName')") &&
+    presenceSrc.includes("t('toast.hostLeft')") &&
+    presenceSrc.includes('makeRoomCode()') &&
+    peerLeaveAt >= 0 &&
+    hostLeftErrorAt > peerLeaveAt &&
+    rosterDeleteAt > hostLeftErrorAt &&
+    publishAfterDelete > rosterDeleteAt &&
+    refreshAfterPublish > publishAfterDelete &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(presenceSrc),
+);
+
+{
+  type PresenceView = Parameters<typeof presence.registerPresence>[1];
+  const handlers: Record<string, (id: string) => void> = {};
+  const calls: string[] = [];
+  const sent: string[] = [];
+  const fake = {
+    isHost: true,
+    selfId: 'host',
+    send: (target: string, msg: { t: string }) =>
+      sent.push(msg.t + '@' + target + ':' + (msg as { name?: string }).name),
+    on: (type: string, cb: (payload: { id: string }) => void) => {
+      handlers[type] = (id: string) => cb({ id });
+      return () => undefined;
+    },
+    onUserValue: (key: string, cb: (id: string) => void) => {
+      handlers['value:' + key] = (id: string) => cb(id);
+      return () => undefined;
+    },
+  };
+  const transport = fake as unknown as Parameters<typeof presence.registerPresence>[0];
+  const players: Record<
+    string,
+    {
+      id: string;
+      name: string;
+      color: string;
+      isHost: boolean;
+      isBot: boolean;
+      ready: boolean;
+    }
+  > = {};
+  const avatars = new Map<string, { dispose(): void }>([
+    ['old', { dispose: () => calls.push('dispose:old') }],
+  ]);
+  const removeAvatar = avatars.delete.bind(avatars);
+  avatars.delete = (id) => {
+    calls.push('delete:' + id);
+    return removeAvatar(id);
+  };
+  let selfId = 'host';
+  const view: PresenceView = {
+    session: () => ({
+      match: { players },
+      publishState: () => calls.push('publish'),
+    }),
+    selfId: () => selfId,
+    setSelfId: (id) => {
+      selfId = id;
+      calls.push('self:' + id);
+    },
+    identity: () => ({ name: 'N', color: '#fff' }),
+    phase: () => 'lobby',
+    transport: () => fake,
+    avatars: () => avatars as unknown as ReturnType<PresenceView['avatars']>,
+    ui: () => ({
+      setBusy: () => undefined,
+      toast: () => undefined,
+      setLobbyError: () => calls.push('lobbyError'),
+      setJoinError: () => undefined,
+    }),
+    refreshLobby: () => calls.push('refreshLobby'),
+    takeOver: (id) => calls.push('takeOver:' + id),
+    dropRemoteCrucifix: (id) => calls.push('drop:' + id),
+    ensureAvatar: (id) => calls.push('avatar:' + id),
+    openRoom: () => Promise.resolve(transport),
+    joinTransport: () => Promise.resolve(transport),
+    attach: () => undefined,
+  };
+  players.old = {
+    id: 'old',
+    name: 'Old',
+    color: '#000',
+    isHost: true,
+    isBot: false,
+    ready: true,
+  };
+  presence.registerPresence(transport, view);
+  const hostRegistered =
+    players.host?.isHost === true &&
+    players.host.ready === true &&
+    sent.join('|') === 'hello@all:N' &&
+    calls.join('|') === 'publish|refreshLobby';
+  calls.length = 0;
+  handlers['self-change']('new-id');
+  const selfChanged = selfId === 'new-id' && calls.join('|') === 'self:new-id';
+  calls.length = 0;
+  avatars.set('old', { dispose: () => calls.push('dispose:old') });
+  players.old = {
+    id: 'old',
+    name: 'Old',
+    color: '#000',
+    isHost: true,
+    isBot: false,
+    ready: true,
+  };
+  handlers['peer-leave']('old');
+  check(
+    'presence registers the host, follows self-change and keeps peer-leave order',
+    hostRegistered &&
+      selfChanged &&
+      calls.join('|') ===
+        'dispose:old|delete:old|drop:old|lobbyError|publish|refreshLobby' &&
+      !('old' in players),
+    calls.join('|') || 'no calls',
+  );
+}
+
 /* ------------------------------------- the lobby-refresh seam stays out */
 
 const lobbyRefresh = await import('../src/game/lobby-refresh.js');
@@ -1928,7 +2076,6 @@ const lobbyRefreshSrc = readFileSync(
   repoPath('src', 'game', 'lobby-refresh.ts'),
   'utf8',
 );
-const hostLeftErrorAt = source.indexOf("setLobbyError(t('toast.hostLeft'))");
 check(
   'the lobby-refresh seam is its own module, imported by the host, with no path back',
   typeof lobbyRefresh.refreshLobby === 'function' &&
@@ -1937,9 +2084,7 @@ check(
     !/function (?:refreshLobby|refreshObjectiveOptions|refreshTierOptions|listMaps)\b/.test(
       source,
     ) &&
-    /setLobbyError\(t\('toast\.hostLeft'\)\)[\s\S]*refreshLobby\(lobbyRefreshView\)/.test(
-      source,
-    ) &&
+    /setLobbyError\(t\('toast\.hostLeft'\)\)[\s\S]*refreshLobby\(/.test(presenceSrc) &&
     hostLeftErrorAt >= 0 &&
     !/\bG\./.test(lobbyRefreshSrc) &&
     lobbyRefreshSrc.includes('objectivePool(view.difficulty())') &&

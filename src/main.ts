@@ -7,7 +7,7 @@ import { InputManager } from './game/input';
 import { UIController, type Settings } from './ui/ui';
 import { FloorPlanMap } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
-import { makeRoomCode, type Transport } from './net/protocol';
+import type { Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import type { PlayerController } from './game/player/controller';
 import type { RemoteAvatar } from './game/player/avatar';
@@ -79,7 +79,6 @@ import {
   type DeathThrowView,
 } from './game/death-throw';
 import {
-  POSE_KEY,
   publishPose,
   rescueFallenPlayer,
   type PosePublishView,
@@ -113,6 +112,12 @@ import { sessionActsCallbacks, type SessionActsView } from './game/session-acts'
 import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
 import { sessionHostCallbacks } from './game/session-host';
 import { makeTransport, type StartSessionView } from './game/start-session';
+import {
+  createRoom,
+  joinRoom,
+  registerPresence,
+  type PresenceView,
+} from './game/presence';
 import { t } from './game/text';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
@@ -937,10 +942,10 @@ let ready = false;
 
 async function boot(): Promise<void> {
   const ui = new UIController({
-    onCreateRoom: () => void createRoom(false),
-    onSolo: () => void createRoom(true),
+    onCreateRoom: () => void createRoom(presenceView, false),
+    onSolo: () => void createRoom(presenceView, true),
     onOpenCareer: () => openCareer(persistenceView),
-    onJoinRoom: (code) => void joinRoom(code),
+    onJoinRoom: (code) => void joinRoom(presenceView, code),
     onStart: () => void startMatch(),
     onLeave: () => leaveRoom(G, teardownCallbacks),
     onReturnToTruck: () => returnToTruck(G, teardownCallbacks),
@@ -1122,7 +1127,7 @@ async function boot(): Promise<void> {
   const room = params.get('room');
   if (room) {
     ui.toast(t('toast.joiningRoom'));
-    await joinRoom(room);
+    await joinRoom(presenceView, room);
   }
 
   requestAnimationFrame(frame);
@@ -1226,41 +1231,32 @@ const startSessionView: StartSessionView = {
   relay: () => new URLSearchParams(location.search).get('relay'),
 };
 
-async function createRoom(solo: boolean): Promise<void> {
-  const base = makeRoomCode();
-  G.ui?.setBusy(true);
-  try {
-    const transport = await makeTransport(startSessionView, base, true);
+/** The host state and callbacks room entry and presence read or call. */
+const presenceView: PresenceView = {
+  session: () => G.session,
+  selfId: () => G.selfId,
+  setSelfId: (id) => {
+    G.selfId = id;
+  },
+  identity: () => ({ name: G.name, color: G.color }),
+  phase: () => G.phase,
+  transport: () => G.transport,
+  avatars: () => G.avatars,
+  ui: () => G.ui,
+  refreshLobby: () => refreshLobby(lobbyRefreshView),
+  takeOver: (id) => takeOverContract(G, takeoverCallbacks, id),
+  dropRemoteCrucifix,
+  ensureAvatar: (id) => {
+    ensureAvatar(remoteAvatarsView, id);
+  },
+  openRoom: (base) => makeTransport(startSessionView, base, true),
+  joinTransport: (code) => makeTransport(startSessionView, code, false),
+  attach: (transport) => {
     G.transport = transport;
     G.selfId = transport.selfId;
     startSession(transport);
-    G.ui?.setBusy(false);
-    G.ui?.toast(solo ? t('toast.soloStarted') : t('toast.roomCreated'));
-  } catch (err) {
-    console.error('[main] create room failed', err);
-    G.ui?.setBusy(false);
-    G.ui?.toast(t('toast.couldNotCreateRoom'));
-  }
-}
-
-async function joinRoom(code: string): Promise<void> {
-  try {
-    const transport = await makeTransport(startSessionView, code, false);
-    G.transport = transport;
-    G.selfId = transport.selfId;
-    startSession(transport);
-    G.ui?.setBusy(false);
-  } catch (err) {
-    console.error('[main] join failed', err);
-    const message =
-      err instanceof Error && err.message
-        ? err.message
-        : t('menu.join.error.unreachable');
-    G.ui?.setJoinError(message);
-    G.ui?.setBusy(false);
-    G.ui?.toast(t('toast.couldNotJoinRoom'));
-  }
-}
+  },
+};
 
 function startSession(transport: Transport): void {
   // A connection that dies has to say so.
@@ -1540,76 +1536,7 @@ function startSession(transport: Transport): void {
   // and plays the wrong rules.
   G.session?.setDifficulty(G.difficulty);
 
-  transport.on('peer-join', ({ id }) => {
-    transport.send(id, { t: 'hello', name: G.name, color: G.color });
-    if (G.session && transport.isHost) {
-      G.session.match.players[id] = {
-        id,
-        name: t('common.player.defaultName'),
-        color: '#8fa3b8',
-        isHost: false,
-        isBot: false,
-        ready: false,
-      };
-      G.session.publishState();
-    }
-  });
-  transport.on('self-change', ({ id }) => {
-    // The relay can count this machine as gone and give it a new id. The
-    // wallet, the journal and the split are all keyed by that id, so the
-    // game has to know the new one.
-    G.selfId = id;
-  });
-  transport.on('peer-leave', ({ id }) => {
-    G.avatars.get(id)?.dispose();
-    G.avatars.delete(id);
-    // The investigator is gone, and so is the crucifix they were holding.
-    dropRemoteCrucifix(id);
-
-    // The host owns the simulation. When the host leaves, the room's next
-    // peer takes the room over and the contract carries on: the ghost, the
-    // journal and the objective all move to the new host. The contract used
-    // to end there, which is a fine thing for a game and a poor thing for a
-    // night four people were in the middle of.
-    const wasHost = G.session?.match.players[id]?.isHost;
-    if (wasHost && G.phase === 'in_game') {
-      if (G.transport?.isHost) takeOverContract(G, takeoverCallbacks, id);
-      else G.ui?.toast(t('toast.hostLeft'));
-    } else if (wasHost) {
-      // The host left before the night began. Nobody is left who can start
-      // the contract as the room was set up, and the player has to be told:
-      // the room used to sit there with no way to begin and no reason why.
-      // The next peer takes the room over, so the host-left line is also the
-      // hand-over told in the lobby.
-      G.ui?.setLobbyError(t('toast.hostLeft'));
-    }
-    // Drop the investigator from the roster so the lobby stays accurate.
-    if (G.session && G.session.match.players[id]) {
-      delete G.session.match.players[id];
-      G.session.publishState();
-    }
-    refreshLobby(lobbyRefreshView);
-  });
-  transport.onUserValue(POSE_KEY, (id) => {
-    if (id === G.selfId) return;
-    ensureAvatar(remoteAvatarsView, id);
-  });
-
-  // The host is an investigator too: register it in the room straight away.
-  if (transport.isHost && G.session) {
-    G.session.match.players[G.selfId] = {
-      id: G.selfId,
-      name: G.name || t('common.player.defaultName'),
-      color: G.color,
-      isHost: true,
-      isBot: false,
-      ready: true,
-    };
-    G.session.publishState();
-  }
-
-  transport.send('all', { t: 'hello', name: G.name, color: G.color });
-  refreshLobby(lobbyRefreshView);
+  registerPresence(transport, presenceView);
 }
 
 /**
