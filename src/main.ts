@@ -66,6 +66,7 @@ import {
 import { t } from './game/text';
 import { loreFor } from './game/data/lore';
 import type { SpawnableProp } from './game/props';
+import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
 import {
   spawnWitnessProp,
   updateWitnessProps,
@@ -2156,7 +2157,7 @@ function startSession(transport: Transport): void {
     // night four people were in the middle of.
     const wasHost = G.session?.match.players[id]?.isHost;
     if (wasHost && G.phase === 'in_game') {
-      if (G.transport?.isHost) takeOverContract(id);
+      if (G.transport?.isHost) takeOverContract(G, takeoverCallbacks, id);
       else G.ui?.toast(t('toast.hostLeft'));
     } else if (wasHost) {
       // The host left before the night began. Nobody is left who can start
@@ -2492,7 +2493,7 @@ async function startMatch(): Promise<void> {
     }
     const base = roster[Math.floor(Math.random() * roster.length)];
     // The difficulty profile scales how the ghost behaves.
-    def = ghostDef(base);
+    def = ghostDef(G, base);
     G.session.match.ghostId = def.id;
   } catch (err) {
     console.warn('[main] ghost unavailable', err);
@@ -3605,6 +3606,15 @@ const ghostView: GhostContextView = {
   },
 };
 
+/**
+ * The host handover seam: the tier refresh and the ghost context are built
+ * here and handed over, so the takeover module owns the adoption order.
+ */
+const takeoverCallbacks: TakeoverCallbacks = {
+  applyDifficultyProfile: () => applyDifficultyProfile(),
+  ghostContext: () => ghostContext(ghostView),
+};
+
 /* ------------------------------------------------------------------ loop */
 
 let poseAccum = 0;
@@ -4610,161 +4620,6 @@ function cameraCanSeeGhost(): boolean {
     return G.ghostFactory?.isVisibleToCamera?.(G.ghost) ?? true;
   }
   return G.ghostState?.cameraVisible ?? true;
-}
-
-/**
- * The ghost's definition for this contract: the roster entry with the tier
- * applied to it.
- *
- * The difficulty profile scales how the ghost behaves - how fast it roams, how
- * eagerly it hunts, the sanity it hunts at, how often it comes on its own and
- * the tier it plays by - and the same definition is built again when a room
- * changes hands, so the ghost that takes over is the ghost that was there.
- */
-function ghostDef(base: GhostDefLike): GhostDefLike {
-  const profile = G.profile;
-  return {
-    ...base,
-    speed: base.speed * (profile?.ghostSpeed ?? 1),
-    aggression: Math.min(1, base.aggression * (profile?.aggression ?? 1)),
-    // The roster threshold passes through untouched: the ghost brain adds
-    // the tier bonus itself, on every threshold path, so conditional
-    // ghosts cannot silently ignore the tier.
-    huntSanityThreshold: base.huntSanityThreshold,
-    // How often the ghost is allowed to come for somebody on its own, when
-    // the team has not yet broken.
-    huntFrequency: profile?.huntFrequency ?? 0.6,
-    // The tier the contract is played on, so the ghost plays by it: how
-    // often it works the world over, how fast it bleeds the nerve, and
-    // whether it ever stops hunting.
-    tier: currentTier(),
-  };
-}
-
-/**
- * Take the contract over from a host that has left.
- *
- * The room's next peer owns the room now, and the contract goes with it: the
- * same ghost, the same tier, the same journal and the same objective, and the
- * ghost carries on from where it was standing.
- */
-function takeOverContract(whoLeft: string): void {
-  const session = G.session;
-  if (!session) return;
-  const me = session.match.players[G.selfId];
-  if (me) me.isHost = true;
-  delete session.match.players[whoLeft];
-  // The tier goes with the room: the new owner plays the tier the night was
-  // started on, whatever its own lobby said. The tier is in the state the
-  // room published, so the new owner reads it off there.
-  const tier = session.match.difficulty;
-  if (
-    (tier === 'easy' ||
-      tier === 'medium' ||
-      tier === 'insane' ||
-      tier === 'challenge') &&
-    tier !== G.difficulty
-  ) {
-    G.difficulty = tier;
-    applyDifficultyProfile();
-  }
-  takeOverGhost();
-  // The objective item carries on too: adopt the carrier the room's last
-  // publication recorded, so this machine does not strand the item at its
-  // spawn point while another investigator still carries it (and cannot
-  // pick up a second copy of it here).
-  const adoptedItem = session.match.contract?.item;
-  if (adoptedItem?.carrierId && G.objectives) {
-    G.objectives.restoreCarrier(
-      adoptedItem.carrierId,
-      adoptedItem.pos,
-      adoptedItem.kind,
-    );
-  } else if (adoptedItem && G.objectives) {
-    // Wave 55 fallback: the published carrierId only ever names the host
-    // itself (remote pickups are invisible to host objectives), so adopt
-    // from a fresh pose carrier claim instead. Cross-checks: kind must
-    // match the contract item, claimant must be a session player other
-    // than the departed host, alive, and the claim younger than 5 s
-    // (poses publish at 30 Hz, so 5 s is >100 missed publishes of slack
-    // for slow frames). A forged claim can at worst misplace the item
-    // on this host; delivery still requires the carrier pose at the van.
-    const claims = session.remotePoses();
-    for (const [pid, pose] of Object.entries(claims)) {
-      if (pose.carryingItem !== adoptedItem.kind) continue;
-      if (pose.dead || pose.age > 5000) continue;
-      if (!session.match.players[pid] || pid === whoLeft) continue;
-      G.objectives.restoreCarrier(
-        pid,
-        { x: pose.x, y: pose.y, z: pose.z },
-        adoptedItem.kind,
-      );
-      break;
-    }
-  }
-  // The contract carries on with the room: the new owner republishes the state
-  // it holds, so a machine that joins later is told where the objective item
-  // goes.
-  session.publishState();
-  G.ui?.toast(t('toast.hostLeftYouHaveContract'));
-}
-
-/**
- * Put the ghost in this machine's hands.
- *
- * The ghost is the one part of a contract that is a simulation rather than a
- * value, so it cannot simply be written down. The new host rebuilds it from
- * the contract's own record - the ghost the contract drew and the tier it is
- * played on - and it starts again where it was standing.
- */
-/** The roster entry for the ghost in the last frame, or undefined if none is certain. */
-function resolveGhostBase(
-  snapshot: Pick<GhostSnapshot, 'id' | 'evidence'> | null | undefined,
-): GhostDefLike | undefined {
-  const ghostId = G.session?.match.ghostId;
-  const byMatch = ghostId ? G.ghostDefs.find((g) => g.id === ghostId) : undefined;
-  if (byMatch) return byMatch;
-  const byId = snapshot?.id ? G.ghostDefs.find((g) => g.id === snapshot.id) : undefined;
-  if (byId) return byId;
-  const evidence = snapshot?.evidence;
-  if (evidence && evidence.length > 0) {
-    const key = (list: readonly string[]): string => [...list].sort().join('|');
-    const full = G.ghostDefs.filter((g) => key(g.evidence) === key(evidence));
-    if (full.length === 1) return full[0];
-    const first3 = [...evidence].sort().slice(0, 3).join('|');
-    const hits = G.ghostDefs.filter(
-      (g) => [...g.evidence].sort().slice(0, 3).join('|') === first3,
-    );
-    if (hits.length === 1) return hits[0];
-  }
-  return undefined;
-}
-
-function takeOverGhost(): void {
-  if (!G.ghostFactory) return;
-  const snapshot = G.ghostState;
-  const base = resolveGhostBase(snapshot);
-  if (!base) {
-    // Nothing certain to rebuild from: hold the last frame instead of
-    // letting the ghost vanish from the new owner's world.
-    if (snapshot) G.frozenGhostFrame = snapshot;
-    return;
-  }
-  if (G.session && G.session.match.ghostId !== base.id) {
-    G.session.match.ghostId = base.id;
-  }
-  G.ghost = G.ghostFactory.createGhostController(
-    ghostDef(base),
-    ghostContext(ghostView),
-  );
-  G.frozenGhostFrame = null;
-  // It carries on from where it was standing.
-  const pos = snapshot?.pos;
-  if (pos) {
-    G.ghost.position.x = pos.x;
-    G.ghost.position.y = pos.y;
-    G.ghost.position.z = pos.z;
-  }
 }
 
 /**

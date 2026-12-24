@@ -315,6 +315,27 @@ check(
     !/\bG\./.test(matchEndSrc),
 );
 
+/* ------------------------------------- the extracted takeover seam stays out */
+
+const takeover = await import('../src/game/takeover.js');
+const takeoverSrc = readFileSync(repoPath('src', 'game', 'takeover.ts'), 'utf8');
+check(
+  'the takeover seam is its own module, imported by the host, with no path back',
+  typeof takeover.takeOverContract === 'function' &&
+    typeof takeover.takeOverGhost === 'function' &&
+    /from ['"]\.\/game\/takeover(?:\.js)?['"]/.test(source) &&
+    /takeOverContract\(G, takeoverCallbacks, id\)/.test(source) &&
+    !/function (?:takeOverContract|takeOverGhost|resolveGhostBase|ghostDef)\b/.test(
+      source,
+    ) &&
+    takeoverSrc.includes('session.remotePoses()') &&
+    takeoverSrc.includes('carryingItem') &&
+    takeoverSrc.includes('5000') &&
+    takeoverSrc.includes('restoreCarrier') &&
+    !/\bG\./.test(takeoverSrc) &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(takeoverSrc),
+);
+
 /* --------------------------------------------- the teardown exits keep their order */
 
 console.log('\nTHE TEARDOWN ORDER');
@@ -601,6 +622,224 @@ console.log('\nTHE MATCH-END MONEY ORDER');
     'finishMatch applies the money, records the night, then shows the report',
     appliedAt > 0 && careerAt > appliedAt && reportAt > careerAt,
     'apply ' + appliedAt + ', record ' + careerAt + ', report ' + reportAt,
+  );
+}
+
+/* ---------------------------------------------- the takeover adoption keeps its order */
+
+console.log('\nTHE TAKEOVER ADOPTION ORDER');
+
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof takeover.takeOverContract>[0];
+  const tier = {
+    eventFrequency: 1,
+    sanityDrain: 1,
+    evidenceMislead: 0,
+    itemDecay: 0.5,
+    permanentHunt: false,
+    noMedication: false,
+  };
+  const snapshot = {
+    id: 'spirit',
+    pos: { x: 10, y: 0, z: 10 },
+    evidence: ['emf5'],
+  } as unknown as NonNullable<View['ghostState']>;
+  const view: View = {
+    session: {
+      match: {
+        difficulty: 'insane',
+        ghostId: 'spirit',
+        players: { me: { isHost: false }, oldhost: { isHost: true } },
+        contract: {
+          item: { kind: 'bone', pos: { x: 1, y: 2, z: 3 }, carrierId: 'me' },
+        },
+      },
+      remotePoses: () => {
+        calls.push('remotePoses');
+        return {};
+      },
+      publishState: () => calls.push('publish'),
+    },
+    selfId: 'me',
+    difficulty: 'easy',
+    profile: { ghostSpeed: 2, aggression: 0.5, huntFrequency: 0.9 },
+    rulesModule: {
+      tierFor: () => {
+        calls.push('tierFor');
+        return tier;
+      },
+    },
+    ghostFactory: {
+      createGhostController: (def) => {
+        calls.push(
+          'create:' + def.id + ':speed=' + def.speed + ':tier=' + def.tier?.itemDecay,
+        );
+        return { position: { x: 0, y: 0, z: 0 } };
+      },
+    },
+    ghostState: snapshot,
+    frozenGhostFrame: snapshot,
+    ghost: null,
+    ghostDefs: [
+      {
+        id: 'spirit',
+        name: 'Spirit',
+        evidence: ['emf5'],
+        speed: 1.5,
+        aggression: 1,
+        huntSanityThreshold: 50,
+        difficulty: 2,
+      },
+    ],
+    objectives: {
+      restoreCarrier: (id, pos, kind) => {
+        calls.push(
+          'restore:' + id + ':' + pos.x + ',' + pos.y + ',' + pos.z + ':' + kind,
+        );
+        return true;
+      },
+    },
+    ui: { toast: (text) => calls.push('toast:' + text) },
+  };
+  const callbacks = {
+    applyDifficultyProfile: () => calls.push('difficulty:' + view.difficulty),
+    ghostContext: () => {
+      calls.push('ghostContext');
+      return {};
+    },
+  };
+  takeover.takeOverContract(view, callbacks, 'oldhost');
+  check(
+    'takeover adopts the tier, rebuilds the ghost at its last pose, restores the carrier, publishes, then toasts',
+    calls.join('|') ===
+      'difficulty:insane|tierFor|ghostContext|create:spirit:speed=3:tier=0.5|restore:me:1,2,3:bone|publish|toast:' +
+        t('toast.hostLeftYouHaveContract') &&
+      view.difficulty === 'insane' &&
+      view.session?.match.players.me.isHost === true &&
+      view.session?.match.players.oldhost === undefined &&
+      view.session?.match.ghostId === 'spirit' &&
+      view.frozenGhostFrame === null &&
+      view.ghost?.position.x === 10 &&
+      view.ghost?.position.y === 0 &&
+      view.ghost?.position.z === 10,
+    calls.join('|'),
+  );
+}
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof takeover.takeOverContract>[0];
+  const view: View = {
+    session: {
+      match: {
+        difficulty: 'medium',
+        ghostId: null,
+        players: {
+          me: { isHost: false },
+          dead: { isHost: false },
+          oldhost: { isHost: true },
+          good: { isHost: false },
+          later: { isHost: false },
+        },
+        contract: { item: { kind: 'bone', pos: { x: 0, y: 0, z: 0 } } },
+      },
+      remotePoses: () => ({
+        stale: { x: 1, y: 0, z: 0, dead: false, age: 6000, carryingItem: 'bone' },
+        dead: { x: 2, y: 0, z: 0, dead: true, age: 10, carryingItem: 'bone' },
+        oldhost: { x: 3, y: 0, z: 0, dead: false, age: 10, carryingItem: 'bone' },
+        wrong: { x: 4, y: 0, z: 0, dead: false, age: 10, carryingItem: 'urn' },
+        good: { x: 5, y: 0, z: 0, dead: false, age: 4999, carryingItem: 'bone' },
+        later: { x: 6, y: 0, z: 0, dead: false, age: 1, carryingItem: 'bone' },
+      }),
+      publishState: () => calls.push('publish'),
+    },
+    selfId: 'me',
+    difficulty: 'medium',
+    profile: null,
+    rulesModule: null,
+    ghostFactory: null,
+    ghostState: null,
+    frozenGhostFrame: null,
+    ghost: null,
+    ghostDefs: [],
+    objectives: {
+      restoreCarrier: (id, pos, kind) => {
+        calls.push('restore:' + id + ':' + pos.x + ':' + kind);
+        return true;
+      },
+    },
+    ui: { toast: () => calls.push('toast') },
+  };
+  const callbacks = {
+    applyDifficultyProfile: () => calls.push('difficulty'),
+    ghostContext: () => {
+      calls.push('ghostContext');
+      return {};
+    },
+  };
+  takeover.takeOverContract(view, callbacks, 'oldhost');
+  check(
+    'takeover adopts the first fresh live kind-matching pose claim and stops',
+    calls.join('|') === 'restore:good:5:bone|publish|toast' &&
+      view.session?.match.players.oldhost === undefined,
+    calls.join('|'),
+  );
+}
+{
+  const calls: string[] = [];
+  type View = Parameters<typeof takeover.takeOverContract>[0];
+  const snapshot = {
+    id: 'unknown',
+    evidence: ['ghostOrb'],
+    pos: { x: 1, y: 2, z: 3 },
+  } as unknown as NonNullable<View['ghostState']>;
+  const view: View = {
+    session: {
+      match: { difficulty: 'easy', ghostId: null, players: {} },
+      remotePoses: () => ({}),
+      publishState: () => calls.push('publish'),
+    },
+    selfId: 'me',
+    difficulty: 'easy',
+    profile: null,
+    rulesModule: null,
+    ghostFactory: {
+      createGhostController: () => {
+        calls.push('create');
+        return { position: { x: 0, y: 0, z: 0 } };
+      },
+    },
+    ghostState: snapshot,
+    frozenGhostFrame: null,
+    ghost: null,
+    ghostDefs: [
+      {
+        id: 'spirit',
+        name: 'Spirit',
+        evidence: ['emf5'],
+        speed: 1,
+        aggression: 1,
+        huntSanityThreshold: 50,
+        difficulty: 1,
+      },
+    ],
+    objectives: null,
+    ui: null,
+  };
+  const callbacks = {
+    applyDifficultyProfile: () => calls.push('difficulty'),
+    ghostContext: () => {
+      calls.push('ghostContext');
+      return {};
+    },
+  };
+  takeover.takeOverContract(view, callbacks, 'x');
+  check(
+    'an uncertain ghost base freezes the last frame instead of rebuilding',
+    view.frozenGhostFrame === snapshot &&
+      view.ghost === null &&
+      calls.join('|') === 'publish',
+    calls.join('|'),
   );
 }
 

@@ -1096,7 +1096,7 @@ check(
 // Takeover adoption is main-side and not node-driveable from here, so it
 // is source-pinned like the cadence gate: the fallback block must read
 // pose claims and restore the carrier from a fresh, kind-matching one.
-const takeoverSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const takeoverSrc = readFileSync(repoPath('src', 'game', 'takeover.ts'), 'utf8');
 const takeoverStart = takeoverSrc.indexOf('function takeOverContract');
 const takeoverBlock = takeoverSrc.slice(
   takeoverStart,
