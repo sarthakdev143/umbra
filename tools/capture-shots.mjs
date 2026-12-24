@@ -341,13 +341,14 @@ let lastCapture = null;
  *
  * @param {string} name the name of the shot
  * @param {number} [number] explicit file number for an added shot
+ * @param {import('@playwright/test').Page} [target] the page to photograph
  * @returns {Promise<string>} the file it was written to
  */
-const shot = async (name, number = ++n) => {
+const shot = async (name, number = ++n, target = page) => {
   lastCapture = null;
   const file = join(OUT, String(number).padStart(2, '0') + '-' + name + '.png');
   try {
-    lastCapture = await page.screenshot({ path: file });
+    lastCapture = await target.screenshot({ path: file });
     shots += 1;
     console.log('shot', file);
   } catch (err) {
@@ -1950,6 +1951,548 @@ await subject(
 await wait(1500);
 await diagnoseScreen('results', 'results', 'btn-results-close');
 await shot('results');
+
+/**
+ * Two investigators in one room, through the real player path.
+ *
+ * The earlier shots are all single-page: a host alone in a seeded contract,
+ * with only bots beside them. This one boots a second real browser context,
+ * forms a room with the create button, joins it through the join panel and
+ * invite code, starts the contract from the host's lobby, and selects the
+ * guest's tool with a real hotbar key. Only then is the guest positioned in
+ * front of the host camera, so the picture proves that the remote avatar, its
+ * nameplate and the tool it carries all reach the host's scene graph.
+ */
+const COOP_BOOT_MS = 120_000;
+const COOP_LOBBY_MS = 120_000;
+const COOP_GAME_MS = 240_000;
+const COOP_POSE_MS = 120_000;
+
+let hostCtx = null;
+let guestCtx = null;
+let hostPage = null;
+let guestPage = null;
+let coopShotTaken = false;
+
+const coopFail = (what, why) => {
+  const prefix = '17-two-investigators: ' + what + ' (';
+  if (missingSubjects.some((m) => m.startsWith(prefix))) return;
+  const said = prefix + why + ')';
+  missingSubjects.push(said);
+  note(said);
+};
+
+const coopEval = async (target, fn, arg) => {
+  try {
+    return await Promise.race([
+      target.evaluate(fn, arg),
+      wait(30_000).then(() => {
+        throw new Error('timed out after 30000ms');
+      }),
+    ]);
+  } catch (err) {
+    return 'the page could not be asked: ' + String(err).split('\n')[0];
+  }
+};
+
+const coopAsk = async (target, label, fn, arg) => {
+  const answer = await coopEval(target, fn, arg);
+  console.log('coop ' + label + ' ' + JSON.stringify(answer));
+  return answer;
+};
+
+const coopWait = async (target, label, what, fn, timeout, arg) => {
+  const started = Date.now();
+  let reason = 'it never appeared';
+  while (Date.now() - started < timeout) {
+    const answer = await coopEval(target, fn, arg);
+    if (answer === true) return true;
+    if (typeof answer === 'string') reason = answer;
+    await wait(500);
+  }
+  coopFail(what, reason + ' within ' + Math.round(timeout / 1000) + 's');
+  return false;
+};
+
+const watchCoopPage = (target, label) => {
+  target.on('pageerror', (e) =>
+    note('17 ' + label + ' pageerror: ' + String(e).slice(0, 300)),
+  );
+  target.on('console', (m) => {
+    if (m.type() === 'error') {
+      note('17 ' + label + ' console: ' + m.text().slice(0, 300));
+    }
+  });
+  target.on('crash', () => note('17 ' + label + ' page crashed'));
+};
+
+try {
+  const coopUrl = BASE + '/?relay=' + encodeURIComponent(RELAY) + '&seed=' + SEED;
+  const openPage = async (target, label) => {
+    try {
+      await target.goto(coopUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: COOP_BOOT_MS,
+      });
+      await target.waitForFunction(() => window.__umbra !== undefined, {
+        timeout: COOP_BOOT_MS,
+      });
+      return true;
+    } catch (err) {
+      coopFail(label + ' opened the game', String(err).split('\n')[0]);
+      return false;
+    }
+  };
+  const clickOn = async (target, selector, label) => {
+    try {
+      await target.click(selector, { timeout: 30_000 });
+      return true;
+    } catch (err) {
+      coopFail(label + ' clicked ' + selector, String(err).split('\n')[0]);
+      return false;
+    }
+  };
+
+  hostCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  guestCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  hostPage = await hostCtx.newPage();
+  guestPage = await guestCtx.newPage();
+  watchCoopPage(hostPage, 'host');
+  watchCoopPage(guestPage, 'guest');
+
+  // Host creates the room from the menu button and waits for the room code.
+  const hostUp = await openPage(hostPage, 'host');
+  if (hostUp) await clickOn(hostPage, '#btn-create', 'host');
+  const hostLobbyUp =
+    hostUp &&
+    (await coopWait(
+      hostPage,
+      'host lobby',
+      'guest joined room roster',
+      () => {
+        const lobby = document.getElementById('lobby');
+        if (!lobby?.classList.contains('active')) return 'the host lobby did not open';
+        const code = (document.getElementById('room-code')?.textContent ?? '').trim();
+        if (!code) return 'the host lobby has no room code yet';
+        return true;
+      },
+      COOP_LOBBY_MS,
+    ));
+  const inviteCode = hostLobbyUp
+    ? await coopAsk(hostPage, 'room code', () =>
+        (document.getElementById('room-code')?.textContent ?? '').trim(),
+      )
+    : null;
+
+  // Guest opens the join panel, types the invite code and presses go.
+  let guestUp = false;
+  if (hostLobbyUp && typeof inviteCode === 'string' && inviteCode.length > 0) {
+    guestUp = await openPage(guestPage, 'guest');
+    if (guestUp) await clickOn(guestPage, '#btn-join', 'guest');
+    if (guestUp) {
+      const joinPanelUp = await coopWait(
+        guestPage,
+        'join panel',
+        'guest joined room roster',
+        () => {
+          const input = document.getElementById('join-code');
+          if (!input) return 'the join panel has no #join-code';
+          const box = input.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0)
+            return 'the join code input is hidden';
+          return true;
+        },
+        COOP_LOBBY_MS,
+      );
+      if (joinPanelUp) {
+        try {
+          await guestPage.fill('#join-code', inviteCode, { timeout: 30_000 });
+        } catch (err) {
+          coopFail('guest typed the invite code', String(err).split('\n')[0]);
+        }
+        await clickOn(guestPage, '#btn-join-go', 'guest');
+      }
+    }
+  }
+
+  let joined = false;
+  let guestId = null;
+  if (guestUp) {
+    const guestConnected = await coopWait(
+      guestPage,
+      'guest id',
+      'guest joined room roster',
+      () => {
+        const id = window.__umbra?.G?.selfId ?? '';
+        return id ? true : 'the guest has no player id yet';
+      },
+      COOP_LOBBY_MS,
+    );
+    if (guestConnected) {
+      guestId = await coopAsk(
+        guestPage,
+        'guest id',
+        () => window.__umbra?.G?.selfId ?? '',
+      );
+    }
+    if (typeof guestId === 'string' && guestId.length > 0) {
+      joined = await coopWait(
+        hostPage,
+        'host roster',
+        'guest joined room roster',
+        (id) => {
+          const g = window.__umbra;
+          const players = g?.G?.session?.match?.players ?? {};
+          if (!players[id]) return 'the host roster does not list guest ' + id;
+          if (Object.keys(players).length < 2) {
+            return 'the host roster has fewer than two investigators';
+          }
+          const lobby = document.getElementById('lobby');
+          if (!lobby?.classList.contains('active'))
+            return 'the host lobby closed early';
+          return true;
+        },
+        COOP_LOBBY_MS,
+        guestId,
+      );
+      if (joined) {
+        const guestLobby = await coopWait(
+          guestPage,
+          'guest lobby',
+          'guest joined room roster',
+          () => {
+            const lobby = document.getElementById('lobby');
+            if (!lobby?.classList.contains('active'))
+              return 'the guest lobby did not open';
+            const players = window.__umbra?.G?.session?.match?.players ?? {};
+            if (Object.keys(players).length < 2) {
+              return 'the guest roster has fewer than two investigators';
+            }
+            return true;
+          },
+          COOP_LOBBY_MS,
+        );
+        joined = joined && guestLobby;
+      }
+    }
+  }
+  if (!joined) {
+    coopFail('guest joined room roster', 'the guest never reached the host lobby');
+  }
+
+  // The host starts the contract from the lobby button; both clients enter it.
+  let inGame = false;
+  if (joined) {
+    await clickOn(hostPage, '#btn-start', 'host');
+    const started = Date.now();
+    let reason = 'it never appeared';
+    while (Date.now() - started < COOP_GAME_MS) {
+      const [hostState, guestState] = await Promise.all([
+        coopEval(hostPage, () => {
+          const g = window.__umbra;
+          if (!g) return 'the host game is not there';
+          if (!g.transport?.isHost) return 'the host is not the room authority';
+          if (g.phase !== 'in_game') return 'host phase is ' + String(g.phase);
+          const hud = document.getElementById('hud');
+          if (!hud?.classList.contains('active')) return 'the host HUD is not up';
+          if (!g.player) return 'the host has no investigator';
+          return true;
+        }),
+        coopEval(guestPage, () => {
+          const g = window.__umbra;
+          if (!g) return 'the guest game is not there';
+          if (g.phase !== 'in_game') return 'guest phase is ' + String(g.phase);
+          const hud = document.getElementById('hud');
+          if (!hud?.classList.contains('active')) return 'the guest HUD is not up';
+          if (!g.player) return 'the guest has no investigator';
+          return true;
+        }),
+      ]);
+      if (hostState === true && guestState === true) {
+        inGame = true;
+        break;
+      }
+      reason = [hostState, guestState]
+        .filter((answer) => answer !== true)
+        .map((answer) => (typeof answer === 'string' ? answer : 'no answer'))
+        .join('; ');
+      await wait(500);
+    }
+    if (!inGame) {
+      coopFail(
+        'both in_game phase',
+        reason + ' within ' + Math.round(COOP_GAME_MS / 1000) + 's',
+      );
+    }
+  } else {
+    coopFail(
+      'both in_game phase',
+      'the guest never joined, so no contract could start',
+    );
+  }
+
+  // The guest picks a non-torch tool from its real loadout with a hotbar key.
+  let toolId = null;
+  let toolKeyPressed = false;
+  let carryingOk = false;
+  if (inGame) {
+    const inventory = await coopAsk(guestPage, 'guest inventory', () =>
+      (window.__umbra?.G?.equipment?.inventory ?? []).slice(),
+    );
+    const slots = Array.isArray(inventory) ? inventory : [];
+    const preferred = ['emf', 'camera', 'spiritbox', 'thermometer'];
+    toolId =
+      preferred.find((id) => slots.includes(id)) ??
+      slots.find((id) => id !== 'flashlight' && id !== 'uv') ??
+      null;
+    if (toolId) {
+      const index = slots.indexOf(toolId);
+      const key = index < 9 ? 'Digit' + (index + 1) : 'Digit0';
+      try {
+        await guestPage.keyboard.press(key);
+        toolKeyPressed = true;
+      } catch (err) {
+        note(
+          '17 could not press ' + key + ' on the guest: ' + String(err).split('\n')[0],
+        );
+      }
+      if (toolKeyPressed) {
+        carryingOk = await coopWait(
+          guestPage,
+          'guest carrying',
+          'carried tool group present on guest avatar',
+          (tool) => {
+            const carrying = window.__umbra?.G?.equipment?.carrying ?? null;
+            return carrying === tool
+              ? true
+              : 'the guest is holding ' + String(carrying) + ', not ' + tool;
+          },
+          COOP_POSE_MS,
+          toolId,
+        );
+      }
+    }
+  }
+
+  // Position the guest in front of the host camera and turn the host toward it.
+  let placed = false;
+  if (inGame && hostPage && guestPage) {
+    const spot = await coopAsk(hostPage, 'coop spot', () => {
+      const g = window.__umbra;
+      const level = g?.G?.level;
+      const player = g?.player;
+      const physics = g?.G?.physics;
+      const camera = g?.G?.render?.camera;
+      if (!level || !player || !physics || !camera) {
+        return { why: 'the host has no level, player, physics or camera' };
+      }
+      const nav = level.nav;
+      const walkable = (x, z) => {
+        const cx = Math.floor((x - nav.origin.x) / nav.cell);
+        const cz = Math.floor((z - nav.origin.z) / nav.cell);
+        if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
+        return !!nav.walkable[cz * nav.width + cx];
+      };
+      const px = player.position.x;
+      const py = player.position.y;
+      const pz = player.position.z;
+      const eye = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+      const radii = [2.0, 2.4, 1.6, 2.8];
+      const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
+      let at = null;
+      for (const r of radii) {
+        if (at) break;
+        for (const off of offsets) {
+          const a = player.yaw + off;
+          const x = px - Math.sin(a) * r;
+          const z = pz - Math.cos(a) * r;
+          if (!walkable(x, z)) continue;
+          const aimY = py + 1.1;
+          const gap = Math.hypot(x - eye.x, aimY - eye.y, z - eye.z);
+          const reach = physics.firstHitDistance(eye, { x, y: aimY, z });
+          if (reach < gap - 0.3) continue;
+          at = { x, z, r };
+          break;
+        }
+      }
+      if (!at) return { why: 'no walkable spot in front of the host camera' };
+      return {
+        x: at.x,
+        y: py,
+        z: at.z,
+        hostX: px,
+        hostY: py,
+        hostZ: pz,
+        hostEyeY: eye.y,
+        aimY: py + 1.1,
+        guestYaw: Math.atan2(-(px - at.x), -(pz - at.z)),
+      };
+    });
+    if (spot && !spot.why) {
+      const moved = await coopEval(
+        guestPage,
+        (s) => {
+          const g = window.__umbra;
+          const player = g?.player;
+          if (!player) return 'the guest has no investigator';
+          player.placeAt({ x: s.x, y: s.y, z: s.z });
+          player.yaw = s.guestYaw;
+          player.pitch = 0;
+          player.sanity = 100;
+          return true;
+        },
+        spot,
+      );
+      if (moved !== true) {
+        coopFail('guest positioned in front of host', String(moved));
+      } else {
+        const aimed = await coopEval(
+          hostPage,
+          (s) => {
+            const g = window.__umbra;
+            const player = g?.player;
+            if (!player) return 'the host has no investigator';
+            player.yaw = Math.atan2(-(s.x - s.hostX), -(s.z - s.hostZ));
+            const gap = Math.hypot(s.x - s.hostX, s.z - s.hostZ);
+            player.pitch = Math.atan2(s.aimY - s.hostEyeY, gap);
+            player.sanity = 100;
+            return true;
+          },
+          spot,
+        );
+        if (aimed !== true) coopFail('host faced the guest', String(aimed));
+        else placed = true;
+      }
+    } else if (spot?.why) {
+      coopFail('guest positioned in front of host', spot.why);
+    } else {
+      coopFail('guest positioned in front of host', 'the host could not answer');
+    }
+  }
+
+  // The guest avatar, its nameplate and its carried tool in the host's scene.
+  let avatarSeen = false;
+  if (inGame && placed) {
+    avatarSeen = await coopWait(
+      hostPage,
+      'guest avatar',
+      'guest avatar visible in host scene graph',
+      (id) => {
+        const g = window.__umbra;
+        const scene = g?.G?.render?.scene;
+        const camera = g?.G?.render?.camera;
+        if (!scene || !camera) return 'the host has no scene or camera';
+        const avatar = g?.G?.avatars?.get(id);
+        if (!avatar) return 'the host scene graph has no avatar for guest ' + id;
+        if (avatar.group.parent !== scene) {
+          return 'the guest avatar is not attached to the host scene';
+        }
+        if (!avatar.group.visible) return 'the guest avatar is hidden';
+        const plate = avatar.group.children.find((child) => child.isSprite);
+        if (!plate || !plate.visible)
+          return 'the guest avatar has no visible nameplate';
+        avatar.group.updateMatrixWorld(true);
+        camera.updateMatrixWorld();
+        const point = avatar.group.getWorldPosition(avatar.group.position.clone());
+        point.y += 1.1;
+        const view = point.project(camera);
+        if (view.z > 1 || Math.abs(view.x) > 0.8 || Math.abs(view.y) > 0.85) {
+          return (
+            'the guest avatar is outside the frame (' +
+            Math.round(view.x * 100) / 100 +
+            ', ' +
+            Math.round(view.y * 100) / 100 +
+            ')'
+          );
+        }
+        return true;
+      },
+      COOP_POSE_MS,
+      guestId,
+    );
+  } else {
+    coopFail(
+      'guest avatar visible in host scene graph',
+      'the contract or the placement never came up',
+    );
+  }
+
+  let toolSeen = false;
+  if (inGame && placed && toolId && carryingOk) {
+    toolSeen = await coopWait(
+      hostPage,
+      'guest tool',
+      'carried tool group present on guest avatar',
+      ({ id, tool }) => {
+        const g = window.__umbra;
+        const camera = g?.G?.render?.camera;
+        const avatar = g?.G?.avatars?.get(id);
+        if (!avatar) return 'the host scene graph has no avatar for guest ' + id;
+        if (!camera) return 'the host has no camera';
+        const group = avatar.group.getObjectByName('tool:' + tool);
+        if (!group) return 'the guest avatar has no tool:' + tool + ' group';
+        for (let node = group; node; node = node.parent) {
+          if (!node.visible) return 'the carried tool group is not visible';
+        }
+        avatar.group.updateMatrixWorld(true);
+        camera.updateMatrixWorld();
+        const point = group.getWorldPosition(group.position.clone());
+        const view = point.project(camera);
+        if (view.z > 1 || Math.abs(view.x) > 0.95 || Math.abs(view.y) > 0.95) {
+          return 'the carried tool is outside the frame';
+        }
+        return true;
+      },
+      COOP_POSE_MS,
+      { id: guestId, tool: toolId },
+    );
+  } else if (inGame && placed) {
+    coopFail(
+      'carried tool group present on guest avatar',
+      !toolId
+        ? 'no non-torch tool was found in the guest loadout'
+        : !toolKeyPressed
+          ? 'the guest never selected a tool with a hotbar key'
+          : 'the guest never reported holding ' + toolId,
+    );
+  } else if (inGame) {
+    coopFail(
+      'carried tool group present on guest avatar',
+      'the guest was never placed in front of the host camera',
+    );
+  } else {
+    coopFail(
+      'carried tool group present on guest avatar',
+      'the contract never started',
+    );
+  }
+
+  console.log(
+    'coop result ' +
+      JSON.stringify({
+        joined,
+        inGame,
+        guestId,
+        toolId,
+        toolKeyPressed,
+        placed,
+        avatarSeen,
+        toolSeen,
+      }),
+  );
+  if (placed) await wait(1500);
+} catch (err) {
+  coopFail('the two-investigator capture', String(err).split('\n')[0]);
+} finally {
+  if (hostPage && !coopShotTaken) {
+    coopShotTaken = true;
+    await shot('two-investigators', 17, hostPage);
+  } else if (!hostPage) {
+    coopFail('screenshot saved', 'the host page never opened');
+  }
+  if (hostCtx) await hostCtx.close().catch(() => {});
+  if (guestCtx) await guestCtx.close().catch(() => {});
+}
 
 if (problems.length) {
   console.log('--- PAGE PROBLEMS ---');
