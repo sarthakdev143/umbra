@@ -112,7 +112,7 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'huntFrequency',
     effect: 'The ghost comes for somebody on its own more often.',
-    hops: [{ file: 'src/main.ts', expression: 'profile?.huntFrequency' }],
+    hops: [{ file: 'src/game/takeover.ts', expression: 'profile?.huntFrequency' }],
     status: 'wired',
   },
   {
@@ -129,13 +129,13 @@ export const TIER_WIRING: readonly TierWiring[] = [
   {
     field: 'aggression',
     effect: 'The ghost is angrier: it stalks and hunts harder.',
-    hops: [{ file: 'src/main.ts', expression: 'profile?.aggression' }],
+    hops: [{ file: 'src/game/takeover.ts', expression: 'profile?.aggression' }],
     status: 'wired',
   },
   {
     field: 'ghostSpeed',
     effect: 'The ghost moves faster, roaming and hunting.',
-    hops: [{ file: 'src/main.ts', expression: 'profile?.ghostSpeed' }],
+    hops: [{ file: 'src/game/takeover.ts', expression: 'profile?.ghostSpeed' }],
     status: 'wired',
   },
   {
