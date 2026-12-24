@@ -2394,6 +2394,9 @@ function restoreMenuScene(): void {
   // The held tool and poured salt belong to the night, not the menu.
   clearSaltDecals();
   syncHeldTool();
+  // The menu building keeps its authored fill: a torch switched off at
+  // the end of the contract must not leave the menu graded dark.
+  render.setTorchLit(true);
   // The night's building goes first: it stands where the menu's building
   // stands.
   if (G.level?.group) {
@@ -3319,7 +3322,21 @@ function spawnWitnessProp(kind: string, pos?: Vec3): void {
  * the hand. Rebuilt only when the carried tool changes; disposed with its
  * geometries when swapped or when the contract ends.
  */
-function syncHeldTool(): void {
+const heldPose = {
+  baseX: 0,
+  baseY: 0,
+  baseRotX: 0,
+  baseRotY: 0,
+  yaw: 0,
+  pitch: 0,
+  swayYaw: 0,
+  swayPitch: 0,
+  bobPhase: 0,
+  bob: 0,
+  crouch: 0,
+};
+
+function syncHeldTool(dt = 0): void {
   const camera = G.render?.camera;
   const carrying = G.equipment?.carrying ?? null;
   if (!camera || G.phase !== 'in_game') {
@@ -3330,30 +3347,82 @@ function syncHeldTool(): void {
     }
     return;
   }
-  if (G.heldTool?.id === carrying) return;
-  if (G.heldTool) {
-    camera.remove(G.heldTool.group);
-    disposeGroup(G.heldTool.group);
-    G.heldTool = null;
-  }
-  if (!carrying) return;
-  const group = createToolMesh(carrying);
-  if (!group) return;
-  const long = new Set(['flashlight', 'uv', 'thermometer', 'smudge']);
-  const lifted = long.has(carrying);
-  // y: underside to a gripped pose; x/z: low-right of the crosshair;
-  // rotation: long tools pitch up toward centre, boxy tools show their face.
-  group.position.set(lifted ? 0.22 : 0.26, lifted ? -0.34 : -0.3, -0.55);
-  group.rotation.set(lifted ? -0.5 : -0.35, lifted ? 0.32 : 0.45, 0);
-  group.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
+  if (G.heldTool?.id !== carrying) {
+    if (G.heldTool) {
+      camera.remove(G.heldTool.group);
+      disposeGroup(G.heldTool.group);
+      G.heldTool = null;
     }
-  });
-  camera.add(group);
-  G.heldTool = { id: carrying, group };
+    if (!carrying) return;
+    const group = createToolMesh(carrying);
+    if (!group) return;
+    const long = new Set(['flashlight', 'uv', 'thermometer', 'smudge']);
+    const lifted = long.has(carrying);
+    // y: underside to a gripped pose; x/z: low-right of the crosshair;
+    // rotation: long tools pitch up toward centre, boxy tools show their face.
+    heldPose.baseX = lifted ? 0.22 : 0.26;
+    heldPose.baseY = lifted ? -0.34 : -0.3;
+    heldPose.baseRotX = lifted ? -0.5 : -0.35;
+    heldPose.baseRotY = lifted ? 0.32 : 0.45;
+    heldPose.yaw = G.player?.yaw ?? 0;
+    heldPose.pitch = G.player?.pitch ?? 0;
+    heldPose.swayYaw = 0;
+    heldPose.swayPitch = 0;
+    heldPose.bobPhase = 0;
+    heldPose.bob = 0;
+    heldPose.crouch = G.player?.crouch ? 1 : 0;
+    group.position.set(heldPose.baseX, heldPose.baseY, -0.55);
+    group.rotation.set(heldPose.baseRotX, heldPose.baseRotY, 0);
+    group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
+    camera.add(group);
+    G.heldTool = { id: carrying, group };
+  }
+  const tool = G.heldTool;
+  const p = G.player;
+  if (!tool || !p) return;
+  tool.group.visible = !p.dead;
+  if (dt <= 0) return;
+
+  // Walk bob follows the camera's cadence, capped so the grip never drifts
+  // more than ~2cm off its anchor.
+  const moving = p.speed > 0.4 && !p.dead;
+  const bobTarget = moving ? Math.min(1, p.speed / CONFIG.world.sprintSpeed) : 0;
+  heldPose.bob += (bobTarget - heldPose.bob) * Math.min(1, dt * 8);
+  heldPose.bobPhase += dt * (moving ? 7.5 + p.speed * 1.6 : 1.2);
+  const bobX = Math.sin(heldPose.bobPhase) * 0.012 * heldPose.bob;
+  const bobY = Math.sin(heldPose.bobPhase * 2) * 0.012 * heldPose.bob;
+
+  // The tool lags a look turn slightly: offset chases the negated look rate,
+  // clamped to ~2 degrees per axis so it never crosses the crosshair.
+  const yawRate = (p.yaw - heldPose.yaw) / dt;
+  const pitchRate = (p.pitch - heldPose.pitch) / dt;
+  heldPose.yaw = p.yaw;
+  heldPose.pitch = p.pitch;
+  const lagYaw = Math.max(-0.035, Math.min(0.035, -yawRate * 0.02));
+  const lagPitch = Math.max(-0.035, Math.min(0.035, -pitchRate * 0.02));
+  heldPose.swayYaw += (lagYaw - heldPose.swayYaw) * Math.min(1, dt * 10);
+  heldPose.swayPitch += (lagPitch - heldPose.swayPitch) * Math.min(1, dt * 10);
+
+  // Crouching drops the hand with the body; death hides the device.
+  const crouchTarget = p.crouch ? 1 : 0;
+  heldPose.crouch += (crouchTarget - heldPose.crouch) * Math.min(1, dt * 8);
+
+  tool.group.position.set(
+    heldPose.baseX + bobX,
+    heldPose.baseY + bobY - heldPose.crouch * 0.05,
+    -0.55,
+  );
+  tool.group.rotation.set(
+    heldPose.baseRotX + heldPose.swayPitch,
+    heldPose.baseRotY + heldPose.swayYaw,
+    Math.sin(heldPose.bobPhase) * 0.006 * heldPose.bob,
+  );
 }
 
 /** Dispose every geometry/material under a group (held tool, salt decals). */
@@ -4564,7 +4633,7 @@ function frame(now: number): void {
     // The frame the other players receive says what this one is holding, so a
     // ghost can react to the tools in their hands.
     if (G.player && G.equipment) G.player.carrying = G.equipment.carrying;
-    syncHeldTool();
+    syncHeldTool(dt);
 
     G.equipment?.tick(dt, equipmentContext());
 
