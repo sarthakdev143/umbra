@@ -32,6 +32,7 @@ export interface EquipmentBeatPlayer {
   crouch: boolean;
   speed: number;
   dead: boolean;
+  flashlightOn?: boolean;
 }
 
 /** A reading the ghost itself left, waiting to be put on the board. */

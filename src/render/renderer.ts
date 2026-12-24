@@ -610,6 +610,19 @@ export class RenderSystem {
     this.scene.traverse((obj) => {
       if (obj.name.startsWith('level:practical:')) grade(obj);
     });
+    // The ceiling lamp bulb is an emissive material, not a Light, so grading
+    // the practicals alone leaves it a pure-white orb in a torch-off room.
+    // Dim the shared warm emissive (bulbs and candle flames) with them.
+    const warmMesh = this.scene.getObjectByName('level:emissiveWarm') as
+      THREE.Mesh | undefined;
+    const warm = warmMesh?.material as THREE.MeshStandardMaterial | undefined;
+    if (warm) {
+      const authored =
+        (warm.userData.authoredEmissiveIntensity as number | undefined) ??
+        warm.emissiveIntensity;
+      warm.userData.authoredEmissiveIntensity = authored;
+      warm.emissiveIntensity = authored * (lit ? 1 : TORCH_OFF_PRACTICAL_SCALE);
+    }
   }
 
   /** Whether the torch is currently grading the ambient fill. */

@@ -24,6 +24,7 @@ export interface HeldToolPlayer {
   crouch: boolean;
   speed: number;
   dead: boolean;
+  flashlightOn?: boolean;
 }
 
 /** The host state a held-tool sync reads for this frame. */
@@ -37,11 +38,13 @@ export interface HeldToolView {
 interface HeldTool {
   id: string;
   group: THREE.Group;
+  lens: THREE.MeshStandardMaterial | null;
 }
 
 const heldPose = {
   baseX: 0,
   baseY: 0,
+  baseZ: 0,
   baseRotX: 0,
   baseRotY: 0,
   yaw: 0,
@@ -71,8 +74,11 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     const lifted = long.has(carrying);
     // y: underside to a gripped pose; x/z: low-right of the crosshair;
     // rotation: long tools pitch up toward centre, boxy tools show their face.
-    heldPose.baseX = lifted ? 0.22 : 0.26;
-    heldPose.baseY = lifted ? -0.34 : -0.3;
+    // Long tools ride above the belt: at 1280x720 the hotbar top is y 618,
+    // and the lifted pose clears it with bob and sway at z -0.45.
+    heldPose.baseX = lifted ? 0.32 : 0.26;
+    heldPose.baseY = lifted ? -0.2 : -0.3;
+    heldPose.baseZ = lifted ? -0.45 : -0.55;
     heldPose.baseRotX = lifted ? -0.5 : -0.35;
     heldPose.baseRotY = lifted ? 0.32 : 0.45;
     heldPose.yaw = view.player?.yaw ?? 0;
@@ -82,7 +88,7 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     heldPose.bobPhase = 0;
     heldPose.bob = 0;
     heldPose.crouch = view.player?.crouch ? 1 : 0;
-    group.position.set(heldPose.baseX, heldPose.baseY, -0.55);
+    group.position.set(heldPose.baseX, heldPose.baseY, heldPose.baseZ);
     group.rotation.set(heldPose.baseRotX, heldPose.baseRotY, 0);
     group.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -92,11 +98,19 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
       }
     });
     camera.add(group);
-    heldTool = { id: carrying, group };
+    const lensMesh = group.getObjectByName('tool:flashlight:lens') as
+      THREE.Mesh | undefined;
+    const lens = (lensMesh?.material as THREE.MeshStandardMaterial | undefined) ?? null;
+    heldTool = { id: carrying, group, lens };
   }
   const tool = heldTool;
   const p = view.player;
-  if (!tool || !p) return;
+  if (!tool) return;
+  // The lens is the only lit part of the held tool: it follows the torch.
+  if (tool.lens) {
+    tool.lens.emissiveIntensity = p?.flashlightOn ? 2.4 : 0.05;
+  }
+  if (!p) return;
   tool.group.visible = !p.dead;
   if (dt <= 0) return;
 
@@ -127,7 +141,7 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
   tool.group.position.set(
     heldPose.baseX + bobX,
     heldPose.baseY + bobY - heldPose.crouch * 0.05,
-    -0.55,
+    heldPose.baseZ,
   );
   tool.group.rotation.set(
     heldPose.baseRotX + heldPose.swayPitch,

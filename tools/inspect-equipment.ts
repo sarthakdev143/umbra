@@ -19,8 +19,10 @@ import {
   createEvidenceDecal,
   createToolMesh,
 } from '../src/game/equipment/meshes.js';
+import { clearHeldTool, syncHeldTool } from '../src/game/held-tool.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
+import { repoPath } from './repo-root.js';
 import {
   resolveEventSounds,
   resolveLocalSounds,
@@ -713,6 +715,89 @@ console.log('\nTHE DEVICE MESHES');
     );
   }
   check('unknown tool id returns null', createToolMesh('not-a-tool') === null);
+}
+
+/* ------------------------------------------------------- the held tool */
+
+console.log('\nTHE HELD TOOL');
+{
+  const player = {
+    yaw: 0,
+    pitch: 0,
+    crouch: false,
+    speed: 0,
+    dead: false,
+    flashlightOn: false,
+  };
+  const camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 220);
+  camera.updateMatrixWorld(true);
+  clearHeldTool(camera);
+  syncHeldTool({ camera, phase: 'in_game', carrying: 'flashlight', player }, 0);
+  const group = camera.getObjectByName('tool:flashlight') as THREE.Group;
+  const lens = (group.getObjectByName('tool:flashlight:lens') as THREE.Mesh)
+    .material as THREE.MeshStandardMaterial;
+  const darkLens = lens.emissiveIntensity;
+  player.flashlightOn = true;
+  syncHeldTool({ camera, phase: 'in_game', carrying: 'flashlight', player }, 0);
+  const litLens = lens.emissiveIntensity;
+  player.flashlightOn = false;
+  syncHeldTool({ camera, phase: 'in_game', carrying: 'flashlight', player }, 0);
+  const offAgain = lens.emissiveIntensity;
+  check(
+    'held flashlight lens follows flashlightOn (dark with the torch off)',
+    darkLens === 0.05 && litLens === 2.4 && offAgain === 0.05,
+    `off=${darkLens}, on=${litLens}, off=${offAgain}`,
+  );
+
+  // At 1280x720 the belt has 10 slots 97.28px wide with a 5px gap, bottom
+  // 18px: the 6-slot top row spans x 335.66..944.34 and starts at y 618.
+  const hotbar = { x0: 335.66, x1: 944.34, y0: 618, y1: 701 };
+  const overlaps: string[] = [];
+  for (const id of ['flashlight', 'uv', 'thermometer', 'smudge']) {
+    syncHeldTool({ camera, phase: 'in_game', carrying: id, player }, 0);
+    const tool = camera.getObjectByName('tool:' + id) as THREE.Group;
+    tool.updateMatrixWorld(true);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const v = new THREE.Vector3();
+    tool.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const pos = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).project(camera);
+        const x = ((v.x + 1) / 2) * 1280;
+        const y = ((1 - v.y) / 2) * 720;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+      }
+    });
+    if (!(maxX < hotbar.x0 || minX > hotbar.x1 || maxY < hotbar.y0)) {
+      overlaps.push(`${id} y<=${maxY.toFixed(1)}`);
+    }
+  }
+  check(
+    'long held tools sit clear of the hotbar top row at rest',
+    overlaps.length === 0,
+    overlaps.join(', ') || 'all clear',
+  );
+  clearHeldTool(camera);
+
+  const heldSrc = readFileSync(repoPath('src', 'game', 'held-tool.ts'), 'utf8');
+  const heldCode = heldSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  check(
+    'held tool pins the lifted pose and lens keying in source',
+    /heldPose\.baseX\s*=\s*lifted\s*\?\s*0\.32\s*:\s*0\.26\s*;/.test(heldCode) &&
+      /heldPose\.baseY\s*=\s*lifted\s*\?\s*-0\.2\s*:\s*-0\.3\s*;/.test(heldCode) &&
+      /heldPose\.baseZ\s*=\s*lifted\s*\?\s*-0\.45\s*:\s*-0\.55\s*;/.test(heldCode) &&
+      /tool\.lens\.emissiveIntensity\s*=\s*p\?\.flashlightOn\s*\?\s*2\.4\s*:\s*0\.05\s*;/.test(
+        heldCode,
+      ) &&
+      !/group\.position\.set\([^)]*-0\.55/.test(heldCode),
+    'pose 0.32/-0.2/-0.45 lifted, lens 2.4 on / 0.05 off',
+  );
 }
 
 /* ------------------------------------------------------- evidence decals */

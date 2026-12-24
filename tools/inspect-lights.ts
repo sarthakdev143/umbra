@@ -13,10 +13,13 @@
  * Usage: node tools/run-inspect.mjs tools/inspect-lights.ts
  */
 
+import { readFileSync } from 'node:fs';
 import type * as THREE from 'three';
 import { generateLevel } from '../src/game/level/index.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import type { PlacedRoom } from '../src/game/level/index.js';
+import { RenderSystem, TORCH_OFF_PRACTICAL_SCALE } from '../src/render/renderer.js';
+import { repoPath } from './repo-root.js';
 
 const seed = 20251214;
 
@@ -248,3 +251,58 @@ if (unlitRooms > 0) {
   console.error('FAIL: ' + unlitRooms + ' rooms have no light at all');
   process.exitCode = 1;
 }
+
+/* ------------------------------------------- the torch-off ceiling lamp grade */
+
+console.log('');
+console.log('THE TORCH-OFF LAMP GRADE');
+const render = new RenderSystem();
+const lampLevel = generateLevel(MAP_SPECS[0], seed);
+const warmMesh = lampLevel.group.getObjectByName('level:emissiveWarm') as
+  THREE.Mesh | undefined;
+const warm = warmMesh?.material as THREE.MeshStandardMaterial | undefined;
+const practical = pointLightsOf(lampLevel).find((l) =>
+  l.name.startsWith('level:practical:'),
+);
+const authoredEmissive = warm?.emissiveIntensity ?? -1;
+const authoredPractical = practical?.userData.baseIntensity as number | undefined;
+const basePractical = authoredPractical ?? 0;
+render.scene.add(lampLevel.group);
+render.setTorchLit(false);
+const offEmissive = warm?.emissiveIntensity ?? -1;
+const offPractical = practical?.intensity ?? -1;
+render.setTorchLit(true);
+const onEmissive = warm?.emissiveIntensity ?? -1;
+const onPractical = practical?.intensity ?? -1;
+const hasLamp = authoredEmissive > 1 && authoredPractical !== undefined;
+const lampParity =
+  hasLamp &&
+  Math.abs(offEmissive - authoredEmissive * TORCH_OFF_PRACTICAL_SCALE) < 1e-6 &&
+  Math.abs(onEmissive - authoredEmissive) < 1e-6 &&
+  Math.abs(offPractical - basePractical * TORCH_OFF_PRACTICAL_SCALE) < 1e-6 &&
+  Math.abs(onPractical - basePractical) < 1e-6;
+console.log(
+  (lampParity ? 'ok   ' : 'FAIL ') +
+    'torch-off grades the ceiling lamp bulb emissive with the room practical' +
+    ` - bulb ${authoredEmissive} -> off ${offEmissive.toFixed(2)} -> on ${onEmissive.toFixed(2)}, practical off ${offPractical.toFixed(2)}`,
+);
+if (!lampParity) process.exitCode = 1;
+
+const rendererSrc = readFileSync(repoPath('src', 'render', 'renderer.ts'), 'utf8');
+const torchStart = rendererSrc.indexOf('setTorchLit(lit: boolean)');
+const torchEnd = rendererSrc.indexOf('get torchIsLit()', torchStart);
+const torchCode = rendererSrc
+  .slice(torchStart, torchEnd)
+  .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+const lampPin =
+  torchStart >= 0 &&
+  torchEnd > torchStart &&
+  torchCode.includes("getObjectByName('level:emissiveWarm')") &&
+  /emissiveIntensity\s*=\s*authored\s*\*\s*\(lit\s*\?\s*1\s*:\s*TORCH_OFF_PRACTICAL_SCALE\)/.test(
+    torchCode,
+  );
+console.log(
+  (lampPin ? 'ok   ' : 'FAIL ') +
+    'setTorchLit grades level:emissiveWarm by TORCH_OFF_PRACTICAL_SCALE',
+);
+if (!lampPin) process.exitCode = 1;
