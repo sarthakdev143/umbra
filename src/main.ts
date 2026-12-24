@@ -47,7 +47,8 @@ import {
 import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
 import { updateThePicture, type PictureView } from './game/picture';
 import { updatePerfHud, type PerfHudView } from './game/perf-hud';
-import { cullLights, governQuality, type GovernorBeatView } from './game/governor-beat';
+import { cullLights, type GovernorBeatView } from './game/governor-beat';
+import { runFrameTail, type FrameTailView } from './game/frame-tail';
 import {
   resetCrucifixSpent,
   updateEquipmentBeat,
@@ -86,10 +87,10 @@ import { openShop, type ShopView } from './game/shop';
 import {
   contractOf,
   placementFor,
-  publishContract,
   syncContractItem,
   type ContractPublishView,
 } from './game/contract-publish';
+import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -117,7 +118,8 @@ import {
   useCarriedTool,
   type CarriedToolsView,
 } from './game/carried-tools';
-import { updateHud } from './game/crosshair';
+import type { CrosshairView } from './game/crosshair';
+import { publishDebugHandle, type DebugHandleView } from './game/debug-handle';
 import { buildMenuScene } from './game/menu-scene';
 import { restoreMenu, type MenuRestoreView } from './game/menu-restore';
 import { leaveRoom, returnToTruck } from './game/teardown';
@@ -137,6 +139,7 @@ import { sessionActsCallbacks, type SessionActsView } from './game/session-acts'
 import { sessionEventsCallbacks, type SessionEventsView } from './game/session-events';
 import { sessionHostCallbacks } from './game/session-host';
 import { makeTransport, type StartSessionView } from './game/start-session';
+import { startSessionCore, type StartSessionCoreView } from './game/start-session-core';
 import {
   createRoom,
   joinRoom,
@@ -1263,6 +1266,19 @@ const startSessionView: StartSessionView = {
   relay: () => new URLSearchParams(location.search).get('relay'),
 };
 
+/** The host state and sinks the session connection wiring reads or calls. */
+const startSessionCoreView: StartSessionCoreView = {
+  phase: () => G.phase,
+  session: () => G.session,
+  ui: () => G.ui,
+  voiceFactory: () => G.voiceFactory,
+  voice: () => G.voice,
+  setVoice: (voice) => {
+    G.voice = voice as VoiceControllerLike | null;
+  },
+  playerName: (peerId) => G.session?.match.players[peerId]?.name,
+};
+
 /** The host state and callbacks room entry and presence read or call. */
 const presenceView: PresenceView = {
   session: () => G.session,
@@ -1291,46 +1307,7 @@ const presenceView: PresenceView = {
 };
 
 function startSession(transport: Transport): void {
-  // A connection that dies has to say so.
-  //
-  // The player used to be left in a room that was never going to happen, with
-  // nothing to say and nothing to do about it.
-  transport.on('status', (s) => {
-    if (s.state !== 'failed' && s.state !== 'closed') return;
-    // A contract that is still running is worth a warning. Leaving a
-    // contract on purpose is not a disconnection.
-    if (G.phase !== 'in_game' && G.phase !== 'lobby') return;
-    // The room can be had again. The machine comes back under the same
-    // player id and the room tells it where the contract is, so a dropped
-    // connection does not end the night. The warning is for the case where
-    // the room cannot be had again.
-    void G.session?.reconnect().catch((err: unknown) => {
-      console.warn('[main] could not rejoin the room', err);
-      G.ui?.setLobbyError(t('lobby.error.connectionLost'));
-      G.ui?.toast(t('toast.connectionLost'));
-    });
-  });
-  // The voice channel follows the room, so joining the room joins the channel.
-  G.voice = G.voiceFactory ? G.voiceFactory.createVoiceController(transport) : null;
-  if (G.voice) {
-    G.voice.onStatus((state) => {
-      if (state === 'live') G.ui?.toast(t('toast.microphoneLive'));
-      else if (state === 'denied') G.ui?.toast(t('toast.microphoneBlocked'));
-    });
-    // A peer's voice link died. The net layer already guarantees this
-    // fires once per episode, so no debounce lives here.
-    G.voice.onPeerLinkFailed?.((peerId, reason) => {
-      const name =
-        G.session?.match.players[peerId]?.name ?? t('toast.voiceReason.teammate');
-      const why = t(
-        reason === 'offer-unanswered'
-          ? 'toast.voiceReason.offerUnanswered'
-          : 'toast.voiceReason.connectionFailed',
-      );
-      G.ui?.toast(t('toast.voiceLinkFailed', { name, reason: why }));
-    });
-    void G.voice.enable().catch(() => undefined);
-  }
+  startSessionCore(transport, startSessionCoreView);
   const sessionEventsView: SessionEventsView = {
     session: {
       pendingEvents: G.pendingEvents,
@@ -1606,6 +1583,28 @@ const contractPublishView: ContractPublishView = {
   objectives: () => G.objectives,
 };
 
+/** The host state and sinks preparing the night before entry reads or writes. */
+const startMatchView: StartMatchView = {
+  ui: () => G.ui,
+  dataModule: () => G.dataModule,
+  maps: () => G.maps,
+  setMaps: (maps) => {
+    G.maps = maps;
+  },
+  mapId: () => G.mapId,
+  setMapId: (id) => {
+    G.mapId = id;
+  },
+  setGhostRoster: (roster) => {
+    G.ghostRoster = roster;
+  },
+  ghostDef: (base) => ghostDef(G, base),
+  contractPublish: () => contractPublishView,
+  setContract: (contract) => {
+    G.contract = contract as ContractLike | null;
+  },
+};
+
 /** The host state and callbacks the objective outcome helpers read or call. */
 const objectiveReportView: ObjectiveReportView = {
   objectiveKind: () => G.objectiveKind,
@@ -1657,80 +1656,9 @@ async function startMatch(): Promise<void> {
   // told which tier that is before the night begins.
   G.session.setDifficulty(G.difficulty);
 
-  // The roster, and the ghost this night is about, are settled before the
-  // building is made: the contract names the ghost, and a contract has to be
-  // proved before the night starts.
-  let def: ReturnType<typeof ghostDef> | null = null;
-  try {
-    const data = (G.dataModule ??
-      (await import('./game/data/index.js'))) as unknown as {
-      GHOST_ROSTER: {
-        id: string;
-        name: string;
-        evidence: string[];
-        speed: number;
-        aggression: number;
-        huntSanityThreshold: number;
-        difficulty: number;
-      }[];
-      MAP_SPECS: { id: string; name: string; subtitle: string }[];
-    };
-    const roster = data.GHOST_ROSTER;
-    G.ghostRoster = roster.map(
-      (g: { id: string; name: string; evidence: string[]; difficulty: number }) => ({
-        id: g.id,
-        name: g.name,
-        evidence: g.evidence,
-        difficulty: g.difficulty,
-      }),
-    );
-    if (!G.maps.length) {
-      G.maps = data.MAP_SPECS.map(
-        (m: { id: string; name: string; subtitle: string }) => ({
-          id: m.id,
-          name: m.name,
-          subtitle: m.subtitle,
-        }),
-      );
-    }
-    if (G.maps.length && !G.maps.some((m) => m.id === G.mapId)) {
-      G.mapId = G.maps[0].id;
-    }
-    const base = roster[Math.floor(Math.random() * roster.length)];
-    // The difficulty profile scales how the ghost behaves.
-    def = ghostDef(G, base);
-    G.session.match.ghostId = def.id;
-  } catch (err) {
-    console.warn('[main] ghost unavailable', err);
-  }
-
-  // The contract is one thing: the building, the ghost, the tier, the
-  // objective and the money, with four proofs that it can be finished, that
-  // it can be solved, that the ghost has a home there and that it is paid
-  // right. A contract that cannot be proved is not offered.
-  const contract = G.contractFactory
-    ? G.contractFactory.generateContract({
-        seed,
-        difficulty: G.difficulty,
-        mapId: G.mapId,
-        ghostId: def?.id ?? undefined,
-        objective: G.objectiveKind,
-        survivors: Math.max(1, survivorsCount(judgementView)),
-      })
-    : null;
-  if (contract && !contract.ok) {
-    // The night is not played, and the player is told why in the lobby
-    // rather than being dropped into a contract that cannot be kept.
-    const refused = contract.refusal?.reason ?? t('lobby.error.contractRefused');
-    G.ui?.setLobbyError(refused);
-    G.ui?.toast(refused);
-    return;
-  }
-  G.contract = contract?.contract ?? null;
-  // The contract travels to the clients before the night begins: the objective
-  // item has to stand in the same place on every machine, and the place is
-  // the one the contract names.
-  publishContract(contractPublishView, seed, G.mapId);
+  const prepared = await prepareStartMatch(startMatchView, seed);
+  if (prepared.refused) return;
+  const def = prepared.def;
 
   if (!(await enterMatch(G.mapId, seed))) return;
 
@@ -2316,6 +2244,30 @@ const governorBeatView: GovernorBeatView = {
   governor: () => governor,
 };
 
+/** The host state the HUD readout reads each frame. */
+const hudView: CrosshairView = {
+  player: () => G.player,
+  doors: () => G.level?.doors ?? null,
+  equipment: () => G.equipment,
+  objectives: () => G.objectives,
+  objective: () => G.objective,
+  toolCatalogue: () => G.toolCatalogue,
+  journalEntries: () => G.journalEntries,
+  ghostRoster: () => G.ghostRoster,
+  evidenceDefs: () => G.evidenceDefs,
+  ui: () => G.ui,
+};
+
+/** The host state and sinks the frame tail runs: HUD, render, meter, governor, input. */
+const frameTailView: FrameTailView = {
+  inGame: () => G.phase === 'in_game',
+  hud: () => hudView,
+  render: () => G.render,
+  endFrame: () => perfMeter.endFrame(),
+  governor: () => governorBeatView,
+  endInput: () => G.input.endFrame(),
+};
+
 /** The host state the pose publish and fall-rescue beat reads: live reads and sinks. */
 const posePublishView: PosePublishView = {
   player: () => G.player,
@@ -2488,32 +2440,7 @@ function frame(now: number): void {
     updateGhostAvatar(ghostBeatView, dt);
   }
 
-  // The HUD is a readout of the game, not part of it, so it is written while
-  // the game is paused too: the pause screen names the belt from the same
-  // model, and a menu that opens before the first frame of the contract had
-  // nothing on it until the player resumed.
-  if (G.phase === 'in_game')
-    updateHud({
-      player: () => G.player,
-      doors: () => G.level?.doors ?? null,
-      equipment: () => G.equipment,
-      objectives: () => G.objectives,
-      objective: () => G.objective,
-      toolCatalogue: () => G.toolCatalogue,
-      journalEntries: () => G.journalEntries,
-      ghostRoster: () => G.ghostRoster,
-      evidenceDefs: () => G.evidenceDefs,
-      ui: () => G.ui,
-    });
-
-  G.render?.render();
-  // The frame is over: the meter reads the renderer, which has just counted
-  // the calls and the triangles this frame submitted.
-  perfMeter.endFrame();
-  // The frame is measured, so the governor can look at the same reading the
-  // overlay prints and decide what the next frame should cost.
-  governQuality(governorBeatView);
-  G.input.endFrame();
+  runFrameTail(frameTailView);
 }
 
 /**
@@ -2631,47 +2558,25 @@ const teardownCallbacks = {
 
 const payoutCallbacks = { saveWallet: () => saveWallet(persistenceView) };
 
-/**
- * Debug handle. Exposed so the automated multiplayer test (and a curious player with a
- * console open) can inspect the live session.
- *
- * It is published when the game is UP, not when the module loads. The
- * sub-systems are loaded at runtime, so a handle that appeared early would let
- * a tool (or a test) drive a game whose wallet, tier table and level generator
- * have not arrived yet: the shop would open onto nothing, the challenge kit
- * would never be handed out and the tier the contract is played on would be
- * the default one.
- */
-function publishDebugHandle(): void {
-  (window as unknown as { __umbra: unknown }).__umbra = {
-    get transport() {
-      return G.transport;
-    },
-    get session() {
-      return G.session;
-    },
-    get phase() {
-      return G.phase;
-    },
-    get player() {
-      return G.player;
-    },
-    get ready() {
-      return ready;
-    },
-    G,
-  };
-}
+/** The live host state and flag the published debug handle reads. */
+const debugHandleView: DebugHandleView<typeof G> = {
+  transport: () => G.transport,
+  session: () => G.session,
+  phase: () => G.phase,
+  player: () => G.player,
+  ready: () => ready,
+  state: () => G,
+};
 
 void boot().then(
   () => {
     ready = true;
-    publishDebugHandle();
+    publishDebugHandle(debugHandleView);
   },
   (err: unknown) => {
     // The game could not start. The handle is published anyway, so the
     // failure is visible instead of a silent hang.
     console.error('[main] the game could not start', err);
-    publishDebugHandle();
+    publishDebugHandle(debugHandleView);
   },
 );

@@ -1157,30 +1157,45 @@ function functionBody(source: string, name: string): string {
 
 const mainSource = readFileSync('src/main.ts', 'utf8');
 const contractPublishSource = readFileSync('src/game/contract-publish.ts', 'utf8');
+const startMatchSource = readFileSync('src/game/start-match.ts', 'utf8');
 const startMatch = functionBody(mainSource, 'startMatch');
+const prepareMatch = functionBody(startMatchSource, 'prepareStartMatch');
 const enterMatch = functionBody(mainSource, 'enterMatch');
 const publishContract = functionBody(contractPublishSource, 'publishContract');
 const placementFor = functionBody(contractPublishSource, 'placementFor');
 
-const askedAt = startMatch.indexOf('generateContract(');
+const askedAt = prepareMatch.indexOf('generateContract(');
+const preparedAt = startMatch.indexOf('prepareStartMatch(');
 const enteredAt = startMatch.indexOf('enterMatch(');
 check(
   'the host asks for a contract before the night starts',
-  askedAt >= 0 && enteredAt > 0 && askedAt < enteredAt,
-  askedAt >= 0 && enteredAt > askedAt
+  askedAt >= 0 && preparedAt >= 0 && enteredAt > 0 && preparedAt < enteredAt,
+  askedAt >= 0 && preparedAt >= 0 && preparedAt < enteredAt
     ? 'the contract is asked for first and the match is entered after it'
     : 'the host asks for no contract, or enters the match without one',
 );
 
-// A refused contract has to stop the night: the lobby says why, and the
-// match is never entered.
-const refusedAt = startMatch.search(/!\s*contract[^\n]*\.ok/);
-const errorAt = startMatch.indexOf('setLobbyError(');
-const stoppedAt = startMatch.indexOf('return;', Math.max(refusedAt, 0));
+// A refused contract has to stop the night: the lobby says why, the funnel
+// returns before publishing, and the host never enters the match.
+const refusedAt = prepareMatch.search(/!\s*contract[^\n]*\.ok/);
+const errorAt = prepareMatch.indexOf('setLobbyError(');
+const stoppedAt = prepareMatch.indexOf(
+  'return { def, refused: true };',
+  Math.max(refusedAt, 0),
+);
+const publishedAt = prepareMatch.indexOf('publishContract(');
+const refusedGuardAt = startMatch.indexOf('if (prepared.refused) return;');
+const refusedReturnAt = startMatch.indexOf('return;', Math.max(refusedGuardAt, 0));
 check(
   'a refused contract stops the night before it starts',
-  refusedAt >= 0 && errorAt > refusedAt && stoppedAt > errorAt && stoppedAt < enteredAt,
-  refusedAt >= 0 && stoppedAt > errorAt && stoppedAt < enteredAt
+  refusedAt >= 0 &&
+    errorAt > refusedAt &&
+    stoppedAt > errorAt &&
+    stoppedAt < publishedAt &&
+    refusedGuardAt > preparedAt &&
+    refusedReturnAt > refusedGuardAt &&
+    refusedReturnAt < enteredAt,
+  refusedGuardAt >= 0 && stoppedAt > errorAt && refusedReturnAt < enteredAt
     ? 'the lobby is told why, and the match is not entered'
     : 'a refused contract does not stop the night',
 );
@@ -1190,7 +1205,6 @@ check(
 // night begins, so the item is in the same place on every machine. The
 // placement travels inside the published state, not on a channel of its
 // own: the write lands in the match state and the state is published.
-const publishedAt = startMatch.indexOf('publishContract(');
 const contractWrittenAt = publishContract.search(
   /session\.match\.contract\s*=\s*published/,
 );
@@ -1198,11 +1212,13 @@ const statePublishedAt = publishContract.indexOf('publishState()');
 check(
   'the host tells the room where the item goes before the night starts',
   publishedAt >= 0 &&
-    publishedAt < enteredAt &&
+    preparedAt >= 0 &&
+    preparedAt < enteredAt &&
     contractWrittenAt >= 0 &&
     statePublishedAt > contractWrittenAt &&
-    !mainSource.includes('CONTRACT_KEY'),
-  publishedAt >= 0 && publishedAt < enteredAt
+    !mainSource.includes('CONTRACT_KEY') &&
+    !startMatchSource.includes('CONTRACT_KEY'),
+  publishedAt >= 0 && preparedAt >= 0 && preparedAt < enteredAt
     ? 'the placement is written into the shared state, then the state is published'
     : 'the room is told nothing, or too late',
 );

@@ -1202,15 +1202,23 @@ section("The bot kit, wired like a player's.");
     'botCtx fill in bot-frame.ts fed by main view',
   );
   // Voice link failures surface once per episode from the net layer;
-  // main's only job is naming the peer and the plain-word reason.
-  const voiceAt = mainSource.indexOf('G.voice.onStatus(');
-  const voiceRegion = voiceAt >= 0 ? mainSource.slice(voiceAt, voiceAt + 1500) : '';
+  // the start-session-core seam's only job is naming the peer and the
+  // plain-word reason, fed by main's playerName view.
+  const voiceHostSource = readFileSync('src/game/start-session-core.ts', 'utf8');
+  const voiceAt = voiceHostSource.indexOf('voice.onStatus(');
+  const voiceRegion =
+    voiceAt >= 0 ? voiceHostSource.slice(voiceAt, voiceAt + 1500) : '';
   check(
     'a failed voice link toasts the peer name and plain reason',
-    voiceRegion.includes('onPeerLinkFailed') &&
+    /from ['"]\.\/game\/start-session-core(?:\.js)?['"]/.test(mainSource) &&
+      mainSource.includes('startSessionCore(transport, startSessionCoreView)') &&
+      mainSource.includes(
+        'playerName: (peerId) => G.session?.match.players[peerId]?.name',
+      ) &&
+      voiceRegion.includes('onPeerLinkFailed') &&
       voiceRegion.includes('toast.voiceLinkFailed') &&
-      voiceRegion.includes('match.players[peerId]?.name'),
-    'voice subscription in main.ts',
+      voiceRegion.includes('view.playerName(peerId)'),
+    'voice subscription in src/game/start-session-core.ts fed by main.ts playerName view',
   );
   // Wallet load: an absent paidContracts stays undefined (the restore
   // then marks the first payout recorded-not-credited), never collapsed

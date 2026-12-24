@@ -1827,13 +1827,15 @@ const governorBeatSrc = readFileSync(
   repoPath('src', 'game', 'governor-beat.ts'),
   'utf8',
 );
+const frameTailSrc = readFileSync(repoPath('src', 'game', 'frame-tail.ts'), 'utf8');
 check(
   'the governor-beat seam is its own module, imported by the host, with no path back',
   typeof governorBeat.governQuality === 'function' &&
     typeof governorBeat.cullLights === 'function' &&
     /from ['"]\.\/game\/governor-beat(?:\.js)?['"]/.test(source) &&
     /cullLights\(governorBeatView\)/.test(source) &&
-    /governQuality\(governorBeatView\)/.test(source) &&
+    /governor: \(\) => governorBeatView/.test(source) &&
+    /governQuality\(view\.governor\(\)\)/.test(frameTailSrc) &&
     !/function (?:governQuality|applyQualityAction|cullLights)\b/.test(source) &&
     !/\bG\./.test(governorBeatSrc) &&
     governorBeatSrc.includes("t('toast.resolutionLowered')") &&
@@ -1931,6 +1933,28 @@ check(
     `first ${first?.kind}, scale ${firstScale.toFixed(2)}, quality ${quality}, toasts ${toasts.join(' | ')}`,
   );
 }
+
+/* ------------------------------------- the extracted frame-tail seam stays out */
+
+const frameTail = await import('../src/game/frame-tail.js');
+check(
+  'the frame-tail seam is its own module, imported by the host, with no path back',
+  typeof frameTail.runFrameTail === 'function' &&
+    /from ['"]\.\/game\/frame-tail(?:\.js)?['"]/.test(source) &&
+    /runFrameTail\(frameTailView\)/.test(source) &&
+    !/function runFrameTail\b/.test(source) &&
+    !/\bG\./.test(frameTailSrc) &&
+    frameTailSrc.indexOf('if (view.inGame()) updateHud(view.hud())') >= 0 &&
+    frameTailSrc.indexOf('view.render()?.render()') >
+      frameTailSrc.indexOf('if (view.inGame()) updateHud(view.hud())') &&
+    frameTailSrc.indexOf('view.endFrame()') >
+      frameTailSrc.indexOf('view.render()?.render()') &&
+    frameTailSrc.indexOf('governQuality(view.governor())') >
+      frameTailSrc.indexOf('view.endFrame()') &&
+    frameTailSrc.indexOf('view.endInput()') >
+      frameTailSrc.indexOf('governQuality(view.governor())') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(frameTailSrc),
+);
 
 /* ------------------------------------- the extracted pose-publish seam stays out */
 
@@ -2650,6 +2674,7 @@ const contractPublishSrc = readFileSync(
   repoPath('src', 'game', 'contract-publish.ts'),
   'utf8',
 );
+const startMatchSrc = readFileSync(repoPath('src', 'game', 'start-match.ts'), 'utf8');
 check(
   'the contract-publish seam is its own module, imported by the host, with no path back',
   typeof contractPublish.contractOf === 'function' &&
@@ -2658,7 +2683,7 @@ check(
     typeof contractPublish.placementFor === 'function' &&
     /from ['"]\.\/game\/contract-publish(?:\.js)?['"]/.test(source) &&
     /contractOf\(contractPublishView, mapId, seed\)/.test(source) &&
-    /publishContract\(contractPublishView, seed, G\.mapId\)/.test(source) &&
+    /publishContract\(publish, seed, view\.mapId\(\)\)/.test(startMatchSrc) &&
     /syncContractItem\(contractPublishView\)/.test(source) &&
     /placementFor\(contractPublishView, mapId, seed\)/.test(source) &&
     !/function (?:contractOf|publishContract|syncContractItem|placementFor)\b/.test(
@@ -3722,7 +3747,7 @@ check(
     typeof crosshair.flashlightReadout === 'function' &&
     typeof crosshair.updateHud === 'function' &&
     /from ['"]\.\/game\/crosshair(?:\.js)?['"]/.test(source) &&
-    /updateHud\(\{/.test(source) &&
+    /updateHud\(view\.hud\(\)\)/.test(frameTailSrc) &&
     !/function (?:usePrompt|flashlightReadout|updateHud)\b/.test(source) &&
     !/\bG\./.test(crosshairSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(crosshairSrc),
@@ -6888,6 +6913,242 @@ check(
     dropped && again && all,
     list.map((c) => c.by).join('|') || 'empty',
   );
+}
+
+/* ------------------------------------- the start-session-core seam stays out */
+
+const startSessionCore = await import('../src/game/start-session-core.js');
+const startSessionCoreSrc = readFileSync(
+  repoPath('src', 'game', 'start-session-core.ts'),
+  'utf8',
+);
+const statusAt = startSessionCoreSrc.indexOf("transport.on('status'");
+const voiceAt = startSessionCoreSrc.indexOf('view.voiceFactory()');
+const enableAt = startSessionCoreSrc.indexOf('voice.enable()');
+check(
+  'the start-session-core seam is its own module, imported by the host, with no path back',
+  typeof startSessionCore.startSessionCore === 'function' &&
+    /from ['"]\.\/game\/start-session-core(?:\.js)?['"]/.test(source) &&
+    /const startSessionCoreView: StartSessionCoreView = \{/.test(source) &&
+    /startSessionCore\(transport, startSessionCoreView\)/.test(source) &&
+    !/transport\.on\('status'/.test(source) &&
+    !/\bG\./.test(startSessionCoreSrc) &&
+    startSessionCoreSrc.includes("t('lobby.error.connectionLost')") &&
+    startSessionCoreSrc.includes("t('toast.connectionLost')") &&
+    startSessionCoreSrc.includes("t('toast.microphoneLive')") &&
+    startSessionCoreSrc.includes("t('toast.microphoneBlocked')") &&
+    startSessionCoreSrc.includes("t('toast.voiceLinkFailed'") &&
+    startSessionCoreSrc.includes("reason === 'offer-unanswered'") &&
+    statusAt >= 0 &&
+    voiceAt > statusAt &&
+    enableAt > voiceAt &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startSessionCoreSrc),
+);
+
+{
+  type View = Parameters<typeof startSessionCore.startSessionCore>[0];
+  type Voice = NonNullable<ReturnType<View['voice']>>;
+  type Transport = Parameters<typeof startSessionCore.startSessionCore>[0];
+  const calls: string[] = [];
+  let statusCb: ((s: { state: string; detail?: string }) => void) | null = null;
+  let voiceStatusCb: ((state: string) => void) | null = null;
+  let linkCb:
+    | ((peerId: string, reason: 'connection-failed' | 'offer-unanswered') => void)
+    | null = null;
+  const transport = {
+    on: (evt: string, cb: (s: { state: string; detail?: string }) => void) => {
+      calls.push('on:' + evt);
+      statusCb = cb;
+      return () => undefined;
+    },
+  } as unknown as Transport;
+  const voice: Voice = {
+    enable: () => {
+      calls.push('enable');
+      return Promise.resolve();
+    },
+    onStatus: (cb) => {
+      calls.push('voiceStatus');
+      voiceStatusCb = cb;
+      return () => undefined;
+    },
+    onPeerLinkFailed: (cb) => {
+      calls.push('peerLinkFailed');
+      linkCb = cb;
+      return () => undefined;
+    },
+  };
+  let phase: 'menu' | 'lobby' | 'in_game' = 'menu';
+  let reconnects = 0;
+  let reconnectFails = false;
+  let activeVoice: Voice | null = null;
+  const view: View = {
+    phase: () => phase,
+    session: () => ({
+      reconnect: async () => {
+        reconnects++;
+        if (reconnectFails) throw new Error('no room');
+      },
+    }),
+    ui: () => ({
+      setLobbyError: (text) => calls.push('lobbyError:' + text),
+      toast: (text) => calls.push('toast:' + text),
+    }),
+    voiceFactory: () => ({
+      createVoiceController: () => {
+        calls.push('createVoice');
+        return voice;
+      },
+    }),
+    voice: () => activeVoice,
+    setVoice: (v) => {
+      calls.push('setVoice');
+      activeVoice = v;
+    },
+    playerName: (peerId) => (peerId === 'p1' ? 'Ada' : undefined),
+  };
+  startSessionCore.startSessionCore(transport, view);
+  const wired =
+    calls.join('|') ===
+    'on:status|createVoice|setVoice|voiceStatus|peerLinkFailed|enable';
+  check(
+    'session core wires the status listener, then creates, subscribes and enables voice',
+    wired && activeVoice === voice && voiceStatusCb !== null && linkCb !== null,
+    calls.join('|'),
+  );
+  calls.length = 0;
+  statusCb?.({ state: 'failed' });
+  const ignoredInMenu = reconnects === 0;
+  phase = 'lobby';
+  statusCb?.({ state: 'closed' });
+  await Promise.resolve();
+  const reconnectedInLobby = reconnects === 1;
+  reconnectFails = true;
+  statusCb?.({ state: 'failed' });
+  await Promise.resolve();
+  await Promise.resolve();
+  check(
+    'a dropped room reconnects only in lobby and game, and surfaces a failed reconnect',
+    ignoredInMenu &&
+      reconnectedInLobby &&
+      calls.includes('lobbyError:The connection to the room was lost.') &&
+      calls.includes('toast:The connection to the room was lost'),
+    calls.join('|'),
+  );
+  calls.length = 0;
+  voiceStatusCb?.('live');
+  voiceStatusCb?.('denied');
+  linkCb?.('p1', 'offer-unanswered');
+  linkCb?.('p2', 'connection-failed');
+  const toasts = calls.join('|');
+  check(
+    'voice status and failed peer links toast the live mic, block, peer name and plain reason',
+    toasts.includes('Microphone live') &&
+      toasts.includes('Microphone blocked') &&
+      toasts.includes('Ada') &&
+      toasts.includes('a teammate') &&
+      toasts.includes('they did not answer') &&
+      toasts.includes('connection failed'),
+    toasts,
+  );
+}
+
+/* ------------------------------------- the debug-handle seam stays out */
+
+const debugHandle = await import('../src/game/debug-handle.js');
+const debugHandleSrc = readFileSync(repoPath('src', 'game', 'debug-handle.ts'), 'utf8');
+const bootThenAt = source.indexOf('void boot().then(');
+const readySetAt = bootThenAt >= 0 ? source.indexOf('ready = true;', bootThenAt) : -1;
+const bootFailedAt =
+  bootThenAt >= 0 ? source.indexOf('(err: unknown) => {', bootThenAt) : -1;
+const debugPublishAt = [
+  ...source.matchAll(/publishDebugHandle\(debugHandleView\)/g),
+].map((m) => m.index ?? -1);
+check(
+  'the debug-handle seam is its own module, imported by the host, with no path back',
+  typeof debugHandle.publishDebugHandle === 'function' &&
+    /from ['"]\.\/game\/debug-handle(?:\.js)?['"]/.test(source) &&
+    /const debugHandleView: DebugHandleView<typeof G> = \{/.test(source) &&
+    /publishDebugHandle\(debugHandleView\)/.test(source) &&
+    !/function publishDebugHandle\b/.test(source) &&
+    !/\bG\./.test(debugHandleSrc) &&
+    debugHandleSrc.includes('get transport()') &&
+    debugHandleSrc.includes('get session()') &&
+    debugHandleSrc.includes('get phase()') &&
+    debugHandleSrc.includes('get player()') &&
+    debugHandleSrc.includes('get ready()') &&
+    debugHandleSrc.includes('G: view.state()') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(debugHandleSrc) &&
+    bootThenAt >= 0 &&
+    readySetAt > bootThenAt &&
+    bootFailedAt > readySetAt &&
+    debugPublishAt.length === 2 &&
+    (source.match(/\bpublishDebugHandle\(/g) ?? []).length === 2 &&
+    debugPublishAt[0]! > readySetAt &&
+    debugPublishAt[0]! < bootFailedAt &&
+    debugPublishAt[1]! > bootFailedAt,
+);
+
+{
+  type View = Parameters<typeof debugHandle.publishDebugHandle>[0];
+  const win: { __umbra?: unknown } = {};
+  (globalThis as unknown as { window?: unknown }).window = win;
+  let transport = { selfId: 'one' } as unknown as ReturnType<View['transport']>;
+  let session: ReturnType<View['session']> = null;
+  let phase: ReturnType<View['phase']> = 'lobby';
+  let player: ReturnType<View['player']> = null;
+  let ready = false;
+  const state = { marker: 1 };
+  const view: View = {
+    transport: () => transport,
+    session: () => session,
+    phase: () => phase,
+    player: () => player,
+    ready: () => ready,
+    state: () => state,
+  };
+  debugHandle.publishDebugHandle(view);
+  const handle = win.__umbra as
+    | {
+        readonly transport: unknown;
+        readonly session: unknown;
+        readonly phase: unknown;
+        readonly player: unknown;
+        readonly ready: unknown;
+        readonly G: { marker: number };
+      }
+    | undefined;
+  const keys = handle ? Object.keys(handle).join(',') : '';
+  const firstTransport = handle?.transport;
+  const firstState = handle?.G;
+  const firstReady = handle?.ready;
+  const descriptor = handle ? Object.getOwnPropertyDescriptor(handle, 'G') : undefined;
+  transport = { selfId: 'two' } as unknown as ReturnType<View['transport']>;
+  session = { id: 'session' } as unknown as ReturnType<View['session']>;
+  phase = 'in_game';
+  player = { dead: true } as unknown as ReturnType<View['player']>;
+  ready = true;
+  state.marker = 2;
+  check(
+    'publishDebugHandle keeps the five live getters, the live G reference and key order',
+    keys === 'transport,session,phase,player,ready,G' &&
+      firstTransport !== transport &&
+      handle?.transport === transport &&
+      handle?.session === session &&
+      handle?.phase === 'in_game' &&
+      handle?.player === player &&
+      firstReady === false &&
+      handle?.ready === true &&
+      firstState === state &&
+      handle?.G === state &&
+      handle.G.marker === 2 &&
+      descriptor !== undefined &&
+      descriptor.get === undefined &&
+      descriptor.set === undefined &&
+      descriptor.value === state,
+    keys + ' / ' + String(handle?.ready),
+  );
+  delete (globalThis as unknown as { window?: unknown }).window;
 }
 
 /** Every method the host calls on a system, read out of the host's own source. */

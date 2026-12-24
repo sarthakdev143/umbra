@@ -2436,9 +2436,11 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 {
   const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
   const frameStart = mainSrc.indexOf('function frame(now: number): void {');
+  // The frame tail moved to src/game/frame-tail.ts; the slice ends at the
+  // host's call into it instead of the render that used to sit in frame().
   const frameSlice = mainSrc.slice(
     frameStart,
-    mainSrc.indexOf('G.render?.render();', frameStart),
+    mainSrc.indexOf('runFrameTail(frameTailView);', frameStart),
   );
   const botStart = frameSlice.indexOf('// AI investigators.');
   const botSlice = frameSlice.slice(
