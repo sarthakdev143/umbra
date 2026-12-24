@@ -1205,13 +1205,16 @@ section("The bot kit, wired like a player's.");
   // the start-session-core seam's only job is naming the peer and the
   // plain-word reason, fed by main's playerName view.
   const voiceHostSource = readFileSync('src/game/start-session-core.ts', 'utf8');
+  const voiceRoomSource = readFileSync('src/game/start-session-room.ts', 'utf8');
   const voiceAt = voiceHostSource.indexOf('voice.onStatus(');
   const voiceRegion =
     voiceAt >= 0 ? voiceHostSource.slice(voiceAt, voiceAt + 1500) : '';
   check(
     'a failed voice link toasts the peer name and plain reason',
-    /from ['"]\.\/game\/start-session-core(?:\.js)?['"]/.test(mainSource) &&
-      mainSource.includes('startSessionCore(transport, startSessionCoreView)') &&
+    /from ['"]\.\/game\/start-session-room(?:\.js)?['"]/.test(mainSource) &&
+      mainSource.includes('core: startSessionCoreView,') &&
+      /from ['"]\.\/start-session-core(?:\.js)?['"]/.test(voiceRoomSource) &&
+      voiceRoomSource.includes('startSessionCore(transport, view.core)') &&
       mainSource.includes(
         'playerName: (peerId) => G.session?.match.players[peerId]?.name',
       ) &&

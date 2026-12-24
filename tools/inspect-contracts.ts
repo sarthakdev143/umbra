@@ -1159,11 +1159,13 @@ const mainSource = readFileSync('src/main.ts', 'utf8');
 const contractPublishSource = readFileSync('src/game/contract-publish.ts', 'utf8');
 const startMatchSource = readFileSync('src/game/start-match.ts', 'utf8');
 const startMatchTailSource = readFileSync('src/game/start-match-tail.ts', 'utf8');
+const startMatchRunSource = readFileSync('src/game/start-match-run.ts', 'utf8');
 const objectivePlacementSource = readFileSync(
   'src/game/objective-placement.ts',
   'utf8',
 );
-const startMatch = functionBody(mainSource, 'startMatch');
+const startMatch = functionBody(startMatchRunSource, 'runStartMatch');
+const mainStartMatch = functionBody(mainSource, 'startMatch');
 const prepareMatch = functionBody(startMatchSource, 'prepareStartMatch');
 const enterMatch = functionBody(mainSource, 'enterMatch');
 const placeObjectiveItem = functionBody(objectivePlacementSource, 'placeObjectiveItem');
@@ -1174,14 +1176,20 @@ const askedAt = prepareMatch.indexOf('generateContract(');
 const preparedAt = startMatch.indexOf('prepareStartMatch(');
 const enteredAt = startMatch.indexOf('enterMatch(');
 const tailAt = startMatch.indexOf('runStartMatchTail(');
+const delegatedAt = mainStartMatch.indexOf('runStartMatch(startMatchRunView)');
 check(
   'the host asks for a contract before the night starts',
   askedAt >= 0 &&
     preparedAt >= 0 &&
     enteredAt > 0 &&
     preparedAt < enteredAt &&
-    tailAt > enteredAt,
-  askedAt >= 0 && preparedAt >= 0 && preparedAt < enteredAt && tailAt > enteredAt
+    tailAt > enteredAt &&
+    delegatedAt >= 0,
+  askedAt >= 0 &&
+    preparedAt >= 0 &&
+    preparedAt < enteredAt &&
+    tailAt > enteredAt &&
+    delegatedAt >= 0
     ? 'the contract is asked for first and the match is entered after it'
     : 'the host asks for no contract, or enters the match without one',
 );

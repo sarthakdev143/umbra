@@ -19,30 +19,23 @@ import {
   torchOnGhost,
   type GhostSensesView,
 } from './game/ghost-senses';
-import { updateFrameParts, type FramePartsView } from './game/frame-parts';
+import type { FramePartsView } from './game/frame-parts';
 import { footstepSurface, type FrameAudioView } from './game/frame-audio';
-import { updateBotFrame, type BotFrameView } from './game/bot-frame';
-import {
-  updateGhostAvatar,
-  updateHostGhost,
-  type GhostBeatView,
-} from './game/ghost-beat';
+import type { BotFrameView } from './game/bot-frame';
+import type { GhostBeatView } from './game/ghost-beat';
 import {
   collectPlayerStates as collectPlayerStatesFrom,
   type PlayerStatesView,
 } from './game/player-states';
-import {
-  ensureAvatar,
-  updateRemoteAvatars,
-  type RemoteAvatarsView,
-} from './game/remote-avatars';
+import { ensureAvatar, type RemoteAvatarsView } from './game/remote-avatars';
 import { runFrameHead, type FrameHeadView } from './game/frame-head';
 import type { FloorPlanView } from './game/floor-plan-sync';
 import type { PictureView } from './game/picture';
 import type { PerfHudView } from './game/perf-hud';
 import type { GovernorBeatView } from './game/governor-beat';
 import { runFrameTail, type FrameTailView } from './game/frame-tail';
-import { updateEquipmentBeat, type EquipmentBeatView } from './game/equipment-beat';
+import { runFrameMiddle, type FrameMiddleView } from './game/frame-middle';
+import type { EquipmentBeatView } from './game/equipment-beat';
 import type { SpawnBotsView } from './game/spawn-bots';
 import type { LoadoutView } from './game/loadout';
 import {
@@ -71,9 +64,14 @@ import {
   placeObjectiveItem,
   type ObjectivePlacementView,
 } from './game/objective-placement';
-import { prepareStartMatch, type StartMatchView } from './game/start-match';
-import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
+import type { StartMatchView } from './game/start-match';
+import type { StartMatchTailView } from './game/start-match-tail';
+import { runStartMatch, type StartMatchRunView } from './game/start-match-run';
 import { runEnterMatchTail, type EnterMatchTailView } from './game/enter-match-tail';
+import {
+  runEnterMatchMiddle,
+  type EnterMatchMiddleView,
+} from './game/enter-match-middle';
 import {
   beginEnterMatchHead,
   spawnEnterMatchPlayer,
@@ -85,6 +83,7 @@ import { bootRenderer, type BootRendererView } from './game/boot-renderer';
 import { bootSequence, type BootSequenceView } from './game/boot-sequence';
 import { wireBootInput, type BootInputView } from './game/boot-input';
 import { createBootUiCallbacks, type BootUiView } from './game/boot-ui';
+import { bootTail, type BootTailView } from './game/boot-tail';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -97,11 +96,7 @@ import {
   throwProp,
   type DeathThrowView,
 } from './game/death-throw';
-import {
-  publishPose,
-  rescueFallenPlayer,
-  type PosePublishView,
-} from './game/pose-publish';
+import type { PosePublishView } from './game/pose-publish';
 import type { LevelData } from './game/level/types';
 import {
   cycleToolSlot,
@@ -117,11 +112,7 @@ import { restoreMenu, type MenuRestoreView } from './game/menu-restore';
 import { leaveRoom, returnToTruck } from './game/teardown';
 import { applyPayout, type PayoutPayload } from './game/match-end';
 import type { FinishMatchCallbacks } from './game/finish-match';
-import {
-  createFinishMatch,
-  cueSound as queueLocalSound,
-  sleep,
-} from './game/host-helpers';
+import { createFinishMatch, cueSound as queueLocalSound } from './game/host-helpers';
 import {
   loadWallet,
   openCareer,
@@ -132,15 +123,11 @@ import {
 import type { SessionActsView } from './game/session-acts';
 import type { SessionEventsView } from './game/session-events';
 import { makeTransport, type StartSessionView } from './game/start-session';
-import { buildSession, type StartSessionBuildView } from './game/start-session-build';
-import { startSessionCore, type StartSessionCoreView } from './game/start-session-core';
+import type { StartSessionBuildView } from './game/start-session-build';
+import { startRoomSession, type StartSessionRoomView } from './game/start-session-room';
+import type { StartSessionCoreView } from './game/start-session-core';
 import type { SessionStateView } from './game/start-session-wiring';
-import {
-  createRoom,
-  joinRoom,
-  registerPresence,
-  type PresenceView,
-} from './game/presence';
+import { createRoom, joinRoom, type PresenceView } from './game/presence';
 import { t } from './game/text';
 import type { SpawnableProp } from './game/props';
 import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeover';
@@ -149,7 +136,7 @@ import type { MaterialLibrary } from './game/level/materials';
 import type { ObjectiveKind } from './game/match';
 import type { Group } from 'three';
 import type { createEquipmentSystem } from './game/equipment/index.js';
-import { nearestDoorAt, snapDoor, toggleDoor } from './game/level/doors.js';
+import { nearestDoorAt, toggleDoor } from './game/level/doors.js';
 import type {
   GhostMode,
   GhostSnapshot,
@@ -960,6 +947,14 @@ const bootInputView: BootInputView = {
   audio: () => G.audio,
 };
 
+/** The host state and sinks the boot tail reads or calls. */
+const bootTailView: BootTailView = {
+  ui: () => G.ui,
+  search: () => location.search,
+  joinRoom: (code) => joinRoom(presenceView, code),
+  startFrame: () => requestAnimationFrame(frame),
+};
+
 /** The host state and sinks the boot-time interface callbacks read or call. */
 const bootUiView: BootUiView = {
   phase: () => G.phase,
@@ -1002,18 +997,7 @@ async function boot(): Promise<void> {
   ui.setLoading(96, t('loading.ready'));
   wireBootInput(bootInputView);
 
-  ui.setLoading(100, t('loading.ready'));
-  await sleep(320);
-  ui.showMenu();
-
-  const params = new URLSearchParams(location.search);
-  const room = params.get('room');
-  if (room) {
-    ui.toast(t('toast.joiningRoom'));
-    await joinRoom(presenceView, room);
-  }
-
-  requestAnimationFrame(frame);
+  await bootTail(bootTailView);
 }
 
 /** The host state and sinks wallet and career persistence reads or calls. */
@@ -1235,7 +1219,6 @@ const presenceView: PresenceView = {
 };
 
 function startSession(transport: Transport): void {
-  startSessionCore(transport, startSessionCoreView);
   const sessionEventsView: SessionEventsView = {
     session: {
       pendingEvents: G.pendingEvents,
@@ -1407,15 +1390,16 @@ function startSession(transport: Transport): void {
     },
     search: () => location.search,
   };
-  G.session = buildSession(transport, startSessionBuildView);
-
-  // The tier is the room's: the owner picks it in the lobby and every machine
-  // plays by it, so the state the room publishes has to name it. The owner
-  // names it before anybody reads the state, or a client reads the default
-  // and plays the wrong rules.
-  G.session?.setDifficulty(G.difficulty);
-
-  registerPresence(transport, presenceView);
+  const startSessionRoomView: StartSessionRoomView = {
+    core: startSessionCoreView,
+    build: startSessionBuildView,
+    presence: presenceView,
+    difficulty: () => G.difficulty,
+    setSession: (session) => {
+      G.session = session;
+    },
+  };
+  startRoomSession(transport, startSessionRoomView);
 }
 
 /** The host state, page selects and lobby sink the refresh reads. */
@@ -1547,26 +1531,20 @@ const levelBuildView: LevelBuildView = {
   },
 };
 
+/** The host state and sinks starting tonight's match reads or calls. */
+const startMatchRunView: StartMatchRunView = {
+  isHost: () => G.transport?.isHost,
+  session: () => G.session,
+  toast: (message) => G.ui?.toast(message),
+  mapId: () => G.mapId,
+  difficulty: () => G.difficulty,
+  prepareView: () => startMatchView,
+  tailView: () => startMatchTailView,
+  enterMatch: (mapId, seed) => enterMatch(mapId, seed),
+};
+
 async function startMatch(): Promise<void> {
-  if (!G.transport?.isHost || !G.session) return;
-  G.ui?.toast(t('toast.preparingLocation'));
-
-  const seed = G.session.match.seed || Date.now();
-  G.session.match.mapId = G.mapId;
-  // A new night is a new placement: the last one is not this night's, and the
-  // contract is published again below.
-  G.session.match.contract = null;
-  // The contract is built on the tier the room plays by, and the room is
-  // told which tier that is before the night begins.
-  G.session.setDifficulty(G.difficulty);
-
-  const prepared = await prepareStartMatch(startMatchView, seed);
-  if (prepared.refused) return;
-  const def = prepared.def;
-
-  if (!(await enterMatch(G.mapId, seed))) return;
-
-  runStartMatchTail(startMatchTailView, def);
+  await runStartMatch(startMatchRunView);
 }
 
 /** PlayerController class once its chunk has loaded; null until the first match. */
@@ -1633,6 +1611,16 @@ const enterMatchHeadView: EnterMatchHeadView = {
   render: () => G.render,
   input: () => G.input,
   footOffset: () => playerFootOffset,
+};
+
+/** The host state and sinks the enter-match middle reads. */
+const enterMatchMiddleView: EnterMatchMiddleView = {
+  thrown: () => G.thrown,
+  landedProps: () => G.session?.match.props,
+  flights: () => G.session?.match.flights,
+  scene: () => G.render?.scene,
+  level: () => G.level,
+  doors: () => G.session?.match.doors,
 };
 
 /** The host state and sinks the post-spawn night opening reads or writes. */
@@ -1726,29 +1714,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   // Place the objective item, if this contract needs one.
   placeObjectiveItem(objectivePlacementView, mapId, seed);
 
-  // Late-join prop fidelity (wave 66), applied ONCE here: enterMatch
-  // runs once per match entry (phase/entering guard above), so seeding
-  // landed props and resuming flights cannot fight live local flights
-  // on later state syncs. The level group is already in the scene, so
-  // prop objects resolve by name. A fresh host build carries no
-  // published props in its own match yet, so this is a no-op there.
-  if (G.thrown && G.session?.match.props) {
-    G.thrown.seedLanded(G.session.match.props);
-    if (G.render?.scene) G.thrown.applyLanded(G.render.scene);
-  }
-  if (G.thrown && G.session?.match.flights && G.render?.scene) {
-    for (const snap of G.session.match.flights) {
-      G.thrown.restoreFlight(G.render.scene, snap);
-    }
-  }
-  // Door states (wave 69), same once-only apply: swing each published
-  // door to its host-recorded state; unknown ids are skipped.
-  if (G.session?.match.doors && G.level) {
-    for (const snap of G.session.match.doors) {
-      const door = G.level.doors.find((d) => d.id === snap.id);
-      if (door) snapDoor(door, snap.open);
-    }
-  }
+  runEnterMatchMiddle(enterMatchMiddleView);
 
   // The plan follows the level: the same rooms the generator placed.
   spawnEnterMatchPlayer(enterMatchHeadView);
@@ -2222,42 +2188,22 @@ const frameHeadView: FrameHeadView = {
   useTool: () => useCarriedTool(carriedToolsView),
 };
 
+/** The host state and beat views the frame middle runs in order. */
+const frameMiddleView: FrameMiddleView = {
+  isHost: () => G.transport?.isHost,
+  collectPlayers: collectPlayerStates,
+  posePublish: () => posePublishView,
+  ghostBeat: () => ghostBeatView,
+  equipmentBeat: () => equipmentBeatView,
+  frameParts: () => framePartsView,
+  botFrame: () => botFrameView,
+  remoteAvatars: () => remoteAvatarsView,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = runFrameHead(frameHeadView, now);
-  if (dt !== null) {
-    // Publish our own pose so other peers can render this avatar; the
-    // pose-publish seam owns the accumulator (poseAccum -= poseStep with
-    // poseStep = 1 / CONFIG.net.inputHz) and carries the remainder.
-    publishPose(posePublishView, dt);
-
-    // Host simulates the ghost and publishes the frame. A host without a
-    // ghost still publishes, with no ghost in the frame, so the others keep
-    // receiving the players and the events instead of freezing.
-    if (G.transport?.isHost) updateHostGhost(ghostBeatView, dt);
-
-    updateEquipmentBeat(equipmentBeatView, dt);
-
-    updateFrameParts(framePartsView, dt);
-
-    // Safety net: a player who falls out of the world is put back on the floor.
-    rescueFallenPlayer(posePublishView);
-
-    // AI investigators.
-    if (G.transport?.isHost) {
-      // One snapshot serves every bot's teammate list: positions are the
-      // bots' live state vectors, so a bot updated earlier in this loop
-      // is seen at its new place through the same references.
-      const botFrameStates = collectPlayerStates();
-      updateBotFrame(botFrameView, botFrameStates, dt);
-    }
-
-    updateRemoteAvatars(remoteAvatarsView, dt);
-
-    // The ghost's body follows its simulation.
-    updateGhostAvatar(ghostBeatView, dt);
-  }
-
+  if (dt !== null) runFrameMiddle(frameMiddleView, dt);
   runFrameTail(frameTailView);
 }
 

@@ -112,6 +112,7 @@ row('the props that can be spawned', Object.keys(props.PROP_FACTORIES ?? {}).len
 console.log('\nWHAT THE HOST CALLS');
 
 const source = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const frameMiddleSrc = readFileSync(repoPath('src', 'game', 'frame-middle.ts'), 'utf8');
 const bootUiSrc = readFileSync(repoPath('src', 'game', 'boot-ui.ts'), 'utf8');
 const startSessionWiringSrc = readFileSync(
   repoPath('src', 'game', 'start-session-wiring.ts'),
@@ -121,12 +122,24 @@ const startSessionBuildSrc = readFileSync(
   repoPath('src', 'game', 'start-session-build.ts'),
   'utf8',
 );
+const startSessionRoomSrc = readFileSync(
+  repoPath('src', 'game', 'start-session-room.ts'),
+  'utf8',
+);
 const enterMatchTailSrc = readFileSync(
   repoPath('src', 'game', 'enter-match-tail.ts'),
   'utf8',
 );
 const enterMatchHeadSrc = readFileSync(
   repoPath('src', 'game', 'enter-match-head.ts'),
+  'utf8',
+);
+const startMatchRunSrc = readFileSync(
+  repoPath('src', 'game', 'start-match-run.ts'),
+  'utf8',
+);
+const enterMatchMiddleSrc = readFileSync(
+  repoPath('src', 'game', 'enter-match-middle.ts'),
   'utf8',
 );
 
@@ -190,8 +203,10 @@ check(
   'the equipment-beat seam is its own module, imported by the host, with no path back',
   typeof equipmentBeat.updateEquipmentBeat === 'function' &&
     typeof equipmentBeat.resetCrucifixSpent === 'function' &&
-    /from ['"]\.\/game\/equipment-beat(?:\.js)?['"]/.test(source) &&
-    /updateEquipmentBeat\(equipmentBeatView, dt\)/.test(source) &&
+    /from ['"]\.\/game\/frame-middle(?:\.js)?['"]/.test(source) &&
+    /runFrameMiddle\(frameMiddleView, dt\)/.test(source) &&
+    /from ['"]\.\/equipment-beat(?:\.js)?['"]/.test(frameMiddleSrc) &&
+    /updateEquipmentBeat\(view\.equipmentBeat\(\), dt\)/.test(frameMiddleSrc) &&
     /resetCrucifixSpent\(\)/.test(enterMatchTailSrc) &&
     /from ['"]\.\/equipment-beat(?:\.js)?['"]/.test(enterMatchTailSrc) &&
     !/function (?:updateEquipmentBeat|reportCrucifixSpent|resetCrucifixSpent)\b/.test(
@@ -459,7 +474,7 @@ check(
   'the frame-parts seam is its own module, imported by the host, with no path back',
   typeof frameParts.updateFrameParts === 'function' &&
     /from ['"]\.\/game\/frame-parts(?:\.js)?['"]/.test(source) &&
-    /updateFrameParts\(framePartsView,/.test(source) &&
+    /updateFrameParts\(view\.frameParts\(\), dt\)/.test(frameMiddleSrc) &&
     !/function updateFrameParts\b/.test(source) &&
     !/\bG\./.test(framePartsSrc) &&
     framePartsSrc.includes('const objectivesCtxScratch') &&
@@ -476,7 +491,7 @@ check(
   'the bot-frame seam is its own module, imported by the host, with no path back',
   typeof botFrame.updateBotFrame === 'function' &&
     /from ['"]\.\/game\/bot-frame(?:\.js)?['"]/.test(source) &&
-    /updateBotFrame\(botFrameView,/.test(source) &&
+    /updateBotFrame\(view\.botFrame\(\), botFrameStates, dt\)/.test(frameMiddleSrc) &&
     !/function updateBotFrame\b/.test(source) &&
     !/\bbotCtxScratch\b/.test(source) &&
     !/\bbotTeammates\b/.test(source) &&
@@ -521,8 +536,8 @@ check(
   typeof ghostBeat.updateHostGhost === 'function' &&
     typeof ghostBeat.updateGhostAvatar === 'function' &&
     /from ['"]\.\/game\/ghost-beat(?:\.js)?['"]/.test(source) &&
-    /updateHostGhost\(ghostBeatView, dt\)/.test(source) &&
-    /updateGhostAvatar\(ghostBeatView, dt\)/.test(source) &&
+    /updateHostGhost\(view\.ghostBeat\(\), dt\)/.test(frameMiddleSrc) &&
+    /updateGhostAvatar\(view\.ghostBeat\(\), dt\)/.test(frameMiddleSrc) &&
     !/function (?:updateHostGhost|updateGhostAvatar)\b/.test(source) &&
     !/\bGHOST_EARSHOT\b/.test(source) &&
     !/\bG\./.test(ghostBeatSrc) &&
@@ -914,7 +929,7 @@ check(
   typeof remoteAvatars.ensureAvatar === 'function' &&
     typeof remoteAvatars.updateRemoteAvatars === 'function' &&
     /from ['"]\.\/game\/remote-avatars(?:\.js)?['"]/.test(source) &&
-    /updateRemoteAvatars\(remoteAvatarsView, dt\)/.test(source) &&
+    /updateRemoteAvatars\(view\.remoteAvatars\(\), dt\)/.test(frameMiddleSrc) &&
     /ensureAvatar\(remoteAvatarsView, id\)/.test(source) &&
     !/function (?:ensureAvatar|updateRemoteAvatars)\b/.test(source) &&
     !/\bG\./.test(remoteAvatarsSrc) &&
@@ -2072,6 +2087,38 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(frameTailSrc),
 );
 
+/* ------------------------------------- the extracted frame-middle seam stays out */
+
+{
+  const middleAt = (needle: string): number => frameMiddleSrc.indexOf(needle);
+  const poseAt = middleAt('publishPose(view.posePublish(), dt)');
+  const ghostAt = middleAt('updateHostGhost(view.ghostBeat(), dt)');
+  const equipAt = middleAt('updateEquipmentBeat(view.equipmentBeat(), dt)');
+  const partsAt = middleAt('updateFrameParts(view.frameParts(), dt)');
+  const rescueAt = middleAt('rescueFallenPlayer(view.posePublish())');
+  const botAt = middleAt('updateBotFrame(view.botFrame(), botFrameStates, dt)');
+  const remoteAt = middleAt('updateRemoteAvatars(view.remoteAvatars(), dt)');
+  const avatarAt = middleAt('updateGhostAvatar(view.ghostBeat(), dt)');
+  check(
+    'the frame-middle seam is its own module, imported by the host, with no path back',
+    typeof (await import('../src/game/frame-middle.js')).runFrameMiddle ===
+      'function' &&
+      /from ['"]\.\/game\/frame-middle(?:\.js)?['"]/.test(source) &&
+      /runFrameMiddle\(frameMiddleView, dt\)/.test(source) &&
+      !/function runFrameMiddle\b/.test(source) &&
+      !/\bG\./.test(frameMiddleSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(frameMiddleSrc) &&
+      poseAt >= 0 &&
+      ghostAt > poseAt &&
+      equipAt > ghostAt &&
+      partsAt > equipAt &&
+      rescueAt > partsAt &&
+      botAt > rescueAt &&
+      remoteAt > botAt &&
+      avatarAt > remoteAt,
+  );
+}
+
 /* ------------------------------------- the extracted pose-publish seam stays out */
 
 const posePublish = await import('../src/game/pose-publish.js');
@@ -2082,8 +2129,8 @@ check(
     typeof posePublish.rescueFallenPlayer === 'function' &&
     posePublish.POSE_KEY === 'pose' &&
     /from ['"]\.\/game\/pose-publish(?:\.js)?['"]/.test(source) &&
-    /publishPose\(posePublishView, dt\)/.test(source) &&
-    /rescueFallenPlayer\(posePublishView\)/.test(source) &&
+    /publishPose\(view\.posePublish\(\), dt\)/.test(frameMiddleSrc) &&
+    /rescueFallenPlayer\(view\.posePublish\(\)\)/.test(frameMiddleSrc) &&
     !/function (?:publishPose|rescueFallenPlayer)\b/.test(source) &&
     !/\bG\./.test(posePublishSrc) &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(posePublishSrc),
@@ -2323,7 +2370,11 @@ check(
     typeof presence.createRoom === 'function' &&
     typeof presence.joinRoom === 'function' &&
     /from ['"]\.\/game\/presence(?:\.js)?['"]/.test(source) &&
-    /registerPresence\(transport, presenceView\)/.test(source) &&
+    /from ['"]\.\/game\/start-session-room(?:\.js)?['"]/.test(source) &&
+    /presence: presenceView,/.test(source) &&
+    /from ['"]\.\/presence(?:\.js)?['"]/.test(startSessionRoomSrc) &&
+    /registerPresence\(transport, view\.presence\)/.test(startSessionRoomSrc) &&
+    !/registerPresence\(/.test(source) &&
     /createRoom\(presenceView, solo\)/.test(source) &&
     /view\.createRoom\(false\)/.test(bootUiSrc) &&
     /view\.createRoom\(true\)/.test(bootUiSrc) &&
@@ -3809,6 +3860,98 @@ check(
   }
 }
 
+/* ------------------------------------- the extracted boot-tail seam stays out */
+
+{
+  const bootTail = await import('../src/game/boot-tail.js');
+  const bootTailSrc = readFileSync(repoPath('src', 'game', 'boot-tail.ts'), 'utf8');
+  const readyAt = bootTailSrc.indexOf("view.ui()?.setLoading(100, t('loading.ready'))");
+  const sleepAt = bootTailSrc.indexOf('await sleep(320)');
+  const showAt = bootTailSrc.indexOf('view.ui()?.showMenu()');
+  const roomAt = bootTailSrc.indexOf("new URLSearchParams(view.search()).get('room')");
+  const toastAt = bootTailSrc.indexOf("view.ui()?.toast(t('toast.joiningRoom'))");
+  const joinAt = bootTailSrc.indexOf('await view.joinRoom(room)');
+  const frameAt = bootTailSrc.indexOf('view.startFrame()');
+  const inputAt = source.indexOf('wireBootInput(bootInputView)');
+  const tailAt = source.indexOf('bootTail(bootTailView)');
+  const bootThenAt = source.indexOf('void boot().then(');
+  check(
+    'the boot-tail seam is its own module, imported by the host, with no path back',
+    typeof bootTail.bootTail === 'function' &&
+      /from ['"]\.\/game\/boot-tail(?:\.js)?['"]/.test(source) &&
+      /const bootTailView: BootTailView = \{/.test(source) &&
+      /bootTail\(bootTailView\)/.test(source) &&
+      /ui: \(\) => G\.ui/.test(source) &&
+      /search: \(\) => location\.search/.test(source) &&
+      /joinRoom: \(code\) => joinRoom\(presenceView, code\)/.test(source) &&
+      /startFrame: \(\) => requestAnimationFrame\(frame\)/.test(source) &&
+      !/function bootTail\b/.test(source) &&
+      !/await sleep\(320\)/.test(source) &&
+      !/ui\.showMenu\(\)/.test(source) &&
+      !/toast\.joiningRoom/.test(source) &&
+      !/\bG\./.test(bootTailSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(bootTailSrc) &&
+      bootTailSrc.includes("import { sleep } from './host-helpers'") &&
+      bootTailSrc.includes("import { t } from './text'") &&
+      inputAt >= 0 &&
+      tailAt > inputAt &&
+      bootThenAt > tailAt &&
+      readyAt >= 0 &&
+      sleepAt > readyAt &&
+      showAt > sleepAt &&
+      roomAt > showAt &&
+      toastAt > roomAt &&
+      joinAt > toastAt &&
+      frameAt > joinAt,
+  );
+
+  type View = Parameters<typeof bootTail.bootTail>[0];
+  type Ui = NonNullable<ReturnType<View['ui']>>;
+  const calls: string[] = [];
+  const ui: Ui = {
+    setLoading: (pct, message) => calls.push('loading:' + pct + ':' + message),
+    showMenu: () => calls.push('menu'),
+    toast: (message) => calls.push('toast:' + message),
+  };
+  let query = '';
+  const view: View = {
+    ui: () => ui,
+    search: () => query,
+    joinRoom: (code) => {
+      calls.push('join:' + code);
+      return Promise.resolve();
+    },
+    startFrame: () => calls.push('frame'),
+  };
+  const pending = bootTail.bootTail(view);
+  const beforeMenu = calls.join('|') === 'loading:100:' + t('loading.ready');
+  await pending;
+  const menuFirst =
+    calls.join('|') ===
+    ['loading:100:' + t('loading.ready'), 'menu', 'frame'].join('|');
+  check(
+    'bootTail marks loading complete, waits before showing the menu, then starts the first frame',
+    beforeMenu && menuFirst,
+    calls.join('|'),
+  );
+
+  calls.length = 0;
+  query = '?room=ABC123&seed=7';
+  await bootTail.bootTail(view);
+  check(
+    'bootTail toasts and awaits the ?room= join between showing the menu and starting frames',
+    calls.join('|') ===
+      [
+        'loading:100:' + t('loading.ready'),
+        'menu',
+        'toast:' + t('toast.joiningRoom'),
+        'join:ABC123',
+        'frame',
+      ].join('|'),
+    calls.join('|'),
+  );
+}
+
 /* ------------------------------------- the extracted boot-ui seam stays out */
 
 {
@@ -5170,6 +5313,7 @@ check(
 
 const hostHelpers = await import('../src/game/host-helpers.js');
 const hostHelpersSrc = readFileSync(repoPath('src', 'game', 'host-helpers.ts'), 'utf8');
+const bootTailSrc = readFileSync(repoPath('src', 'game', 'boot-tail.ts'), 'utf8');
 check(
   'the host-helpers seam is its own module, imported by the host, with no path back',
   typeof hostHelpers.cueSound === 'function' &&
@@ -5180,7 +5324,7 @@ check(
     /queueLocalSound\(G, kind\)/.test(source) &&
     /search: \(\) => location\.search/.test(source) &&
     /sessionSeed\(view\.search\(\)\)/.test(startSessionBuildSrc) &&
-    /await sleep\(320\)/.test(source) &&
+    /await sleep\(320\)/.test(bootTailSrc) &&
     /createFinishMatch\(G, finishMatchCallbacks\)/.test(source) &&
     !/function (?:sessionSeed|cueSound|sleep)\b/.test(source) &&
     !/function finishMatch\(/.test(source) &&
@@ -8149,6 +8293,40 @@ check(
   );
 }
 
+/* ------------------------------------- the start-session-room seam stays out */
+
+const startSessionRoom = await import('../src/game/start-session-room.js');
+{
+  const coreAt = startSessionRoomSrc.indexOf('startSessionCore(transport, view.core)');
+  const buildAt = startSessionRoomSrc.indexOf('buildSession(transport, view.build)');
+  const setSessionAt = startSessionRoomSrc.indexOf('view.setSession(session)');
+  const difficultyAt = startSessionRoomSrc.indexOf(
+    'session.setDifficulty(view.difficulty())',
+  );
+  const presenceAt = startSessionRoomSrc.indexOf(
+    'registerPresence(transport, view.presence)',
+  );
+  check(
+    'the start-session-room seam owns the order: core, build, session, tier, presence',
+    typeof startSessionRoom.startRoomSession === 'function' &&
+      /from ['"]\.\/game\/start-session-room(?:\.js)?['"]/.test(source) &&
+      /const startSessionRoomView: StartSessionRoomView = \{/.test(source) &&
+      /startRoomSession\(transport, startSessionRoomView\)/.test(source) &&
+      /core: startSessionCoreView,/.test(source) &&
+      /build: startSessionBuildView,/.test(source) &&
+      /presence: presenceView,/.test(source) &&
+      /difficulty: \(\) => G\.difficulty,/.test(source) &&
+      /setSession: \(session\) => \{/.test(source) &&
+      !/\bG\./.test(startSessionRoomSrc) &&
+      coreAt >= 0 &&
+      buildAt > coreAt &&
+      setSessionAt > buildAt &&
+      difficultyAt > setSessionAt &&
+      presenceAt > difficultyAt &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startSessionRoomSrc),
+  );
+}
+
 /* ------------------------------------- the start-session-core seam stays out */
 
 const startSessionCore = await import('../src/game/start-session-core.js');
@@ -8164,7 +8342,9 @@ check(
   typeof startSessionCore.startSessionCore === 'function' &&
     /from ['"]\.\/game\/start-session-core(?:\.js)?['"]/.test(source) &&
     /const startSessionCoreView: StartSessionCoreView = \{/.test(source) &&
-    /startSessionCore\(transport, startSessionCoreView\)/.test(source) &&
+    /core: startSessionCoreView,/.test(source) &&
+    /from ['"]\.\/start-session-core(?:\.js)?['"]/.test(startSessionRoomSrc) &&
+    /startSessionCore\(transport, view\.core\)/.test(startSessionRoomSrc) &&
     !/transport\.on\('status'/.test(source) &&
     !/\bG\./.test(startSessionCoreSrc) &&
     startSessionCoreSrc.includes("t('lobby.error.connectionLost')") &&
@@ -8303,7 +8483,9 @@ const startSessionBuild = await import('../src/game/start-session-build.js');
     typeof startSessionBuild.buildSession === 'function' &&
       /from ['"]\.\/game\/start-session-build(?:\.js)?['"]/.test(source) &&
       /const startSessionBuildView: StartSessionBuildView = \{/.test(source) &&
-      /buildSession\(transport, startSessionBuildView\)/.test(source) &&
+      /build: startSessionBuildView,/.test(source) &&
+      /from ['"]\.\/start-session-build(?:\.js)?['"]/.test(startSessionRoomSrc) &&
+      /buildSession\(transport, view\.build\)/.test(startSessionRoomSrc) &&
       !/new GameSession\(/.test(source) &&
       !/\bG\./.test(startSessionBuildSrc) &&
       !/\blocation\b/.test(startSessionBuildSrc) &&
@@ -8603,6 +8785,38 @@ const sessionState = await import('../src/game/start-session-wiring.js');
   );
 }
 
+/* ------------------------------------- the start-match-run seam stays out */
+
+{
+  const orderAt = startMatchRunSrc.indexOf('await prepareStartMatch(');
+  const enterAt = startMatchRunSrc.indexOf('view.enterMatch(');
+  const tailAt = startMatchRunSrc.indexOf('runStartMatchTail(');
+  const refusedAt = startMatchRunSrc.indexOf('if (prepared.refused) return;');
+  check(
+    'the start-match-run seam is its own module, imported by the host, with no path back',
+    /from ['"]\.\/game\/start-match-run(?:\.js)?['"]/.test(source) &&
+      /const startMatchRunView: StartMatchRunView = \{/.test(source) &&
+      /runStartMatch\(startMatchRunView\)/.test(source) &&
+      !/function runStartMatch\b/.test(source) &&
+      !/\bG\./.test(startMatchRunSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startMatchRunSrc) &&
+      /from ['"]\.\/start-match(?:\.js)?['"]/.test(startMatchRunSrc) &&
+      /from ['"]\.\/start-match-tail(?:\.js)?['"]/.test(startMatchRunSrc) &&
+      /prepareView: \(\) => startMatchView/.test(source) &&
+      /tailView: \(\) => startMatchTailView/.test(source) &&
+      /enterMatch: \(mapId, seed\) => enterMatch\(mapId, seed\)/.test(source) &&
+      startMatchRunSrc.includes('if (!view.isHost() || !session) return;') &&
+      startMatchRunSrc.includes("view.toast(t('toast.preparingLocation'))") &&
+      startMatchRunSrc.includes('session.match.contract = null') &&
+      startMatchRunSrc.includes('session.setDifficulty(view.difficulty())') &&
+      refusedAt >= 0 &&
+      orderAt >= 0 &&
+      enterAt > orderAt &&
+      tailAt > enterAt &&
+      refusedAt < enterAt,
+  );
+}
+
 /* ------------------------------------- the start-match-tail seam stays out */
 
 const startMatchTail = await import('../src/game/start-match-tail.js');
@@ -8620,7 +8834,8 @@ check(
   typeof startMatchTail.runStartMatchTail === 'function' &&
     /from ['"]\.\/game\/start-match-tail(?:\.js)?['"]/.test(source) &&
     /const startMatchTailView: StartMatchTailView = \{/.test(source) &&
-    /runStartMatchTail\(startMatchTailView, def\)/.test(source) &&
+    /tailView: \(\) => startMatchTailView/.test(source) &&
+    /runStartMatchTail\(view\.tailView\(\), prepared\.def\)/.test(startMatchRunSrc) &&
     !/function runStartMatchTail\b/.test(source) &&
     !/\bG\./.test(startMatchTailSrc) &&
     startMatchTailSrc.includes("console.warn('[main] ghost unavailable', err)") &&
@@ -8850,6 +9065,116 @@ check(
       placeAt > playerAt &&
       faceAt > placeAt,
     `guard ${guardAt}, physics ${physicsAt}, player ${playerAt}, face ${faceAt}`,
+  );
+}
+
+/* ------------------------------------- the enter-match-middle seam stays out */
+
+{
+  const enterMatchMiddle = await import('../src/game/enter-match-middle.js');
+  const seedAt = enterMatchMiddleSrc.indexOf('thrown.seedLanded(props)');
+  const applyAt = enterMatchMiddleSrc.indexOf('thrown.applyLanded(scene)');
+  const flightAt = enterMatchMiddleSrc.indexOf('thrown.restoreFlight(scene, snap)');
+  const doorAt = enterMatchMiddleSrc.indexOf('snapDoor(door, snap.open)');
+  const placedAt = source.indexOf(
+    'placeObjectiveItem(objectivePlacementView, mapId, seed)',
+  );
+  const middleAt = source.indexOf('runEnterMatchMiddle(enterMatchMiddleView)');
+  const spawnAt = source.indexOf('spawnEnterMatchPlayer(enterMatchHeadView)');
+  check(
+    'the enter-match-middle seam is its own module, imported by the host, with no path back',
+    typeof enterMatchMiddle.runEnterMatchMiddle === 'function' &&
+      /from ['"]\.\/game\/enter-match-middle(?:\.js)?['"]/.test(source) &&
+      /const enterMatchMiddleView: EnterMatchMiddleView = \{/.test(source) &&
+      /runEnterMatchMiddle\(enterMatchMiddleView\)/.test(source) &&
+      !/function runEnterMatchMiddle\b/.test(source) &&
+      !/\bG\./.test(enterMatchMiddleSrc) &&
+      /thrown: \(\) => G\.thrown/.test(source) &&
+      /landedProps: \(\) => G\.session\?\.match\.props/.test(source) &&
+      /flights: \(\) => G\.session\?\.match\.flights/.test(source) &&
+      /scene: \(\) => G\.render\?\.scene/.test(source) &&
+      /level: \(\) => G\.level/.test(source) &&
+      /doors: \(\) => G\.session\?\.match\.doors/.test(source) &&
+      /from ['"]\.\/level\/doors(?:\.js)?['"]/.test(enterMatchMiddleSrc) &&
+      /from ['"]\.\/props\/thrown(?:\.js)?['"]/.test(enterMatchMiddleSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(enterMatchMiddleSrc) &&
+      placedAt >= 0 &&
+      middleAt > placedAt &&
+      spawnAt > middleAt &&
+      seedAt >= 0 &&
+      applyAt > seedAt &&
+      flightAt > applyAt &&
+      doorAt > flightAt,
+    `placed ${placedAt}, middle ${middleAt}, spawn ${spawnAt}`,
+  );
+
+  type View = Parameters<typeof enterMatchMiddle.runEnterMatchMiddle>[0];
+  type Thrown = NonNullable<ReturnType<View['thrown']>>;
+  type Scene = NonNullable<ReturnType<View['scene']>>;
+
+  const calls: string[] = [];
+  const fakeThrown = {
+    seedLanded: (record: Record<string, unknown>) => {
+      calls.push('seed:' + Object.keys(record).join(','));
+    },
+    applyLanded: () => {
+      calls.push('apply');
+      return 1;
+    },
+    restoreFlight: (_scene: unknown, snap: { id: string }) => {
+      calls.push('flight:' + snap.id);
+      return true;
+    },
+  } as unknown as Thrown;
+  const door = {
+    id: 'door-a',
+    pos: { x: 0, y: 0, z: 0 },
+    rotY: 0,
+    width: 1,
+    height: 2,
+    open: false,
+  };
+  const scene = {} as Scene;
+  const view: View = {
+    thrown: () => fakeThrown,
+    landedProps: () => ({
+      ball: { pos: { x: 1, y: 2, z: 3 }, rot: { x: 0, y: 0, z: 0 } },
+    }),
+    flights: () => [
+      {
+        id: 'ball',
+        from: { x: 0, y: 0, z: 0 },
+        to: { x: 9, y: 0, z: 0 },
+        t: 0.5,
+        duration: 1,
+        arc: 0.2,
+      },
+    ],
+    scene: () => scene,
+    level: () => ({ doors: [door] }),
+    doors: () => [
+      { id: 'door-a', open: true },
+      { id: 'missing', open: true },
+    ],
+  };
+  enterMatchMiddle.runEnterMatchMiddle(view);
+  check(
+    'the enter-match middle seeds landed props, applies them, resumes flights, then snaps each known published door',
+    calls.join('|') === 'seed:ball|apply|flight:ball' && door.open === true,
+    calls.join('|') + ' / door open ' + door.open,
+  );
+
+  calls.length = 0;
+  door.open = false;
+  enterMatchMiddle.runEnterMatchMiddle({
+    ...view,
+    scene: () => null,
+    doors: () => undefined,
+  });
+  check(
+    'the middle still seeds landed props without a scene and skips flights and doors',
+    calls.join('|') === 'seed:ball' && door.open === false,
+    calls.join('|'),
   );
 }
 

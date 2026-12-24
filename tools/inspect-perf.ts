@@ -2445,19 +2445,27 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     frameStart,
     mainSrc.indexOf('runFrameTail(frameTailView);', frameStart),
   );
-  const botStart = frameSlice.indexOf('// AI investigators.');
-  const botSlice = frameSlice.slice(
+  // The frame middle moved to src/game/frame-middle.ts; the bot loop slice
+  // follows it there, and main stays pinned to call it from frame().
+  const frameMiddleSrc = readFileSync(
+    repoPath('src', 'game', 'frame-middle.ts'),
+    'utf8',
+  );
+  const middleStart = frameMiddleSrc.indexOf('export function runFrameMiddle(');
+  const middleSlice = frameMiddleSrc.slice(middleStart);
+  const botStart = middleSlice.indexOf('// AI investigators.');
+  const botSlice = middleSlice.slice(
     botStart,
-    frameSlice.indexOf('updateRemoteAvatars(remoteAvatarsView, dt);', botStart),
+    middleSlice.indexOf('updateRemoteAvatars(view.remoteAvatars(), dt);', botStart),
   );
   const botFrameSrc = readFileSync(repoPath('src', 'game', 'bot-frame.ts'), 'utf8');
   const updateAt = botFrameSrc.indexOf('export function updateBotFrame(');
   const updateSlice = updateAt >= 0 ? botFrameSrc.slice(updateAt) : '';
-  const collectCalls = botSlice.split('collectPlayerStates()').length - 1;
+  const collectCalls = botSlice.split('view.collectPlayers()').length - 1;
   check(
     'the bot loop reuses one context and one snapshot per frame',
     collectCalls === 1 &&
-      botSlice.includes('updateBotFrame(botFrameView, botFrameStates, dt)') &&
+      botSlice.includes('updateBotFrame(view.botFrame(), botFrameStates, dt)') &&
       updateSlice.includes('bot.update(dt, botCtxScratch)') &&
       !updateSlice.includes('const botCtx = {') &&
       updateSlice.includes('botTeammates.length = 0'),
@@ -2475,7 +2483,10 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
     !frameHeadSrc.includes('...(G.level?.practicals') &&
       frameHeadSrc.includes('lightScratch.length = 0') &&
       frameSlice.includes('runFrameHead(frameHeadView, now)') &&
-      frameSlice.includes('updateHostGhost(ghostBeatView, dt)') &&
+      frameSlice.includes('runFrameMiddle(frameMiddleView, dt)') &&
+      middleSlice.includes(
+        'if (view.isHost()) updateHostGhost(view.ghostBeat(), dt)',
+      ) &&
       ghostBeatSrc.includes('ghostContext(ghostView, players)') &&
       ghostBeatSrc.includes('const players = view.collectPlayers()'),
     'no per-frame lights spread; ghostContext receives the already-collected players',

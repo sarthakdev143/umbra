@@ -1297,11 +1297,13 @@ check(
     ' m at jumpSpeed ' +
     driftJump,
 );
-// Pose cadence (wave 52): the publish gate in main.ts is accumulator-based
+// Pose cadence (wave 52): the publish gate is accumulator-based
 // on CONFIG.net.inputHz with remainder carry, not per-frame and not a
-// hardcoded divisor. Source-proximity only: main frame loop is not
+// hardcoded divisor. The gate comment now rides the frame-middle seam
+// (publishPose owns the accumulator in pose-publish.ts; frame-middle owns
+// the call order). Source-proximity only: main frame loop is not
 // node-driveable from this harness, so cadence itself is not exercised.
-const cadenceSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const cadenceSrc = readFileSync(repoPath('src', 'game', 'frame-middle.ts'), 'utf8');
 const cadenceBlock = cadenceSrc.slice(
   cadenceSrc.indexOf('Publish our own pose'),
   cadenceSrc.indexOf('setUserValue(POSE_KEY'),
