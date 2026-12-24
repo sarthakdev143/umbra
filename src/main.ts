@@ -736,6 +736,7 @@ interface Pose {
   stamina: number;
   flashlightOn: boolean;
   carryingItem?: string | null;
+  carryingTool?: string | null;
 }
 
 /**
@@ -2055,6 +2056,7 @@ function startSession(transport: Transport): void {
             a.setTarget(p.pos.x, p.pos.y, p.pos.z, p.yaw);
             a.setDead(p.dead);
             a.setVisible(true);
+            a.setCarrying(p.carrying ?? null);
           }
           if (p.dead && G.player && p.id === G.selfId && !G.player.dead) {
             killLocalPlayer();
@@ -4000,7 +4002,7 @@ function collectPlayerStates(): PlayerState[] {
       // with the torch off is not lighting the room.
       flashlightOn: p.flashlightOn,
       dead: p.dead,
-      carrying: null,
+      carrying: p.carryingTool ?? null,
     });
   }
   return states;
@@ -4504,6 +4506,8 @@ function frame(now: number): void {
         sanity: f.sanity,
         stamina: f.stamina,
         flashlightOn: f.flashlightOn,
+        // The device actually in this investigator's hand.
+        carryingTool: G.equipment?.carrying ?? null,
         // Carrier claim (wave 55): publish the objective item kind only
         // while this machine's objectives system records us as carrier,
         // so a future host can adopt it after a takeover.
@@ -4828,6 +4832,7 @@ function updateRemoteAvatars(dt: number): void {
     a.setDead(p.dead);
     a.setPitch(p.pitch);
     a.setFlashlight(p.flashlightOn);
+    a.setCarrying(p.carryingTool ?? null);
     a.setVisible(true);
   }
   for (const a of G.avatars.values()) a.update(dt);

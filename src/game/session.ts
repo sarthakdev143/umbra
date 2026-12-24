@@ -101,6 +101,8 @@ export interface RemotePose {
   flashlightOn: boolean;
   /** Objective item kind this player claims to carry (wave 55), or null. */
   carryingItem?: string | null;
+  /** Tool id this investigator holds (equipment), or null for bare hands. */
+  carryingTool?: string | null;
   /** How long ago (in milliseconds) this position was heard. */
   age: number;
 }
@@ -1141,6 +1143,14 @@ export class GameSession {
           raw.carryingItem.length > 0 &&
           raw.carryingItem.length <= 16
             ? raw.carryingItem
+            : null,
+        // Held tool: sender-asserted id, shape-bounded only; the avatar
+        // treats unknown ids as bare hands, so nothing trusts this value.
+        carryingTool:
+          typeof raw.carryingTool === 'string' &&
+          raw.carryingTool.length > 0 &&
+          raw.carryingTool.length <= 24
+            ? raw.carryingTool
             : null,
         age: 0,
       },

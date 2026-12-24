@@ -24,8 +24,19 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createToolMesh } from '../equipment/meshes.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Hand poses for the devices that replace the baked torch in the right hand.
+ * The bone origin is the grip, so tools built resting on y = 0 are lifted by
+ * the offset and turned to point the way the investigator faces (-Z): long
+ * tools lie along the torch axis, boxy devices turn their faces forward.
+ */
+const LONG_TOOLS = new Set(['thermometer', 'smudge']);
+const LONG_POSE = { x: 0, y: -0.015, z: 0.005, rx: 0, ry: 0, rz: 0 };
+const BOXY_POSE = { x: 0, y: -0.04, z: 0.005, rx: 0, ry: Math.PI, rz: 0 };
 
 /** Skeleton slots, in bind order. */
 const BONE_ROOT = 0;
@@ -316,7 +327,13 @@ export class RemoteAvatar {
   private torchLens!: THREE.MeshStandardMaterial;
   private bodyMat!: THREE.MeshStandardMaterial;
   private headMesh!: THREE.Mesh;
+  private kitMesh!: THREE.SkinnedMesh;
   private torchGroup!: THREE.Bone;
+  private torchBarrelIndices = 0;
+  private lensIndices = 0;
+  private bakedTorchVisible = true;
+  private carried: { id: string; group: THREE.Group } | null = null;
+  private carrying: string | null = 'flashlight';
   private flashlightOn = true;
   private pitchTarget = 0;
   private pitchAmt = 0;
@@ -520,6 +537,8 @@ export class RemoteAvatar {
       ),
       BONE_TORCH,
     );
+    const torchIndexCount = torchGeo.index?.count ?? 0;
+    const lensIndexCount = lensGeo.index?.count ?? 0;
     const kitParts = mergeParts([gearGeo, bandGeo, handLGeo, handRGeo, torchGeo]);
     const kitGeometry = mergeGeometries([kitParts, lensGeo], true);
     kitParts.dispose();
@@ -528,6 +547,9 @@ export class RemoteAvatar {
     const kit = new THREE.SkinnedMesh(kitGeometry, [kitMat, torchLens]);
     kit.castShadow = true;
     kit.bind(skeleton);
+    this.kitMesh = kit;
+    this.torchBarrelIndices = torchIndexCount;
+    this.lensIndices = lensIndexCount;
 
     // -- head: plain skin mesh that pitches around the neck pivot -----------
     const headMesh = new THREE.Mesh(headGeometry(), skin);
@@ -648,6 +670,69 @@ export class RemoteAvatar {
   }
 
   /**
+   * The tool the remote investigator carries, from their frame or snapshot.
+   *
+   * 'flashlight' and 'uv' keep the baked hand torch (the lens follows
+   * setFlashlight); other tools mount the shared device mesh on the torch
+   * bone so walk swing, aim pitch and crouch carry it mechanically. null or
+   * an unknown id leaves a bare hand with the baked torch hidden. Each swap
+   * disposes the previous tool's geometries and materials.
+   */
+  setCarrying(toolId: string | null): void {
+    const id = typeof toolId === 'string' && toolId.length > 0 ? toolId : null;
+    if (id === this.carrying) return;
+    this.clearCarried();
+    this.carrying = id;
+    if (id === 'flashlight' || id === 'uv') {
+      this.setBakedTorchVisible(true);
+      return;
+    }
+    this.setBakedTorchVisible(false);
+    if (!id) return;
+    const group = createToolMesh(id);
+    if (!group) return;
+    const pose = LONG_TOOLS.has(id) ? LONG_POSE : BOXY_POSE;
+    group.position.set(pose.x, pose.y, pose.z);
+    group.rotation.set(pose.rx, pose.ry, pose.rz);
+    this.torchGroup.add(group);
+    this.carried = { id, group };
+  }
+
+  /** Show or hide the baked kit torch by trimming its material-group spans. */
+  private setBakedTorchVisible(visible: boolean): void {
+    if (this.bakedTorchVisible === visible) return;
+    const groups = this.kitMesh.geometry.groups;
+    if (!groups.length) return;
+    if (visible) {
+      groups[0].count += this.torchBarrelIndices;
+      if (groups[1]) groups[1].count = this.lensIndices;
+    } else {
+      groups[0].count -= this.torchBarrelIndices;
+      if (groups[1]) groups[1].count = 0;
+    }
+    this.bakedTorchVisible = visible;
+  }
+
+  /** Remove and dispose the mounted tool, if one is held. */
+  private clearCarried(): void {
+    if (!this.carried) return;
+    const group = this.carried.group;
+    this.torchGroup.remove(group);
+    group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry?.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(material)) {
+        for (const m of material) m.dispose();
+      } else {
+        material?.dispose();
+      }
+    });
+    this.carried = null;
+  }
+
+  /**
    * Where the remote investigator is aiming (from their pose, radians;
    * positive is up, as in the controller). Clamped to ±90 degrees here
    * so a wild claim cannot fold the figure backwards.
@@ -672,6 +757,7 @@ export class RemoteAvatar {
   }
 
   dispose(): void {
+    this.clearCarried();
     this.nameTexture?.dispose();
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;

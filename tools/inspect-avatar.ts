@@ -22,6 +22,8 @@
 import * as THREE from 'three';
 
 import { RemoteAvatar } from '../src/game/player/avatar.js';
+import { TOOL_DEFS } from '../src/game/data/equipment.js';
+import { createToolMesh } from '../src/game/equipment/meshes.js';
 
 const failures: string[] = [];
 
@@ -501,6 +503,14 @@ for (let i = 0; i < 12; i++) {
   armX = av.armLBone.rotation.x;
   legX = av.legLBone.rotation.x;
 }
+// The swing phase is wall-clock driven, so wait out a near-zero phase.
+for (let i = 0; i < 40 && Math.abs(armX) <= 0.1; i++) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4);
+  avatar.setTarget(3, 0, 0, 0);
+  avatar.update(1 / 60);
+  armX = av.armLBone.rotation.x;
+  legX = av.legLBone.rotation.x;
+}
 avatar.group.updateMatrixWorld(true);
 // Apply the real bone transforms to find where a left boot vertex ends up.
 const skinned = suitMesh as THREE.SkinnedMesh;
@@ -582,6 +592,333 @@ check(
     isSkin(handColour),
   `suit=${av.bodyMat.color.getHexString()}, skin=${skinMaterial.color.getHexString()}`,
 );
+
+/* ------------------------------------------------------- carried tools */
+
+type CarriedAvatar = {
+  torchGroup: THREE.Group;
+  torchLens: THREE.MeshStandardMaterial;
+  kitMesh: THREE.Mesh;
+  body: THREE.Group;
+};
+
+const carriedAv = avatar as unknown as CarriedAvatar;
+
+interface GroupStats {
+  tris: number;
+  meshes: number;
+  samples: number;
+  finite: boolean;
+  bounds: Bounds;
+}
+
+function groupStats(root: THREE.Object3D): GroupStats {
+  root.updateMatrixWorld(true);
+  const bounds = emptyBounds();
+  let tris = 0;
+  let meshes = 0;
+  let samples = 0;
+  let finite = true;
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    meshes++;
+    const index = mesh.geometry.getIndex();
+    tris += (index ? index.count : mesh.geometry.getAttribute('position').count) / 3;
+    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) {
+        finite = false;
+      }
+      extend(bounds, v.x, v.y, v.z);
+      samples++;
+    }
+  });
+  return { tris, meshes, samples, finite, bounds };
+}
+
+function toolTris(id: string): number {
+  const group = createToolMesh(id);
+  if (!group) return -1;
+  const stats = groupStats(group);
+  group.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[];
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else mat.dispose();
+  });
+  return stats.tris;
+}
+
+function visibleKitSamples(): Sample[] {
+  return sampleMesh(carriedAv.kitMesh).flatMap((p) => p.samples);
+}
+
+function watchDispose(group: THREE.Group): {
+  geometry: number;
+  material: number;
+  geometries: number;
+  materials: number;
+} {
+  const counts = { geometry: 0, material: 0, geometries: 0, materials: 0 };
+  group.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const geo = mesh.geometry;
+    counts.geometries++;
+    geo.addEventListener('dispose', () => counts.geometry++);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      counts.materials++;
+      mat.addEventListener('dispose', () => counts.material++);
+    }
+  });
+  return counts;
+}
+
+const torchBarrelCount = (samples: readonly Sample[]): number =>
+  samples.filter(
+    (s) =>
+      s.x < -0.16 &&
+      s.x > -0.25 &&
+      s.y > 0.78 &&
+      s.y < 0.94 &&
+      s.z < -0.09 &&
+      s.z > -0.22 &&
+      s.r < 0.3 &&
+      s.g < 0.3 &&
+      s.b < 0.3,
+  ).length;
+
+// Settle back to a known standing pose before carrying swaps.
+avatar.setPitch(0);
+avatar.setCrouch(false);
+avatar.setFlashlight(true);
+avatar.setCarrying('flashlight');
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+
+// Flashlight keeps the baked torch and never mounts a second torch mesh.
+check(
+  'flashlight and uv keep the single baked torch, no mounted tool, lens lit/dark',
+  carriedAv.torchGroup.children.length === 0 &&
+    torchBarrelCount(visibleKitSamples()) > 30 &&
+    (() => {
+      avatar.setFlashlight(false);
+      avatar.update(1 / 60);
+      const dark = carriedAv.torchLens.emissiveIntensity;
+      avatar.setFlashlight(true);
+      avatar.update(1 / 60);
+      return dark === 0.05 && carriedAv.torchLens.emissiveIntensity === 2.4;
+    })(),
+  `${carriedAv.torchGroup.children.length} mounted groups, barrel ${torchBarrelCount(visibleKitSamples())} verts`,
+);
+
+avatar.setCarrying('uv');
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+check(
+  'uv keeps the existing torch path without mounting a second mesh',
+  carriedAv.torchGroup.children.length === 0 &&
+    torchBarrelCount(visibleKitSamples()) > 30,
+  `${carriedAv.torchGroup.children.length} mounted groups`,
+);
+
+// Every tool id mounts one finite hand-held group with its own triangle count.
+const handZone: Bounds = {
+  minX: -0.4,
+  maxX: -0.02,
+  minY: 0.66,
+  maxY: 1.3,
+  minZ: -0.42,
+  maxZ: 0.22,
+};
+let maxToolTris = 0;
+let worstTool = '';
+const toolFailures: string[] = [];
+for (const def of TOOL_DEFS) {
+  const id = def.id;
+  avatar.setCarrying(id);
+  avatar.update(1 / 60);
+  avatar.group.updateMatrixWorld(true);
+  const children = [...carriedAv.torchGroup.children];
+  const expected = toolTris(id);
+  const torchSamples = visibleKitSamples();
+  if (id === 'flashlight' || id === 'uv') {
+    if (children.length !== 0 || torchBarrelCount(torchSamples) === 0) {
+      toolFailures.push(`${id}: expected baked torch only`);
+    }
+    continue;
+  }
+  const group = children[0] as THREE.Group | undefined;
+  const stats = group ? groupStats(group) : null;
+  if (
+    children.length !== 1 ||
+    !group ||
+    group.name !== `tool:${id}` ||
+    !stats ||
+    !stats.finite ||
+    stats.samples === 0 ||
+    stats.meshes < 1 ||
+    stats.meshes > 3 ||
+    stats.tris !== expected ||
+    stats.tris > 800
+  ) {
+    toolFailures.push(
+      `${id}: children=${children.length} name=${group?.name} meshes=${stats?.meshes} tris=${stats?.tris} expected=${expected} finite=${stats?.finite} samples=${stats?.samples}`,
+    );
+    continue;
+  }
+  if (torchBarrelCount(torchSamples) !== 0) {
+    toolFailures.push(
+      `${id}: torch barrel still drawn (${torchBarrelCount(torchSamples)} verts), groups ${carriedAv.kitMesh.geometry.groups.map((g) => g.count).join('/')}`,
+    );
+    continue;
+  }
+  const b = stats.bounds;
+  if (
+    b.minX < handZone.minX ||
+    b.maxX > handZone.maxX ||
+    b.minY < handZone.minY ||
+    b.maxY > handZone.maxY ||
+    b.minZ < handZone.minZ ||
+    b.maxZ > handZone.maxZ
+  ) {
+    toolFailures.push(
+      `${id}: out of hand zone x ${b.minX.toFixed(2)}..${b.maxX.toFixed(2)} y ${b.minY.toFixed(2)}..${b.maxY.toFixed(2)} z ${b.minZ.toFixed(2)}..${b.maxZ.toFixed(2)}`,
+    );
+    continue;
+  }
+  if (stats.tris > maxToolTris) {
+    maxToolTris = stats.tris;
+    worstTool = id;
+  }
+}
+check(
+  `every tool id mounts one finite held-tool group in the right hand (tris = tool mesh, <=800/tool budget)`,
+  toolFailures.length === 0,
+  toolFailures.length
+    ? toolFailures.join('; ')
+    : `${TOOL_DEFS.length} tools, max ${maxToolTris} tris on ${worstTool}, avatar base ${triangles} tris`,
+);
+
+// Long tools lie along the torch axis; boxy tools face forward from the grip.
+avatar.setCarrying('thermometer');
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const longTool = carriedAv.torchGroup.children[0] as THREE.Group;
+const longMounted = longTool?.parent === carriedAv.torchGroup;
+const longStats = longTool ? groupStats(longTool) : null;
+avatar.setCarrying('camera');
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const boxyTool = carriedAv.torchGroup.children[0] as THREE.Group;
+const boxyStats = boxyTool ? groupStats(boxyTool) : null;
+check(
+  'long tools lie along the hand and boxy devices turn their face forward',
+  longMounted &&
+    boxyTool?.parent === carriedAv.torchGroup &&
+    Math.abs(longTool.rotation.y) < 1e-6 &&
+    Math.abs(Math.abs(boxyTool.rotation.y) - Math.PI) < 1e-6 &&
+    longTool.position.y > boxyTool.position.y &&
+    (longStats?.bounds.maxZ ?? 1) - (longStats?.bounds.minZ ?? 0) > 0.15 &&
+    (boxyStats?.bounds.maxY ?? 0) - (boxyStats?.bounds.minY ?? 1) > 0.05,
+  `long mounted=${longMounted} y=${longTool?.position.y.toFixed(3)} ry=${longTool?.rotation.y.toFixed(2)} ` +
+    `zspan ${((longStats?.bounds.maxZ ?? 0) - (longStats?.bounds.minZ ?? 0)).toFixed(3)} ` +
+    `boxy y=${boxyTool?.position.y.toFixed(3)} ry=${boxyTool?.rotation.y.toFixed(2)} ` +
+    `yspan ${((boxyStats?.bounds.maxY ?? 0) - (boxyStats?.bounds.minY ?? 0)).toFixed(3)}`,
+);
+
+// Swapping A -> B -> null disposes every geometry and material of the old tool.
+avatar.setCarrying('camera');
+avatar.update(1 / 60);
+const swapA = carriedAv.torchGroup.children[0] as THREE.Group;
+const disposeA = watchDispose(swapA);
+avatar.setCarrying('book');
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const swapB = carriedAv.torchGroup.children[0] as THREE.Group;
+const disposeB = watchDispose(swapB);
+const aGone = !carriedAv.torchGroup.children.includes(swapA);
+const bMounted = swapB !== swapA && swapB?.name === 'tool:book';
+avatar.setCarrying(null);
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const nullSamples = visibleKitSamples();
+check(
+  'swapping camera -> book -> null disposes the old tool geometries and materials',
+  aGone &&
+    bMounted &&
+    disposeA.geometry === disposeA.geometries &&
+    disposeA.material === disposeA.materials &&
+    disposeA.geometry > 0 &&
+    disposeA.material > 0 &&
+    disposeB.geometry === disposeB.geometries &&
+    disposeB.material === disposeB.materials &&
+    disposeB.geometry > 0 &&
+    disposeB.material > 0 &&
+    carriedAv.torchGroup.children.length === 0 &&
+    torchBarrelCount(nullSamples) === 0 &&
+    nullSamples.some((s) => isSkin(s)),
+  `A geo=${disposeA.geometry}/${disposeA.geometries} mat=${disposeA.material}/${disposeA.materials}, ` +
+    `B geo=${disposeB.geometry}/${disposeB.geometries} mat=${disposeB.material}/${disposeB.materials}, ` +
+    `torch hidden=${torchBarrelCount(nullSamples) === 0}, hand still visible=${nullSamples.some((s) => isSkin(s))}`,
+);
+
+// An unknown id leaves the bare hand with no placeholder mounted.
+avatar.setCarrying('not-a-tool');
+avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const unknownSamples = visibleKitSamples();
+check(
+  'an unknown tool id mounts nothing and keeps the baked torch hidden',
+  carriedAv.torchGroup.children.length === 0 &&
+    torchBarrelCount(unknownSamples) === 0 &&
+    unknownSamples.some((s) => isSkin(s)),
+  `${carriedAv.torchGroup.children.length} mounted groups`,
+);
+
+// Hand pose rides the torch bone: pitch and crouch carry the tool with it.
+avatar.setCarrying('emf');
+avatar.setPitch(0);
+avatar.setCrouch(false);
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
+const held = carriedAv.torchGroup.children[0] as THREE.Group;
+const heldAt = (): THREE.Vector3 => {
+  avatar.group.updateMatrixWorld(true);
+  // A point on the tool body, not the bone origin the tool pivots around.
+  return held.localToWorld(new THREE.Vector3(0, 0.06, 0.05));
+};
+const p0 = heldAt();
+avatar.setPitch(0.5);
+for (let i = 0; i < 120; i++) avatar.update(1 / 60);
+const pPitch = heldAt();
+avatar.setPitch(0);
+avatar.setCrouch(true);
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+const pCrouch = heldAt();
+check(
+  'aim pitch and crouch move the held tool with the torch bone (bone-parented)',
+  held.parent === carriedAv.torchGroup &&
+    held.parent.parent !== null &&
+    p0.distanceTo(pPitch) > 0.02 &&
+    pPitch.y > p0.y + 0.01 &&
+    p0.distanceTo(pCrouch) > 0.1 &&
+    pCrouch.y < p0.y - 0.1,
+  `pitch moved ${p0.distanceTo(pPitch).toFixed(3)} m (dy ${(pPitch.y - p0.y).toFixed(3)}), ` +
+    `crouch moved ${p0.distanceTo(pCrouch).toFixed(3)} m (dy ${(pCrouch.y - p0.y).toFixed(3)})`,
+);
+
+avatar.setCrouch(false);
+avatar.setPitch(0);
+avatar.setCarrying('flashlight');
+for (let i = 0; i < 60; i++) avatar.update(1 / 60);
+avatar.group.updateMatrixWorld(true);
 
 avatar.dispose();
 
