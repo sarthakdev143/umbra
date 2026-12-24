@@ -1191,6 +1191,40 @@ check(
 );
 eventDirector.dispose();
 
+// The wire shape of the same event: the publish boundary strips the ghost
+// id and carries the resolved sound id and rule range instead.
+const wireVoiceSounds = resolveEventSounds('ghostEvent', {
+  type: 'scream',
+  voice: 'ghost_myling_hunt',
+});
+check(
+  'a wire ghost event resolves its named voice without a ghost id',
+  wireVoiceSounds.length === 1 &&
+    wireVoiceSounds[0]?.id === 'ghost_myling_hunt' &&
+    wireVoiceSounds[0]?.bus === 'voice',
+  JSON.stringify(wireVoiceSounds),
+);
+
+const wireEngine = new RangeEngine();
+const wireDirector = createAudioDirector(wireEngine as unknown as AudioEngine);
+wireDirector.update({
+  ...rangeCtx(undefined),
+  events: {
+    events: [
+      {
+        kind: 'ghostEvent',
+        data: { type: 'scream', voice: 'ghost_myling_hunt', voiceRange: 12 },
+      },
+    ],
+  },
+} as never);
+check(
+  'a wire ghost voice event carries its numeric range with no ghost id',
+  wireEngine.spatial.some((s) => s.id === 'ghost_myling_hunt' && s.maxDistance === 12),
+  JSON.stringify(wireEngine.spatial),
+);
+wireDirector.dispose();
+
 /* ------------------------------------------------------------------ */
 /* 9. the engine plays the recorded file first, synthesis as fallback   */
 /* ------------------------------------------------------------------ */

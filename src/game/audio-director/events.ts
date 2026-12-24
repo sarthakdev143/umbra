@@ -495,11 +495,14 @@ export function resolveEventSounds(
   if (!rule) return NO_SOUNDS;
 
   // The event names the ghost but not the sound - the ghost writing on the
-  // wall, the ghost teleporting. The ghost's own voice is the sound, resolved
-  // by roster id via voiceFor; which of its three voices it is comes from
-  // the kind of the event. Voice cues as numbers travel only on the ghost
-  // snapshot (director ghost.audio idle/hunt), never on an event.
+  // wall, the ghost teleporting. A host event names the ghost and resolves
+  // its voice via voiceFor; a wire event carries the resolved sound id in
+  // `voice` because the ghost id is stripped before it leaves the host.
+  // Which of the three voices it is comes from the kind of the event.
   if (canonical === 'ghostEvent') {
+    if (typeof data?.voice === 'string' && data.voice) {
+      return [namedSound(data.voice)];
+    }
     const ghost = typeof data?.ghost === 'string' ? data.ghost : null;
     if (ghost) {
       const voice = voiceFor(ghost, momentForEvent(String(data?.type ?? '')));

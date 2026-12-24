@@ -44,6 +44,8 @@ import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 import { EVIDENCE_DEFS } from './data/evidence.js';
 import { TOOL_DEFS } from './data/equipment.js';
 import type { FlightSnapshot, LandedTransform } from './props/thrown.js';
+import { momentForEvent, voiceFor } from './audio-director/voices.js';
+import { ruleFor } from './ghosts/rules.js';
 
 /**
  * The contract's payout, as the host published it.
@@ -180,6 +182,54 @@ const STALE_MS = 1500;
 
 /** How many frames the interpolation keeps. */
 const SNAP_BUFFER = 6;
+
+/** World events whose sound is the ghost's own voice (mirrors the director). */
+const GHOST_VOICE_EVENTS: ReadonlySet<string> = new Set([
+  'ghostEvent',
+  'footstep',
+  'ghostDeath',
+]);
+
+/** The ghost's own reach from its rules, or undefined when it has none. */
+function ghostVoiceRange(ghostId: string): number | undefined {
+  const range = ruleFor(ghostId).voiceRange;
+  return typeof range === 'number' && Number.isFinite(range) && range > 0
+    ? range
+    : undefined;
+}
+
+/**
+ * The wire form of a world event: no roster id, and no Mimic target id.
+ *
+ * The host's own copy keeps `ghost` for the director. Clients are told what
+ * the ghost sounds like and how far it carries instead of which ghost it is;
+ * a non-ghost event passes through untouched.
+ */
+function wireEvent(event: WorldEvent): WorldEvent {
+  const data = event.data;
+  if (!data || (!('ghost' in data) && !('copies' in data))) return event;
+  const { ghost, copies: _copies, ...rest } = data;
+  const ghostId = typeof ghost === 'string' && ghost ? ghost : null;
+  const voice =
+    event.kind === 'ghostEvent' && ghostId
+      ? voiceFor(
+          ghostId,
+          momentForEvent(typeof rest.type === 'string' ? rest.type : undefined),
+        )
+      : null;
+  const range =
+    ghostId && GHOST_VOICE_EVENTS.has(event.kind)
+      ? ghostVoiceRange(ghostId)
+      : undefined;
+  return {
+    ...event,
+    data: {
+      ...rest,
+      ...(voice ? { voice } : {}),
+      ...(range !== undefined ? { voiceRange: range } : {}),
+    },
+  };
+}
 
 /** How many act ids are remembered, so a repeated act is applied once. */
 const ACT_MEMORY = 64;
@@ -736,7 +786,7 @@ export class GameSession {
       tick: this.tick,
       players,
       ghost: ghost ? wireGhost : null,
-      events: this.pendingEvents,
+      events: this.pendingEvents.map(wireEvent),
     });
     this.pendingEvents.length = 0;
   }

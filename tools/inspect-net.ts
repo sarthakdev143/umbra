@@ -24,7 +24,7 @@ import { authChannel, TrysteroTransport } from '../src/net/trystero-transport.js
 import type { TrysteroDeps } from '../src/net/trystero-transport.js';
 import { GameSession } from '../src/game/session.js';
 import type { NetMessage, Transport } from '../src/net/protocol.js';
-import type { GhostSnapshot, JournalEntry } from '../src/core/types.js';
+import type { GhostSnapshot, JournalEntry, WorldEvent } from '../src/core/types.js';
 import type { MessageAction, UserState } from 'trystero';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import { readFileSync } from 'node:fs';
@@ -3055,6 +3055,114 @@ console.log('\nTHE DESPAWN');
   despawnOwnerSession.dispose();
   despawnGuest.close();
   despawnOwner.close();
+}
+
+/* ------------------------------------------------------- the ghost on the wire */
+
+console.log('\nTHE GHOST ON THE WIRE');
+
+{
+  const ghostHub = new FakeHub();
+  const ghostHost = await TrysteroTransport.create(
+    { baseRoomId: 'ghost-wire', host: true },
+    fakeDeps(ghostHub, 'ghost-host'),
+  );
+  const published: unknown[] = [];
+  const sendAuthoritative = ghostHost.setAuthoritative.bind(ghostHost);
+  ghostHost.setAuthoritative = (key, value) => {
+    if (key === 'snapshot') published.push(value);
+    sendAuthoritative(key, value);
+  };
+  const hostLocal: WorldEvent[] = [];
+  const ghostSession = new GameSession(
+    ghostHost,
+    { onEvent: (event) => hostLocal.push(event) },
+    { name: 'Host', color: '#ffb454' },
+  );
+
+  const plainEvent: WorldEvent = {
+    kind: 'door',
+    pos: { x: 0, y: 0, z: 0 },
+    data: { open: true },
+  };
+  const writingEvent: WorldEvent = {
+    kind: 'ghostEvent',
+    pos: { x: 1, y: 0, z: 2 },
+    data: { type: 'writing', ghost: 'myling' },
+  };
+  const mimicEvent: WorldEvent = {
+    kind: 'ghostEvent',
+    pos: { x: 1, y: 0, z: 2 },
+    data: { type: 'mimic', ghost: 'the_mimic', copies: 'yokai' },
+  };
+  const stepEvent: WorldEvent = {
+    kind: 'footstep',
+    pos: { x: 1, y: 0, z: 2 },
+    data: { ghost: 'myling', surface: 'wood', sound: 'ghost_footstep' },
+  };
+  ghostSession.emit(plainEvent);
+  ghostSession.emit(writingEvent);
+  ghostSession.emit(mimicEvent);
+  ghostSession.emit(stepEvent);
+  ghostSession.publishSnapshot([], null);
+
+  const snapshot = published[0] as { events?: WorldEvent[] } | undefined;
+  const wireEvents = snapshot?.events ?? [];
+  const wireText = JSON.stringify(wireEvents);
+  const hasValue = (value: unknown, needle: string): boolean => {
+    if (typeof value === 'string') return value === needle;
+    if (Array.isArray(value)) return value.some((v) => hasValue(v, needle));
+    if (value && typeof value === 'object') {
+      return Object.values(value).some((v) => hasValue(v, needle));
+    }
+    return false;
+  };
+
+  check(
+    'the host still receives its own ghost event with the ghost id',
+    hostLocal[1]?.data?.ghost === 'myling' &&
+      hostLocal[2]?.data?.copies === 'yokai' &&
+      writingEvent.data?.ghost === 'myling',
+    wireText,
+  );
+  check(
+    'the published world events name neither the ghost nor the copied ghost',
+    published.length === 1 &&
+      !wireText.includes('"ghost":') &&
+      !wireText.includes('"copies":') &&
+      !hasValue(wireEvents, 'myling') &&
+      !hasValue(wireEvents, 'yokai'),
+    wireText,
+  );
+  check(
+    'a published ghost event carries the resolved voice and range, not the id',
+    wireEvents[1]?.data?.voice === 'ghost_myling_idle' &&
+      wireEvents[1]?.data?.voiceRange === 12 &&
+      wireEvents[1]?.data?.ghost === undefined,
+    JSON.stringify(wireEvents[1]),
+  );
+  check(
+    'a published mimic event drops copies and names its own voice',
+    wireEvents[2]?.data?.copies === undefined &&
+      wireEvents[2]?.data?.ghost === undefined &&
+      wireEvents[2]?.data?.voice === 'ghost_the_mimic_event',
+    JSON.stringify(wireEvents[2]),
+  );
+  check(
+    'a published footstep keeps its sound and carries the ghost range',
+    wireEvents[3]?.data?.sound === 'ghost_footstep' &&
+      wireEvents[3]?.data?.voiceRange === 12 &&
+      wireEvents[3]?.data?.ghost === undefined,
+    JSON.stringify(wireEvents[3]),
+  );
+  check(
+    'a non-ghost event passes through the publish boundary untouched',
+    wireEvents[0] === plainEvent,
+    JSON.stringify(wireEvents[0]),
+  );
+
+  ghostSession.dispose();
+  ghostHost.close();
 }
 
 /* ----------------------------------------------------------------- the lobby */

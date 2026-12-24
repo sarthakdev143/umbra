@@ -177,6 +177,12 @@ function voiceRangeFor(ev: {
   data?: Record<string, unknown>;
 }): number | undefined {
   if (!GHOST_VOICE_EVENTS.has(ev.kind)) return undefined;
+  // A wire event carries the resolved reach because the ghost id is
+  // stripped; a host event still names its ghost and resolves it here.
+  const wireRange = ev.data?.voiceRange;
+  if (typeof wireRange === 'number' && Number.isFinite(wireRange) && wireRange > 0) {
+    return wireRange;
+  }
   const ghost = ev.data?.ghost;
   return typeof ghost === 'string' ? voiceRangeOf(ghost) : undefined;
 }
