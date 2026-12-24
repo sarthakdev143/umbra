@@ -228,7 +228,24 @@ check(
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(equipmentContextSrc),
 );
 
-/* ---------------------------------- the extracted ghost-context seam stays out */
+/* ---------------------------------- the extracted frame-parts seam stays out */
+
+const frameParts = await import('../src/game/frame-parts.js');
+const framePartsSrc = readFileSync(repoPath('src', 'game', 'frame-parts.ts'), 'utf8');
+check(
+  'the frame-parts seam is its own module, imported by the host, with no path back',
+  typeof frameParts.updateFrameParts === 'function' &&
+    /from ['"]\.\/game\/frame-parts(?:\.js)?['"]/.test(source) &&
+    /updateFrameParts\(framePartsView,/.test(source) &&
+    !/function updateFrameParts\b/.test(source) &&
+    !/\bG\./.test(framePartsSrc) &&
+    framePartsSrc.includes('const objectivesCtxScratch') &&
+    framePartsSrc.includes('const directorCtxScratch') &&
+    framePartsSrc.includes('const reliableScratch') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(framePartsSrc),
+);
+
+/* ------------------------------------- the extracted ghost-context seam stays out */
 
 const ghostContexts = await import('../src/game/ghost-context.js');
 const ghostContextSrc = readFileSync(

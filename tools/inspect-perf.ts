@@ -2516,18 +2516,18 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
  * behaviorally with one reused context object.
  */
 {
+  // The director/objectives fill moved to the frame-parts seam; the
+  // scratch-reuse pins follow it there. main stays pinned to CALL it.
   const mainSrc = readFileSync(repoPath('src', 'main.ts'), 'utf8');
-  const frameStart = mainSrc.indexOf('function frame(now: number): void {');
-  const frameSlice = mainSrc.slice(
-    frameStart,
-    mainSrc.indexOf('G.render?.render();', frameStart),
-  );
+  const framePartsSrc = readFileSync(repoPath('src', 'game', 'frame-parts.ts'), 'utf8');
+  const framePartsStart = framePartsSrc.indexOf('export function updateFrameParts(');
+  const frameSlice = framePartsSrc.slice(framePartsStart);
   check(
     'objectives and director contexts are reused scratch, not per-frame literals',
-    frameSlice.includes('G.objectives.update(dt, objectivesCtxScratch)') &&
-      frameSlice.includes('G.director?.update(directorCtxScratch)') &&
+    frameSlice.includes('objectives.update(dt, objectivesCtxScratch)') &&
+      frameSlice.includes('director?.update(directorCtxScratch)') &&
       !frameSlice.includes('ghostNear: (pos: Vec3)') &&
-      !frameSlice.includes('G.pendingEvents.splice(0)') &&
+      !frameSlice.includes('pendingEvents.splice(0)') &&
       frameSlice.includes('reliableScratch.length = 0'),
     'objectives/director updates take the reused scratch contexts; events drained into the reused list',
   );

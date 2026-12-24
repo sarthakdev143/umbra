@@ -1255,16 +1255,19 @@ section("The bot kit, wired like a player's.");
   // Permadeath bot death: a bot has no sender path to the host, so the
   // host must end a Challenge night itself when its own ghost kills a bot -
   // gated on the permadeath tier, through the same finishMatch loss the
-  // human permadeath act takes. Source-proximity pin (main cannot import).
-  const deathAt = mainSource.indexOf('const bot = G.bots.find((b) => b.id === who)');
-  const deathRegion = deathAt >= 0 ? mainSource.slice(deathAt, deathAt + 700) : '';
+  // human permadeath act takes. Source-proximity pin. The branch moved
+  // with the session-events seam; it now reads profile through the view.
+  const sessionEventsSource = readFileSync('src/game/session-events.ts', 'utf8');
+  const deathAt = sessionEventsSource.indexOf('bot.state.dead = true');
+  const deathRegion =
+    deathAt >= 0 ? sessionEventsSource.slice(deathAt, deathAt + 700) : '';
   check(
     'a bot death on a permadeath tier ends the contract through finishMatch',
     deathRegion.includes('bot.state.dead = true') &&
-      deathRegion.includes('G.profile?.permadeath') &&
+      deathRegion.includes('profile?.permadeath') &&
       deathRegion.includes("finishMatch('loss'") &&
       deathRegion.includes('caughtLast'),
-    'playerDeath bot branch in main.ts',
+    'playerDeath bot branch in session-events.ts',
   );
   // smudgePiles assembly moved with the ghost-context seam to
   // src/game/ghost-context.ts (bot kits arrive via the view's botEquipment()).
