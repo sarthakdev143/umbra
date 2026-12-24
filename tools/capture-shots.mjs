@@ -1983,15 +1983,18 @@ const coopFail = (what, why) => {
 };
 
 const coopEval = async (target, fn, arg) => {
+  let timer = null;
   try {
     return await Promise.race([
       target.evaluate(fn, arg),
-      wait(30_000).then(() => {
-        throw new Error('timed out after 30000ms');
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out after 30000ms')), 30_000);
       }),
     ]);
   } catch (err) {
     return 'the page could not be asked: ' + String(err).split('\n')[0];
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 };
 
@@ -2164,10 +2167,8 @@ try {
             const lobby = document.getElementById('lobby');
             if (!lobby?.classList.contains('active'))
               return 'the guest lobby did not open';
-            const players = window.__umbra?.G?.session?.match?.players ?? {};
-            if (Object.keys(players).length < 2) {
-              return 'the guest roster has fewer than two investigators';
-            }
+            const rows = document.querySelectorAll('#playerlist .prow').length;
+            if (rows < 2) return 'the guest lobby lists ' + rows + ' investigators';
             return true;
           },
           COOP_LOBBY_MS,
