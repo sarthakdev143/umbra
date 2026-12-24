@@ -5944,6 +5944,16 @@ function updateHud(): void {
     // How long the torch has left, and what to go looking for.
     batterySeconds: G.player?.battery ?? 0,
     evidenceNext: next,
+    // The newest team finding, so the corner panel can name it instead of
+    // showing the whole checklist (the Tab board keeps the full list).
+    lastFinding: (() => {
+      const last = G.journalEntries[G.journalEntries.length - 1];
+      if (!last) return null;
+      return {
+        id: last.evidence,
+        name: G.evidenceDefs.find((e) => e.id === last.evidence)?.name ?? last.evidence,
+      };
+    })(),
   });
 }
 

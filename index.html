@@ -404,6 +404,26 @@
         min-width: 0;
         border-radius: 0;
       }
+      /* The contract pickers are controls in the game, not the browser's
+         own dropdown: no system arrow, no white menu panel. */
+      .field select {
+        appearance: none;
+        -webkit-appearance: none;
+        background-color: rgba(255, 255, 255, 0.04);
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffb454' stroke-width='1.4'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 13px center;
+        background-size: 10px 6px;
+        padding-right: 36px;
+        cursor: pointer;
+      }
+      .field select:hover {
+        border-color: var(--amber);
+      }
+      .field select option {
+        background: #0c0e13;
+        color: var(--text);
+      }
       .field input:focus,
       .field select:focus {
         outline: none;
@@ -664,9 +684,7 @@
         color: var(--amber);
       }
       .ep-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 3px 12px;
+        display: none;
       }
       .ep-item {
         display: flex;
@@ -739,8 +757,8 @@
       }
       .slot {
         position: relative;
-        width: 62px;
-        padding: 7px 3px 6px;
+        width: clamp(64px, 7.6vw, 102px);
+        padding: 16px 4px 6px;
         border: 1px solid var(--line);
         background: rgba(10, 10, 14, 0.86);
         display: flex;
@@ -757,30 +775,20 @@
         letter-spacing: 0.06em;
         color: var(--muted);
       }
-      .slot .slot-glyph {
-        font-size: 17px;
-        letter-spacing: 0.06em;
-        color: var(--text);
-        line-height: 1.1;
-      }
       .slot .slot-name {
         font-size: 9px;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.04em;
         text-transform: uppercase;
         color: var(--muted);
-        line-height: 1.2;
+        line-height: 1.15;
+        text-align: center;
         max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
       }
       .slot.active {
         border-color: var(--amber);
         background: rgba(255, 180, 84, 0.08);
         box-shadow: 0 0 16px rgba(255, 180, 84, 0.18) inset;
-      }
-      .slot.active .slot-glyph {
-        color: var(--amber);
       }
       .slot.active .slot-name {
         color: var(--amber);
@@ -829,7 +837,7 @@
            with the belt at the bottom of the frame. In the middle of the
            frame it was printed over the world, in the one place the
            player is looking, and it fought the crosshair for it. */
-        bottom: 72px;
+        bottom: 110px;
         transform: translateX(-50%);
         font-family: var(--mono);
         font-size: var(--t-body);
@@ -1310,6 +1318,12 @@
         opacity: 1;
         transform: translateX(-50%) translateY(-6px);
       }
+      /* The menu opens on the wordmark, not on an apology over it: a toast
+         while the menu is up sits under the buttons, away from the title. */
+      #menu.active ~ #toast {
+        top: auto;
+        bottom: 26px;
+      }
 
       /* ---------- the lobby ---------- */
       #playerlist {
@@ -1395,6 +1409,21 @@
         letter-spacing: 0.16em;
         color: var(--text);
         text-transform: uppercase;
+      }
+      .shopitem .shopicon {
+        width: 46px;
+        height: 34px;
+        color: var(--amber);
+      }
+      .shopitem .shopicon svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       .shopitem .ds {
         font-size: var(--t-micro);
@@ -1671,7 +1700,7 @@
       #voice {
         position: absolute;
         left: 50%;
-        bottom: 108px;
+        bottom: 150px;
         transform: translateX(-50%);
         display: none;
         align-items: center;
@@ -1803,9 +1832,9 @@
       <h1 class="brand"></h1>
       <div class="tagline"></div>
       <div class="row">
-        <button class="btn primary btn-lg" id="btn-create"></button>
+        <button class="btn primary btn-lg" id="btn-solo"></button>
+        <button class="btn btn-lg" id="btn-create"></button>
         <button class="btn btn-lg" id="btn-join"></button>
-        <button class="btn btn-lg" id="btn-solo"></button>
       </div>
       <div class="row" style="margin-top: var(--s2)">
         <button class="btn btn-sub" id="btn-howto"></button>
@@ -2112,7 +2141,6 @@
         <div class="mapkey">
           <span><i style="background: #7fd4ff"></i>You</span>
           <span><i style="background: #68d391"></i>Team</span>
-          <span><i style="background: #ff6b6b"></i>Ghost</span>
           <span><i style="background: #e9c46a"></i>Truck</span>
           <span><i style="background: #b794f6"></i>Objective</span>
         </div>

@@ -92,8 +92,7 @@ export const MENU = {
   /** The line under the name of the game. */
   'menu.tagline': 'A paranormal investigation',
   /** The line under the buttons on the menu. */
-  'menu.hint':
-    'Up to four investigators \u00b7 host-authoritative netcode \u00b7 no server required',
+  'menu.hint': 'Play alone, or bring up to three friends — no account needed.',
 
   /** The small line above the heading of the join panel. */
   'menu.join.eyebrow': 'Join a room',

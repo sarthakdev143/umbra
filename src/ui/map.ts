@@ -4,8 +4,7 @@
  * The plan is drawn from the level's own rooms and doorways, so it is the
  * building and not a picture of one: the same rectangles the generator
  * placed, the same doors, the same walls. It is the one screen that tells an
- * investigator where they are, where the truck is and where the ghost was
- * last seen.
+ * investigator where they are and where the truck is.
  *
  * It is drawn from above in two dimensions, on a canvas, with the player
  * drawn as an arrow that points where they are looking.
@@ -325,8 +324,12 @@ export class FloorPlanMap {
 
     // The marks. The truck is outside the building and is the way out, so it
     // is drawn on every floor; every other mark stands at a height (pos.y),
-    // so it is only drawn on the floor it is actually on.
+    // so it is only drawn on the floor it is actually on. The ghost mark is
+    // not drawn: the snapshot it comes from is host-view visibility, so any
+    // mark here would be the host's sighting, not this client's. Main must
+    // pass a client-local sighting before the mark comes back.
     for (const marker of state.markers) {
+      if (marker.kind === 'ghost') continue;
       if (marker.kind !== 'van' && this.floorAt(marker.pos.y) !== state.floor) continue;
       this.drawMarker(ctx, marker, X, Z, scale);
     }

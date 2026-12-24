@@ -69,7 +69,7 @@ export const HOWTO = {
   'howto.plan.title': 'The plan',
   /** The plan section, the only paragraph. */
   'howto.plan.p1':
-    'M opens the plan. It follows the floor you are on: the truck, the rooms, your team, and where the ghost was last seen.',
+    'M opens the plan. It follows the floor you are on: the truck, the rooms and your team.',
 
   /* --------------------------------------------------------------- the belt */
   /** The heading of the belt section. */

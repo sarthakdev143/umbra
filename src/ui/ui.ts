@@ -19,6 +19,8 @@ export interface HudModel {
   prompt: string | null;
   hotbar: { glyph: string; active: boolean; title: string }[];
   evidence: { id: EvidenceId; name: string; found: boolean }[];
+  /** The reading the team recorded most recently, if the game passes it. */
+  lastFinding?: { id: EvidenceId; name: string } | null;
   damage: number;
   /**
    * Seconds of torch left, when the game knows it.
@@ -196,61 +198,30 @@ const FRAME_SCREENS = [
 /** The key that picks each slot on the belt. */
 const BELT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
 
-/**
- * The short name of each kind of evidence.
- *
- * The full name of an evidence type is too long to sit in the corner of
- * the screen, and a row of dots is not an instrument. The short name is
- * the name a player says out loud; the full name is on the board and in
- * the tooltip.
- */
-const EVIDENCE_SHORT: Readonly<Record<string, TextKey>> = {
-  emf5: 'evidence.short.emf5',
-  spiritbox: 'evidence.short.spiritbox',
-  uv: 'evidence.short.uv',
-  dots: 'evidence.short.dots',
-  writing: 'evidence.short.writing',
-  freezing: 'evidence.short.freezing',
-  fingerprints: 'evidence.short.fingerprints',
-  ball: 'evidence.short.ball',
-  candle: 'evidence.short.candle',
-  salt: 'evidence.short.salt',
-  doll: 'evidence.short.doll',
-  footprints: 'evidence.short.footprints',
-  light: 'evidence.short.light',
-  smudge: 'evidence.short.smudge',
+/** The silhouette each tool carries in the truck shop. */
+const SHOP_ICONS: Readonly<Record<string, string>> = {
+  flashlight:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M6 13h16l8-7v22l-8-7H6z"/><path d="M34 12l8-5M34 17h10M34 22l8 5"/><path d="M6 13v8"/></svg>',
+  emf: '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="12" y="6" width="24" height="24" rx="2"/><path d="M18 22l4-8 3 5 3-4 2 7"/><path d="M18 6V3M30 6V3"/></svg>',
+  spiritbox:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="7" y="10" width="34" height="19" rx="2"/><circle cx="16" cy="19.5" r="4"/><path d="M26 16h9M26 21h9M26 26h6"/><path d="M34 10l3-6"/></svg>',
+  thermometer:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M24 4v18"/><circle cx="24" cy="26" r="5"/><path d="M29 10h4M29 15h4M29 20h4"/></svg>',
+  salt: '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M17 12h14l3 16H14z"/><path d="M18 12V6h12v6"/><path d="M20 6h8"/><path d="M20 17h.1M28 17h.1M24 22h.1M19 26h.1M29 26h.1"/></svg>',
+  uv: '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M14 8h20l-4 12H18z"/><path d="M24 20v5"/><path d="M12 29h24"/><path d="M10 6l-3-3M38 6l3-3M8 18H4M40 18h4"/></svg>',
+  camera:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="5" y="10" width="25" height="17" rx="2"/><path d="M30 15l11-5v17l-11-5z"/><circle cx="16" cy="18.5" r="4"/></svg>',
+  dots: '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="4" y="11" width="13" height="13" rx="2"/><path d="M17 15l10-4M17 20h10M17 25l10 4"/><circle cx="33" cy="10" r="1.2"/><circle cx="35" cy="20" r="1.2"/><circle cx="33" cy="30" r="1.2"/></svg>',
+  candle:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="19" y="16" width="10" height="14" rx="1"/><path d="M24 16v-3"/><path d="M24 4c4 5 4 7 0 9-4-2-4-4 0-9z"/></svg>',
+  smudge:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M16 30l7-20M23 30l3-20M30 30l-3-20"/><path d="M14 14h20"/><path d="M19 8c3-3 1-5 3-7M26 8c3-3 1-5 3-7"/></svg>',
+  crucifix:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M24 3v27M14 12h20"/><path d="M17 30h14"/></svg>',
+  pills:
+    '<svg viewBox="0 0 48 34" aria-hidden="true"><rect x="12" y="10" width="16" height="21" rx="2"/><path d="M15 10V5h10v5"/><circle cx="35" cy="18" r="4"/><path d="M32 18h6"/></svg>',
+  book: '<svg viewBox="0 0 48 34" aria-hidden="true"><path d="M7 8c6-2 11-2 17 1 6-3 11-3 17-1v19c-6-2-11-2-17 1-6-3-11-3-17-1z"/><path d="M24 9v19"/><path d="M12 13h7M12 17h7M29 13h7M29 17h7"/></svg>',
 };
-
-/**
- * The short name of each tool.
- *
- * The belt carries the two-letter glyph and the name underneath it. The
- * name is short enough to fit in a slot and long enough to be read.
- */
-const TOOL_SHORT: readonly { match: RegExp; key: TextKey }[] = [
-  { match: /flashlight|torch/i, key: 'tools.short.torch' },
-  { match: /emf/i, key: 'tools.short.emf' },
-  { match: /spirit/i, key: 'tools.short.spiritbox' },
-  { match: /thermo/i, key: 'tools.short.thermometer' },
-  { match: /salt/i, key: 'tools.short.salt' },
-  { match: /uv/i, key: 'tools.short.uv' },
-  { match: /camera/i, key: 'tools.short.camera' },
-  { match: /d\.o\.t\.s|dots|projector/i, key: 'tools.short.dots' },
-  { match: /candle/i, key: 'tools.short.candle' },
-  { match: /crucifix/i, key: 'tools.short.crucifix' },
-  { match: /smudge/i, key: 'tools.short.smudge' },
-  { match: /pill/i, key: 'tools.short.pills' },
-  { match: /writing|book/i, key: 'tools.short.writing' },
-];
-
-/** The short name of a tool, taken from its full name. */
-function shortToolName(name: string): string {
-  for (const entry of TOOL_SHORT) {
-    if (entry.match.test(name)) return t(entry.key);
-  }
-  const first = name.trim().split(/\s+/)[0] ?? name;
-  return first.length > 8 ? first.slice(0, 8) : first;
-}
 
 /**
  * The words the interface uses about itself.
@@ -468,14 +439,6 @@ const HOWTO_KEYS: readonly (readonly [TextKey, TextKey])[] = [
   ['howto.key.pause.keys', 'howto.key.pause.action'],
 ];
 
-/** The short name of a kind of evidence, taken from its id. */
-function shortEvidenceName(id: string, name: string): string {
-  const key = EVIDENCE_SHORT[id];
-  if (key) return t(key);
-  const first = name.trim().split(/\s+/)[0] ?? name;
-  return first.length > 9 ? first.slice(0, 9) : first;
-}
-
 /** What a meter is doing, and how bad it is. */
 interface MeterState {
   /** The word the meter shows. */
@@ -518,10 +481,10 @@ export class UIController {
   private playerNames: Record<string, string> = {};
   /** The ghost the board has narrowed down, if it has narrowed down. */
   private identifyGhost: string | null = null;
-  /** The last evidence grid that was drawn, so it is not drawn again. */
-  private evidenceSignature = '';
-  /** The last "next reading" line that was written. */
-  private nextSignature = '';
+  /** The readings already on the HUD, so a new finding can be named. */
+  private foundEvidence = new Set<string>();
+  /** The last reading the team found, when the game does not pass it. */
+  private lastFound: { id: EvidenceId; name: string } | null = null;
   /** Where the settings panel came from, and where it goes back to. */
   private settingsReturn = 'menu';
   /**
@@ -1088,13 +1051,25 @@ export class UIController {
     readings.appendChild(rTitle);
     if (model.evidence.length) {
       const list = document.createElement('ul');
+      // One row per kind of evidence: the same reading filed by three
+      // investigators is one finding with three names, not three rows.
+      const byName = new Map<string, string[]>();
       for (const reading of model.evidence) {
+        const finders = byName.get(reading.name) ?? [];
+        if (reading.who && !finders.includes(reading.who)) finders.push(reading.who);
+        byName.set(reading.name, finders);
+      }
+      for (const [name, finders] of byName) {
         const li = document.createElement('li');
-        li.appendChild(document.createTextNode(reading.name));
-        const who = document.createElement('span');
-        who.className = 'who';
-        who.textContent = t('results.evidence.finder', { who: reading.who });
-        li.appendChild(who);
+        li.appendChild(document.createTextNode(name));
+        if (finders.length > 0) {
+          const who = document.createElement('span');
+          who.className = 'who';
+          who.textContent = t('results.evidence.finder', {
+            who: joinNames(finders),
+          });
+          li.appendChild(who);
+        }
         list.appendChild(li);
       }
       readings.appendChild(list);
@@ -1157,6 +1132,7 @@ export class UIController {
   ): void {
     const grid = q('journal-grid');
     grid.innerHTML = '';
+    const foundTypes = new Set<string>();
     for (const e of evidence) {
       const card = document.createElement('div');
       // A reading is unreliable only when EVERY entry for it is unreliable.
@@ -1164,6 +1140,7 @@ export class UIController {
       // reliable entry, so the card and the ruling have to agree: the card
       // is greyed out exactly when the board will not count it.
       const written = entries.filter((x) => x.evidence === e.id);
+      if (written.length > 0) foundTypes.add(e.id);
       const reliable = written.filter((x) => !x.unreliable);
       const unreliable = written.length > 0 && reliable.length === 0;
       card.className =
@@ -1216,11 +1193,11 @@ export class UIController {
     }
 
     q('journal-summary').textContent =
-      entries.length === 0
+      foundTypes.size === 0
         ? t('journal.summary.none')
-        : entries.length === 1
+        : foundTypes.size === 1
           ? t('journal.summary.one')
-          : t('journal.summary.many', { count: entries.length });
+          : t('journal.summary.many', { count: foundTypes.size });
 
     // What to look for next: the readings that would rule the most ghosts out.
     const hint = document.getElementById('journal-hints');
@@ -1324,6 +1301,12 @@ export class UIController {
     for (const item of items) {
       const card = document.createElement('div');
       card.className = 'shopitem';
+
+      const icon = document.createElement('div');
+      icon.className = 'shopicon';
+      const silhouette = SHOP_ICONS[item.id];
+      if (silhouette) icon.innerHTML = silhouette;
+      card.appendChild(icon);
 
       const meta = document.createElement('div');
       meta.className = 'meta';
@@ -1583,68 +1566,31 @@ export class UIController {
   /**
    * The evidence readout.
    *
-   * It was a column of dots: a player could not tell which evidence the
-   * team had, which was missing, or what to go and look for. It is an
-   * instrument now — every kind of evidence is named, the ones that are in
-   * are marked, and the next reading to look for is written out.
+   * The corner says how many readings the team has and which one it found
+   * last; the full checklist is on the board (Tab), not permanently on
+   * screen as fourteen empty boxes.
    */
   private updateEvidence(m: HudModel): void {
-    const signature =
-      m.evidence.map((e) => e.id + (e.found ? '1' : '0')).join('|') +
-      '|' +
-      (m.evidenceNext ?? []).join('|');
-    const grid = document.getElementById('evidence-grid');
     const count = document.getElementById('evidence-count');
     const next = document.getElementById('evidence-next');
-    const foundCount = m.evidence.filter((e) => e.found).length;
-
-    // The readings worth going after: the board's own list, or the first
-    // ones the team has not got.
-    const wanted =
-      m.evidenceNext && m.evidenceNext.length
-        ? m.evidenceNext
-        : m.evidence
-            .filter((e) => !e.found)
-            .slice(0, 2)
-            .map((e) => e.name);
-
-    if (count) count.textContent = foundCount + ' / ' + m.evidence.length;
-
-    if (grid && signature !== this.evidenceSignature) {
-      this.evidenceSignature = signature;
-      grid.innerHTML = '';
-      for (const e of m.evidence) {
-        const item = document.createElement('div');
-        // The readings to go after are marked in the list as well as named
-        // in the line under it: the line says what to look for, and the
-        // list says which of these it is.
-        const nextUp = !e.found && wanted.includes(e.name);
-        item.className =
-          'ep-item' + (e.found ? ' found' : '') + (nextUp ? ' next' : '');
-        item.title =
-          e.name + (e.found ? t('hud.evidence.found') : t('hud.evidence.notFound'));
-        const mark = document.createElement('span');
-        mark.className = 'mark';
-        const label = document.createElement('span');
-        label.textContent = shortEvidenceName(e.id, e.name);
-        item.appendChild(mark);
-        item.appendChild(label);
-        grid.appendChild(item);
+    const grid = document.getElementById('evidence-grid');
+    const found = m.evidence.filter((e) => e.found);
+    for (const e of found) {
+      if (!this.foundEvidence.has(e.id)) {
+        this.lastFound = { id: e.id, name: e.name };
       }
     }
+    this.foundEvidence = new Set(found.map((e) => e.id));
+    if (found.length === 0) this.lastFound = null;
 
+    // The full checklist belongs on the board (Tab); the corner says how
+    // much the team has and what it just found, and nothing else.
+    if (grid && grid.childElementCount > 0) grid.innerHTML = '';
+    if (count) count.textContent = found.length + ' / ' + m.evidence.length;
     if (next) {
-      const text = wanted.length
-        ? t('hud.evidence.next', {
-            readings: wanted.join(t('hud.evidence.separator')),
-          })
-        : m.evidence.length
-          ? t('hud.evidence.allIn')
-          : t('hud.evidence.none');
-      if (text !== this.nextSignature) {
-        this.nextSignature = text;
-        next.textContent = text;
-      }
+      const last = m.lastFinding ?? this.lastFound;
+      next.textContent =
+        last !== null ? last.name + t('hud.evidence.found') : t('hud.evidence.none');
     }
   }
 
@@ -1669,14 +1615,10 @@ export class UIController {
         const key = document.createElement('span');
         key.className = 'slot-key';
         key.textContent = BELT_KEYS[i] ?? '-';
-        const glyph = document.createElement('span');
-        glyph.className = 'slot-glyph';
-        glyph.textContent = s.glyph;
         const name = document.createElement('span');
         name.className = 'slot-name';
-        name.textContent = shortToolName(s.title);
+        name.textContent = s.title;
         el.appendChild(key);
-        el.appendChild(glyph);
         el.appendChild(name);
         bar.appendChild(el);
       }
@@ -1687,9 +1629,8 @@ export class UIController {
   /**
    * The legend on the pause screen.
    *
-   * The belt along the bottom of the screen is two letters per tool and
-   * nothing told a new player what they were, so the pause screen names every
-   * one of them and gives the key that picks it.
+   * The pause screen names every tool on the belt in full and gives the
+   * key that picks it.
    */
   private buildLegend(slots: { glyph: string; title: string }[]): void {
     const el = document.getElementById('tool-legend');
