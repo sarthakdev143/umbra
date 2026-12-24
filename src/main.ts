@@ -4,25 +4,17 @@ import type { AdaptiveQuality, LevelLight } from './render/perf/index';
 import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
-import { UIController, type Settings } from './ui/ui';
+import { UIController } from './ui/ui';
 import { FloorPlanMap } from './ui/map';
 import { ThrownProps } from './game/props/thrown';
 import type { Transport } from './net/protocol';
 import { GameSession } from './game/session';
 import type { PlayerController } from './game/player/controller';
 import type { RemoteAvatar } from './game/player/avatar';
-import { GhostAvatar } from './game/player/ghost-avatar';
-import {
-  deductionProgress,
-  identifyGhost,
-  narrowGhosts,
-  reliableEvidence,
-  usefulEvidence,
-} from './game/deduction';
+import type { GhostAvatar } from './game/player/ghost-avatar';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import {
-  bellPosition,
   nearLightAtGhost,
   torchOnGhost,
   type GhostSensesView,
@@ -50,16 +42,11 @@ import type { PictureView } from './game/picture';
 import type { PerfHudView } from './game/perf-hud';
 import type { GovernorBeatView } from './game/governor-beat';
 import { runFrameTail, type FrameTailView } from './game/frame-tail';
-import {
-  resetCrucifixSpent,
-  updateEquipmentBeat,
-  type EquipmentBeatView,
-} from './game/equipment-beat';
-import { spawnBots, type SpawnBotsView } from './game/spawn-bots';
-import { applyLoadout, type LoadoutView } from './game/loadout';
+import { updateEquipmentBeat, type EquipmentBeatView } from './game/equipment-beat';
+import type { SpawnBotsView } from './game/spawn-bots';
+import type { LoadoutView } from './game/loadout';
 import {
   applyDifficultyProfile,
-  applySessionDifficulty,
   currentTier,
   type DifficultyProfileLike,
   type DifficultyProfileView,
@@ -92,10 +79,12 @@ import {
 } from './game/objective-placement';
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
+import { runEnterMatchTail, type EnterMatchTailView } from './game/enter-match-tail';
 import { ensurePhysicsLoaded, type PhysicsLoadView } from './game/physics-load';
 import { loadAudioEngine, type AudioLoadView } from './game/audio-load';
 import { bootRenderer, type BootRendererView } from './game/boot-renderer';
 import { wireBootInput, type BootInputView } from './game/boot-input';
+import { createBootUiCallbacks, type BootUiView } from './game/boot-ui';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -147,6 +136,7 @@ import { sessionEventsCallbacks, type SessionEventsView } from './game/session-e
 import { sessionHostCallbacks } from './game/session-host';
 import { makeTransport, type StartSessionView } from './game/start-session';
 import { startSessionCore, type StartSessionCoreView } from './game/start-session-core';
+import { applySessionState, type SessionStateView } from './game/start-session-wiring';
 import {
   createRoom,
   joinRoom,
@@ -160,7 +150,7 @@ import type { LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import type { ObjectiveKind } from './game/match';
 import type { Group } from 'three';
-import { createEquipmentSystem } from './game/equipment/index.js';
+import type { createEquipmentSystem } from './game/equipment/index.js';
 import { nearestDoorAt, snapDoor, toggleDoor } from './game/level/doors.js';
 import type {
   GhostMode,
@@ -944,103 +934,32 @@ const bootInputView: BootInputView = {
   audio: () => G.audio,
 };
 
+/** The host state and sinks the boot-time interface callbacks read or call. */
+const bootUiView: BootUiView = {
+  phase: () => G.phase,
+  ui: () => G.ui,
+  input: () => G.input,
+  session: () => G.session,
+  audio: () => G.audio,
+  voice: () => G.voice,
+  transport: () => G.transport,
+  selfId: () => G.selfId,
+  ghostRoster: () => G.ghostRoster,
+  journalEntries: () => G.journalEntries,
+  evidenceDefs: () => G.evidenceDefs,
+  createRoom: (solo) => void createRoom(presenceView, solo),
+  openCareer: () => openCareer(persistenceView),
+  joinRoom: (code) => void joinRoom(presenceView, code),
+  startMatch: () => void startMatch(),
+  leaveRoom: (opts) => leaveRoom(G, teardownCallbacks, opts),
+  returnToTruck: () => returnToTruck(G, teardownCallbacks),
+  openShop: () => openShop(shopView),
+  finishMatch: (outcome, reason) => finishMatch(outcome, reason),
+  applySettings: (s) => applySettings(settingsApplyView, s),
+};
+
 async function boot(): Promise<void> {
-  const ui = new UIController({
-    onCreateRoom: () => void createRoom(presenceView, false),
-    onSolo: () => void createRoom(presenceView, true),
-    onOpenCareer: () => openCareer(persistenceView),
-    onJoinRoom: (code) => void joinRoom(presenceView, code),
-    onStart: () => void startMatch(),
-    onLeave: () => leaveRoom(G, teardownCallbacks),
-    onReturnToTruck: () => returnToTruck(G, teardownCallbacks),
-    onOpenShop: () => openShop(shopView),
-    onLeaveContract: () => {
-      leaveRoom(G, teardownCallbacks, { keepResults: true });
-      void finishMatch('abort', t('results.reason.abandoned'));
-    },
-    onCloseJournal: () => {
-      if (G.phase === 'in_game') G.input.requestLock();
-    },
-    onCloseMap: () => {
-      G.ui?.setMapOpen(false);
-      if (G.phase === 'in_game') G.input.requestLock();
-    },
-    onResume: () => {
-      // The pause screen took the mouse, so the game asks for it back. The
-      // look and the loadout wheel follow the game's intent and not the
-      // browser's permission, so they must not stay dead until the player
-      // clicks the world.
-      if (G.phase === 'in_game') G.input.requestLock();
-    },
-    onChatInput: (text) => {
-      // The line goes to the room.
-      G.session?.chat(text, G.selfId);
-    },
-    onIdentify: (ghostId) => {
-      // The team says which ghost it is. The ghost lives on the host, so the
-      // act travels there; the session echoes it here, so the investigator
-      // who submitted it sees the contract they won.
-      console.info('[umbra] identify submitted', ghostId, G.phase);
-      G.session?.act('identify', { ghostId });
-    },
-    onOpenJournal: () => {
-      // The board has buttons on it, and a locked pointer cannot press
-      // them: the click goes to the canvas the lock is on. The mouse is
-      // handed back for as long as the board is open.
-      G.input.releaseLock();
-      if (!G.session) return;
-      const roster = G.ghostRoster;
-      // The board is given the readings themselves, not just their names:
-      // a reading the tier made lie is shown on the board but does not
-      // narrow it, so it can never rule the ghost that is in the building
-      // out of the contract.
-      const found = G.journalEntries;
-      const candidates = narrowGhosts(roster, found);
-      const solved = identifyGhost(roster, found);
-      const extra: { id: string; name: string }[] = candidates.map((g) => ({
-        id: 'ghost:' + g.id,
-        name: g.name,
-      }));
-      // What to look for next: the readings that would rule the most ghosts out.
-      const hints = usefulEvidence(roster, found)
-        .slice(0, 3)
-        .map((id) => G.evidenceDefs.find((e) => e.id === id)?.name ?? id);
-      G.ui?.showJournal(
-        G.journalEntries,
-        G.evidenceDefs,
-        extra,
-        solved?.id ?? null,
-        roster.length,
-        hints,
-        deductionProgress(roster, found),
-      );
-      if (solved) G.ui?.toast(t('toast.identifiedGhost', { name: solved.name }));
-    },
-    onSettings: (s: Settings) => applySettings(settingsApplyView, s),
-    onCopyCode: () => {
-      const code = G.transport?.roomId ?? '';
-      void navigator.clipboard?.writeText(code);
-      G.ui?.toast(t('toast.inviteCodeCopied'));
-    },
-    onCopyLink: () => {
-      // The link carries the way the host is connected as well as the room.
-      // It used to carry only the room, so a friend who opened it looked
-      // for the room on the other transport, where the host is not, and the
-      // two of them never met.
-      const params = new URLSearchParams(location.search);
-      params.set('room', G.transport?.roomId ?? '');
-      const link = location.origin + location.pathname + '?' + params.toString();
-      void navigator.clipboard?.writeText(link);
-      G.ui?.toast(t('toast.inviteLinkCopied'));
-    },
-    onClickWorld: () => {
-      // Browsers only allow audio to start from a user gesture.
-      void G.audio?.resume();
-      // Remote voice streams may have been refused autoplay; retry them now.
-      G.voice?.retryPlayback?.();
-      if (G.phase === 'in_game') G.input.requestLock();
-    },
-  });
+  const ui = new UIController(createBootUiCallbacks(bootUiView));
   G.ui = ui;
 
   // The floor plan is a tool, not a picture, so it is built once and follows
@@ -1259,6 +1178,35 @@ const startSessionCoreView: StartSessionCoreView = {
   playerName: (peerId) => G.session?.match.players[peerId]?.name,
 };
 
+/** The host state and sinks the session state-sync handler reads or calls. */
+const sessionStateView: SessionStateView = {
+  setObjective: (label) => {
+    G.objective = label;
+  },
+  setObjectiveKind: (kind) => {
+    G.objectiveKind = kind;
+  },
+  transport: () => G.transport,
+  difficultyProfile: () => difficultyProfileView,
+  maps: () => G.maps,
+  setMapId: (id) => {
+    G.mapId = id;
+  },
+  setJournalEntries: (entries) => {
+    G.journalEntries = entries;
+  },
+  refreshLobby: () => refreshLobby(lobbyRefreshView),
+  phase: () => G.phase,
+  enterMatch: (mapId, seed) => {
+    void enterMatch(mapId, seed);
+  },
+  setPayout: (payout) => {
+    G.payout = payout;
+  },
+  applyPayout: (payout) => applyPayout(G, payoutCallbacks, payout),
+  finishMatch,
+};
+
 /** The host state and callbacks room entry and presence read or call. */
 const presenceView: PresenceView = {
   session: () => G.session,
@@ -1440,58 +1388,7 @@ function startSession(transport: Transport): void {
         killLocalPlayer: () => killLocalPlayer(deathThrowView),
         refreshLobby: () => refreshLobby(lobbyRefreshView),
       }),
-      onState: (state) => {
-        G.objective = state.objective?.label ?? t('hud.objective.default');
-        // The host chose the objective, so every client must use the same one.
-        if (state.objective?.kind) {
-          G.objectiveKind = state.objective.kind as ObjectiveKind;
-        }
-        // The tier the room is playing by.
-        //
-        // The host chose it, so the host keeps it: its own state comes back to
-        // it, and the tier in that state is the one it chose - but a state that
-        // named another tier would be the room handing it one it never agreed
-        // to. A client takes the tier the room is playing by, because the ghost
-        // runs on the host's tier and a client on another tier would burn its
-        // consumables at a different rate and read the rules by different
-        // numbers.
-        applySessionDifficulty(
-          difficultyProfileView,
-          G.transport?.isHost === true,
-          state.difficulty,
-        );
-        // The building the night is played in, told by the same state that tells
-        // the client the night has started: a client that kept its own choice
-        // would rebuild a different building from the host's seed.
-        if (
-          !G.transport?.isHost &&
-          state.mapId &&
-          G.maps.some((m) => m.id === state.mapId)
-        ) {
-          G.mapId = state.mapId;
-        }
-        G.journalEntries = state.journal ?? [];
-        refreshLobby(lobbyRefreshView);
-        if (state.phase === 'in_game' && G.phase !== 'in_game') {
-          // A client rebuilds the host's level deterministically from the shared seed.
-          void enterMatch(state.mapId, state.seed);
-        }
-        // The host ends the contract and publishes the result, so every
-        // machine reads the same outcome off the same state. The machine that
-        // asks for the outcome does not get to decide it.
-        if (state.phase === 'post_game' && G.phase !== 'post_game') {
-          // The payout travels with the state as well as in its own message,
-          // so a machine that hears one and not the other is still paid once.
-          if (state.payout) {
-            G.payout = state.payout;
-            applyPayout(G, payoutCallbacks, state.payout);
-          }
-          void finishMatch(
-            state.outcome ?? 'loss',
-            state.resultReason ?? t('results.reason.over'),
-          );
-        }
-      },
+      onState: (state) => applySessionState(sessionStateView, state),
       ...sessionEventsCallbacks(sessionEventsView, {
         throwProp: (event) => throwProp(deathThrowView, event),
         killLocalPlayer: () => killLocalPlayer(deathThrowView),
@@ -1713,6 +1610,82 @@ const objectivePlacementView: ObjectivePlacementView = {
   scene: () => G.render?.scene,
 };
 
+/** The host state and sinks the post-spawn night opening reads or writes. */
+const enterMatchTailView: EnterMatchTailView = {
+  difficultyProfile: () => difficultyProfileView,
+  setEquipment: (equipment) => {
+    G.equipment = equipment;
+  },
+  loadout: () => loadoutView,
+  directorFactory: () => G.directorFactory,
+  director: () => G.director,
+  setDirector: (director) => {
+    G.director = director;
+  },
+  audio: () => G.audio,
+  spawnBots: () => spawnBotsView,
+  setEntering: (entering) => {
+    G.entering = entering;
+  },
+  ghostAvatar: () => G.ghostAvatar,
+  setGhostAvatar: (avatar) => {
+    G.ghostAvatar = avatar;
+  },
+  sessionGhostId: () => G.session?.match.ghostId,
+  ghostId: () => G.ghost?.state.id,
+  ghostStateId: () => G.ghostState?.id,
+  scene: () => G.render?.scene,
+  setPhase: (phase) => {
+    G.phase = phase;
+  },
+  setContractElapsed: (value) => {
+    G.contractElapsed = value;
+  },
+  setGhostLinger: (value) => {
+    G.ghostLinger = value;
+  },
+  setLastGhostPos: (pos) => {
+    G.lastGhostPos = pos;
+  },
+  setFrozenGhostFrame: (frame) => {
+    G.frozenGhostFrame = frame;
+  },
+  setObjectivePhotographed: (value) => {
+    G.objectivePhotographed = value;
+  },
+  setObjectiveSmudged: (value) => {
+    G.objectiveSmudged = value;
+  },
+  clearPhotographedBy: () => {
+    G.photographedBy.clear();
+  },
+  clearSmudgedBy: () => {
+    G.smudgedBy.clear();
+  },
+  hideUi: (id) => {
+    G.ui?.hide(id);
+  },
+  showHud: (on) => {
+    G.ui?.showHud(on);
+  },
+  setLockHint: (on) => {
+    G.ui?.setLockHint(on);
+  },
+  requestLock: () => {
+    G.input.requestLock();
+  },
+  ambienceLayers: () => G.ambienceLayers,
+  cueSound: (kind) => {
+    cueSound(kind);
+  },
+  mapId: () => G.mapId,
+  isHost: () => G.transport?.isHost,
+  ghostSenses: () => ghostSensesView,
+  emitBell: (pos) => {
+    G.session?.emit({ kind: 'bell', pos });
+  },
+};
+
 /**
  * Enter the running match: build the level, spawn the player, and switch the HUD on.
  * The host calls this directly; clients call it when the shared state says the match
@@ -1782,77 +1755,7 @@ async function enterMatch(mapId: string, seed: number): Promise<boolean> {
   });
   faceIntoTheBuilding(levelBuildView, spawn);
 
-  applyDifficultyProfile(difficultyProfileView);
-
-  // Equipment loadout.
-  G.equipment = createEquipmentSystem();
-  // A new contract is a new investigator: no crucifix is raised yet.
-  resetCrucifixSpent();
-  applyLoadout(loadoutView);
-
-  // The audio director owns the continuous layers (EMF buzz, spirit box carrier,
-  // heartbeat, breathing, the sanity drone) and the world-event sounds.
-  if (!G.director && G.directorFactory && G.audio) {
-    G.director = G.directorFactory.createAudioDirector(G.audio);
-  }
-
-  // Fill empty slots with AI investigators so a group of one is still playable.
-  spawnBots(spawnBotsView);
-
-  G.entering = false;
-  // The ghost needs a body so the player can see it coming — wearing THIS
-  // match's ghost: every roster entry has its own silhouette, so a body
-  // built for the wrong ghost is the wrong monster (CRITIQUE ship-blocker 1).
-  if (!G.ghostAvatar && G.render) {
-    G.ghostAvatar = new GhostAvatar(
-      G.session?.match.ghostId ?? G.ghost?.state.id ?? G.ghostState?.id ?? 'spirit',
-    );
-    G.render.scene.add(G.ghostAvatar.group);
-  }
-
-  G.phase = 'in_game';
-  G.contractElapsed = 0;
-  G.ghostLinger = 0;
-  // A new building: nobody has heard anything in it yet.
-  G.lastGhostPos = null;
-  G.frozenGhostFrame = null;
-  G.objectivePhotographed = false;
-  G.objectiveSmudged = false;
-  G.photographedBy.clear();
-  G.smudgedBy.clear();
-  G.ui?.hide('lobby');
-  // The shop is in the truck, and the night is not: it closes with the
-  // lobby it stands in front of.
-  G.ui?.hide('shop');
-  G.ui?.showHud(true);
-  G.ui?.setLockHint(true);
-  G.input.requestLock();
-
-  // Ambience bed for this location.
-  //
-  // The bed is the map's own layer, not a recorded track chosen for it: the
-  // engine has a bed of its own for every layer the eight maps name, and
-  // rewriting the layers onto shared tracks made five of them the same
-  // sound, so two buildings sounded alike.
-  for (const layer of G.ambienceLayers) {
-    G.audio?.setAmbience(layer, true);
-  }
-
-  // The night is framed by sounds: the van the investigators arrive in, the
-  // radio in the truck, and the bell over Brownstone High School. The bell is
-  // the school's own, so it belongs to the school and to nowhere else.
-  cueSound('van');
-  cueSound('truck');
-  // The bell is rung in the school tower, and it is heard from there: it is a
-  // world event with a position, not a cue in the player's head. The host
-  // rings it, so it is rung once, and everybody hears it where it was rung.
-  if (G.mapId === 'brownstone' && G.transport?.isHost) {
-    const bell = bellPosition(ghostSensesView);
-    // The bell is a world event with a position, and the director's table is
-    // what says what a kind sounds like.
-    if (bell) G.session?.emit({ kind: 'bell', pos: bell });
-  }
-  cueSound('contractStart');
+  runEnterMatchTail(enterMatchTailView);
   return true;
 }
 

@@ -112,6 +112,15 @@ row('the props that can be spawned', Object.keys(props.PROP_FACTORIES ?? {}).len
 console.log('\nWHAT THE HOST CALLS');
 
 const source = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const bootUiSrc = readFileSync(repoPath('src', 'game', 'boot-ui.ts'), 'utf8');
+const startSessionWiringSrc = readFileSync(
+  repoPath('src', 'game', 'start-session-wiring.ts'),
+  'utf8',
+);
+const enterMatchTailSrc = readFileSync(
+  repoPath('src', 'game', 'enter-match-tail.ts'),
+  'utf8',
+);
 
 /* ------------------------------------- the session-events seam stays out */
 
@@ -165,7 +174,8 @@ check(
     typeof equipmentBeat.resetCrucifixSpent === 'function' &&
     /from ['"]\.\/game\/equipment-beat(?:\.js)?['"]/.test(source) &&
     /updateEquipmentBeat\(equipmentBeatView, dt\)/.test(source) &&
-    /resetCrucifixSpent\(\)/.test(source) &&
+    /resetCrucifixSpent\(\)/.test(enterMatchTailSrc) &&
+    /from ['"]\.\/equipment-beat(?:\.js)?['"]/.test(enterMatchTailSrc) &&
     !/function (?:updateEquipmentBeat|reportCrucifixSpent|resetCrucifixSpent)\b/.test(
       source,
     ) &&
@@ -518,7 +528,8 @@ check(
     typeof ghostSenses.nearLightAtGhost === 'function' &&
     /from ['"]\.\/game\/ghost-senses(?:\.js)?['"]/.test(source) &&
     /const ghostSensesView: GhostSensesView = \{/.test(source) &&
-    /bellPosition\(ghostSensesView\)/.test(source) &&
+    /bellPosition\(view\.ghostSenses\(\)\)/.test(enterMatchTailSrc) &&
+    /ghostSenses: \(\) => ghostSensesView/.test(source) &&
     /torchOnGhost\(ghostSensesView\)/.test(source) &&
     /nearLightAtGhost\(ghostSensesView\)/.test(source) &&
     !/function (?:bellPosition|speakingIds|torchOnGhost|nearLightAtGhost)\b/.test(
@@ -2104,7 +2115,8 @@ check(
   'the spawn-bots seam is its own module, imported by the host, with no path back',
   typeof spawnBotsSeam.spawnBots === 'function' &&
     /from ['"]\.\/game\/spawn-bots(?:\.js)?['"]/.test(source) &&
-    /spawnBots\(spawnBotsView\)/.test(source) &&
+    /spawnBots\(view\.spawnBots\(\)\)/.test(enterMatchTailSrc) &&
+    /spawnBots: \(\) => spawnBotsView/.test(source) &&
     !/function (?:spawnBots|walkableSpots)\b/.test(source) &&
     !/\bBOT_COLORS\b/.test(source) &&
     !/\bG\./.test(spawnBotsSrc) &&
@@ -2202,7 +2214,9 @@ check(
     typeof presence.joinRoom === 'function' &&
     /from ['"]\.\/game\/presence(?:\.js)?['"]/.test(source) &&
     /registerPresence\(transport, presenceView\)/.test(source) &&
-    /createRoom\(presenceView, (?:false|true)\)/.test(source) &&
+    /createRoom\(presenceView, solo\)/.test(source) &&
+    /view\.createRoom\(false\)/.test(bootUiSrc) &&
+    /view\.createRoom\(true\)/.test(bootUiSrc) &&
     /joinRoom\(presenceView, (?:code|room)\)/.test(source) &&
     !/function (?:createRoom|joinRoom|registerPresence)\b/.test(source) &&
     !/\bG\./.test(presenceSrc) &&
@@ -3682,6 +3696,449 @@ check(
   } finally {
     if (priorWindow === undefined) delete globals.window;
     else globals.window = priorWindow;
+  }
+}
+
+/* ------------------------------------- the extracted boot-ui seam stays out */
+
+{
+  const bootUi = await import('../src/game/boot-ui.js');
+  const releaseAt = bootUiSrc.indexOf('view.input().releaseLock()');
+  const sessionGuardAt = bootUiSrc.indexOf('if (!view.session()) return;');
+  const rosterAt = bootUiSrc.indexOf('const roster = view.ghostRoster();');
+  const showJournalAt = bootUiSrc.indexOf('.showJournal(');
+  const identifiedToastAt = bootUiSrc.indexOf("t('toast.identifiedGhost'");
+  const leaveKeepAt = bootUiSrc.indexOf('view.leaveRoom({ keepResults: true })');
+  const abortAt = bootUiSrc.indexOf("void view.finishMatch('abort'");
+  const audioResumeAt = bootUiSrc.indexOf('view.audio()?.resume()');
+  const voiceRetryAt = bootUiSrc.indexOf('view.voice()?.retryPlayback?.()');
+  const requestLockAt = bootUiSrc.lastIndexOf(
+    "if (view.phase() === 'in_game') view.input().requestLock()",
+  );
+  check(
+    'the boot-ui seam is its own module, imported by the host, with no path back',
+    typeof bootUi.createBootUiCallbacks === 'function' &&
+      /from ['"]\.\/game\/boot-ui(?:\.js)?['"]/.test(source) &&
+      /const bootUiView: BootUiView = \{/.test(source) &&
+      /new UIController\(createBootUiCallbacks\(bootUiView\)\)/.test(source) &&
+      !/function createBootUiCallbacks\b/.test(source) &&
+      !/\bG\./.test(bootUiSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(bootUiSrc) &&
+      /createRoom: \(solo\) => void createRoom\(presenceView, solo\)/.test(source) &&
+      /joinRoom: \(code\) => void joinRoom\(presenceView, code\)/.test(source) &&
+      /openCareer: \(\) => openCareer\(persistenceView\)/.test(source) &&
+      /startMatch: \(\) => void startMatch\(\)/.test(source) &&
+      /leaveRoom: \(opts\) => leaveRoom\(G, teardownCallbacks, opts\)/.test(source) &&
+      /returnToTruck: \(\) => returnToTruck\(G, teardownCallbacks\)/.test(source) &&
+      /openShop: \(\) => openShop\(shopView\)/.test(source) &&
+      /finishMatch: \(outcome, reason\) => finishMatch\(outcome, reason\)/.test(
+        source,
+      ) &&
+      /applySettings: \(s\) => applySettings\(settingsApplyView, s\)/.test(source) &&
+      /phase: \(\) => G\.phase/.test(source) &&
+      /input: \(\) => G\.input/.test(source) &&
+      /voice: \(\) => G\.voice/.test(source) &&
+      /selfId: \(\) => G\.selfId/.test(source) &&
+      /ghostRoster: \(\) => G\.ghostRoster/.test(source) &&
+      /journalEntries: \(\) => G\.journalEntries/.test(source) &&
+      /evidenceDefs: \(\) => G\.evidenceDefs/.test(source) &&
+      !/onOpenJournal:/.test(source) &&
+      !/onIdentify:/.test(source) &&
+      !/narrowGhosts\(/.test(source) &&
+      !/identifyGhost\(/.test(source) &&
+      !/usefulEvidence\(/.test(source) &&
+      !/deductionProgress\(/.test(source) &&
+      bootUiSrc.includes('view.createRoom(false)') &&
+      bootUiSrc.includes('view.createRoom(true)') &&
+      bootUiSrc.includes('view.leaveRoom({ keepResults: true })') &&
+      bootUiSrc.includes("t('results.reason.abandoned')") &&
+      bootUiSrc.includes('view.ui()?.setMapOpen(false)') &&
+      bootUiSrc.includes('view.session()?.chat(text, view.selfId())') &&
+      bootUiSrc.includes("view.session()?.act('identify', { ghostId })") &&
+      bootUiSrc.includes(
+        "console.info('[umbra] identify submitted', ghostId, view.phase())",
+      ) &&
+      bootUiSrc.includes("t('toast.identifiedGhost', { name: solved.name })") &&
+      bootUiSrc.includes('navigator.clipboard?.writeText(code)') &&
+      bootUiSrc.includes('navigator.clipboard?.writeText(link)') &&
+      bootUiSrc.includes("params.set('room', view.transport()?.roomId ?? '')") &&
+      bootUiSrc.includes('view.audio()?.resume()') &&
+      bootUiSrc.includes('view.voice()?.retryPlayback?.()') &&
+      bootUiSrc.includes('view.applySettings(s)') &&
+      (
+        bootUiSrc.match(
+          /if \(view\.phase\(\) === 'in_game'\) view\.input\(\)\.requestLock\(\)/g,
+        ) ?? []
+      ).length === 4 &&
+      releaseAt >= 0 &&
+      sessionGuardAt > releaseAt &&
+      rosterAt > sessionGuardAt &&
+      showJournalAt > rosterAt &&
+      identifiedToastAt > showJournalAt &&
+      leaveKeepAt >= 0 &&
+      abortAt > leaveKeepAt &&
+      audioResumeAt >= 0 &&
+      voiceRetryAt > audioResumeAt &&
+      requestLockAt > voiceRetryAt,
+    `release ${releaseAt}, journal ${showJournalAt}, toast ${identifiedToastAt}`,
+  );
+
+  type View = Parameters<typeof bootUi.createBootUiCallbacks>[0];
+  type Handlers = ReturnType<typeof bootUi.createBootUiCallbacks>;
+  type Ui = NonNullable<ReturnType<View['ui']>>;
+  type Session = NonNullable<ReturnType<View['session']>>;
+  type Entry = ReturnType<View['journalEntries']>[number];
+  type Roster = ReturnType<View['ghostRoster']>[number];
+  type Def = ReturnType<View['evidenceDefs']>[number];
+  type Shown = {
+    entries: Entry[];
+    evidence: Def[];
+    extra: { id: string; name: string }[];
+    solvedId?: string | null;
+    totalGhosts?: number;
+    hints?: string[];
+    progress?: number;
+  };
+  const calls: string[] = [];
+  const toasts: string[] = [];
+  const shown: Shown[] = [];
+  const infos: string[] = [];
+  const globals = globalThis as unknown as {
+    location?: unknown;
+    navigator?: unknown;
+  };
+  const priorLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const oldInfo = console.info;
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    writable: true,
+    value: {
+      search: '?relay=ws&room=old',
+      origin: 'https://example.test',
+      pathname: '/umbra/',
+    },
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: {
+      clipboard: {
+        writeText: (text: string) => {
+          calls.push('clipboard:' + text);
+          return Promise.resolve();
+        },
+      },
+    },
+  });
+  console.info = (...args: unknown[]) => {
+    infos.push(args.map(String).join(' '));
+  };
+  try {
+    let phase: ReturnType<View['phase']> = 'in_game';
+    let sessionPresent = true;
+    let uiPresent = true;
+    let audioPresent = true;
+    let voicePresent = true;
+    let transportPresent = true;
+    const ui: Ui = {
+      toast: (text) => {
+        toasts.push(text);
+        calls.push('toast:' + text);
+      },
+      setMapOpen: (open) => calls.push('map:' + open),
+      showJournal: (
+        entries,
+        evidence,
+        extra,
+        solvedId,
+        totalGhosts,
+        hints,
+        progress,
+      ) => {
+        shown.push({
+          entries,
+          evidence,
+          extra,
+          solvedId,
+          totalGhosts,
+          hints,
+          progress,
+        });
+        calls.push(
+          'journal:' +
+            extra.map((c) => c.id).join('+') +
+            ':' +
+            (solvedId ?? '') +
+            ':' +
+            totalGhosts +
+            ':' +
+            progress,
+        );
+      },
+    };
+    const input = {
+      requestLock: () => calls.push('lock'),
+      releaseLock: () => calls.push('release'),
+    };
+    const session: Session = {
+      chat: (text, id) => calls.push('chat:' + text + ':' + id),
+      act: (kind, payload) => calls.push('act:' + kind + ':' + payload.ghostId),
+    };
+    const roster: Roster[] = [
+      { id: 'a', name: 'Alpha', evidence: ['emf5', 'dots', 'uv'] },
+      { id: 'b', name: 'Beta', evidence: ['emf5', 'dots', 'orb'] },
+    ];
+    const evidenceDefs: Def[] = [
+      { id: 'emf5', name: 'EMF 5' },
+      { id: 'dots', name: 'D.O.T.S' },
+      { id: 'uv', name: 'UV' },
+      { id: 'orb', name: 'Orb' },
+    ];
+    const fullJournal: Entry[] = [
+      { evidence: 'emf5', tool: 'emf', value: 5, tick: 0, playerId: 'me' },
+      { evidence: 'dots', tool: 'dots', value: 0, tick: 0, playerId: 'me' },
+      { evidence: 'uv', tool: 'uv', value: 0, tick: 0, playerId: 'me' },
+    ];
+    let journalEntries: Entry[] = fullJournal;
+    const view: View = {
+      phase: () => phase,
+      ui: () => (uiPresent ? ui : null),
+      input: () => input,
+      session: () => (sessionPresent ? session : null),
+      audio: () =>
+        audioPresent
+          ? {
+              resume: () => {
+                calls.push('resume');
+                return Promise.resolve();
+              },
+            }
+          : null,
+      voice: () => (voicePresent ? { retryPlayback: () => calls.push('retry') } : null),
+      transport: () => (transportPresent ? { roomId: 'room-42' } : null),
+      selfId: () => 'me',
+      ghostRoster: () => roster,
+      journalEntries: () => journalEntries,
+      evidenceDefs: () => evidenceDefs,
+      createRoom: (solo) => calls.push('create:' + solo),
+      openCareer: () => calls.push('career'),
+      joinRoom: (code) => calls.push('join:' + code),
+      startMatch: () => calls.push('start'),
+      leaveRoom: (opts) =>
+        calls.push('leave:' + (opts?.keepResults ? 'keep' : 'plain')),
+      returnToTruck: () => calls.push('truck'),
+      openShop: () => calls.push('shop'),
+      finishMatch: (outcome, reason) => {
+        calls.push('finish:' + outcome + ':' + reason);
+        return Promise.resolve();
+      },
+      applySettings: (s) => calls.push('settings:' + s.quality + ':' + s.volume),
+    };
+    const handlers: Handlers = bootUi.createBootUiCallbacks(view);
+    const keys = Object.keys(handlers).join(',');
+    check(
+      'boot ui builds the full handler map in order',
+      keys ===
+        'onCreateRoom,onSolo,onOpenCareer,onJoinRoom,onStart,onLeave,onReturnToTruck,onOpenShop,onLeaveContract,onCloseJournal,onCloseMap,onResume,onChatInput,onIdentify,onOpenJournal,onSettings,onCopyCode,onCopyLink,onClickWorld' &&
+        Object.values(handlers).every((fn) => typeof fn === 'function'),
+      keys,
+    );
+
+    calls.length = 0;
+    handlers.onCreateRoom?.();
+    handlers.onSolo?.();
+    handlers.onOpenCareer?.();
+    handlers.onJoinRoom?.('ABC123');
+    handlers.onStart?.();
+    handlers.onLeave?.();
+    handlers.onReturnToTruck?.();
+    handlers.onOpenShop?.();
+    const menuCalls = calls.join('|');
+    check(
+      'menu, room, shop, career and contract buttons call their sinks with the right arguments',
+      menuCalls ===
+        'create:false|create:true|career|join:ABC123|start|leave:plain|truck|shop',
+      menuCalls,
+    );
+
+    calls.length = 0;
+    handlers.onLeaveContract?.();
+    const contractCalls = calls.join('|');
+    check(
+      'leaving a contract keeps the results before aborting the match',
+      contractCalls === 'leave:keep|finish:abort:' + t('results.reason.abandoned'),
+      contractCalls,
+    );
+
+    calls.length = 0;
+    phase = 'lobby';
+    handlers.onCloseJournal?.();
+    handlers.onCloseMap?.();
+    handlers.onResume?.();
+    handlers.onClickWorld?.();
+    const lobbyCalls = calls.join('|');
+    check(
+      'closing screens in the lobby sets the map closed but never asks for the mouse lock',
+      lobbyCalls === 'map:false|resume|retry',
+      lobbyCalls,
+    );
+
+    calls.length = 0;
+    phase = 'in_game';
+    handlers.onCloseJournal?.();
+    handlers.onCloseMap?.();
+    handlers.onResume?.();
+    handlers.onClickWorld?.();
+    const gameCalls = calls.join('|');
+    check(
+      'closing the board and map, resuming and clicking the world request the mouse during a contract',
+      gameCalls === 'lock|map:false|lock|lock|resume|retry|lock',
+      gameCalls,
+    );
+
+    calls.length = 0;
+    audioPresent = false;
+    voicePresent = false;
+    handlers.onClickWorld?.();
+    const silentClick = calls.join('|');
+    audioPresent = true;
+    voicePresent = true;
+    check(
+      'clicking the world without audio or voice still requests the mouse in game',
+      silentClick === 'lock',
+      silentClick,
+    );
+
+    calls.length = 0;
+    infos.length = 0;
+    handlers.onChatInput?.('hello');
+    handlers.onIdentify?.('ghost-a');
+    const actCalls = calls.join('|');
+    check(
+      'chat and identify travel through the session with the local id and phase',
+      actCalls === 'chat:hello:me|act:identify:ghost-a' &&
+        infos.join('|') === '[umbra] identify submitted ghost-a in_game',
+      actCalls + ' / ' + infos.join('|'),
+    );
+
+    calls.length = 0;
+    infos.length = 0;
+    sessionPresent = false;
+    handlers.onChatInput?.('lost');
+    handlers.onIdentify?.('ghost-a');
+    handlers.onOpenJournal?.();
+    const noSessionCalls = calls.join('|');
+    check(
+      'without a session, chat and identify send nothing and the board releases the mouse before returning',
+      noSessionCalls === 'release',
+      noSessionCalls,
+    );
+
+    sessionPresent = true;
+    journalEntries = fullJournal.slice(0, 2);
+    calls.length = 0;
+    toasts.length = 0;
+    shown.length = 0;
+    handlers.onOpenJournal?.();
+    const unsolvedCalls = calls.join('|');
+    const unsolved = shown[0];
+    check(
+      'the board releases the mouse, shows both candidates and names the next readings without a solved toast',
+      unsolvedCalls === 'release|journal:ghost:a+ghost:b::2:0' &&
+        unsolved?.entries === journalEntries &&
+        unsolved?.evidence === evidenceDefs &&
+        unsolved?.extra.map((c) => c.id + '=' + c.name).join(',') ===
+          'ghost:a=Alpha,ghost:b=Beta' &&
+        unsolved?.solvedId === null &&
+        unsolved?.totalGhosts === 2 &&
+        unsolved?.hints?.join(',') === 'Orb,UV' &&
+        unsolved?.progress === 0 &&
+        toasts.length === 0,
+      unsolvedCalls + ' / hints ' + (unsolved?.hints ?? []).join(','),
+    );
+
+    journalEntries = fullJournal.slice();
+    calls.length = 0;
+    toasts.length = 0;
+    shown.length = 0;
+    handlers.onOpenJournal?.();
+    const solvedCalls = calls.join('|');
+    const solved = shown[0];
+    check(
+      'the board names a solved ghost and toasts it after the journal is drawn',
+      solvedCalls ===
+        'release|journal:ghost:a:a:2:1|toast:' +
+          t('toast.identifiedGhost', { name: 'Alpha' }) &&
+        solved?.solvedId === 'a' &&
+        solved?.progress === 1 &&
+        solved?.hints?.join(',') === '' &&
+        toasts.join('|') === t('toast.identifiedGhost', { name: 'Alpha' }),
+      solvedCalls,
+    );
+
+    calls.length = 0;
+    toasts.length = 0;
+    handlers.onCopyCode?.();
+    handlers.onCopyLink?.();
+    const copyCalls = calls.join('|');
+    check(
+      'copying the code and link writes the clipboard and keeps the page query',
+      copyCalls ===
+        'clipboard:room-42|toast:' +
+          t('toast.inviteCodeCopied') +
+          '|clipboard:https://example.test/umbra/?relay=ws&room=room-42|toast:' +
+          t('toast.inviteLinkCopied'),
+      copyCalls,
+    );
+
+    calls.length = 0;
+    transportPresent = false;
+    handlers.onCopyCode?.();
+    handlers.onCopyLink?.();
+    const emptyRoomCalls = calls.join('|');
+    transportPresent = true;
+    check(
+      'without a transport the invite copy writes empty room values',
+      emptyRoomCalls ===
+        'clipboard:|toast:' +
+          t('toast.inviteCodeCopied') +
+          '|clipboard:https://example.test/umbra/?relay=ws&room=|toast:' +
+          t('toast.inviteLinkCopied'),
+      emptyRoomCalls,
+    );
+
+    calls.length = 0;
+    handlers.onSettings?.({
+      quality: 'high',
+      volume: 0.5,
+      sensitivity: 1,
+      fov: 90,
+    });
+    check(
+      'settings are passed straight to the apply sink',
+      calls.join('|') === 'settings:high:0.5',
+      calls.join('|'),
+    );
+
+    calls.length = 0;
+    uiPresent = false;
+    phase = 'in_game';
+    handlers.onCloseMap?.();
+    handlers.onCopyCode?.();
+    const noUiCalls = calls.join('|');
+    uiPresent = true;
+    check(
+      'without a ui the map close still requests the mouse and copy stays quiet',
+      noUiCalls === 'lock|clipboard:room-42',
+      noUiCalls,
+    );
+  } finally {
+    console.info = oldInfo;
+    if (priorLocation) Object.defineProperty(globalThis, 'location', priorLocation);
+    else delete globals.location;
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator);
+    else delete globals.navigator;
   }
 }
 
@@ -6104,7 +6561,8 @@ check(
   typeof shop.openShop === 'function' &&
     typeof shop.shopCopy === 'function' &&
     /from ['"]\.\/game\/shop(?:\.js)?['"]/.test(source) &&
-    /onOpenShop: \(\) => openShop\(shopView\)/.test(source) &&
+    /onOpenShop: \(\) => view\.openShop\(\)/.test(bootUiSrc) &&
+    /openShop: \(\) => openShop\(shopView\)/.test(source) &&
     !/function (?:openShop|shopCopy)\b/.test(source) &&
     !/\bG\./.test(shopSrc) &&
     shopSrc.includes("'shop.refused.noMedication'") &&
@@ -6422,7 +6880,8 @@ check(
     /loadWallet: \(\) => loadWallet\(persistenceView\)/.test(source) &&
     /saveWallet\(persistenceView\)/.test(source) &&
     /saveCareerRecord\(persistenceView\)/.test(source) &&
-    /openCareer\(persistenceView\)/.test(source) &&
+    /onOpenCareer: \(\) => view\.openCareer\(\)/.test(bootUiSrc) &&
+    /openCareer: \(\) => openCareer\(persistenceView\)/.test(source) &&
     !/function (?:loadWallet|saveWallet|saveCareerRecord|openCareer)\b/.test(source) &&
     !/\bG\./.test(persistenceSrc) &&
     !/\blocalStorage\b/.test(persistenceSrc) &&
@@ -6660,7 +7119,8 @@ check(
   'the loadout seam is its own module, imported by the host, with no path back',
   typeof loadout.applyLoadout === 'function' &&
     /from ['"]\.\/game\/loadout(?:\.js)?['"]/.test(source) &&
-    /applyLoadout\(loadoutView\)/.test(source) &&
+    /applyLoadout\(view\.loadout\(\)\)/.test(enterMatchTailSrc) &&
+    /loadout: \(\) => loadoutView/.test(source) &&
     !/function applyLoadout\b/.test(source) &&
     !/\bG\./.test(loadoutSrc) &&
     loadoutSrc.includes('tierKit()') &&
@@ -6787,9 +7247,13 @@ check(
     typeof difficultyProfile.currentTier === 'function' &&
     typeof difficultyProfile.applySessionDifficulty === 'function' &&
     /from ['"]\.\/game\/difficulty-profile(?:\.js)?['"]/.test(source) &&
-    /applyDifficultyProfile\(difficultyProfileView\)/.test(source) &&
+    /applyDifficultyProfile\(view\.difficultyProfile\(\)\)/.test(enterMatchTailSrc) &&
+    /difficultyProfile: \(\) => difficultyProfileView/.test(source) &&
     /currentTier\(difficultyProfileView\)/.test(source) &&
-    /applySessionDifficulty\(\s*difficultyProfileView,/.test(source) &&
+    /difficultyProfile: \(\) => difficultyProfileView/.test(source) &&
+    /applySessionDifficulty\(\s*view\.difficultyProfile\(\),/.test(
+      startSessionWiringSrc,
+    ) &&
     !/function (?:applyDifficultyProfile|currentTier)\b/.test(source) &&
     !/\bG\./.test(difficultyProfileSrc) &&
     difficultyProfileSrc.includes('getDifficultyProfile(') &&
@@ -7322,7 +7786,8 @@ check(
   'the settings-apply seam is its own module, imported by the host, with no path back',
   typeof settingsApply.applySettings === 'function' &&
     /from ['"]\.\/game\/settings-apply(?:\.js)?['"]/.test(source) &&
-    /applySettings\(settingsApplyView, s\)/.test(source) &&
+    /onSettings: \(s\) => view\.applySettings\(s\)/.test(bootUiSrc) &&
+    /applySettings: \(s\) => applySettings\(settingsApplyView, s\)/.test(source) &&
     !/function applySettings\b/.test(source) &&
     !/\bG\./.test(settingsApplySrc) &&
     settingsApplySrc.includes('setQuality(') &&
@@ -7593,6 +8058,288 @@ check(
   );
 }
 
+/* ------------------------------------- the start-session-wiring seam stays out */
+
+const sessionState = await import('../src/game/start-session-wiring.js');
+{
+  const objectiveAt = startSessionWiringSrc.indexOf(
+    'view.setObjective(state.objective',
+  );
+  const difficultyAt = startSessionWiringSrc.indexOf('applySessionDifficulty(');
+  const mapAt = startSessionWiringSrc.indexOf('view.setMapId(state.mapId)');
+  const journalAt = startSessionWiringSrc.indexOf('view.setJournalEntries(');
+  const lobbyAt = startSessionWiringSrc.indexOf('view.refreshLobby()');
+  const enterAt = startSessionWiringSrc.indexOf(
+    'view.enterMatch(state.mapId, state.seed)',
+  );
+  const storeAt = startSessionWiringSrc.indexOf('view.setPayout(state.payout)');
+  const payAt = startSessionWiringSrc.indexOf('view.applyPayout(state.payout)');
+  const finishAt = startSessionWiringSrc.indexOf('void view.finishMatch(');
+  check(
+    'the start-session-wiring seam is its own module, imported by the host, with no path back',
+    typeof sessionState.applySessionState === 'function' &&
+      /from ['"]\.\/game\/start-session-wiring(?:\.js)?['"]/.test(source) &&
+      /const sessionStateView: SessionStateView = \{/.test(source) &&
+      /onState: \(state\) => applySessionState\(sessionStateView, state\)/.test(
+        source,
+      ) &&
+      !/function applySessionState\b/.test(source) &&
+      !/\bG\./.test(startSessionWiringSrc) &&
+      startSessionWiringSrc.includes("t('hud.objective.default')") &&
+      startSessionWiringSrc.includes("t('results.reason.over')") &&
+      startSessionWiringSrc.includes('state.objective?.kind') &&
+      startSessionWiringSrc.includes('state.mapId &&') &&
+      startSessionWiringSrc.includes("state.phase === 'in_game' && view.phase()") &&
+      startSessionWiringSrc.includes("state.phase === 'post_game' && view.phase()") &&
+      startSessionWiringSrc.includes("state.outcome ?? 'loss'") &&
+      startSessionWiringSrc.includes('state.resultReason ??') &&
+      objectiveAt >= 0 &&
+      difficultyAt > objectiveAt &&
+      mapAt > difficultyAt &&
+      journalAt > mapAt &&
+      lobbyAt > journalAt &&
+      enterAt > lobbyAt &&
+      storeAt > enterAt &&
+      payAt > storeAt &&
+      finishAt > payAt &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(startSessionWiringSrc),
+  );
+
+  type View = Parameters<typeof sessionState.applySessionState>[0];
+  type State = Parameters<typeof sessionState.applySessionState>[1];
+  const calls: string[] = [];
+  let host = false;
+  let phase: 'menu' | 'lobby' | 'in_game' | 'post_game' = 'lobby';
+  let difficulty = 'medium';
+  let profile: string | null = null;
+  let objective = '';
+  let objectiveKind = '';
+  let mapId = 'mansion';
+  const entered: string[] = [];
+  const payoutsStored: string[] = [];
+  const payoutsApplied: string[] = [];
+  const finishes: string[] = [];
+  const profileView: ReturnType<View['difficultyProfile']> = {
+    rulesModule: () => ({
+      getDifficultyProfile: (d: string) => ({ description: 'Rules for ' + d }) as never,
+    }),
+    difficulty: () => difficulty as never,
+    setDifficulty: (d) => {
+      difficulty = d as string;
+      calls.push('tier:' + d);
+    },
+    setProfile: (p) => {
+      profile = (p as { description?: string } | null)?.description ?? null;
+      calls.push('profile:' + (profile ?? 'null'));
+    },
+  };
+  const view: View = {
+    setObjective: (label) => {
+      objective = label;
+      calls.push('objective:' + label);
+    },
+    setObjectiveKind: (kind) => {
+      objectiveKind = kind;
+      calls.push('kind:' + kind);
+    },
+    transport: () => ({ isHost: host }),
+    difficultyProfile: () => profileView,
+    maps: () => [{ id: 'mansion' }, { id: 'school' }],
+    setMapId: (id) => {
+      mapId = id;
+      calls.push('map:' + id);
+    },
+    setJournalEntries: (entries) => {
+      calls.push('journal:' + entries.length);
+    },
+    refreshLobby: () => {
+      calls.push('lobby');
+    },
+    phase: () => phase,
+    enterMatch: (id, seed) => {
+      entered.push(id + ':' + seed);
+      calls.push('enter:' + id + ':' + seed);
+    },
+    setPayout: (payout) => {
+      payoutsStored.push(payout.contractId);
+      calls.push('store:' + payout.contractId);
+    },
+    applyPayout: (payout) => {
+      payoutsApplied.push(payout.contractId);
+      calls.push('pay:' + payout.contractId);
+    },
+    finishMatch: async (outcome, reason) => {
+      finishes.push(outcome + ':' + reason);
+      calls.push('finish:' + outcome + ':' + reason);
+    },
+  };
+  const makeState = (over: Partial<State>): State => ({
+    phase: 'lobby',
+    seed: 0,
+    mapId: '',
+    difficulty: 'medium',
+    players: {},
+    journal: [],
+    objective: null,
+    ghostId: null,
+    contract: null,
+    money: 0,
+    startedAt: 0,
+    endedAt: 0,
+    ...over,
+  });
+
+  // Host: the host keeps its tier and map, applies the objective kind and
+  // journal, and refreshes the lobby before the in_game edge enters the night.
+  host = true;
+  phase = 'lobby';
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({
+      phase: 'in_game',
+      seed: 42,
+      mapId: 'school',
+      difficulty: 'insane',
+      objective: { id: 'o', kind: 'bone', label: 'Bring the bone', state: 'active' },
+      journal: [{}, {}] as never,
+    }),
+  );
+  const hostCalls = calls.join('|');
+  const hostKept =
+    objective === 'Bring the bone' &&
+    objectiveKind === 'bone' &&
+    mapId === 'mansion' &&
+    difficulty === 'medium' &&
+    entered.join(',') === 'school:42' &&
+    hostCalls === 'objective:Bring the bone|kind:bone|journal:2|lobby|enter:school:42';
+
+  // Client: adopts a valid room tier (writing it before refreshing its profile)
+  // and a known map, defaults a missing objective label, and enters once.
+  host = false;
+  phase = 'lobby';
+  entered.length = 0;
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({
+      phase: 'in_game',
+      seed: 42,
+      mapId: 'school',
+      difficulty: 'challenge',
+      journal: [] as never,
+    }),
+  );
+  const clientCalls = calls.join('|');
+  const clientAdopted =
+    objective === t('hud.objective.default') &&
+    mapId === 'school' &&
+    difficulty === 'challenge' &&
+    profile === 'Rules for challenge' &&
+    clientCalls ===
+      'objective:' +
+        t('hud.objective.default') +
+        '|tier:challenge|profile:Rules for challenge|map:school|journal:0|lobby|enter:school:42';
+
+  // Already in game: no second entry, the same tier writes nothing, and an
+  // unknown map is ignored.
+  phase = 'in_game';
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({
+      phase: 'in_game',
+      seed: 42,
+      mapId: 'nowhere',
+      difficulty: 'challenge',
+      objective: null,
+      journal: [{}] as never,
+    }),
+  );
+  const repeatCalls = calls.join('|');
+  const repeatQuiet =
+    entered.length === 1 &&
+    mapId === 'school' &&
+    repeatCalls === 'objective:' + t('hud.objective.default') + '|journal:1|lobby';
+
+  // Post-game: the payout is stored then applied before the contract ends,
+  // and an already-ended night is not finished again.
+  phase = 'in_game';
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({
+      phase: 'post_game',
+      seed: 42,
+      difficulty: 'challenge',
+      objective: { id: 'o', kind: 'urn', label: 'Carry the urn', state: 'done' },
+      journal: [] as never,
+      payout: { total: 100, shares: { me: 100 }, contractId: 'c1' },
+      outcome: 'win',
+      resultReason: 'Carried out',
+    }),
+  );
+  const postCalls = calls.join('|');
+  const paidThenEnded =
+    payoutsStored.join(',') === 'c1' &&
+    payoutsApplied.join(',') === 'c1' &&
+    finishes.join(',') === 'win:Carried out' &&
+    postCalls ===
+      'objective:Carry the urn|kind:urn|journal:0|lobby|store:c1|pay:c1|finish:win:Carried out';
+
+  phase = 'post_game';
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({
+      phase: 'post_game',
+      difficulty: 'challenge',
+      objective: null,
+      journal: [] as never,
+    }),
+  );
+  const endedAgain = calls.join('|');
+  const noSecondEnd =
+    finishes.length === 1 &&
+    endedAgain === 'objective:' + t('hud.objective.default') + '|journal:0|lobby';
+
+  // Post-game without an outcome or payout: loss and the default reason, and
+  // no payout write.
+  phase = 'in_game';
+  calls.length = 0;
+  sessionState.applySessionState(
+    view,
+    makeState({ phase: 'post_game', difficulty: 'challenge', journal: [] as never }),
+  );
+  const defaultEnd =
+    finishes.length === 2 &&
+    finishes[1] === 'loss:' + t('results.reason.over') &&
+    payoutsStored.length === 1 &&
+    payoutsApplied.length === 1 &&
+    calls.join('|') ===
+      'objective:' +
+        t('hud.objective.default') +
+        '|journal:0|lobby|finish:loss:' +
+        t('results.reason.over');
+  await Promise.resolve();
+
+  check(
+    'the host state applies objective and journal without changing its tier or map, then enters the night',
+    hostKept,
+    hostCalls + ' / ' + mapId + ' / ' + difficulty,
+  );
+  check(
+    'a client adopts a valid tier before its profile and a known map, enters once, and ignores unknown maps',
+    clientAdopted && repeatQuiet,
+    clientCalls + ' / ' + repeatCalls,
+  );
+  check(
+    'post-game stores then applies payout before ending once with the published outcome or loss default',
+    paidThenEnded && noSecondEnd && defaultEnd,
+    [postCalls, endedAgain, finishes.join(',')].join(' / '),
+  );
+}
+
 /* ------------------------------------- the start-match-tail seam stays out */
 
 const startMatchTail = await import('../src/game/start-match-tail.js');
@@ -7785,6 +8532,446 @@ check(
   );
 }
 
+/* ------------------------------------- the enter-match-tail seam stays out */
+
+{
+  const enterMatchTail = await import('../src/game/enter-match-tail.js');
+  const profileAt = enterMatchTailSrc.indexOf(
+    'applyDifficultyProfile(view.difficultyProfile())',
+  );
+  const equipmentAt = enterMatchTailSrc.indexOf(
+    'view.setEquipment(createEquipmentSystem())',
+  );
+  const resetAt = enterMatchTailSrc.indexOf('resetCrucifixSpent()');
+  const loadoutAt = enterMatchTailSrc.indexOf('applyLoadout(view.loadout())');
+  const directorAt = enterMatchTailSrc.indexOf('if (!view.director())');
+  const botsAt = enterMatchTailSrc.indexOf('spawnBots(view.spawnBots())');
+  const enteringAt = enterMatchTailSrc.indexOf('view.setEntering(false)');
+  const avatarAt = enterMatchTailSrc.indexOf('new GhostAvatar(');
+  const phaseAt = enterMatchTailSrc.indexOf("view.setPhase('in_game')");
+  const ambienceAt = enterMatchTailSrc.indexOf(
+    'view.audio()?.setAmbience(layer, true)',
+  );
+  const vanAt = enterMatchTailSrc.indexOf("view.cueSound('van')");
+  const truckAt = enterMatchTailSrc.indexOf("view.cueSound('truck')");
+  const bellGuardAt = enterMatchTailSrc.indexOf(
+    "if (view.mapId() === 'brownstone' && view.isHost())",
+  );
+  const bellAt = enterMatchTailSrc.indexOf('bellPosition(view.ghostSenses())');
+  const contractAt = enterMatchTailSrc.indexOf("view.cueSound('contractStart')");
+  check(
+    'the enter-match-tail seam is its own module, imported by the host, with no path back',
+    typeof enterMatchTail.runEnterMatchTail === 'function' &&
+      /from ['"]\.\/game\/enter-match-tail(?:\.js)?['"]/.test(source) &&
+      /const enterMatchTailView: EnterMatchTailView = \{/.test(source) &&
+      /runEnterMatchTail\(enterMatchTailView\)/.test(source) &&
+      !/function runEnterMatchTail\b/.test(source) &&
+      !/\bG\./.test(enterMatchTailSrc) &&
+      /difficultyProfile: \(\) => difficultyProfileView/.test(source) &&
+      /loadout: \(\) => loadoutView/.test(source) &&
+      /spawnBots: \(\) => spawnBotsView/.test(source) &&
+      /ghostSenses: \(\) => ghostSensesView/.test(source) &&
+      /setEntering: \(entering\) => \{/.test(source) &&
+      /emitBell: \(pos\) => \{/.test(source) &&
+      /from ['"]\.\/player\/ghost-avatar['"]/.test(enterMatchTailSrc) &&
+      /view\.sessionGhostId\(\) \?\? view\.ghostId\(\) \?\? view\.ghostStateId\(\) \?\? 'spirit'/.test(
+        enterMatchTailSrc,
+      ) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(enterMatchTailSrc) &&
+      profileAt >= 0 &&
+      equipmentAt > profileAt &&
+      resetAt > equipmentAt &&
+      loadoutAt > resetAt &&
+      directorAt > loadoutAt &&
+      botsAt > directorAt &&
+      enteringAt > botsAt &&
+      avatarAt > enteringAt &&
+      phaseAt > avatarAt &&
+      ambienceAt > phaseAt &&
+      vanAt > ambienceAt &&
+      truckAt > vanAt &&
+      bellGuardAt > truckAt &&
+      bellAt > bellGuardAt &&
+      contractAt > bellAt,
+    `profile ${profileAt}, loadout ${loadoutAt}, avatar ${avatarAt}, bell ${bellAt}`,
+  );
+
+  type View = Parameters<typeof enterMatchTail.runEnterMatchTail>[0];
+  type Profile = ReturnType<View['difficultyProfile']>;
+  type Loadout = ReturnType<View['loadout']>;
+  type Spawn = ReturnType<View['spawnBots']>;
+  type Scene = NonNullable<ReturnType<View['scene']>>;
+  type Audio = NonNullable<ReturnType<View['audio']>>;
+  type Director = NonNullable<ReturnType<View['director']>>;
+  type Avatar = NonNullable<ReturnType<View['ghostAvatar']>>;
+  type Senses = ReturnType<View['ghostSenses']>;
+
+  const calls: string[] = [];
+  let difficultyValue: ReturnType<Profile['difficulty']> = 'medium';
+  let profileValue: Parameters<Profile['setProfile']>[0] = null;
+  let equipment: unknown = null;
+  let director: Director | null = null;
+  let directorFactoryPresent = true;
+  let audioPresent = true;
+  let factoryReads = 0;
+  let createdWith: unknown = null;
+  let entering = true;
+  let avatar: Avatar | null = null;
+  const scenePresent = true;
+  let sessionGhostId: string | null = null;
+  let ghostId: string | undefined;
+  let ghostStateId: string | undefined;
+  let phase: string = 'lobby';
+  let contractElapsed = 9;
+  let ghostLinger = 9;
+  let lastGhostPos: unknown = { x: 1, y: 2, z: 3 };
+  let frozenGhostFrame: unknown = 'frozen';
+  let objectivePhotographed = true;
+  let objectiveSmudged = true;
+  const photographedBy = new Set(['old']);
+  const smudgedBy = new Set(['old']);
+  const hidden: string[] = [];
+  let hud: boolean | null = null;
+  let lockHint: boolean | null = null;
+  let lockRequests = 0;
+  const ambienceLayers: readonly string[] = ['amb_wind', 'amb_house'];
+  let mapId = 'brownstone';
+  let host: boolean | undefined = true;
+  const emitted: { x: number; y: number; z: number }[] = [];
+
+  const profileView: Profile = {
+    rulesModule: () => ({
+      getDifficultyProfile: (d: string) =>
+        ({ description: 'profile-for-' + d }) as never,
+    }),
+    difficulty: () => difficultyValue,
+    setProfile: (profile) => {
+      profileValue = profile;
+      calls.push('profile:' + (profile?.description ?? 'null'));
+    },
+    setDifficulty: (d) => {
+      difficultyValue = d;
+    },
+  };
+  const loadoutView: Loadout = {
+    economyModule: () => null,
+    economy: () => null,
+    tierKit: () => [],
+    equipment: () => null,
+    toast: () => {},
+    saveWallet: () => {},
+    setTorchBattery: () => {},
+  };
+  const botEquipment: ReturnType<Spawn['botEquipment']> = new Map();
+  const spawnView: Spawn = {
+    botFactory: () => null,
+    level: () => null,
+    humanCount: () => 0,
+    upgrades: () => ({}),
+    inventory: () => [],
+    spendPill: () => false,
+    resetBots: () => [],
+    botEquipment: () => botEquipment,
+    publishBot: () => {},
+  };
+  const ghostSenses: Senses = {
+    level: () => ({
+      vanSpawn: { x: 0, y: 0, z: 0 },
+      spawnPoints: [{ x: 0, y: 0, z: 0 }],
+      rooms: [{ pos: { x: 2, y: 0, z: 3 } }],
+      bounds: { max: { x: 10, y: 12, z: 10 } },
+      lights: [],
+    }),
+    ghostState: () => null,
+    camera: () => null,
+    player: () => null,
+    voicePeers: () => [],
+  };
+  const audio: Audio = {
+    setAmbience: (id, active) => {
+      calls.push('amb:' + id + ':' + active);
+    },
+  };
+  const newDirector: Director = {
+    update: () => {},
+    dispose: () => {},
+    activeLoops: [],
+  };
+  const factory: NonNullable<ReturnType<View['directorFactory']>> = {
+    createAudioDirector: (audioEngine) => {
+      factoryReads += 1;
+      createdWith = audioEngine;
+      return newDirector;
+    },
+  };
+  const added: Parameters<Scene['add']>[0][] = [];
+  const scene: Scene = {
+    add: (object) => {
+      added.push(object);
+      calls.push('scene:add');
+    },
+  };
+  const view: View = {
+    difficultyProfile: () => {
+      calls.push('difficultyProfile');
+      return profileView;
+    },
+    setEquipment: (next) => {
+      equipment = next;
+      calls.push('equipment');
+    },
+    loadout: () => {
+      calls.push('loadout');
+      return loadoutView;
+    },
+    directorFactory: () => (directorFactoryPresent ? factory : null),
+    director: () => director,
+    setDirector: (next) => {
+      director = next;
+      calls.push('director');
+    },
+    audio: () => (audioPresent ? audio : null),
+    spawnBots: () => {
+      calls.push('spawnBots');
+      return spawnView;
+    },
+    setEntering: (next) => {
+      entering = next;
+      calls.push('entering:' + next);
+    },
+    ghostAvatar: () => avatar,
+    setGhostAvatar: (next) => {
+      avatar = next;
+      calls.push('setAvatar:' + next.ghostId);
+    },
+    sessionGhostId: () => sessionGhostId,
+    ghostId: () => ghostId,
+    ghostStateId: () => ghostStateId,
+    scene: () => (scenePresent ? scene : null),
+    setPhase: (next) => {
+      phase = next;
+      calls.push('phase:' + next);
+    },
+    setContractElapsed: (value) => {
+      contractElapsed = value;
+      calls.push('elapsed:' + value);
+    },
+    setGhostLinger: (value) => {
+      ghostLinger = value;
+      calls.push('linger:' + value);
+    },
+    setLastGhostPos: (pos) => {
+      lastGhostPos = pos;
+      calls.push('lastGhostPos:' + (pos ? `${pos.x},${pos.y},${pos.z}` : 'null'));
+    },
+    setFrozenGhostFrame: (frame) => {
+      frozenGhostFrame = frame;
+      calls.push('frozen:' + frame);
+    },
+    setObjectivePhotographed: (value) => {
+      objectivePhotographed = value;
+      calls.push('photo:' + value);
+    },
+    setObjectiveSmudged: (value) => {
+      objectiveSmudged = value;
+      calls.push('smudge:' + value);
+    },
+    clearPhotographedBy: () => {
+      photographedBy.clear();
+      calls.push('clearPhoto');
+    },
+    clearSmudgedBy: () => {
+      smudgedBy.clear();
+      calls.push('clearSmudge');
+    },
+    hideUi: (id) => {
+      hidden.push(id);
+      calls.push('hide:' + id);
+    },
+    showHud: (on) => {
+      hud = on;
+      calls.push('hud:' + on);
+    },
+    setLockHint: (on) => {
+      lockHint = on;
+      calls.push('hint:' + on);
+    },
+    requestLock: () => {
+      lockRequests += 1;
+      calls.push('lock');
+    },
+    ambienceLayers: () => ambienceLayers,
+    cueSound: (kind) => {
+      calls.push('cue:' + kind);
+    },
+    mapId: () => mapId,
+    isHost: () => host,
+    ghostSenses: () => ghostSenses,
+    emitBell: (pos) => {
+      emitted.push(pos);
+      calls.push(`bell:${pos.x},${pos.y},${pos.z}`);
+    },
+  };
+
+  sessionGhostId = 'banshee';
+  ghostId = 'deogen';
+  ghostStateId = 'goryo';
+  enterMatchTail.runEnterMatchTail(view);
+  const originalAvatar = avatar;
+  const order = calls.join('|');
+  const expectedOrder =
+    'difficultyProfile|profile:profile-for-medium|equipment|loadout|' +
+    'director|spawnBots|entering:false|setAvatar:banshee|scene:add|' +
+    'phase:in_game|elapsed:0|linger:0|lastGhostPos:null|frozen:null|' +
+    'photo:false|smudge:false|clearPhoto|clearSmudge|hide:lobby|' +
+    'hide:shop|hud:true|hint:true|lock|amb:amb_wind:true|' +
+    'amb:amb_house:true|cue:van|cue:truck|bell:2,12,3|' +
+    'cue:contractStart';
+  check(
+    'the enter-match tail refreshes the tier, builds the kit, bot roster and body, resets the night, shows the HUD and frames the sounds in order',
+    order === expectedOrder &&
+      profileValue?.description === 'profile-for-medium' &&
+      equipment !== null &&
+      director === newDirector &&
+      createdWith === audio &&
+      factoryReads === 1 &&
+      entering === false &&
+      originalAvatar !== null &&
+      avatar === originalAvatar &&
+      originalAvatar.ghostId === 'banshee' &&
+      added.length === 1 &&
+      added[0] === originalAvatar.group &&
+      phase === 'in_game' &&
+      contractElapsed === 0 &&
+      ghostLinger === 0 &&
+      lastGhostPos === null &&
+      frozenGhostFrame === null &&
+      objectivePhotographed === false &&
+      objectiveSmudged === false &&
+      photographedBy.size === 0 &&
+      smudgedBy.size === 0 &&
+      hidden.join(',') === 'lobby,shop' &&
+      hud === true &&
+      lockHint === true &&
+      lockRequests === 1 &&
+      emitted.length === 1 &&
+      emitted[0]?.x === 2 &&
+      emitted[0]?.y === 12 &&
+      emitted[0]?.z === 3,
+    order + ' / ' + JSON.stringify(profileValue),
+  );
+
+  // A replayed night keeps the director and the body, refreshes the tier and
+  // says nothing of the school bell outside Brownstone.
+  calls.length = 0;
+  added.length = 0;
+  emitted.length = 0;
+  hidden.length = 0;
+  lockRequests = 0;
+  phase = 'lobby';
+  contractElapsed = 9;
+  ghostLinger = 9;
+  lastGhostPos = { x: 1, y: 2, z: 3 };
+  frozenGhostFrame = 'frozen';
+  objectivePhotographed = true;
+  objectiveSmudged = true;
+  photographedBy.add('old');
+  smudgedBy.add('old');
+  difficultyValue = 'insane';
+  directorFactoryPresent = false;
+  mapId = 'mansion';
+  host = true;
+  enterMatchTail.runEnterMatchTail(view);
+  const replayOrder = calls.join('|');
+  const expectedReplay =
+    'difficultyProfile|profile:profile-for-insane|equipment|loadout|' +
+    'spawnBots|entering:false|phase:in_game|elapsed:0|linger:0|' +
+    'lastGhostPos:null|frozen:null|photo:false|smudge:false|clearPhoto|' +
+    'clearSmudge|hide:lobby|hide:shop|hud:true|hint:true|lock|' +
+    'amb:amb_wind:true|amb:amb_house:true|cue:van|cue:truck|' +
+    'cue:contractStart';
+  check(
+    'a replayed night keeps the director and body, refreshes the tier, resets the state and skips the bell outside Brownstone',
+    replayOrder === expectedReplay &&
+      profileValue?.description === 'profile-for-insane' &&
+      avatar === originalAvatar &&
+      director === newDirector &&
+      factoryReads === 1 &&
+      added.length === 0 &&
+      emitted.length === 0 &&
+      phase === 'in_game' &&
+      contractElapsed === 0 &&
+      ghostLinger === 0 &&
+      lastGhostPos === null &&
+      frozenGhostFrame === null &&
+      objectivePhotographed === false &&
+      objectiveSmudged === false &&
+      photographedBy.size === 0 &&
+      smudgedBy.size === 0 &&
+      hidden.join(',') === 'lobby,shop' &&
+      hud === true &&
+      lockHint === true &&
+      lockRequests === 1,
+    replayOrder + ' / ' + JSON.stringify(profileValue),
+  );
+
+  // Brownstone only rings the bell on the host.
+  calls.length = 0;
+  emitted.length = 0;
+  mapId = 'brownstone';
+  host = false;
+  enterMatchTail.runEnterMatchTail(view);
+  const guestOrder = calls.join('|');
+  check(
+    'a Brownstone guest frames the night without ringing the host bell',
+    guestOrder.endsWith('cue:van|cue:truck|cue:contractStart') && emitted.length === 0,
+    guestOrder,
+  );
+
+  // Without audio the director is not built; the body falls back through the
+  // live ghost controller before the published snapshot.
+  calls.length = 0;
+  added.length = 0;
+  director = null;
+  avatar = null;
+  audioPresent = false;
+  mapId = 'mansion';
+  host = true;
+  sessionGhostId = null;
+  ghostId = 'deogen';
+  ghostStateId = 'goryo';
+  enterMatchTail.runEnterMatchTail(view);
+  const liveGhostAvatar = avatar;
+  check(
+    'the tail skips the director when no audio engine is there and takes the live ghost id for the body',
+    director === null &&
+      factoryReads === 1 &&
+      liveGhostAvatar !== null &&
+      liveGhostAvatar.ghostId === 'deogen' &&
+      added.length === 1 &&
+      added[0] === liveGhostAvatar.group,
+    `${director ? 'director' : 'none'} / ${liveGhostAvatar?.ghostId ?? 'none'}`,
+  );
+
+  // With no live ghost id the published snapshot supplies the body's ghost.
+  calls.length = 0;
+  added.length = 0;
+  avatar = null;
+  director = newDirector;
+  ghostId = undefined;
+  ghostStateId = 'goryo';
+  enterMatchTail.runEnterMatchTail(view);
+  const snapshotAvatar = avatar;
+  check(
+    'the tail takes the published ghost snapshot id when no live ghost id is known',
+    snapshotAvatar !== null &&
+      snapshotAvatar.ghostId === 'goryo' &&
+      added.length === 1 &&
+      added[0] === snapshotAvatar.group,
+    snapshotAvatar?.ghostId ?? 'none',
+  );
+}
+
 /* ------------------------------------- the extracted boot-renderer seam stays out */
 
 {
@@ -7966,7 +9153,11 @@ function missing(field: string, have: Set<string>, wanted: Set<string>): string[
 }
 
 const uiSurface = surface(UIController);
-missing('the interface', uiSurface, callsOn('ui'));
+const uiCalls = callsOn('ui');
+for (const m of bootUiSrc.matchAll(/\.ui\(\)\s*\??\.\s*(\w+)\s*\(/g)) {
+  if (m[1]) uiCalls.add(m[1]);
+}
+missing('the interface', uiSurface, uiCalls);
 
 const equipment = createEquipmentSystem();
 const equipmentSurface = surface(equipment.constructor);
@@ -7977,7 +9168,11 @@ const walletSurface = surface(wallet.constructor);
 missing('the wallet', walletSurface, callsOn('economy'));
 
 const sessionSurface = surface(GameSession);
-missing('the session', sessionSurface, callsOn('session'));
+const sessionCalls = callsOn('session');
+for (const m of bootUiSrc.matchAll(/\.session\(\)\s*\??\.\s*(\w+)\s*\(/g)) {
+  if (m[1]) sessionCalls.add(m[1]);
+}
+missing('the session', sessionSurface, sessionCalls);
 
 /* ------------------------------------------------ the wallet can actually be used */
 
