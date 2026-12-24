@@ -205,9 +205,11 @@ console.log(
   // inside the crate. The proof skips prop footprints, and this checks the
   // published placement over several seeds.
   const problems: string[] = [];
+  const refused: string[] = [];
+  const seeds = [20251214, 5000, 7919, 424242, 31337, 8080, 90909, 123456];
   let checked = 0;
   for (const spec of MAP_SPECS) {
-    for (const seed of [20251214, 5000, 7919, 424242]) {
+    for (const seed of seeds) {
       for (const objective of DELIVERY_KINDS) {
         const result = generateContract({
           seed,
@@ -216,7 +218,13 @@ console.log(
           objective,
           survivors: 4,
         });
-        if (!result.ok || !result.contract.item) continue;
+        if (!result.ok) {
+          refused.push(
+            spec.id + '/' + objective + '/' + seed + ': ' + result.refusal.reason,
+          );
+          continue;
+        }
+        if (!result.contract.item) continue;
         const item = result.contract.item;
         // The building the night is played in: each contract builds its own
         // from its own level seed.
@@ -244,8 +252,19 @@ console.log(
     'the published object is never inside a prop footprint',
     problems.length === 0,
     problems.length === 0
-      ? checked + ' placements across 8 buildings x 4 seeds x 4 objects'
+      ? checked +
+          ' placements across 8 buildings x ' +
+          seeds.length +
+          ' seeds x 4 objects'
       : problems.slice(0, 3).join('; '),
+  );
+  check(
+    'no delivery contract is refused across the placement seed sweep',
+    refused.length === 0,
+    refused.length === 0
+      ? MAP_SPECS.length * seeds.length * DELIVERY_KINDS.length +
+          ' delivery contracts proved'
+      : refused.slice(0, 3).join('; '),
   );
 }
 

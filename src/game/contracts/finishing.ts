@@ -304,7 +304,7 @@ function nearestWalkable(
       const [dx, dz] = ring[(start + i) % ring.length];
       if (!isWalkable(grid, cx + dx, cz + dz)) continue;
       const point = cellToWorld(grid, cx + dx, cz + dz);
-      if (clearOfProps(level, floor, point)) {
+      if (canStandAt(level, floor, point)) {
         return { x: point.x, y: pos.y, z: point.z };
       }
     }
@@ -352,6 +352,11 @@ export function clearOfProps(level: LevelData, floor: number, point: Vec3): bool
  */
 const PROP_FOOTPRINT_MARGIN = 0.12;
 
+/** True when an investigator can stand at a point on a floor. */
+function canStandAt(level: LevelData, floor: number, pos: Vec3): boolean {
+  return standsOnFloor(level, floor, pos) && clearOfProps(level, floor, pos);
+}
+
 /** True when a point falls on a walkable cell of its floor's grid. */
 function standsOnFloor(level: LevelData, floor: number, pos: Vec3): boolean {
   const grid = getFloorNavGrid(level.nav, floor);
@@ -386,16 +391,16 @@ export function reachFailure(
   const entrance = entranceRoom(level);
   if (!entrance) return 'the building has no rooms';
   // findPath() snaps its endpoints to nearby walkable cells, so a goal that is
-  // not itself on a walkable cell must not be allowed to borrow a neighbour.
-  if (!standsOnFloor(level, room.floor, target)) {
+  // not itself on a cell a body can stand on must not borrow a neighbour.
+  if (!canStandAt(level, room.floor, target)) {
     return 'nobody can stand where it was put';
   }
   const start = nearestWalkable(level, entrance.floor, entrance.pos);
-  if (!start || !standsOnFloor(level, entrance.floor, start)) {
+  if (!start || !canStandAt(level, entrance.floor, start)) {
     return 'the front door is walled in';
   }
   const end = nearestWalkable(level, room.floor, target);
-  if (!end || !standsOnFloor(level, room.floor, end)) {
+  if (!end || !canStandAt(level, room.floor, end)) {
     return 'nobody can stand where it was put';
   }
   // The endpoints were checked on these floors' grids, so route on those same
@@ -407,6 +412,47 @@ export function reachFailure(
     return 'there is no way from the front door to it';
   }
   return null;
+}
+
+/**
+ * Why a room cannot be entered from the front door, or null when a pair of
+ * legs can stand somewhere in it and walk there.
+ *
+ * The room centre is a geometric point, not a place a body can stand: a
+ * signature prop or a run of furniture can sit on it. So the question is asked
+ * of every standable cell in the room instead of of the centre alone.
+ */
+function roomReachFailure(level: LevelData, room: PlacedRoom): string | null {
+  const grid = getFloorNavGrid(level.nav, room.floor);
+  const spots: Vec3[] = [];
+  for (let cz = 0; cz < grid.depth; cz++) {
+    for (let cx = 0; cx < grid.width; cx++) {
+      if (!isWalkable(grid, cx, cz)) continue;
+      const point = cellToWorld(grid, cx, cz);
+      if (
+        point.x < room.rect.minX ||
+        point.x > room.rect.maxX ||
+        point.z < room.rect.minZ ||
+        point.z > room.rect.maxZ
+      ) {
+        continue;
+      }
+      if (canStandAt(level, room.floor, point)) spots.push(point);
+    }
+  }
+  if (spots.length === 0) return 'nobody can stand where it was put';
+  spots.sort((a, b) => {
+    const da = (a.x - room.pos.x) ** 2 + (a.z - room.pos.z) ** 2;
+    const db = (b.x - room.pos.x) ** 2 + (b.z - room.pos.z) ** 2;
+    return da - db;
+  });
+  let why = 'nobody can stand where it was put';
+  for (const spot of spots) {
+    const problem = reachFailure(level, room, spot);
+    if (!problem) return null;
+    why = problem;
+  }
+  return why;
 }
 
 /**
@@ -553,7 +599,7 @@ function readingReachFailure(level: LevelData, reading: EvidenceId): string | nu
     }
     // The same question the room table asks of every room of every building:
     // can a pair of legs get from the front door into this room at all?
-    const why = reachFailure(level, room, room.pos);
+    const why = roomReachFailure(level, room);
     if (!why) return null;
     problem = 'the ball is in the ' + room.name + ' and ' + why;
   }
@@ -628,7 +674,7 @@ function provePhoto(input: FinishInput): FinishResult {
     const pos = controller.position;
     const room = roomAtHeight(level, pos);
     if (!room) continue;
-    if (reachFailure(level, room, room.pos)) continue;
+    if (roomReachFailure(level, room)) continue;
     framedRoom = room;
     ghostPos = { x: pos.x, y: pos.y, z: pos.z };
     onFeed = isVisibleToCamera(controller);
@@ -715,7 +761,7 @@ function proveSmudge(input: FinishInput): FinishResult {
       random: () => (i + 0.5) / roomCount,
     });
     const room = roomAtHeight(level, candidate.position);
-    if (room && !reachFailure(level, room, room.pos)) controller = candidate;
+    if (room && !roomReachFailure(level, room)) controller = candidate;
   }
   if (!controller) {
     return fail(

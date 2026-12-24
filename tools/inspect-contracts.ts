@@ -311,6 +311,124 @@ for (const map of MAP_SPECS) {
   }
 }
 
+// The CI night: seed 20251214, tanglewood, medium, identify - the night the
+// browser suite plays, and the one that regressed when a signature prop sat
+// on the room centre the ball proof asked about. Every ghost is tried because
+// the host draws its ghost at random; the ones whose name needs the ball are
+// the ones that exercise the ball-reading proof.
+const CI_SEED = 20251214;
+const ciProblems: string[] = [];
+for (const ghost of GHOST_ROSTER) {
+  const result = generateContract({
+    seed: CI_SEED,
+    difficulty: 'medium',
+    mapId: 'tanglewood',
+    ghostId: ghost.id,
+    objective: 'identify',
+    survivors: 4,
+  });
+  if (!result.ok) ciProblems.push(ghost.id + ': ' + result.refusal.reason);
+}
+check(
+  'the CI night (tanglewood / medium / identify / seed 20251214) can be finished for every ghost',
+  ciProblems.length === 0,
+  ciProblems.length
+    ? ciProblems.slice(0, 3).join(' | ')
+    : GHOST_ROSTER.length + ' ghosts proved',
+);
+
+// The wide sweep: the ball-reading proof must never refuse a building it can
+// actually be played in. One orb ghost pins the identify contract onto the
+// ball path, and the sweep is run twice: many contract seeds against the
+// shared building, then many distinct building layouts per map.
+const SWEEP_SEEDS = 200;
+const sweepReasons = new Map<string, number>();
+let sweepOk = 0;
+let sweepRefused = 0;
+const ballGhost = GHOST_ROSTER.find((ghost) =>
+  identifyingEvidence(ghost).includes('ball'),
+)!;
+for (const map of MAP_SPECS) {
+  for (let n = 0; n < SWEEP_SEEDS; n++) {
+    const seed = 20250000 + n * 7919;
+    const result = generateContract({
+      seed,
+      levelSeed: LEVEL_SEED,
+      difficulty: 'medium',
+      mapId: map.id,
+      ghostId: ballGhost.id,
+      objective: 'identify',
+      survivors: 4,
+    });
+    if (result.ok) sweepOk++;
+    else {
+      sweepRefused++;
+      const key = map.id + ': ' + result.refusal.reason;
+      sweepReasons.set(key, (sweepReasons.get(key) ?? 0) + 1);
+    }
+  }
+}
+check(
+  'no placement-reachability refusal across a wide contract seed sweep',
+  sweepRefused === 0,
+  sweepRefused === 0
+    ? sweepOk +
+        ' contracts across ' +
+        MAP_SPECS.length +
+        ' buildings x ' +
+        SWEEP_SEEDS +
+        ' contract seeds'
+    : [...sweepReasons.entries()]
+        .slice(0, 3)
+        .map(([reason, count]) => count + ' x ' + reason)
+        .join(' | '),
+);
+
+const LAYOUT_SEEDS = 12;
+const layoutReasons = new Map<string, number>();
+let layoutOk = 0;
+let layoutRefused = 0;
+const perMapLayout: string[] = [];
+for (const map of MAP_SPECS) {
+  let mapRefused = 0;
+  for (let n = 0; n < LAYOUT_SEEDS; n++) {
+    const seed = 31000000 + n * 104729;
+    const result = generateContract({
+      seed,
+      difficulty: 'medium',
+      mapId: map.id,
+      ghostId: ballGhost.id,
+      objective: 'identify',
+      survivors: 4,
+    });
+    if (result.ok) layoutOk++;
+    else {
+      layoutRefused++;
+      mapRefused++;
+      const key = map.id + ': ' + result.refusal.reason;
+      layoutReasons.set(key, (layoutReasons.get(key) ?? 0) + 1);
+    }
+  }
+  perMapLayout.push(map.id + ': ' + mapRefused + ' refused');
+}
+check(
+  'no placement-reachability refusal across a wide building layout sweep',
+  layoutRefused === 0,
+  layoutRefused === 0
+    ? layoutOk +
+        ' contracts across ' +
+        MAP_SPECS.length +
+        ' buildings x ' +
+        LAYOUT_SEEDS +
+        ' layouts (' +
+        perMapLayout.join(', ') +
+        ')'
+    : [...layoutReasons.entries()]
+        .slice(0, 3)
+        .map(([reason, count]) => count + ' x ' + reason)
+        .join(' | '),
+);
+
 // The default way in: the contract seed builds the building too.
 const defaultSeed = generateContract({ seed: 991, difficulty: 'medium' });
 keep(defaultSeed, 'the default seed path');
