@@ -3330,6 +3330,36 @@ check(
   );
 }
 
+/* ------------------------------------- the extracted audio-load seam stays out */
+
+{
+  const audioLoad = await import('../src/game/audio-load.js');
+  const audioLoadSrc = readFileSync(repoPath('src', 'game', 'audio-load.ts'), 'utf8');
+  const createAt = audioLoadSrc.indexOf('audioMod.createAudioEngine()');
+  const initAt = audioLoadSrc.indexOf('await engine.init()');
+  const storeAt = audioLoadSrc.indexOf('view.setAudio(engine)');
+  const providerAt = audioLoadSrc.indexOf(
+    'engine.setOcclusionProvider(view.occlusion())',
+  );
+  check(
+    'the audio-load seam is its own module, imported by the host, with no path back',
+    typeof audioLoad.loadAudioEngine === 'function' &&
+      /from ['"]\.\/game\/audio-load(?:\.js)?['"]/.test(source) &&
+      /loadAudioEngine\(audioLoadView\)/.test(source) &&
+      /occlusion: \(\) => \(from, to\) => G\.physics\?\.occlusion\(from, to\) \?\? 0/.test(
+        source,
+      ) &&
+      !/function loadAudioEngine\b/.test(source) &&
+      !/\bG\./.test(audioLoadSrc) &&
+      !/from ['"][^'"]*main(?:\.ts)?['"]/.test(audioLoadSrc) &&
+      audioLoadSrc.includes("console.warn('[main] audio unavailable', err)") &&
+      createAt >= 0 &&
+      initAt > createAt &&
+      storeAt > initAt &&
+      providerAt > storeAt,
+  );
+}
+
 /* ------------------------------------- the carried-tools seam stays out */
 
 const carriedTools = await import('../src/game/carried-tools.js');

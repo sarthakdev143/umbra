@@ -94,6 +94,7 @@ import {
 import { prepareStartMatch, type StartMatchView } from './game/start-match';
 import { runStartMatchTail, type StartMatchTailView } from './game/start-match-tail';
 import { ensurePhysicsLoaded, type PhysicsLoadView } from './game/physics-load';
+import { loadAudioEngine, type AudioLoadView } from './game/audio-load';
 import {
   objectiveComplete,
   objectiveWonText,
@@ -911,6 +912,14 @@ const G = {
 /** True once the game has finished starting and the systems are in place. */
 let ready = false;
 
+/** The host state and sinks the boot-time audio load reads or writes. */
+const audioLoadView: AudioLoadView = {
+  setAudio: (engine) => {
+    G.audio = engine;
+  },
+  occlusion: () => (from, to) => G.physics?.occlusion(from, to) ?? 0,
+};
+
 async function boot(): Promise<void> {
   const ui = new UIController({
     onCreateRoom: () => void createRoom(presenceView, false),
@@ -1036,18 +1045,7 @@ async function boot(): Promise<void> {
   // never steps it. See ensurePhysics() at the enterMatch funnel.
 
   ui.setLoading(34, t('loading.audio'));
-  try {
-    const audioMod = await import('./audio/index.js');
-    const engine = audioMod.createAudioEngine();
-    await engine.init();
-    G.audio = engine;
-    // The audio engine asks the physics world what stands between the listener
-    // and a sound, so a voice through a wall is muffled and one in the same
-    // room is not. Without this the directional audio has no walls in it.
-    engine.setOcclusionProvider((from, to) => G.physics?.occlusion(from, to) ?? 0);
-  } catch (err) {
-    console.warn('[main] audio unavailable', err);
-  }
+  await loadAudioEngine(audioLoadView);
 
   ui.setLoading(52, t('loading.environment'));
   await render.applyEnv('assets/hdri/moonless_golf_1k.hdr');
