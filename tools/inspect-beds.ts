@@ -927,6 +927,7 @@ check(
 // among them: the host raises it in the world, with the position of the
 // tower, so it is rung once and every machine hears it where it was rung.
 const main = readFileSync(repoPath('src', 'main.ts'), 'utf8');
+const enterTail = readFileSync(repoPath('src', 'game', 'enter-match-tail.ts'), 'utf8');
 
 /**
  * Every place in the game that raises a bell.
@@ -954,29 +955,38 @@ check(
 );
 check(
   'the bell is raised with a position, so it is heard where it was rung',
-  bellRaises.length === 1 && /pos\s*:/.test(bellRaises[0].body),
+  bellRaises.length === 1 && /\bpos\b/.test(bellRaises[0].body),
   bellRaises.length === 1 ? bellRaises[0].body.trim() : 'not raised',
 );
-const bellCues = main.match(/cueSound\('bell'\)/g) ?? [];
+const bellCues = [
+  ...(main.match(/cueSound\('bell'\)/g) ?? []),
+  ...(enterTail.match(/cueSound\('bell'\)/g) ?? []),
+];
 check(
   'the bell is not queued as a local cue',
   bellCues.length === 0,
   bellCues.length + ' cues',
 );
+// The guard and the raise call live in the enter-match tail now; the host's
+// emitBell view in main is the single bell raise counted above.
 const bellGuard =
-  /if\s*\(\s*G\.mapId === 'brownstone'\s*&&\s*G\.transport\?\.isHost\s*\)/.exec(main);
+  /if\s*\(\s*view\.mapId\(\) === 'brownstone'\s*&&\s*view\.isHost\(\)\s*\)/.exec(
+    enterTail,
+  );
+const bellEmitAt = enterTail.indexOf('view.emitBell(bell)');
 check(
   'the bell is raised only in Brownstone, and only by the host',
   !!bellGuard &&
-    bellGuard.index < (bellRaises[0]?.index ?? -1) &&
+    bellGuard.index < bellEmitAt &&
+    bellRaises.length === 1 &&
     bellRaises[0]?.file.endsWith('main.ts') === true,
   bellGuard ? 'guarded by the map id and the host' : 'no guard found',
 );
-const at = (needle: string): number => main.indexOf(needle);
+const at = (needle: string): number => enterTail.indexOf(needle);
 const order = [
   at("cueSound('van')"),
   at("cueSound('truck')"),
-  bellRaises[0]?.index ?? -1,
+  bellEmitAt,
   at("cueSound('contractStart')"),
 ];
 let framed = order.every((n) => n >= 0);
