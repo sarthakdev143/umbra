@@ -24,6 +24,7 @@ import type { TeardownView } from '../src/game/teardown.js';
 import { t } from '../src/game/text/index.js';
 import { floorName } from '../src/ui/map.js';
 import { FRAME_BUDGET } from '../src/render/perf/budget.js';
+import { AdaptiveQuality } from '../src/render/perf/adapt.js';
 import { formatPerf } from '../src/render/perf/overlay.js';
 import type { PerfReading } from '../src/render/perf/measure.js';
 
@@ -1056,6 +1057,118 @@ check(
     'the overlay beat stays safe without an interface',
     uiMissing,
     `writes ${writes.length}`,
+  );
+}
+
+/* ------------------------------------- the extracted governor-beat seam stays out */
+
+const governorBeat = await import('../src/game/governor-beat.js');
+const governorBeatSrc = readFileSync(
+  repoPath('src', 'game', 'governor-beat.ts'),
+  'utf8',
+);
+check(
+  'the governor-beat seam is its own module, imported by the host, with no path back',
+  typeof governorBeat.governQuality === 'function' &&
+    typeof governorBeat.cullLights === 'function' &&
+    /from ['"]\.\/game\/governor-beat(?:\.js)?['"]/.test(source) &&
+    /cullLights\(governorBeatView\)/.test(source) &&
+    /governQuality\(governorBeatView\)/.test(source) &&
+    !/function (?:governQuality|applyQualityAction|cullLights)\b/.test(source) &&
+    !/\bG\./.test(governorBeatSrc) &&
+    governorBeatSrc.includes("t('toast.resolutionLowered')") &&
+    governorBeatSrc.includes("t('toast.graphicsLowered')") &&
+    governorBeatSrc.includes(
+      'QUALITY_ORDER.indexOf(qualityAfter) < QUALITY_ORDER.indexOf(qualityBefore)',
+    ) &&
+    governorBeatSrc.includes('view.governor()') &&
+    governorBeatSrc.includes('view.reading()') &&
+    governorBeatSrc.includes('cullLevelLights(lights, cam, ruleFor(') &&
+    !/from ['"][^'"]*main(?:\.ts)?['"]/.test(governorBeatSrc),
+);
+
+{
+  type View = Parameters<typeof governorBeat.governQuality>[0];
+  type Render = NonNullable<ReturnType<View['render']>>;
+  let scale = 1;
+  let quality: ReturnType<Render['getQuality']> = 'low';
+  let qualityWrites = 0;
+  const render: Render = {
+    getQuality: () => quality,
+    getQualityCeiling: () => 'high',
+    setEffectiveQuality: (level) => {
+      quality = level;
+      qualityWrites++;
+    },
+    getRenderScale: () => scale,
+    getMaxRenderScale: () => 1,
+    setRenderScale: (value) => {
+      scale = value;
+    },
+  };
+  const pos = (x: number) => ({
+    x,
+    y: 0,
+    z: 0,
+    distanceTo: (other: { x: number }) => Math.hypot(x - other.x),
+  });
+  const lights = [1, 2, 3, 4, 5].map((x) => ({
+    light: { name: 'lamp' + x, visible: true },
+    kind: 'point' as const,
+    position: pos(x),
+  })) as unknown as ReturnType<View['levelLights']>;
+  const camera = pos(0) as unknown as NonNullable<ReturnType<View['cameraPosition']>>;
+  let reading: ReturnType<View['reading']> = null;
+  const toasts: string[] = [];
+  const governor = new AdaptiveQuality(render);
+  const view: View = {
+    render: () => render,
+    reading: () => reading,
+    levelLights: () => lights,
+    cameraPosition: () => camera,
+    toast: (text) => toasts.push(text),
+    governor: () => governor,
+  };
+
+  governorBeat.cullLights(view);
+  const visible = lights.map((entry) => entry.light.visible);
+  check(
+    'the governor beat culls room lights against the renderer quality and camera',
+    quality === 'low' && visible.join(',') === 'true,true,true,false,false',
+    `quality ${quality}, lights ${visible.join(',')}`,
+  );
+
+  quality = 'high';
+  scale = 1;
+  toasts.length = 0;
+  reading = {
+    fps: 25,
+    frameMs: FRAME_BUDGET.frameMs * 2.4,
+    jsMs: 1.2,
+    render: null,
+    quality,
+    renderScale: scale,
+    at: 1000,
+  };
+  const first = governorBeat.governQuality(view);
+  const firstToast = toasts.join('|');
+  const firstScale = scale;
+  reading = { ...reading, quality, renderScale: scale, at: 1600 };
+  const cooled = governorBeat.governQuality(view);
+  const coolingHeld = cooled === null && scale === firstScale && toasts.length === 1;
+  for (let i = 0; i < 20 && quality === 'high'; i += 1) {
+    reading = { ...reading, quality, renderScale: scale, at: 4000 + i * 2000 };
+    governorBeat.governQuality(view);
+  }
+  check(
+    'the governor beat reads the meter, applies the governor and toasts each loss',
+    first?.kind === 'scale' &&
+      firstScale < 1 &&
+      firstToast === t('toast.resolutionLowered') &&
+      coolingHeld &&
+      qualityWrites > 0 &&
+      toasts.includes(t('toast.graphicsLowered')),
+    `first ${first?.kind}, scale ${firstScale.toFixed(2)}, quality ${quality}, toasts ${toasts.join(' | ')}`,
   );
 }
 

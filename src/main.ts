@@ -1,14 +1,6 @@
 import { RenderSystem, detectQuality } from './render/renderer';
-import {
-  AdaptiveQuality,
-  FrameMeter,
-  QUALITY_ORDER,
-  applyAction,
-  collectLevelLights,
-  cullLevelLights,
-  ruleFor,
-} from './render/perf/index';
-import type { LevelLight, QualityAction } from './render/perf/index';
+import { AdaptiveQuality, FrameMeter, collectLevelLights } from './render/perf/index';
+import type { LevelLight } from './render/perf/index';
 import { CONFIG } from './core/config';
 import type { PhysicsWorld } from './physics/world';
 import { InputManager } from './game/input';
@@ -58,6 +50,7 @@ import {
 import { updateFloorPlan, type FloorPlanView } from './game/floor-plan-sync';
 import { updateThePicture, type PictureView } from './game/picture';
 import { updatePerfHud, type PerfHudView } from './game/perf-hud';
+import { cullLights, governQuality, type GovernorBeatView } from './game/governor-beat';
 import type { LevelData } from './game/level/types';
 import { handleActions } from './game/actions';
 import { updateHud } from './game/crosshair';
@@ -3207,21 +3200,6 @@ const takeoverCallbacks: TakeoverCallbacks = {
 let poseAccum = 0;
 
 /**
- * Keep only the nearest room lights switched on.
- *
- * The count of visible lights is held constant so three.js never has to recompile
- * the shaders while the player walks around. Swapping which lights are visible is
- * safe: WebGLPrograms keys the program on the light counts, not on the lights.
- */
-function cullLights(): void {
-  const lights = G.levelLights;
-  if (!lights.length) return;
-  const cam = G.render?.camera.position;
-  if (!cam) return;
-  cullLevelLights(lights, cam, ruleFor(G.render?.getQuality() ?? 'medium'));
-}
-
-/**
  * The frame meter: what one frame of this machine actually cost.
  *
  * The meter is told when a frame begins and when it ends. The frame time
@@ -3251,46 +3229,6 @@ const perfMeter = new FrameMeter({
  * measurement in the game, and the governor and the player read the same one.
  */
 let governor: AdaptiveQuality | null = null;
-
-/**
- * Applies what the governor asks for.
- *
- * @param action what the governor wants changed
- */
-function applyQualityAction(action: QualityAction): void {
-  const render = G.render;
-  if (!render) return;
-  const scaleBefore = render.getRenderScale();
-  const qualityBefore = render.getQuality();
-  applyAction(render, action);
-  const scaleAfter = render.getRenderScale();
-  const qualityAfter = render.getQuality();
-  // Something was given up, so the player is told: the picture is softer now
-  // and they should know why. Nothing is said when it is given back.
-  if (scaleAfter < scaleBefore) {
-    G.ui?.toast(t('toast.resolutionLowered'));
-    return;
-  }
-  if (QUALITY_ORDER.indexOf(qualityAfter) < QUALITY_ORDER.indexOf(qualityBefore)) {
-    G.ui?.toast(t('toast.graphicsLowered'));
-  }
-}
-
-/**
- * Lets the governor look at the frame.
- *
- * @returns what the governor wants changed, if anything
- */
-function governQuality(): QualityAction | null {
-  const gov = governor;
-  if (!gov) return null;
-  /** The same reading the overlay prints: one measurement, not two. */
-  const reading = perfMeter.latestReading();
-  const action = gov.update(reading, reading?.jsMs);
-  if (!action) return null;
-  applyQualityAction(action);
-  return action;
-}
 
 /** Reused merged light list for the sanity read; the reader keeps no reference. */
 const lightScratch: Parameters<typeof lightLevelAt>[0][number][] = [];
@@ -3431,6 +3369,16 @@ const perfHudView: PerfHudView = {
   ui: () => G.ui,
 };
 
+/** The host state the governor beat reads: renderer, meter reading, lights, camera, toast and governor. */
+const governorBeatView: GovernorBeatView = {
+  render: () => G.render,
+  reading: () => perfMeter.latestReading(),
+  levelLights: () => G.levelLights,
+  cameraPosition: () => G.render?.camera.position,
+  toast: (text) => G.ui?.toast(text),
+  governor: () => governor,
+};
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   // The meter is told when the frame begins: the frame time is the time
@@ -3478,7 +3426,7 @@ function frame(now: number): void {
 
   // Only the nearest room lights are lit. Every extra light costs a shading
   // pass per pixel, and a building has a lot of them.
-  cullLights();
+  cullLights(governorBeatView);
   updateWitnessProps({ scene: G.render?.scene, liveProps: G.liveProps }, dt);
 
   // The menu shows the building itself: the framed room, drifting a
@@ -3671,7 +3619,7 @@ function frame(now: number): void {
   perfMeter.endFrame();
   // The frame is measured, so the governor can look at the same reading the
   // overlay prints and decide what the next frame should cost.
-  governQuality();
+  governQuality(governorBeatView);
   G.input.endFrame();
 }
 
