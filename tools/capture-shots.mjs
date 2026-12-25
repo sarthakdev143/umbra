@@ -1802,7 +1802,7 @@ const view = await ask('view across the building', () => {
       // are cosmetic (no colliders), so the ray proof passes through a
       // closed leaf the camera still sees: widen to side <= 1.0 m and
       // past the far centre so no in-frame leaf stays shut.
-      if (along4 < 0.5 || along4 > bl * 1.15) continue;
+      if (along4 < 0.5) continue;
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
       if (side4 <= 1.0 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
         window.__umbra.G.world.toggleDoor(d);
@@ -1840,6 +1840,11 @@ const view = await ask('view across the building', () => {
   };
 });
 console.log('view', JSON.stringify(view));
+// Door swings take 0.75 s of GAME time; the software-rendered capture
+// runs game time well under wall time, so the shutter used to fire
+// mid-swing on a still-closed leaf (CI 51839651117 shot 07). Let the
+// leaves settle before framing.
+await wait(5000);
 await ensurePointerLock('07-across-the-building');
 await subject(
   '07-across-the-building',

@@ -24,7 +24,7 @@ import type { SpawnableProp } from './props';
  * in plain torchlight (judge round 3, shot 16: a purple splat beside the
  * candle while the flashlight was held).
  */
-export const UV_DECAL_OFF_SCALE = 0.08;
+export const UV_DECAL_OFF_SCALE = 0.04;
 
 const UV_DECAL_MESHES = new Set(['decal:handprint:uv', 'decal:footprints:uv']);
 
