@@ -64,6 +64,8 @@ interface Measured {
   shoulders: number;
   /** Robe depth at the shoulder line (y 1.30..1.40), clear of the sleeves. */
   shoulderDepth: number;
+  /** Widest sleeve cap x at the upper arm (y 1.28..1.34). */
+  armSpan: number;
   eyeVertices: number;
   eyeShape: EyeShape;
   eyeMinX: number;
@@ -102,6 +104,7 @@ function measure(avatar: GhostAvatar): Measured {
   let waist = 0;
   let shoulders = 0;
   let shoulderDepth = 0;
+  let armSpan = 0;
   if (bodyPositions) {
     for (let i = 0; i < bodyPositions.count; i++) {
       const x = bodyPositions.getX(i);
@@ -120,6 +123,9 @@ function measure(avatar: GhostAvatar): Measured {
         shoulders = Math.max(shoulders, radius);
         shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
       }
+      // Capsule sleeves carry vertices only in their caps, at the top of the
+      // sleeve (armY + armLength / 2), so read the sleeve radius there.
+      if (y >= 1.28 && y <= 1.34) armSpan = Math.max(armSpan, Math.abs(x));
     }
   }
 
@@ -171,6 +177,7 @@ function measure(avatar: GhostAvatar): Measured {
     waist,
     shoulders,
     shoulderDepth,
+    armSpan,
     eyeVertices: eyes?.geometry.getAttribute('position')?.count ?? 0,
     eyeShape: avatar.spec.eyes.shape,
     eyeMinX: box?.min.x ?? 0,
@@ -457,9 +464,9 @@ check(
 );
 check(
   'shoulders and sleeves are thickened so the apparition reads as a body',
-  spiritMesh.shoulderDepth >= 0.3 && spiritMesh.widthX >= 0.66,
+  spiritMesh.shoulderDepth >= 0.3 && spiritMesh.armSpan >= 0.32,
   `shoulder half-depth ${spiritMesh.shoulderDepth.toFixed(3)} m, ` +
-    `body width ${spiritMesh.widthX.toFixed(3)} m`,
+    `sleeve reach ${spiritMesh.armSpan.toFixed(3)} m`,
 );
 spirit.dispose();
 
