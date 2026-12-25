@@ -341,6 +341,32 @@ console.log('\nTHE FLOOR PLAN');
   );
 }
 
+/* ---------------------------------------------------- the journal bar's meaning */
+
+// The gold bar under the "Look for" line is the share of the roster the
+// reliable readings have ruled out (deductionProgress), not the share of
+// readings found. Unlabelled at 92% beside 2/14 readings it read as an evidence
+// checklist. It has to stay attached to a caption that names the measure, and
+// the caption has to switch once the board names one ghost (the bar jumps to
+// 100% there even though one candidate is left).
+{
+  const barAt = ui.indexOf("getElementById('journal-progress')");
+  const barRegion = barAt >= 0 ? ui.slice(barAt, barAt + 1100) : '';
+  const labelAt = html.indexOf('id="journal-progress-label"');
+  const trackAt = html.indexOf('class="progress"');
+  const trackRegion = trackAt >= 0 ? html.slice(trackAt, trackAt + 320) : '';
+  check(
+    'the journal bar is captioned with the measure it actually shows',
+    barRegion.includes("getElementById('journal-progress-label')") &&
+      barRegion.includes("t('journal.progress.label'") &&
+      barRegion.includes("t('journal.progress.solved'") &&
+      labelAt >= 0 &&
+      trackRegion.includes('aria-labelledby="journal-progress-label"') &&
+      trackRegion.includes('aria-valuenow="0"'),
+    'index.html #journal-progress-label + src/ui/ui.ts showJournal',
+  );
+}
+
 /* ------------------------------------------------------------ the results fit */
 
 // The report body is two columns and compacts on short screens, so the

@@ -1315,33 +1315,45 @@ const objective = await ask('objective', () => {
     if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
     return !!nav.walkable[cz * nav.width + cx];
   };
-  // A step back, where the investigator can stand: the objective is on the
-  // floor of a room, and half the time the middle of the room is inside a
-  // wardrobe.
-  let sx = ox - 1.1;
+  // Walk a step toward the objective, where the investigator can stand: the
+  // objective is on the floor of a room, and half the time the middle of the
+  // room is inside a wardrobe. 1.05 m keeps the whole bone in frame above the
+  // toolbelt at the pitch below.
+  let sx = ox - 1.05;
   let sz = oz;
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    const x = ox - Math.sin(a) * 1.1;
-    const z = oz - Math.cos(a) * 1.1;
+    const x = ox - Math.sin(a) * 1.05;
+    const z = oz - Math.cos(a) * 1.05;
     if (!walkable(x, z)) continue;
     sx = x;
     sz = z;
     break;
   }
-  // The investigator is held on the floor the objective is on, upstairs or
-  // not, so the picture is of the object and not of a ceiling.
-  const stand = () => player.placeAt({ x: sx, y: oy + 1.01, z: sz });
+  // A crouched eye height, about 1.03 m above the floor: the body centre is
+  // held 0.36 m above the objective's floor, and the standing eye offset is
+  // 0.65 m (capsule half-height 0.69 + eyeOffset -0.04). Standing eye height
+  // (1.66 m) needs pitch -0.8 to show a floor item at all, which turned the
+  // photo into floorboards with a 70 px bone between the jars. From 1.03 m,
+  // pitch -0.5 rad (-28.6 deg) puts the 44 cm bone around the lower middle
+  // of the frame (~115 px tall along the view, wider across it), clear of
+  // the toolbelt, with the room still visible above it.
+  const stand = () => player.placeAt({ x: sx, y: oy + 0.36, z: sz });
   stand();
   // The hold is released before the investigator picks the objective up, or
   // it puts them back where they were.
   window.__objectiveHold = window.setInterval(stand, 16);
+  // The same spot at standing height, restored when the hold is released so
+  // the rest of the capture (pickup, opening view, shot 07) sees the pose it
+  // saw before.
+  window.__objectiveStand = { x: sx, y: oy + 1.01, z: sz };
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
   // Looking down at the object: a positive pitch turns the camera up, so the
   // objective is below the investigator and the pitch is negative.
-  player.pitch = -0.8;
-  return { x: ox, y: oy, z: oz };
+  player.pitch = -0.5;
+  return { x: ox, y: oy, z: oz, sx, sz, pitch: -0.5, eyeAboveFloor: 1.03 };
 });
+console.log('objective pose', JSON.stringify(objective));
 await ensurePointerLock('06-objective');
 await subject(
   '06-objective',
@@ -1356,9 +1368,12 @@ await subject(
 await wait(2500);
 await shot('objective');
 if (objective) {
-  // Let the investigator go, then take the objective.
+  // Let the investigator go (standing on the floor again), then take the
+  // objective.
   await ask('release the objective hold', () => {
     if (window.__objectiveHold) window.clearInterval(window.__objectiveHold);
+    const stand = window.__objectiveStand;
+    if (stand) window.__umbra?.player?.placeAt(stand);
   });
   await press('KeyE');
   await wait(2000);
@@ -1435,17 +1450,17 @@ console.log('render cost', JSON.stringify(cost));
  * objective on the floor and left the camera pointing at the floorboards, so
  * the picture of the building was of the boards.
  */
-const face = async (tx, tz) => {
+const face = async (tx, tz, pitch = 0) => {
   await ask(
     'face the view',
-    ([x, z]) => {
+    ([x, z, tilt]) => {
       const g = window.__umbra;
       const p = g.player;
       if (!p) return;
       p.yaw = Math.atan2(-(x - p.position.x), -(z - p.position.z));
-      p.pitch = 0;
+      p.pitch = tilt;
     },
-    [tx, tz],
+    [tx, tz, pitch],
   );
 };
 
@@ -1456,38 +1471,46 @@ const view = await ask('view across the building', () => {
   const level = g.G.level;
   const player = g.player;
   const physics = g.G.physics;
+  const camera = g.G.render?.camera;
   if (!level || !player || !physics) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
-  const nav = level.nav;
+  // The investigator stays on their own storey: another floor's rooms share
+  // the footprint, so mixing them puts the camera in the wrong room.
+  const floorY = player.position.y - 1.01;
+  const mine = rooms.filter((r) => Math.abs(r.baseY - floorY) <= 0.8);
+  const pool = mine.length >= 2 ? mine : rooms;
+  const nav = (mine.length >= 2 ? level.navFloors?.[mine[0].floor] : null) ?? level.nav;
   const walkable = (x, z) => {
     const cx = Math.floor((x - nav.origin.x) / nav.cell);
     const cz = Math.floor((z - nav.origin.z) / nav.cell);
     if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
     return !!nav.walkable[cz * nav.width + cx];
   };
-  // Stand where the investigator can stand and where the far room is in
-  // sight: a photograph of a wall is not a photograph of the building. Every
-  // ordered room pair is tried, longest first — searching only from rooms[0]
-  // missed buildings where no spot in that room can see across, and failed
-  // the shot for a reason that was the search, not the building.
+  const eyeY = camera ? camera.position.y : player.position.y + 0.65;
+  // Every ordered room pair on this floor, longest first. A ray-clear line
+  // only guarantees a sightline, not a vista, so the candidates below are
+  // scored for what is actually in front of the camera.
   const pairs = [];
-  for (let i = 0; i < rooms.length; i++) {
-    for (let j = 0; j < rooms.length; j++) {
+  for (let i = 0; i < pool.length; i++) {
+    for (let j = 0; j < pool.length; j++) {
       if (i === j) continue;
       pairs.push({
-        here: rooms[i],
-        far: rooms[j],
-        d: Math.hypot(rooms[j].pos.x - rooms[i].pos.x, rooms[j].pos.z - rooms[i].pos.z),
+        here: pool[i],
+        far: pool[j],
+        d: Math.hypot(pool[j].pos.x - pool[i].pos.x, pool[j].pos.z - pool[i].pos.z),
       });
     }
   }
   pairs.sort((a, b) => b.d - a.d);
-  let spot = null;
-  let chosen = null;
-  for (const pair of pairs) {
-    if (spot) break;
-    for (let i = 0; i < 24 && !spot; i++) {
+  const props = level.props ?? [];
+  const lamps = level.practicals ?? [];
+  let best = null;
+  let tested = 0;
+  // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
+  // wins ties.
+  for (const pair of pairs.slice(0, 40)) {
+    for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const x = pair.here.pos.x + Math.sin(a) * 1.6;
       const z = pair.here.pos.z + Math.cos(a) * 1.6;
@@ -1498,19 +1521,95 @@ const view = await ask('view across the building', () => {
         { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
       );
       if (reach < gap - 0.4) continue;
-      spot = { x, z };
-      chosen = pair;
+      tested += 1;
+      const dx = pair.far.pos.x - x;
+      const dz = pair.far.pos.z - z;
+      const len = Math.hypot(dx, dz) || 1;
+      const fx = dx / len;
+      const fz = dz / len;
+      // Props on this storey inside the horizontal cone (about 30 degrees
+      // off the axis, inside the 52 degree half field) and within 14 m.
+      let inView = 0;
+      for (const prop of props) {
+        if (Math.abs(prop.pos.y - floorY) > 1.2) continue;
+        const px = prop.pos.x - x;
+        const pz = prop.pos.z - z;
+        const pd = Math.hypot(px, pz);
+        if (pd < 0.5 || pd > 14) continue;
+        if ((px * fx + pz * fz) / pd < 0.86) continue;
+        inView += 1;
+      }
+      // Depth: how many rooms the sight line passes through. More than the
+      // room it starts in means a doorway/threshold in the frame, not one
+      // wall of one corner.
+      const seen = new Set();
+      for (let s = 0.5; s <= len; s += 1.2) {
+        const qx = x + fx * s;
+        const qz = z + fz * s;
+        for (const r of pool) {
+          if (
+            qx >= r.rect.minX &&
+            qx <= r.rect.maxX &&
+            qz >= r.rect.minZ &&
+            qz <= r.rect.maxZ
+          ) {
+            seen.add(r.id);
+            break;
+          }
+        }
+      }
+      // A ceiling lamp on the view axis blooms over the objective line at
+      // the top of the frame; a view that keeps the axis clear of fittings
+      // keeps that line legible.
+      let lampOnAxis = 0;
+      for (const lamp of lamps) {
+        // Only this storey's fittings: ceiling height above this floor.
+        if (lamp.pos.y < floorY + 1.5 || lamp.pos.y > floorY + 3.2) continue;
+        const lx = lamp.pos.x - x;
+        const lz = lamp.pos.z - z;
+        const ld = Math.hypot(lx, lz);
+        if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
+        const along = lx * fx + lz * fz;
+        if (along <= 0) continue;
+        const side = Math.abs(lx * fz - lz * fx);
+        if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeY, ld) < 0.62) {
+          lampOnAxis += 1;
+        }
+      }
+      const score =
+        inView * 1.0 + seen.size * 3.0 + Math.min(15, pair.d * 0.5) - lampOnAxis * 8.0;
+      if (!best || score > best.score + 1e-9) {
+        best = {
+          score,
+          x,
+          z,
+          pair,
+          inView,
+          roomsOnLine: seen.size,
+          lampOnAxis,
+          gap: len,
+        };
+      }
     }
   }
-  if (!spot) return null;
-  window.__viewSpot = { x: spot.x, z: spot.z };
-  player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
+  if (!best) return null;
+  window.__viewSpot = { x: best.x, z: best.z };
+  player.placeAt({ x: best.x, y: player.position.y, z: best.z });
+  // Aim at the far room at furniture height: a slight downward tilt keeps
+  // the floor and the room's contents in frame instead of a strip of ceiling.
+  const pitch = Math.atan2(best.pair.far.baseY + 0.6 - eyeY, best.gap);
   return {
-    from: chosen.here.type,
-    to: chosen.far.type,
-    distance: Math.round(chosen.d),
-    x: chosen.far.pos.x,
-    z: chosen.far.pos.z,
+    from: best.pair.here.type,
+    to: best.pair.far.type,
+    distance: Math.round(best.pair.d),
+    propsInView: best.inView,
+    roomsOnLine: best.roomsOnLine,
+    lampOnAxis: best.lampOnAxis,
+    score: Math.round(best.score * 10) / 10,
+    tested,
+    x: best.pair.far.pos.x,
+    z: best.pair.far.pos.z,
+    pitch: Math.round(pitch * 1000) / 1000,
   };
 });
 console.log('view', JSON.stringify(view));
@@ -1529,7 +1628,7 @@ await subject(
   30_000,
 );
 if (view) {
-  await face(view.x, view.z);
+  await face(view.x, view.z, view.pitch ?? 0);
   await wait(4000);
 }
 await shot('across-the-building');
