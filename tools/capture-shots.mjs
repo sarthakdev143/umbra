@@ -928,7 +928,30 @@ const menuHero = await ask(
   MENU_HERO_POSE,
 );
 console.log('menu hero ' + JSON.stringify(menuHero));
+
+/**
+ * The hero shot must not photograph a projection of nothing.
+ *
+ * The checks above prove the building, van and moon project inside the
+ * frame; they cannot see that fog erased them (bottom luma 6/255 at
+ * density 0.04, CI 51589377033). So the shot PNG bytes are measured:
+ * mean must clear the fog floor and the brightest pixels (lit windows,
+ * moonlit roof edge) must exist at all. Thresholds sit well under the
+ * fixed picture and above the erased one (mean 6, max 44).
+ */
+const heroBytes = await page.screenshot();
+const heroLuma = await frameLuma('18-menu-hero', heroBytes);
 await shot('menu-hero', 18);
+if (heroLuma && (heroLuma.mean < 10 || heroLuma.max < 70)) {
+  const said =
+    '18-menu-hero: the frame is erased (mean ' +
+    heroLuma.mean +
+    ', max ' +
+    heroLuma.max +
+    '); subjects project but nothing is lit';
+  missingSubjects.push(said);
+  note(said);
+}
 await ask('restore the menu camera after 18-menu-hero', () => {
   const G = window.__umbra?.G;
   const prev = window.__menuHeroPrev;

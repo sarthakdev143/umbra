@@ -4990,6 +4990,12 @@ check(
     menuSceneSrc.includes('setTorchLit(true)') &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(menuSceneSrc),
 );
+check(
+  'menu fog stays thin enough for the hero shot (facade and van lit, not erased)',
+  (menuSceneSrc.match(/setFog\(0x05070c, 0\.02\)/g) ?? []).length === 2 &&
+    !menuSceneSrc.includes('setFog(0x05070c, 0.04)'),
+  'menu fog density pin',
+);
 
 /* ------------------------------------- the extracted boot-sequence seam stays out */
 
