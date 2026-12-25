@@ -3283,7 +3283,7 @@ try {
       const py = player.position.y;
       const pz = player.position.z;
       const eye = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
-      const radii = [2.0, 2.4, 1.6, 2.8];
+      const radii = [2.8, 3.2, 2.4, 3.6];
       const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
       let at = null;
       for (const r of radii) {
@@ -3311,7 +3311,7 @@ try {
               z >= rr.rect.minZ &&
               z <= rr.rect.maxZ,
           );
-          const guestY = roomAt ? (roomAt.baseY ?? 0) + 1.01 : py;
+          const guestY = roomAt ? (roomAt.baseY ?? 0) : py - 1.01;
           at = { x, z, r, y: guestY };
           break;
         }
@@ -3325,7 +3325,10 @@ try {
         hostY: py,
         hostZ: pz,
         hostEyeY: eye.y,
-        aimY: py + 0.45,
+        // Chest height of the GROUNDED guest (floor + ~1.35 m), not the
+        // host's py+0.45: aiming at host-centre height framed shins when
+        // the guest stood on the floor (CI 51799617571 shot 17).
+        aimY: at.y + 1.35,
         guestYaw: Math.atan2(-(px - at.x), -(pz - at.z)),
       };
     });
