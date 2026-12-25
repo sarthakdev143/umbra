@@ -915,15 +915,13 @@ function buildLightRig(
   moon.userData.authoredIntensity = spec.lighting.moonIntensity;
   moon.position.set(centre.x + span * 0.4, span * 1.1, centre.z - span * 0.9);
   moon.target.position.set(centre.x, 0, centre.z);
-  // The moon casts no shadow map. Level load strips castShadow from every
-  // level mesh in both the match and menu paths (main.ts: "Only the torch
-  // casts shadows"), so the only casters a moon shadow map could ever
-  // contain are the remote investigators' avatars — rendered into a
-  // building-wide 2048² map every frame, pure bandwidth on integrated
-  // GPUs. The torch spotlight remains the shadow caster; the renderer
-  // sizes this map from the quality profile if that ever changes
-  // (applyQuality in renderer.ts).
-  moon.castShadow = false;
+  // The moon casts a shadow map (CTO round: shadowless moonlight flooded
+  // interiors — torch-off mean luma 30/255 vs the <=12 gate, CI
+  // 51742211481). Level load keeps castShadow only on structure (walls,
+  // ceilings, door leaves: level-build.ts), so the map contains the
+  // building shell, not furniture or avatars. Soft radius + 0.32 shadow
+  // intensity keep window bands moon-shaped, not blades (below).
+  moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);
   moon.shadow.camera.left = -span * 0.8;
   moon.shadow.camera.right = span * 0.8;

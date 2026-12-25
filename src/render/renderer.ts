@@ -160,7 +160,7 @@ export const TORCH_OFF_AMBIENT_SCALE = 0.04;
  * flicker/TV points drop to 0.12 — dim hall glow, never a reading light.
  */
 export const TORCH_OFF_MOON_SCALE = 0.25;
-export const TORCH_OFF_PRACTICAL_SCALE = 0.12;
+export const TORCH_OFF_PRACTICAL_SCALE = 0.05;
 
 /**
  * The alpha the beam's shader computes, as the expression it computes it with.
