@@ -618,8 +618,14 @@ export class FloorPlanMap {
     const markers = state.markers.filter(
       (marker) => marker.kind === 'van' || this.floorAt(marker.pos.y) === state.floor,
     );
+    // The player is this screen's subject ("WHERE YOU ARE"): draw allies
+    // first, then the player arrow on top so a nearby dot cannot bury it
+    // (CI 51771831352: cyan YOU absent, three ally dots visible).
     for (const marker of markers) {
-      this.drawMarker(ctx, marker, X, Z, scale);
+      if (marker.kind !== 'player') this.drawMarker(ctx, marker, X, Z, scale);
+    }
+    for (const marker of markers) {
+      if (marker.kind === 'player') this.drawMarker(ctx, marker, X, Z, scale);
     }
 
     // The room names last, placed clear of the marks and of each other: a
@@ -755,7 +761,7 @@ export class FloorPlanMap {
       // The camera looks down -Z at yaw 0, so forward = (-sin, 0, -cos).
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
-      const r = Math.max(9, scale * 1.6);
+      const r = Math.max(11, scale * 1.9);
       ctx.fillStyle = 'rgba(127, 212, 255, 0.16)';
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -767,10 +773,10 @@ export class FloorPlanMap {
       ctx.rotate(Math.atan2(fz, fx));
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(-5, 5);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-5, -5);
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-7, 7);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-7, -7);
       ctx.closePath();
       ctx.fill();
       ctx.restore();

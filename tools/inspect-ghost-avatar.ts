@@ -123,9 +123,10 @@ function measure(avatar: GhostAvatar): Measured {
         shoulders = Math.max(shoulders, radius);
         shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
       }
-      // Capsule sleeves carry vertices only in their caps, at the top of the
-      // sleeve (armY + armLength / 2), so read the sleeve radius there.
-      if (y >= 1.28 && y <= 1.34) armSpan = Math.max(armSpan, Math.abs(x));
+      // Capsule sleeves carry vertices only in their caps. The upper arm
+      // cap sits at armY; the forearm caps sit lower and forward, so the
+      // sleeve reach is the widest |x| across the whole arm band.
+      if (y >= 0.95 && y <= 1.45) armSpan = Math.max(armSpan, Math.abs(x));
     }
   }
 

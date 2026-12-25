@@ -18,13 +18,13 @@ export const OBJECTIVES = {
   /** The contract that drives the ghost out with a smudge. */
   'objective.smudge.label': 'Burn a smudge stick',
   /** The contract that carries the bone to the truck. */
-  'objective.bone.label': 'Bring the bone to the van',
+  'objective.bone.label': 'Bone to the van',
   /** The contract that carries the urn to the truck. */
-  'objective.urn.label': 'Bring the urn to the van',
+  'objective.urn.label': 'Urn to the van',
   /** The contract that carries the relic to the truck. */
-  'objective.relic.label': 'Bring the relic to the van',
+  'objective.relic.label': 'Relic to the van',
   /** The contract that carries the keys out of the building. */
-  'objective.escape.label': 'Find the keys, escape',
+  'objective.escape.label': 'Keys: escape',
   /** The prompt when a sealed relic refuses to be lifted yet. */
   'objective.relic.sealed': 'Sealed — gather more readings to break the seal',
 

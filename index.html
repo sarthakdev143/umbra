@@ -229,6 +229,16 @@
         position: relative;
         z-index: 2;
       }
+      /* The pause panel carries only a legend and one paragraph; at the
+         narrow width its head rule and foot rule-framed body keep it
+         reading as a deliberate card, not a debug slab (judge round 2). */
+      #pause .panel {
+        border-color: rgba(255, 180, 84, 0.28);
+        box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65);
+      }
+      #pause .panel-head h2 {
+        letter-spacing: 0.3em;
+      }
 
       /* The scroll body of a panel that can grow. */
       .panel-scroll {
@@ -485,7 +495,11 @@
       }
       #lobby-map-picks .pick {
         min-width: 0;
-        overflow-wrap: anywhere;
+        /* Single-line labels: wrapped two-line pills made the grid rows
+           misalign (judge round 2, shot 02). Long names shrink instead. */
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       /* Short screens: the shorter picker groups compact so every pill
          stands inside the panel at 720p instead of the last objective
@@ -495,8 +509,10 @@
         #lobby .picks .pick {
           padding: 3px 8px;
           line-height: 1.3;
-          font-size: 10px;
-          letter-spacing: 0.04em;
+          /* 9px: "Find the keys, escape" measured 151px in a 148px pill
+             at 10px (CI 51790689496) — the widest label must fit whole. */
+          font-size: 9px;
+          letter-spacing: 0.02em;
         }
         /* Objective pills in two columns at 720p: seven single-column
            rows overflow the scroll fold even compacted (CI
@@ -504,11 +520,16 @@
         #lobby-objective-picks {
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 4px;
+          gap: 3px;
+          margin-top: 2px;
         }
         #lobby-objective-picks .pick {
           min-width: 0;
-          overflow-wrap: anywhere;
+          /* Single-line: the escape pill wrapped ragged against its row
+             (judge round 2). Labels are short enough at 10px to fit. */
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         #lobby .field {
           margin-top: var(--s1);
@@ -626,6 +647,11 @@
         text-transform: uppercase;
         text-align: center;
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+        /* A soft plate like the vitals/evidence scrims: the title washed
+           out completely against bright ceilings (judge round 2). */
+        background: linear-gradient(180deg, rgba(5, 8, 12, 0.66), rgba(5, 8, 12, 0.5));
+        padding: 8px 14px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
       }
       #objective .sub {
         display: block;
@@ -647,6 +673,13 @@
         display: flex;
         flex-direction: column;
         gap: 9px;
+        /* A dark plate behind the vitals: against a bright ceiling lamp
+           the captions washed out completely (judge round 2, shots
+           07/09). The plate is translucent, so the game still shows
+           through it; the text no longer competes with the lamp. */
+        background: linear-gradient(180deg, rgba(5, 8, 12, 0.72), rgba(5, 8, 12, 0.55));
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
       }
       .meter-row {
         display: grid;
@@ -755,6 +788,11 @@
         top: 26px;
         width: 272px;
         font-family: var(--mono);
+        /* Same plate as the vitals, mirrored: the evidence line is the
+           other top-corner text that washed out under lamps. */
+        background: linear-gradient(180deg, rgba(5, 8, 12, 0.72), rgba(5, 8, 12, 0.55));
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
       }
       .ep-head {
         display: flex;
@@ -1998,6 +2036,15 @@
         #journal-body {
           height: min(38vh, 340px);
         }
+        /* Short screens: evidence cards compact so each row stands whole
+           inside the scrollport instead of slicing at the fold (round-1
+           judge: last card row cut mid-box at 720p). */
+        #journal .ecard {
+          min-height: 0;
+          padding: 6px 10px;
+          gap: 3px;
+          line-height: 1.3;
+        }
         #map-canvas {
           height: min(46vh, 420px);
         }
@@ -2035,6 +2082,10 @@
         #results-body:has(> .result-payout) > .result-readings + .result-note {
           grid-column: 2;
           grid-row: 6;
+          /* The vote sentence must clear the scrollport bottom at 720p
+             (CI 51771831352: clipped mid-line by the footer). */
+          transform: translateY(calc(var(--s2) * -1));
+          margin-bottom: calc(var(--s2) * -1);
         }
         #results-body:has(> .result-payout) > .result-verdict {
           grid-column: 1 / -1;
@@ -2259,7 +2310,7 @@
          clipped above them and can never be painted over them, and the
          foot cannot scroll them out of the player's reach. -->
     <div class="screen dimmed" id="pause">
-      <div class="panel panel-mid">
+      <div class="panel panel-narrow">
         <div class="panel-head">
           <div class="eyebrow"></div>
           <h2></h2>

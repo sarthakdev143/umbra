@@ -88,8 +88,11 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     color: 0xa9ada8,
     roughness: 0.96,
     metalness: 0,
-    tile: 1.4,
-    normalScale: 0.18,
+    // Maps measured quiet (roughness/AO std ~0.02): the visible clouds
+    // were repeat seams + normal relief at close range, so tile wide
+    // and keep relief near-flat (judge round 2, shots 04/07/09/12).
+    tile: 2.8,
+    normalScale: 0.08,
   },
   floorWood: {
     match: [['woodfloor'], ['wood_floor'], ['wood', 'floor'], ['wood', 'plank']],
@@ -145,7 +148,10 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     match: [['metal'], ['steel'], ['iron']],
     color: 0x8d9299,
     roughness: 0.42,
-    metalness: 0.85,
+    // Rendered near-black at 0.85: the night's dim IBL gives a mirror
+    // almost nothing to reflect (judge round 2: the light-plastic fridge
+    // read as a black monolith). 0.45 keeps the steel read under torch.
+    metalness: 0.45,
     tile: 1.0,
     normalScale: 0.45,
   },
@@ -153,7 +159,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     match: [['metal', 'dark'], ['rust'], ['iron']],
     color: 0x4a5158,
     roughness: 0.62,
-    metalness: 0.7,
+    metalness: 0.35,
     tile: 1.0,
     normalScale: 0.5,
   },
@@ -585,7 +591,7 @@ export class MaterialLibrary {
       mat.aoMap = ao;
       // three selects the UV set from the texture channel; 1 == the 'uv1' attribute.
       mat.aoMap.channel = 1;
-      mat.aoMapIntensity = 0.85;
+      mat.aoMapIntensity = slot === 'ceiling' ? 0.45 : 0.85;
     }
     // Alpha modulates opacity (glass grime) or feeds alphaTest cutout
     // (leaf veins) depending on the slot; absent a file nothing changes.

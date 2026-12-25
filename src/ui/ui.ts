@@ -2325,12 +2325,22 @@ export class UIController {
   chat(id: string, text: string): void {
     const el = document.getElementById('chat');
     if (!el) return;
+    // Consecutive duplicates collapse: four bots reacting to the same
+    // hunt used to print the same sentence four times (judge round 2).
+    const last = el.lastElementChild;
+    if (last && last.textContent?.endsWith(text)) return;
     const line = document.createElement('div');
     // The name, not the id: a line from t8w3i tells the team nothing.
     const who = this.playerNames[id] ?? id.slice(0, 6);
     line.innerHTML = '<b>' + escapeHtml(who) + '</b> ' + escapeHtml(text);
     el.appendChild(line);
-    while (el.childElementCount > 7) el.removeChild(el.firstChild!);
+    // Five lines, older ones dimmed: seven full-bright lines buried a
+    // third of the frame during hunts (judge round 2, shots 07/09/14).
+    while (el.childElementCount > 5) el.removeChild(el.firstChild!);
+    const kids = el.children;
+    for (let i = 0; i < kids.length; i++) {
+      (kids[i] as HTMLElement).style.opacity = i < 2 ? '0.45' : '1';
+    }
   }
 }
 

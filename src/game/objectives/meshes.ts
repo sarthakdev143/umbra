@@ -55,9 +55,9 @@ const BONE = {
 } as const;
 
 /** The ivory palette the bone's vertex colours age through. */
-const BONE_PALE = new THREE.Color(0xf0e7d2);
-const BONE_AGED = new THREE.Color(0xc8b38a);
-const BONE_STAIN = new THREE.Color(0x9a865f);
+const BONE_PALE = new THREE.Color(0xe2d7bd);
+const BONE_AGED = new THREE.Color(0xbfa77e);
+const BONE_STAIN = new THREE.Color(0x8f7a56);
 
 /** Ages a point on the bone: paler where it was handled, yellowed at the ends. */
 function boneColour(x: number, y: number, z: number, out: THREE.Color): void {
@@ -87,18 +87,22 @@ export function createBoneMesh(): THREE.Group {
   const shaftMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.48,
+    // Matte enough that a torch at 0.8 m shades instead of flattening
+    // (shot 06 still read blown at 0.48 after the emissive removal).
+    roughness: 0.72,
     metalness: 0.02,
+    // No self-emission: under a close torch the old 0.1 ivory emissive
+    // blew the bone to pure white (judge round 2, shot 06).
     emissive: 0x4a3d28,
-    emissiveIntensity: 0.1,
+    emissiveIntensity: 0,
   });
   const jointMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.82,
+    roughness: 0.95,
     metalness: 0.02,
     emissive: 0x4a3d28,
-    emissiveIntensity: 0.1,
+    emissiveIntensity: 0,
   });
 
   // The shaft: bowed sideways, and thinning towards the middle. Each ring

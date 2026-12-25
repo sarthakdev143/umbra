@@ -101,6 +101,8 @@ export interface SessionEventsView {
     level: { readonly doors?: WorldEventView['doors'] } | null | undefined;
     liveProps: WorldEventView['liveProps'];
     propFactories: WitnessPropView['factories'];
+    spawnEvidenceDecal?: typeof spawnEvidenceDecal | null;
+    toggleDoor?: ((door: unknown) => boolean) | null;
     equipment: { readonly protectionRadius?: number } | null | undefined;
   };
 }

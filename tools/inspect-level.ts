@@ -1415,9 +1415,9 @@ if (!spawnRoom) {
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     check(
-      'ceiling texture tiles tight, plaster relief quiet, dark metal readable',
-      ceil.tile >= 1.2 &&
-        ceil.tile <= 1.6 &&
+      'ceiling texture tiles wide, plaster relief quiet, dark metal readable',
+      ceil.tile >= 2.4 &&
+        ceil.tile <= 3.2 &&
         ceil.normalScale <= 0.25 &&
         wall.normalScale <= 0.3 &&
         lum(md.color) >= 0.3,
@@ -1436,8 +1436,8 @@ if (!spawnRoom) {
     ).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
     check(
       'material values are the pinned ones (source)',
-      src.includes('tile: 1.4') &&
-        src.includes('normalScale: 0.18') &&
+      src.includes('tile: 2.8') &&
+        src.includes('normalScale: 0.08') &&
         src.includes('0x4a5158'),
       'source pin',
     );

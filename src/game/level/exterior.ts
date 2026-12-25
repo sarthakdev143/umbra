@@ -539,6 +539,9 @@ export function createExterior(input: ExteriorInput): ExteriorResult {
       return false;
     }
     if (distToPath(x, z) < 2.4) return false;
+    // Keep trunks off the van apron: a tree on the van's nose reads as
+    // parked INTO the vehicle (judge round 2, shot 15).
+    if (Math.hypot(x - vanSpawn.x, z - vanSpawn.z) < 5.5) return false;
     if (
       Math.abs(x - houseX) < houseW / 2 + 2.5 &&
       Math.abs(z - houseZ) < houseD / 2 + 2.5

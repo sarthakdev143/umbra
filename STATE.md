@@ -857,3 +857,32 @@ profiling, Gameplay proximity swing).
   van model; shop clipping; lobby masonry grid + hollow select check;
   journal gold-bar mislabel; shot 06/07 staging; avatar readability;
   HD4000 perf headroom above ~31 fps.
+
+## Round 106 — critique round 1 landed on main; the loop continues (2026-12-25)
+
+- PR #30 squash-merged to `main` as `7648f38` after run 51771831352 went
+  FULL GREEN (assets/lint/build/verify/shots; contract VERDICT PASS
+  60/60). Post-merge main CI in flight at writing.
+- Round-1 slices (all coordinator-reviewed, CI-judged): solid hunt
+  apparition + lamp-clear ghost staging; built van (wheels/panels/pad);
+  ceiling/plaster/metal material pass; menu fog+key+hero pose (subjects
+  were a 119x47px sliver at the frame bottom); shop scroll cue + lobby
+  grid/live pill check; journal conclusion-bar label; shot-09 silhouette
+  probe; menu toast gate; bot spawn clearance; results 720p fit;
+  floor-plan labels; held-lens/lamp emissive grading; HDRI env grading;
+  moon structure shadows + deep torch-off grades (moon 0.08, practicals
+  0.05, env 0.04x); menu keylight removed at level build (it leaked 900cd
+  into every night through walls — the 14-dark-room residue for 5 rounds).
+- Harness defects found and fixed en route: Playwright waitForFunction
+  options-as-arg (120s timeouts silently ran at 30s, 3 sites); crouch
+  settle ceiling below the true eye (could never pass); 07 vista search
+  pair/pitch degeneracies (mesh-ray proof now gates it).
+- 14-dark-room torch-off: mean 3.64/255 (gate <=12, >=4x) — genuinely
+  dark at last. 18-menu-hero: facade+van readable, band 16.48.
+- Standing rules reinforced: lanes on `opencode/deepseek-v4.1-flash-free`
+  ONLY (owner directive; AMD routes banned); worktree lanes per wave;
+  evidence before edits (diag logs over guesses); never end a turn with
+  runnable work unexecuted.
+- Next critique queue: fresh judge pass over the green run's 18 shots
+  (07 vista quality, interior dressing depth, avatar carried-tool
+  readability, ghost arm articulation), then HD4000 perf headroom.

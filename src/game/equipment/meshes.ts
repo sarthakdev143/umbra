@@ -123,11 +123,12 @@ function createFlashlightMesh(): THREE.Group {
         rodZ(0.022, 0.022, -0.085, 0.045, 0.022, 12),
         rodZ(0.0245, 0.0245, -0.05, -0.02, 0.0245, 12),
         rodZ(0.024, 0.032, 0.045, 0.1, 0.032, 12),
+        rodZ(0.033, 0.033, 0.094, 0.104, 0.032, 12),
       ],
       body,
       'tool:flashlight:body',
     ),
-    merge([rodZ(0.028, 0.028, 0.098, 0.104, 0.032, 12)], lens, 'tool:flashlight:lens'),
+    merge([rodZ(0.026, 0.026, 0.096, 0.102, 0.032, 12)], lens, 'tool:flashlight:lens'),
   );
   return group;
 }

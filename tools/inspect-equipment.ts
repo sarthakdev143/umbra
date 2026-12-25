@@ -745,7 +745,7 @@ console.log('\nTHE HELD TOOL');
   const offAgain = lens.emissiveIntensity;
   check(
     'held flashlight lens follows flashlightOn (dark with the torch off)',
-    darkLens === 0.05 && litLens === 2.4 && offAgain === 0.05,
+    darkLens === 0 && litLens === 2.4 && offAgain === 0,
     `off=${darkLens}, on=${litLens}, off=${offAgain}`,
   );
 
@@ -790,13 +790,14 @@ console.log('\nTHE HELD TOOL');
   check(
     'held tool pins the lifted pose and lens keying in source',
     /heldPose\.baseX\s*=\s*lifted\s*\?\s*0\.32\s*:\s*0\.26\s*;/.test(heldCode) &&
-      /heldPose\.baseY\s*=\s*lifted\s*\?\s*-0\.2\s*:\s*-0\.3\s*;/.test(heldCode) &&
+      /heldPose\.baseY\s*=\s*lifted\s*\?\s*-0\.13\s*:\s*-0\.3\s*;/.test(heldCode) &&
+      heldCode.includes("'held:grip'") &&
       /heldPose\.baseZ\s*=\s*lifted\s*\?\s*-0\.45\s*:\s*-0\.55\s*;/.test(heldCode) &&
-      /tool\.lens\.emissiveIntensity\s*=\s*p\?\.flashlightOn\s*\?\s*2\.4\s*:\s*0\.05\s*;/.test(
+      /tool\.lens\.emissiveIntensity\s*=\s*p\?\.flashlightOn\s*\?\s*2\.4\s*:\s*0\s*;/.test(
         heldCode,
       ) &&
       !/group\.position\.set\([^)]*-0\.55/.test(heldCode),
-    'pose 0.32/-0.2/-0.45 lifted, lens 2.4 on / 0.05 off',
+    'pose 0.32/-0.13/-0.45 lifted with grip, lens 2.4 on / 0 off',
   );
 }
 
