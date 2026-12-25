@@ -1294,6 +1294,10 @@ const sessionEventsView: SessionEventsView = {
     get spawnEvidenceDecal() {
       return G.spawnEvidenceDecal;
     },
+    toggleDoor: (d: unknown) => {
+      toggleDoor(d as Parameters<typeof toggleDoor>[0]);
+      return true;
+    },
     get equipment() {
       return G.equipment;
     },

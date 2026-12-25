@@ -102,6 +102,7 @@ export interface SessionEventsView {
     liveProps: WorldEventView['liveProps'];
     propFactories: WitnessPropView['factories'];
     spawnEvidenceDecal?: typeof spawnEvidenceDecal | null;
+    toggleDoor?: ((door: unknown) => boolean) | null;
     equipment: { readonly protectionRadius?: number } | null | undefined;
   };
 }

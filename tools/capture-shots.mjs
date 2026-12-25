@@ -1614,9 +1614,11 @@ const view = await ask('view across the building', () => {
   // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
   // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
   // at the floorboards between stacked rooms); reject it before scoring.
-  // Doorway-gated pass first; if it finds nothing, a second pass along the
-  // same floor without the door requirement (CI 51790689496: strict gate
-  // returned view null on the seeded building).
+  // Doorway-gated pass first — but doors start CLOSED and nobody opens
+  // them, so an open-only gate can never pass (CI 51790689496: view null
+  // with the gate on). The gate therefore accepts any door on the line
+  // (the capture opens it below via toggleDoor) and the second pass is a
+  // same-floor fallback without any door requirement.
   const hereFloor = Math.round((player.position.y - 1.01) * 2) / 2;
   for (let passGate = 0; passGate < 2 && !best; passGate++) {
     const gated = passGate === 0;
@@ -1648,7 +1650,7 @@ const view = await ask('view across the building', () => {
         const ldz = pair.far.pos.z - z;
         const llen = Math.hypot(ldx, ldz) || 1;
         const throughDoor = (level.doors ?? []).some((d) => {
-          if (!d.open) return false;
+          if (d.open === undefined) return false;
           const px2 = d.pos.x - x;
           const pz2 = d.pos.z - z;
           const along = (px2 * ldx + pz2 * ldz) / llen;
@@ -1741,6 +1743,28 @@ const view = await ask('view across the building', () => {
     }
   }
   if (!best) return null;
+  // Open the doorway the chosen line passes through: doors are visual
+  // leaves on hinges, and a closed leaf fills the frame where the vista
+  // should be. toggleDoor is the game's own verb (in-page via G).
+  try {
+    const doors = level.doors ?? [];
+    const bx = best.pair.far.pos.x - best.x;
+    const bz = best.pair.far.pos.z - best.z;
+    const bl = Math.hypot(bx, bz) || 1;
+    for (const d of doors) {
+      if (d.open) continue;
+      const px4 = d.pos.x - best.x;
+      const pz4 = d.pos.z - best.z;
+      const along4 = (px4 * bx + pz4 * bz) / bl;
+      if (along4 < 0.5 || along4 > bl * 0.6) continue;
+      const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
+      if (side4 <= 0.35 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
+        window.__umbra.G.world.toggleDoor(d);
+      }
+    }
+  } catch {
+    /* the mesh proof below still judges the frame honestly */
+  }
   window.__viewSpot = {
     x: best.x,
     z: best.z,
