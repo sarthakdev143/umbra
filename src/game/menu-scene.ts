@@ -172,8 +172,11 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
         pitch: Math.atan2(targetY - eyeY, Math.hypot(dx, dz)),
       });
     }
+    // The menu is darker and colder than a contract, but the hero shot
+    // cameras sit ~30 m out: at 0.04 the exponential fog eats the facade
+    // and van whole (18-menu-hero bottom luma 6/255). 0.02 keeps the mood.
     // The menu is darker and colder than a contract.
-    render.setFog(0x05070c, 0.04);
+    render.setFog(0x05070c, 0.02);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
@@ -224,5 +227,5 @@ export function restoreMenuScene(view: MenuSceneRestoreView): void {
     render.scene.add(menu.group);
   }
   // The menu is darker and colder than a contract.
-  render.setFog(0x05070c, 0.04);
+  render.setFog(0x05070c, 0.02);
 }
