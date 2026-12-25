@@ -2154,6 +2154,7 @@ const posePublishView: PosePublishView = {
 const equipmentBeatView: EquipmentBeatView = {
   player: () => G.player,
   camera: () => G.render?.camera,
+  scene: () => G.render?.scene,
   phase: () => G.phase,
   equipment: () => G.equipment,
   equipmentContextView: () => equipmentView,
