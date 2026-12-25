@@ -153,7 +153,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     match: [['metal', 'dark'], ['rust'], ['iron']],
     color: 0x4a5158,
     roughness: 0.62,
-    metalness: 0.7,
+    metalness: 0.35,
     tile: 1.0,
     normalScale: 0.5,
   },
@@ -585,7 +585,7 @@ export class MaterialLibrary {
       mat.aoMap = ao;
       // three selects the UV set from the texture channel; 1 == the 'uv1' attribute.
       mat.aoMap.channel = 1;
-      mat.aoMapIntensity = 0.85;
+      mat.aoMapIntensity = slot === 'ceiling' ? 0.45 : 0.85;
     }
     // Alpha modulates opacity (glass grime) or feeds alphaTest cutout
     // (leaf veins) depending on the slot; absent a file nothing changes.
