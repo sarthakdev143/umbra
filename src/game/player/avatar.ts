@@ -804,7 +804,12 @@ export class RemoteAvatar {
     (this.nameplate.material as THREE.SpriteMaterial).needsUpdate = true;
   }
 
-  /** Set the authoritative target transform; the avatar eases toward it. */
+  /**
+   * Set the authoritative target transform; the avatar eases toward it.
+   * The coordinates are avatar-space: y is the floor the feet stand on.
+   * Callers holding capsule-centre poses convert at their boundary (see
+   * updateRemoteAvatars) so this contract stays in floor terms.
+   */
   setTarget(x: number, y: number, z: number, yaw: number): void {
     this.target.set(x, y, z);
     this.targetYaw = yaw;

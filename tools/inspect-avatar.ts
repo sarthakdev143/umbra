@@ -713,7 +713,12 @@ const torchBarrelCount = (samples: readonly Sample[]): number => {
   ).length;
 };
 
-// Settle back to a known standing pose before carrying swaps.
+// Settle back to a known standing pose before carrying swaps. The walk
+// checks above ease the avatar toward x=3; the carried-tool pins measure
+// in avatar space at the origin, so walk it home first (same 60 ticks the
+// settle below uses to reach the pose).
+avatar.setTarget(0, 0, 0, 0);
+for (let i = 0; i < 240; i++) avatar.update(1 / 60);
 avatar.setPitch(0);
 avatar.setCrouch(false);
 avatar.setFlashlight(true);

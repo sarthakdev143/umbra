@@ -886,3 +886,26 @@ profiling, Gameplay proximity swing).
 - Next critique queue: fresh judge pass over the green run's 18 shots
   (07 vista quality, interior dressing depth, avatar carried-tool
   readability, ghost arm articulation), then HD4000 perf headroom.
+
+## Round 107 — critique round 3 in flight on PR #33 (2026-12-25)
+
+- PR #32 merged (`32c1a7e`); its fully-green run's shots judged: 17 guest
+  floated ~1 m (head clipped, no nameplate), 07 a doorway slot, 08/14
+  near-black at native brightness, 02 lobby prose clipped, 18 van buried
+  under the button row.
+- PR #33 (`feat/cto-critique-3`) fixes, in commit order: remote avatars
+  grounded by converting capsule-centre poses at the pose boundary
+  (`updateRemoteAvatars` subtracts `PLAYER_FOOT_OFFSET`; `setTarget`
+  stays floor-space) + inspector settle-home; lobby hint shortened to
+  fit whole; coop guest framed head-to-toe (radius/aim, placeAt centre-Y);
+  ghost rim 1.4 -> 0.55 (edge, not wash); hero yaw -108 + pitch 19 (van
+  centred, below the hint line); vista prefers 3-room lines but falls
+  back to best 2-room (hard >=3 gate left no vista on some seeds).
+- Run 51825818620 (head `6483a4b8`) FAILED: verify = stale boot pin
+  (expected raw pose Y=2, boundary now yields 0.99; fixed in `99d08c3`);
+  shots = 07 missing under the hard >=3 gate (fixed in `5bd952a`).
+  Its artifacts still judge the grounding fix: shot 17 guest now
+  grounded with head + INVESTIGATOR nameplate in frame; shot 02 hint
+  fits whole; shot 14 silhouettes readable (mean 6.66 vs torch-on 38.62).
+- Pending push of the 6 queued commits; then judge the new run's shots
+  (17 framing, 07 vista, 18 hero, 09 rim) before any merge.

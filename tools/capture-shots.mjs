@@ -796,8 +796,13 @@ const MENU_HERO_POSE = {
   x: -3,
   y: 1.7,
   z: -5,
-  yaw: (-98 * Math.PI) / 180,
-  pitch: (11 * Math.PI) / 180,
+  // Yaw -108 (probe-verified): van centred x518..670 with the facade
+  // behind it, instead of the van buried under the button row at -98.
+  // Pitch 19 drops the van to y~520..580, clear below the hint line
+  // (~500) instead of behind the second button row (CI 51825818620
+  // shot 18 at pitch 11: van a sliver behind HOW TO PLAY).
+  yaw: (-108 * Math.PI) / 180,
+  pitch: (19 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
@@ -1721,10 +1726,15 @@ const view = await ask('view across the building', () => {
         if (candPitch < -0.35 || candPitch > 0.25) continue;
         // A vista crosses thresholds: the sight line must leave the start
         // room. Same-room pairs (however long) photograph one wall.
+        // Three-room lines are strongly preferred by the score below
+        // (two-room lines framed a doorway slot, CI 51799617571 shot 07),
+        // but a hard >=3 gate left NO vista on some seeds (CI run
+        // 51825818620: "no walkable spot"), failing the whole shot.
+        // Fall back to the best two-room line rather than missing.
         if (seen.size < 2) continue;
         const score =
           inView * 1.0 +
-          seen.size * 3.0 +
+          seen.size * 10.0 +
           Math.min(15, pair.d * 0.5) -
           lampOnAxis * 8.0;
         if (!best || score > best.score + 1e-9) {
@@ -3281,7 +3291,7 @@ try {
       const py = player.position.y;
       const pz = player.position.z;
       const eye = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
-      const radii = [2.0, 2.4, 1.6, 2.8];
+      const radii = [2.8, 3.2, 2.4, 3.6];
       const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
       let at = null;
       for (const r of radii) {
@@ -3309,6 +3319,10 @@ try {
               z >= rr.rect.minZ &&
               z <= rr.rect.maxZ,
           );
+          // Capsule-centre Y (floor + PLAYER_FOOT_OFFSET 1.01): placeAt
+          // takes centre Y, and the remote boundary subtracts the offset
+          // again — passing floor Y here buried the guest avatar 1 m
+          // under the boards (caught in review of debbbd9).
           const guestY = roomAt ? (roomAt.baseY ?? 0) + 1.01 : py;
           at = { x, z, r, y: guestY };
           break;
@@ -3323,7 +3337,9 @@ try {
         hostY: py,
         hostZ: pz,
         hostEyeY: eye.y,
-        aimY: py + 0.45,
+        // Chest height of the GROUNDED guest: capsule centre (at.y) +
+        // 0.34 = floor + 1.35. (at.y is centre Y, see guestY above.)
+        aimY: at.y + 0.34,
         guestYaw: Math.atan2(-(px - at.x), -(pz - at.z)),
       };
     });
