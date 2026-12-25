@@ -385,7 +385,7 @@ console.log('\nTHE FLOOR PLAN');
   // surfaces compact there now (lobby picks, results report), and the pin
   // is about the results rules existing somewhere in them.
   const shortRegion = [
-    ...html.matchAll(/@media \(max-height: 780px\) \{([\s\S]*?)\n      \}/g),
+    ...html.matchAll(/@media \(max-height: 780px\) \{([\s\S]*?)\n\s{6}\}/g),
   ]
     .map((m) => m[1])
     .join('\n');
