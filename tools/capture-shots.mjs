@@ -1671,6 +1671,14 @@ const view = await ask('view across the building', () => {
           lampOnAxis += 1;
         }
       }
+      // The pitch at this candidate must need no clamping: pairs whose
+      // true pitch falls outside the frameable band are cross-floor
+      // artefacts (camera at the boards or the ceiling), not vistas.
+      const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
+      if (candPitch < -0.35 || candPitch > 0.25) continue;
+      // A vista crosses thresholds: the sight line must leave the start
+      // room. Same-room pairs (however long) photograph one wall.
+      if (seen.size < 2) continue;
       const score =
         inView * 1.0 + seen.size * 3.0 + Math.min(15, pair.d * 0.5) - lampOnAxis * 8.0;
       if (!best || score > best.score + 1e-9) {
@@ -2174,9 +2182,9 @@ await ensurePointerLock('14-dark-room');
 // Stage the bots out of the room for the dark pair: the torch-off mean
 // must measure the room's darkness, not teammates wandering through the
 // frame (CI 51713612980 measured 14.5 with a bot torch cone on the left
-// edge). Bots step to the van apron for both frames of the pair and are
-// put back after; the behaviour owns their pos vectors, so writing them
-// moves their next update's origin (same mechanism as the ghost hold).
+// edge). One teleport is not enough — behaviour.update rewrites pos from
+// its wander target every tick, so the hold repeats like the ghost hold
+// (16 ms interval) for the length of the pair and is cleared after.
 await ask('stage bots out for the dark pair', () => {
   const g = window.__umbra;
   const bots = g?.G?.bots ?? [];
@@ -2187,11 +2195,16 @@ await ask('stage bots out for the dark pair', () => {
     y: b.state.pos.y,
     z: b.state.pos.z,
   }));
-  bots.forEach((b, i) => {
-    b.state.pos.x = van.x + (i - 1) * 1.2;
-    b.state.pos.y = van.y;
-    b.state.pos.z = van.z + 2;
-  });
+  const hold = () => {
+    const live = window.__umbra?.G?.bots ?? [];
+    live.forEach((b, i) => {
+      b.state.pos.x = van.x + (i - 1) * 1.2;
+      b.state.pos.y = van.y;
+      b.state.pos.z = van.z + 2;
+    });
+  };
+  hold();
+  window.__darkPairBotHold = window.setInterval(hold, 16);
   return { moved: bots.length };
 });
 const litLuma = await frameLuma('12-room torch-on', lastCapture);
@@ -2232,6 +2245,8 @@ if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
   note(said);
 }
 await ask('restore bots after the dark pair', () => {
+  if (window.__darkPairBotHold) window.clearInterval(window.__darkPairBotHold);
+  window.__darkPairBotHold = null;
   const g = window.__umbra;
   const bots = g?.G?.bots ?? [];
   const home = window.__darkPairBotHome ?? [];
@@ -2487,6 +2502,10 @@ if (crouched) {
       },
       // The crouch eases over game frames on a ~1fps software renderer, so
       // the settle outlives Playwright's 30 s default (CI 51574649399).
+      // Options are the THIRD argument: as the second they became the
+      // page-function arg and the timeout silently stayed 30 s (CI
+      // 51725325056: "Timeout 30000ms" with this line in place).
+      undefined,
       { timeout: 120_000 },
     );
   } catch (err) {
@@ -2550,6 +2569,7 @@ if (crouched) {
           cam.position.y >= baseY + 1.65
         );
       },
+      undefined,
       { timeout: 120_000 },
     );
   } catch (err) {
@@ -2697,7 +2717,7 @@ try {
         waitUntil: 'domcontentloaded',
         timeout: COOP_BOOT_MS,
       });
-      await target.waitForFunction(() => window.__umbra !== undefined, {
+      await target.waitForFunction(() => window.__umbra !== undefined, undefined, {
         timeout: COOP_BOOT_MS,
       });
       return true;
