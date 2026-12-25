@@ -73,7 +73,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     roughness: 0.94,
     metalness: 0,
     tile: 2.4,
-    normalScale: 0.55,
+    normalScale: 0.2,
   },
   wallAccent: {
     match: [['plaster', 'accent'], ['wainscot'], ['paint']],
@@ -88,8 +88,8 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     color: 0xa9ada8,
     roughness: 0.96,
     metalness: 0,
-    tile: 2.6,
-    normalScale: 0.35,
+    tile: 1.4,
+    normalScale: 0.18,
   },
   floorWood: {
     match: [['woodfloor'], ['wood_floor'], ['wood', 'floor'], ['wood', 'plank']],
@@ -151,7 +151,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   metalDark: {
     match: [['metal', 'dark'], ['rust'], ['iron']],
-    color: 0x3b3f45,
+    color: 0x4a5158,
     roughness: 0.62,
     metalness: 0.7,
     tile: 1.0,

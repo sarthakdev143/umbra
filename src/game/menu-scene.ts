@@ -172,8 +172,45 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
         pitch: Math.atan2(targetY - eyeY, Math.hypot(dx, dz)),
       });
     }
+    // The menu is darker and colder than a contract, but the hero shot
+    // cameras sit ~30 m out: at 0.04 the exponential fog eats the facade
+    // and van whole (18-menu-hero bottom luma 6/255). 0.02 keeps the mood.
     // The menu is darker and colder than a contract.
-    render.setFog(0x05070c, 0.04);
+    render.setFog(0x05070c, 0.02);
+    // Key light for the grounds: the level's authored fill (hemi 0.09,
+    // moon 0.46) is interior night light; from 30 m the facade and van
+    // read as silhouettes whatever the fog density (CI 51696726391:
+    // scene band mean 8.6 at fog 0.02). Lift the menu building's fill
+    // (stamped authored, so torch grading restores this value, and the
+    // match's own level re-authors its fill on load) and add one soft
+    // warm key over the van apron. The key is scene-level, not a
+    // `level:practical:*`, so setTorchLit grading never touches it.
+    // Removal happens at level build (every night's funnel) and in
+    // restoreMenuScene; the boot->Play Alone path never restores first.
+    const hemi = level.group.getObjectByName('level:hemi') as unknown as {
+      intensity: number;
+      userData: { authoredIntensity?: number };
+    } | null;
+    if (hemi) {
+      hemi.intensity = 0.9;
+      hemi.userData.authoredIntensity = 0.9;
+    }
+    const priorKey = render.scene.getObjectByName('menu:keylight');
+    if (priorKey) render.scene.remove(priorKey);
+    const THREE = await import('three');
+    // Physical falloff over ~8 m to the facade: intensity sized for that
+    // range (60/decay 1.6 left the band at 10.3; 260/decay 1.7 at 11.2 —
+    // the point key barely moves the band, so the hemi fill carries the
+    // lift and this is sized for the van's near field only).
+    const key = new THREE.PointLight(0xffe6c4, 900, 0, 1.7);
+    key.name = 'menu:keylight';
+    const spawn = (level as { vanSpawn?: Vec3 }).vanSpawn;
+    key.position.set(
+      (spawn?.x ?? room?.pos.x ?? 0) - 4,
+      9,
+      (spawn?.z ?? room?.pos.z ?? 0) - 4,
+    );
+    render.scene.add(key);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
@@ -206,6 +243,10 @@ export function restoreMenuScene(view: MenuSceneRestoreView): void {
   // The menu building keeps its authored fill: a torch switched off at
   // the end of the contract must not leave the menu graded dark.
   render.setTorchLit(true);
+  // The menu key light belongs to the menu only: it must never light a
+  // live contract (rebuilt fresh by buildMenuScene on the next menu).
+  const keyLight = render.scene.getObjectByName('menu:keylight');
+  if (keyLight) render.scene.remove(keyLight);
   // The night's building goes first: it stands where the menu's building
   // stands.
   view.removeLevelGroup();
@@ -224,5 +265,5 @@ export function restoreMenuScene(view: MenuSceneRestoreView): void {
     render.scene.add(menu.group);
   }
   // The menu is darker and colder than a contract.
-  render.setFog(0x05070c, 0.04);
+  render.setFog(0x05070c, 0.02);
 }

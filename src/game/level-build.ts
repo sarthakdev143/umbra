@@ -231,6 +231,13 @@ export async function buildLevel(
   if (menuLevel?.group) {
     render?.scene.remove(menuLevel.group);
   }
+  // The menu key light is scene-level (not in the menu group), so it
+  // survives the group removal above and would light the whole night
+  // through walls (CI 51764741602 diag: menu:keylight i=900 at 27 m in
+  // the torch-off kitchen). Every night passes through here, boot menu
+  // included; restoreMenuScene's removal covers only the teardown path.
+  const menuKey = render?.scene.getObjectByName('menu:keylight');
+  if (menuKey) render?.scene.remove(menuKey);
   render?.scene.add(level.group);
   view.setLevel(level);
   // The building says which night it was, and it has to be this one.
@@ -239,15 +246,25 @@ export async function buildLevel(
   }
   // Collect the room lights so distant ones can be culled.
   view.setLevelLights(collectLevelLights(level.group));
-  // Only the torch casts shadows. Furniture casting them doubles the shadow cost
-  // for no visible gain.
+  // Shadow casters: the torch spotlight (furniture included, tight map)
+  // and the moon (structure only). The moon needs the building shell to
+  // occlude it, or moonlight washes every interior (shadowless moon at
+  // torch-off scale 0.25 was the 14-dark-room residue, CI 51742211481).
+  // Furniture stays stripped: it doubles the moon map cost for no gain.
   level.group.traverse((obj) => {
     const mesh = obj as {
       isMesh?: boolean;
       castShadow?: boolean;
       receiveShadow?: boolean;
+      name?: string;
     };
-    if (mesh.isMesh) mesh.castShadow = false;
+    if (!mesh.isMesh) return;
+    const structure =
+      mesh.name === 'level:wall' ||
+      mesh.name === 'level:wallAccent' ||
+      mesh.name === 'level:ceiling' ||
+      mesh.name === 'level:doorLeaves';
+    mesh.castShadow = structure;
   });
   for (const c of level.colliders) {
     physics?.addStaticBox(c.pos, c.half, c.rotY);

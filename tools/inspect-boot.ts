@@ -4990,6 +4990,12 @@ check(
     menuSceneSrc.includes('setTorchLit(true)') &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(menuSceneSrc),
 );
+check(
+  'menu fog stays thin enough for the hero shot (facade and van lit, not erased)',
+  (menuSceneSrc.match(/setFog\(0x05070c, 0\.02\)/g) ?? []).length === 2 &&
+    !menuSceneSrc.includes('setFog(0x05070c, 0.04)'),
+  'menu fog density pin',
+);
 
 /* ------------------------------------- the extracted boot-sequence seam stays out */
 
@@ -5458,6 +5464,13 @@ check(
     levelBuildSrc.includes("getObjectByName('exterior:ground')") &&
     levelBuildSrc.includes('collectLevelLights(level.group)') &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(levelBuildSrc),
+);
+check(
+  'level build removes the menu key light before the night (it is scene-level)',
+  levelBuildSrc.includes("getObjectByName('menu:keylight')") &&
+    levelBuildSrc.indexOf("getObjectByName('menu:keylight')") <
+      levelBuildSrc.indexOf('scene.add(level.group)'),
+  'menu:keylight removal precedes the night group add',
 );
 
 /* ------------------------------------- the session-host seam stays out */

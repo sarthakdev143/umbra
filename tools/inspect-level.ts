@@ -10,6 +10,10 @@ import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
 import { buildProp } from '../src/game/level/props.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { CELL, FLOOR_HEIGHT, WALL_THICKNESS } from '../src/game/level/rooms.js';
+import { VAN_PAD, VAN_SIZE, VAN_WHEEL } from '../src/game/level/van.js';
+import { SLOT_SPECS } from '../src/game/level/materials.js';
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 
 const failures: string[] = [];
 
@@ -535,6 +539,7 @@ if (!spawnRoom) {
   // pointed away from the building and beyond the walls and walkable grid.
   const VAN_SEEDS = [20251214, 987654321, 424242];
   const VAN_TRI_BUDGET = 3000;
+  const VAN_MESH_PARTS = ['body', 'trim', 'glass', 'lamps', 'pad'];
   let vansChecked = 0;
   for (const mapSpec of MAP_SPECS) {
     for (const vanSeed of VAN_SEEDS) {
@@ -548,13 +553,27 @@ if (!spawnRoom) {
       } else {
         van.updateMatrixWorld(true);
         const meshes: THREE.Mesh[] = [];
+        const byName = new Map<string, THREE.Mesh>();
         van.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+          if ((obj as THREE.Mesh).isMesh) {
+            meshes.push(obj as THREE.Mesh);
+            byName.set(obj.name, obj as THREE.Mesh);
+          }
         });
-        if (meshes.length < 2 || meshes.length > 4) {
-          problems.push(`${meshes.length} meshes (need 2-4)`);
+        // One mesh per material: body, trim, glass, lamps and the contact pad.
+        const missingParts = VAN_MESH_PARTS.filter(
+          (p) => !byName.has(`level:van:${p}`),
+        );
+        if (meshes.length !== VAN_MESH_PARTS.length || missingParts.length > 0) {
+          problems.push(
+            `${meshes.length} meshes (need ${VAN_MESH_PARTS.join('/')}; missing ${missingParts.join(',') || 'none'})`,
+          );
         }
-        // Flat standard materials, no external textures.
+        // Flat standard materials, no external textures, and paint / rubber /
+        // glass / lamps / pad stay separate and readable apart at night.
+        const matOf = (part: string): THREE.MeshStandardMaterial | undefined =>
+          byName.get(`level:van:${part}`)?.material as
+            THREE.MeshStandardMaterial | undefined;
         for (const mesh of meshes) {
           const mat = mesh.material as THREE.MeshStandardMaterial;
           if (mat.type !== 'MeshStandardMaterial') {
@@ -564,8 +583,67 @@ if (!spawnRoom) {
             problems.push(`${mesh.name} carries a texture`);
           }
         }
+        {
+          const paint = matOf('body');
+          const trimMat = matOf('trim');
+          const glassMat = matOf('glass');
+          const lampMat = matOf('lamps');
+          const padMat = matOf('pad');
+          const lum = (m: THREE.MeshStandardMaterial): number =>
+            0.2126 * m.color.r + 0.7152 * m.color.g + 0.0722 * m.color.b;
+          if (paint && trimMat) {
+            const tc = byName.get('level:van:trim')?.geometry.getAttribute('color');
+            let trimSum = 0;
+            if (tc) {
+              for (let i = 0; i < tc.count; i++) {
+                trimSum +=
+                  0.2126 * tc.getX(i) + 0.7152 * tc.getY(i) + 0.0722 * tc.getZ(i);
+              }
+            }
+            const trimMean = tc && tc.count > 0 ? trimSum / tc.count : 1;
+            if (!(lum(paint) >= 0.2 && lum(paint) - trimMean >= 0.12)) {
+              problems.push(
+                `paint/trim too close (paint lum ${lum(paint).toFixed(2)}, trim mean ${trimMean.toFixed(2)})`,
+              );
+            }
+            if (trimMat.vertexColors !== true) {
+              problems.push('trim material is not vertex-tinted');
+            }
+            if (!(trimMat.roughness > paint.roughness)) {
+              problems.push('trim is not rougher than paint');
+            }
+          }
+          if (glassMat && !(glassMat.roughness <= 0.15 && glassMat.metalness >= 0.3)) {
+            problems.push(
+              `glass not glossy (roughness ${glassMat.roughness}, metalness ${glassMat.metalness})`,
+            );
+          }
+          if (lampMat) {
+            const e = lampMat.emissive;
+            if (lampMat.vertexColors !== true || e.r + e.g + e.b <= 0) {
+              problems.push('lamps lack vertex colour or emissive haze');
+            }
+          }
+          if (padMat) {
+            if (
+              padMat.vertexColors !== true ||
+              !(padMat.roughness >= 0.9) ||
+              !(padMat.metalness <= 0.05)
+            ) {
+              problems.push(
+                `pad material not matte vertex-coloured (roughness ${padMat.roughness}, metalness ${padMat.metalness})`,
+              );
+            }
+          }
+        }
         // World bounds (grounding, position) and local bounds (proportions).
+        // The contact pad is ground dressing, so it is measured separately and
+        // does not stretch the vehicle's own proportions.
+        const padMesh = byName.get('level:van:pad');
+        const vehicleMeshes = meshes.filter((m) => m !== padMesh);
         const world = new THREE.Box3().setFromObject(van);
+        const vehicleWorld = new THREE.Box3();
+        for (const mesh of vehicleMeshes) vehicleWorld.expandByObject(mesh);
         const localBox = new THREE.Box3();
         const p = new THREE.Vector3();
         let tris = 0;
@@ -581,9 +659,11 @@ if (!spawnRoom) {
           }
           // Child meshes carry no transform of their own, so their vertex
           // positions are already in the van group's local space.
-          for (let i = 0; i < posAttr.count; i++) {
-            p.fromBufferAttribute(posAttr, i);
-            localBox.expandByPoint(p);
+          if (mesh !== padMesh) {
+            for (let i = 0; i < posAttr.count; i++) {
+              p.fromBufferAttribute(posAttr, i);
+              localBox.expandByPoint(p);
+            }
           }
           tris += mesh.geometry.index
             ? mesh.geometry.index.count / 3
@@ -593,12 +673,107 @@ if (!spawnRoom) {
         if (tris < 100 || tris > VAN_TRI_BUDGET) {
           problems.push(`${tris} triangles (budget ${VAN_TRI_BUDGET})`);
         }
-        // Grounded at vanSpawn.
+        // Grounded at vanSpawn: the tyres touch the van datum, the pad sits
+        // VAN_PAD.y below it (1 cm above the exterior ground plane, which lies
+        // 5 cm below the floor datum) and its AO gradient runs from near-black
+        // under the body to lighter gravel at the rim.
         const groundY = lv.vanSpawn.y;
-        if (Math.abs(world.min.y - groundY) > 0.03) {
-          problems.push(`bottom at y=${world.min.y.toFixed(3)}, ground y=${groundY}`);
+        if (Math.abs(vehicleWorld.min.y - groundY) > 0.02) {
+          problems.push(
+            `tyres at y=${vehicleWorld.min.y.toFixed(3)}, ground y=${groundY}`,
+          );
         }
-        const centre = world.getCenter(new THREE.Vector3());
+        {
+          const padBox = padMesh ? new THREE.Box3().setFromObject(padMesh) : null;
+          if (!padBox) {
+            problems.push('no contact pad');
+          } else {
+            if (Math.abs(padBox.min.y - (groundY + VAN_PAD.y)) > 0.005) {
+              problems.push(
+                `pad at y=${padBox.min.y.toFixed(3)}, expected ${(groundY + VAN_PAD.y).toFixed(3)}`,
+              );
+            }
+            const ext = lv.group.getObjectByName('level:exterior:ground');
+            if (!ext) {
+              problems.push('no level:exterior:ground to seat the pad on');
+            } else {
+              const surfaceY = new THREE.Box3().setFromObject(ext).min.y;
+              const gap = padBox.min.y - surfaceY;
+              if (gap < -0.005 || gap > 0.03) {
+                problems.push(
+                  `pad bottom ${padBox.min.y.toFixed(3)} vs exterior ground ${surfaceY.toFixed(3)} (gap ${gap.toFixed(3)}, need 0..0.03 above)`,
+                );
+              }
+              if (
+                padBox.max.x - padBox.min.x < VAN_SIZE.width + 1.0 ||
+                padBox.max.z - padBox.min.z < VAN_SIZE.length + 1.0
+              ) {
+                problems.push(
+                  `pad ${(padBox.max.x - padBox.min.x).toFixed(2)}x${(padBox.max.z - padBox.min.z).toFixed(2)} too small around the van`,
+                );
+              }
+              const col = padMesh.geometry.getAttribute('color');
+              if (!col) {
+                problems.push('pad has no vertex colours');
+              } else {
+                let darkest = 1;
+                let lightest = 0;
+                for (let i = 0; i < col.count; i++) {
+                  const l =
+                    0.2126 * col.getX(i) + 0.7152 * col.getY(i) + 0.0722 * col.getZ(i);
+                  darkest = Math.min(darkest, l);
+                  lightest = Math.max(lightest, l);
+                }
+                if (!(darkest < 0.02 && lightest > 0.02 && lightest > darkest * 3)) {
+                  problems.push(
+                    `pad AO gradient weak (darkest ${darkest.toFixed(3)}, lightest ${lightest.toFixed(3)})`,
+                  );
+                }
+              }
+            }
+          }
+        }
+        // Four wheels: each corner of the wheelbase carries a ground-touching
+        // tyre, a hub face proud of it, and an arch flare over the top half.
+        let wheelsFound = 0;
+        {
+          const trimMesh = byName.get('level:van:trim');
+          const pos = trimMesh?.geometry.getAttribute('position');
+          if (!trimMesh || !pos) {
+            problems.push('no trim mesh to carry the wheels');
+          } else {
+            const found: string[] = [];
+            for (const side of [-1, 1]) {
+              for (const axle of VAN_WHEEL.axles) {
+                let tyreVerts = 0;
+                let tyreLow = Infinity;
+                let hubVerts = 0;
+                for (let i = 0; i < pos.count; i++) {
+                  const dx = pos.getX(i) * side;
+                  if (dx < 0.69 || dx > 0.999) continue;
+                  const y = pos.getY(i);
+                  const z = pos.getZ(i);
+                  const r = Math.hypot(y - VAN_WHEEL.radius, z - axle);
+                  if (r <= VAN_WHEEL.radius + 0.02) {
+                    tyreVerts++;
+                    tyreLow = Math.min(tyreLow, y);
+                  }
+                  if (dx >= 0.975 && r <= 0.24) hubVerts++;
+                }
+                if (tyreVerts >= 24 && tyreLow <= 0.02 && hubVerts >= 8) {
+                  found.push(`${side < 0 ? 'L' : 'R'}@${axle}`);
+                }
+              }
+            }
+            wheelsFound = found.length;
+            if (found.length !== VAN_WHEEL.count) {
+              problems.push(
+                `${found.length} wheels grounded with hubs (need ${VAN_WHEEL.count}: ${found.join(' ') || 'none'})`,
+              );
+            }
+          }
+        }
+        const centre = vehicleWorld.getCenter(new THREE.Vector3());
         if (
           Math.abs(centre.x - lv.vanSpawn.x) > 0.05 ||
           Math.abs(centre.z - lv.vanSpawn.z) > 0.05
@@ -607,7 +782,7 @@ if (!spawnRoom) {
             `centre ${centre.x.toFixed(2)},${centre.z.toFixed(2)} != vanSpawn ${lv.vanSpawn.x.toFixed(2)},${lv.vanSpawn.z.toFixed(2)}`,
           );
         }
-        // Van-like proportions: length 4.6, width 1.9, height ~2.05-2.10.
+        // Van-like proportions: length ~4.6, width ~1.9-2.0, height ~2.1.
         const size = localBox.getSize(new THREE.Vector3());
         const length = Math.max(size.x, size.z);
         const width = Math.min(size.x, size.z);
@@ -698,12 +873,14 @@ if (!spawnRoom) {
           const ex = c.half.x * co + c.half.z * si;
           const ez = c.half.x * si + c.half.z * co;
           const overlapX =
-            c.pos.x + ex > world.min.x + 0.001 && c.pos.x - ex < world.max.x - 0.001;
+            c.pos.x + ex > vehicleWorld.min.x + 0.001 &&
+            c.pos.x - ex < vehicleWorld.max.x - 0.001;
           const overlapY =
-            c.pos.y + c.half.y > world.min.y + 0.001 &&
-            c.pos.y - c.half.y < world.max.y - 0.001;
+            c.pos.y + c.half.y > vehicleWorld.min.y + 0.001 &&
+            c.pos.y - c.half.y < vehicleWorld.max.y - 0.001;
           const overlapZ =
-            c.pos.z + ez > world.min.z + 0.001 && c.pos.z - ez < world.max.z - 0.001;
+            c.pos.z + ez > vehicleWorld.min.z + 0.001 &&
+            c.pos.z - ez < vehicleWorld.max.z - 0.001;
           if (overlapX && overlapY && overlapZ) {
             otherOverlap = true;
             break;
@@ -760,13 +937,15 @@ if (!spawnRoom) {
         detail =
           `${meshes.length} meshes, ${Math.round(tris)} tris, ` +
           `${length.toFixed(2)}x${width.toFixed(2)}x${height.toFixed(2)} m, ` +
-          `y=${world.min.y.toFixed(3)} vs ground ${groundY}, ` +
+          `${wheelsFound} wheels at y=${vehicleWorld.min.y.toFixed(3)}, ` +
+          `pad y=${padMesh ? new THREE.Box3().setFromObject(padMesh).min.y.toFixed(3) : 'none'} ` +
+          `(vanSpawn ${groundY}), ` +
           `yaw=${((yaw * 180) / Math.PI).toFixed(0)} deg, ` +
           `collider ${vanCollider ? 'yes' : 'no'}`;
       }
       vansChecked++;
       check(
-        `${label} van at vanSpawn, finite, grounded, van-shaped, in budget`,
+        `${label} van at vanSpawn, finite, wheeled, grounded, van-shaped, in budget`,
         problems.length === 0,
         problems.length ? problems.join('; ') : detail,
       );
@@ -1221,6 +1400,48 @@ if (!spawnRoom) {
       2,
     ),
   );
+
+  // Interior studio pass (CTO round): the ceiling repeat must stay tight
+  // enough that no single stain reads as mould, plaster relief must not
+  // out-shout the albedo, and dark metal must stay readable in torchlight.
+  {
+    const ceil = SLOT_SPECS.ceiling;
+    const wall = SLOT_SPECS.wall;
+    const md = SLOT_SPECS.metalDark;
+    const lum = (hex: number): number => {
+      const r = ((hex >> 16) & 255) / 255;
+      const g = ((hex >> 8) & 255) / 255;
+      const b = (hex & 255) / 255;
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    check(
+      'ceiling texture tiles tight, plaster relief quiet, dark metal readable',
+      ceil.tile >= 1.2 &&
+        ceil.tile <= 1.6 &&
+        ceil.normalScale <= 0.25 &&
+        wall.normalScale <= 0.3 &&
+        lum(md.color) >= 0.3,
+      'ceiling tile ' +
+        ceil.tile +
+        ' normal ' +
+        ceil.normalScale +
+        ', wall normal ' +
+        wall.normalScale +
+        ', metalDark lum ' +
+        lum(md.color).toFixed(3),
+    );
+    const src = readFileSync(
+      repoPath('src', 'game', 'level', 'materials.ts'),
+      'utf8',
+    ).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    check(
+      'material values are the pinned ones (source)',
+      src.includes('tile: 1.4') &&
+        src.includes('normalScale: 0.18') &&
+        src.includes('0x4a5158'),
+      'source pin',
+    );
+  }
 
   if (failures.length > 0) {
     console.error(failures.length + ' level check(s) failed.');

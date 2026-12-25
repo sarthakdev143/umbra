@@ -63,6 +63,10 @@ const DARK_ROOM_MAX_LUMA = 12;
 const DARK_ROOM_RATIO = 4;
 
 const browser = await chromium.launch({
+  // Two software contexts at ~1 fps can take minutes to come up; the
+  // default 30 s launch timeout starved the coop guest boot (CI
+  // 51696726391: waitForFunction 30000ms while host opened fine).
+  timeout: 300_000,
   headless: true,
   args: [
     // Chromium ignores '--use-gl=swiftshader'; the software GL path is ANGLE
@@ -782,15 +786,18 @@ await shot('menu');
  * teleporting. The picture is taken whatever the in-page checks say, and
  * every missed subject is a named missing subject.
  */
-// Raise the look and drift the camera onto the building wing so the whole
-// roofline sits below the menu hint (y>520) while the moon, the lit neighbor
-// window and the van stay in frame. The lobby adds its 0.45 m drift to z.
+// Stand on the grounds SW of the van and look across it at the facade:
+// the old pose (-16, 31.5deg up) framed mostly sky — van projected to a
+// 119x47px sliver at the frame bottom (CI 51589377033/51713612980).
+// Probed against the generated menu level: van x573..708 y492..542,
+// facade filling x622.. right/bottom, subjects below the button row.
+// The lobby adds its 0.45 m drift to z (menuTime reset to 0 by the shot).
 const MENU_HERO_POSE = {
-  x: -16,
+  x: -6,
   y: 1.7,
-  z: 0.5,
-  yaw: (-102 * Math.PI) / 180,
-  pitch: (31.5 * Math.PI) / 180,
+  z: -2,
+  yaw: (-96 * Math.PI) / 180,
+  pitch: (16 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
@@ -928,7 +935,88 @@ const menuHero = await ask(
   MENU_HERO_POSE,
 );
 console.log('menu hero ' + JSON.stringify(menuHero));
+
+/**
+ * The hero shot must not photograph a projection of nothing.
+ *
+ * The checks above prove the building, van and moon project inside the
+ * frame; they cannot see that fog erased them (bottom luma 6/255 at
+ * density 0.04, CI 51589377033). So the shot PNG bytes are measured:
+ * mean must clear the fog floor and the brightest pixels (lit windows,
+ * moonlit roof edge) must exist at all. Thresholds sit well under the
+ * fixed picture and above the erased one (mean 6, max 44).
+ */
+const heroBytes = await page.screenshot();
+/**
+ * Region luminance over a PNG's lower-centre band (the van/building zone
+ * of the hero frame): the full-frame mean is propped up by the bright
+ * wordmark, so only a region measure can see a dark-but-projecting scene
+ * (CI 51696726391: full mean 14.0 passes; scene-only mean 8.6 does not).
+ */
+const regionLuma = async (label, png, box) => {
+  if (!png) return null;
+  const measured = await ask(
+    'the region luminance of ' + label,
+    async ({ base64, box }) => {
+      const binary = window.atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const bitmap = await window.createImageBitmap(
+        new Blob([bytes], { type: 'image/png' }),
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      const x0 = Math.max(0, Math.floor(box.x0 * bitmap.width));
+      const y0 = Math.max(0, Math.floor(box.y0 * bitmap.height));
+      const x1 = Math.min(bitmap.width, Math.ceil(box.x1 * bitmap.width));
+      const y1 = Math.min(bitmap.height, Math.ceil(box.y1 * bitmap.height));
+      const px = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      let sum = 0;
+      let max = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const luma = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        sum += luma;
+        if (luma > max) max = luma;
+      }
+      return {
+        mean: Math.round((sum / (px.length / 4)) * 100) / 100,
+        max: Math.round(max * 10) / 10,
+      };
+    },
+    { base64: png.toString('base64'), box },
+  );
+  console.log('region luma ' + label + ' ' + JSON.stringify(measured));
+  return measured;
+};
+const heroLuma = await frameLuma('18-menu-hero', heroBytes);
+const heroRegion = await regionLuma('18-menu-hero scene band', heroBytes, {
+  x0: 0.15,
+  y0: 0.55,
+  x1: 0.85,
+  y1: 1.0,
+});
 await shot('menu-hero', 18);
+if (
+  (heroLuma && (heroLuma.mean < 10 || heroLuma.max < 70)) ||
+  (heroRegion && (heroRegion.mean < 12 || heroRegion.max < 90))
+) {
+  const said =
+    '18-menu-hero: the frame is erased (mean ' +
+    (heroLuma?.mean ?? 'n/a') +
+    ', max ' +
+    (heroLuma?.max ?? 'n/a') +
+    '; scene band mean ' +
+    (heroRegion?.mean ?? 'n/a') +
+    ', max ' +
+    (heroRegion?.max ?? 'n/a') +
+    '); subjects project but nothing is lit';
+  missingSubjects.push(said);
+  note(said);
+}
 await ask('restore the menu camera after 18-menu-hero', () => {
   const G = window.__umbra?.G;
   const prev = window.__menuHeroPrev;
@@ -999,127 +1087,156 @@ await diagnoseScreen('lobby', 'lobby', 'btn-start');
 await overlayToast('02-lobby');
 
 /**
- * The lobby's objective select, with its label whole.
+ * The lobby's contract pickers.
  *
- * The studio's notes say the label is truncated, so the capture measures it
- * and says how much of it is missing, and then widens the select for the
- * picture: a shot of a label the player cannot read is a shot of the defect
- * and not of the game. The panel is widened by as much as the select is, so
- * the widened select still sits inside the panel, and both are put back
- * afterwards so the rest of the lobby is the lobby the player gets.
+ * The location pills are an even two-column grid, and the objective pills
+ * are the real control: the select behind them is a 1px value holder for
+ * lobby-refresh and e2e selectOption, so measuring it says nothing. Measure
+ * every objective pill's own box and require its label to fit
+ * (scrollWidth <= clientWidth, scrollHeight <= clientHeight) inside the panel.
  */
-const lobbySelect = await ask('the lobby objective select', () => {
-  const el = document.getElementById('lobby-objective');
-  if (!el) return null;
-  const style = window.getComputedStyle(el);
-  const panel = el.closest('.panel');
-  const section = el.closest('section');
-  const grid = section ? section.parentElement : null;
-  // A select does not lay its options out, so the label is measured with a
-  // canvas in the select's own font.
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const font =
-    (style.fontStyle || 'normal') +
-    ' ' +
-    (style.fontWeight || '400') +
-    ' ' +
-    (style.fontSize || '16px') +
-    ' ' +
-    (style.fontFamily || 'sans-serif');
-  const widthOf = (text) => {
-    if (!ctx || !text) return 0;
-    ctx.font = font;
-    return Math.ceil(ctx.measureText(text).width);
+const lobbyPicks = await ask('the lobby picker pills', () => {
+  const pillBoxes = (id) => {
+    const group = document.getElementById(id);
+    if (!group) return null;
+    const panel = group.closest('.panel');
+    const pb = panel ? panel.getBoundingClientRect() : null;
+    const scroller = group.closest('.panel-scroll');
+    const sb = scroller ? scroller.getBoundingClientRect() : null;
+    const pills = [...group.querySelectorAll('.pick')].map((pill) => {
+      const r = pill.getBoundingClientRect();
+      return {
+        text: (pill.textContent ?? '').trim(),
+        width: Math.round(r.width),
+        scrollWidth: pill.scrollWidth,
+        clientWidth: pill.clientWidth,
+        scrollHeight: pill.scrollHeight,
+        clientHeight: pill.clientHeight,
+        inPanel: pb
+          ? r.left >= pb.left - 1 &&
+            r.right <= pb.right + 1 &&
+            r.top >= pb.top - 1 &&
+            r.bottom <= pb.bottom + 1
+          : false,
+        inScrollport: sb
+          ? r.left >= sb.left - 1 &&
+            r.right <= sb.right + 1 &&
+            r.top >= sb.top - 1 &&
+            r.bottom <= sb.bottom + 1
+          : false,
+      };
+    });
+    const style = window.getComputedStyle(group);
+    return {
+      display: style.display,
+      columns:
+        style.gridTemplateColumns === 'none'
+          ? 0
+          : style.gridTemplateColumns.split(/\s+/).filter(Boolean).length,
+      pills,
+    };
   };
-  let widest = '';
-  let widestWidth = 0;
-  for (const option of el.options) {
-    const text = option.textContent.trim();
-    const w = widthOf(text);
-    if (w > widestWidth) {
-      widestWidth = w;
-      widest = text;
-    }
-  }
-  const selected = el.options[el.selectedIndex];
-  const text = selected ? selected.textContent.trim() : '';
-  const box = el.getBoundingClientRect();
-  // The room the arrow and the padding take in the select.
-  const chrome = 40;
-  const needed = Math.ceil(widestWidth + chrome);
-  const panelBox = panel ? panel.getBoundingClientRect() : null;
-  const gridStyle = grid ? window.getComputedStyle(grid) : null;
-  const column =
-    grid && gridStyle
-      ? (grid.clientWidth - parseFloat(gridStyle.columnGap || '0')) / 2
-      : box.width;
-  const overflow = Math.max(0, needed - column);
-  // The panel grows by twice the overflow, because the two columns of the
-  // lobby grow by half of it each.
-  const grown = panelBox
-    ? Math.min(
-        Math.round(panelBox.width + overflow * 2),
-        Math.round(window.innerWidth * 0.93),
-      )
-    : 0;
-  const inline = el.style.width;
-  const panelInline = panel ? panel.style.width : '';
-  const gridInline = grid ? grid.style.gridTemplateColumns : '';
-  if (el.style) el.style.width = needed + 'px';
-  if (panel && grown > panelBox.width) panel.style.width = grown + 'px';
+  const objectiveSelect = document.getElementById('lobby-objective');
+  const selectStyle = objectiveSelect ? window.getComputedStyle(objectiveSelect) : null;
   return {
-    label: text,
-    widest,
-    width: Math.round(box.width),
-    column: Math.round(column),
-    needed: Math.round(needed),
-    truncated: needed > column + 1,
-    inline,
-    panelInline,
-    gridInline,
-    grown,
+    objective: pillBoxes('lobby-objective-picks'),
+    map: pillBoxes('lobby-map-picks'),
+    mapCount: document.getElementById('lobby-map')?.options.length ?? 0,
+    selectActionable:
+      !!selectStyle &&
+      selectStyle.display !== 'none' &&
+      selectStyle.visibility !== 'hidden',
   };
 });
-console.log('lobby select', JSON.stringify(lobbySelect));
-if (lobbySelect?.truncated) {
-  note(
-    'the lobby objective select truncates its label: ' +
-      lobbySelect.needed +
-      ' px of select is needed and the lobby gives it ' +
-      lobbySelect.column +
-      ' px ("' +
-      lobbySelect.label +
-      '")',
-  );
+console.log('lobby picks', JSON.stringify(lobbyPicks));
+const lobbyFail = (why) => {
+  const said = '02-lobby: ' + why;
+  missingSubjects.push(said);
+  note(said);
+};
+if (!lobbyPicks) {
+  lobbyFail('the lobby picker pills could not be measured');
+} else {
+  const { objective, map } = lobbyPicks;
+  if (!objective || objective.pills.length === 0) {
+    lobbyFail('there are no objective pills to measure');
+  } else {
+    // inPanel alone is blind: pills can sit inside the panel box yet be
+    // clipped by the scrollport above the foot (CI 51725325056: pill 7
+    // cut at the fold while inPanel read true). A pill counts as shown
+    // only if it is geometrically inside the visible scroll region too.
+    const clipped = objective.pills.filter(
+      (p) =>
+        !p.inPanel ||
+        !p.inScrollport ||
+        p.width <= 0 ||
+        p.scrollWidth > p.clientWidth + 1 ||
+        p.scrollHeight > p.clientHeight + 1,
+    );
+    if (clipped.length > 0) {
+      lobbyFail(
+        'the objective pill labels are clipped: ' +
+          clipped
+            .map(
+              (p) =>
+                '"' +
+                p.text +
+                '" ' +
+                p.scrollWidth +
+                'x' +
+                p.scrollHeight +
+                ' in ' +
+                p.clientWidth +
+                'x' +
+                p.clientHeight +
+                (p.inPanel ? '' : ' (outside the panel)'),
+            )
+            .join(', '),
+      );
+    }
+  }
+  if (!lobbyPicks.selectActionable) {
+    lobbyFail('the hidden objective select is not actionable');
+  }
+  if (!map || map.pills.length === 0) {
+    lobbyFail('there are no location pills');
+  } else {
+    const widths = map.pills.map((p) => p.width);
+    const evenWidth = Math.max(...widths) - Math.min(...widths) <= 1;
+    if (
+      map.display !== 'grid' ||
+      map.columns !== 2 ||
+      map.pills.length !== lobbyPicks.mapCount ||
+      !evenWidth
+    ) {
+      lobbyFail(
+        'the location pills are not an even two-column grid: display ' +
+          map.display +
+          ', columns ' +
+          map.columns +
+          ', pills ' +
+          map.pills.length +
+          '/' +
+          lobbyPicks.mapCount +
+          ', widths ' +
+          widths.join('+'),
+      );
+    }
+  }
 }
 await shot('lobby');
-if (lobbySelect) {
-  // The lobby goes back to the shape the player gets.
-  await ask(
-    'put the lobby select back',
-    (back) => {
-      const el = document.getElementById('lobby-objective');
-      if (el) el.style.width = back.inline;
-      const panel = el ? el.closest('.panel') : null;
-      if (panel) panel.style.width = back.panelInline;
-      const section = el ? el.closest('section') : null;
-      const grid = section ? section.parentElement : null;
-      if (grid) grid.style.gridTemplateColumns = back.gridInline;
-      return true;
-    },
-    {
-      inline: lobbySelect.inline,
-      panelInline: lobbySelect.panelInline,
-      gridInline: lobbySelect.gridInline,
-    },
-  );
-}
 
 await diagnose('before the shop');
 await click('#btn-shop');
 await wait(1500);
 await diagnose('after the shop');
+/**
+ * The shop's whole catalogue is either inside the frame or reachable by a
+ * scroll that says so. The 13 cards cannot all fit at 720p with their full
+ * descriptions (five rows of ~181-228 px in a 418 px body), so the expected
+ * second state is the cue: a sticky `::after` naming the scroll, and every
+ * card able to be scrolled wholly into the body.
+ */
 await subject(
   '03-shop',
   'the truck shop',
@@ -1129,7 +1246,62 @@ await subject(
     if (!shop.classList.contains('active')) return 'the shop did not open';
     const grid = document.getElementById('shop-grid');
     if (!grid) return 'the shop has no #shop-grid';
-    if (grid.children.length === 0) return 'the shop has nothing in it';
+    const cards = [...grid.children];
+    if (cards.length === 0) return 'the shop has nothing in it';
+    const total = window.__umbra?.G?.toolCatalogue?.length ?? cards.length;
+    if (cards.length !== total) {
+      return 'the shop lists ' + cards.length + ' of ' + total + ' tools';
+    }
+    const scroller = grid.closest('.panel-scroll');
+    if (!scroller) return 'the shop catalogue has no scroll body';
+    const fits = scroller.scrollHeight <= scroller.clientHeight + 1;
+    const sc = scroller.getBoundingClientRect();
+    if (fits) {
+      const clipped = cards.filter((card) => {
+        const r = card.getBoundingClientRect();
+        return (
+          r.top < sc.top - 1 ||
+          r.bottom > sc.bottom + 1 ||
+          r.left < sc.left - 1 ||
+          r.right > sc.right + 1
+        );
+      });
+      if (clipped.length > 0) {
+        return (
+          'all ' + total + ' tools fit yet ' + clipped.length + ' card(s) are clipped'
+        );
+      }
+      return true;
+    }
+    const cue = window.getComputedStyle(scroller, '::after');
+    const cueText = (cue.content || '').replace(/^"|"$/g, '').trim();
+    if (!cueText || cue.position !== 'sticky') {
+      return 'the shop scrolls with no scroll cue';
+    }
+    if (Number(cue.opacity) < 0.5 || parseFloat(cue.height) <= 0) {
+      return 'the shop scroll cue is not visible';
+    }
+    const wasTop = scroller.scrollTop;
+    const maxTop = scroller.scrollHeight - scroller.clientHeight;
+    const unreachable = [];
+    for (const card of cards) {
+      const top = card.getBoundingClientRect().top - sc.top + scroller.scrollTop;
+      scroller.scrollTop = Math.max(0, Math.min(top, maxTop));
+      const c = card.getBoundingClientRect();
+      const box = scroller.getBoundingClientRect();
+      if (c.top < box.top - 1 || c.bottom > box.bottom + 1) {
+        unreachable.push((card.querySelector('.nm')?.textContent ?? '').trim());
+      }
+    }
+    scroller.scrollTop = wasTop;
+    if (unreachable.length > 0) {
+      return (
+        'the shop scroll cannot show ' +
+        unreachable.length +
+        ' tool(s): ' +
+        unreachable.join(', ')
+      );
+    }
     return true;
   },
   30_000,
@@ -1244,33 +1416,45 @@ const objective = await ask('objective', () => {
     if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
     return !!nav.walkable[cz * nav.width + cx];
   };
-  // A step back, where the investigator can stand: the objective is on the
-  // floor of a room, and half the time the middle of the room is inside a
-  // wardrobe.
-  let sx = ox - 1.1;
+  // Walk a step toward the objective, where the investigator can stand: the
+  // objective is on the floor of a room, and half the time the middle of the
+  // room is inside a wardrobe. 1.05 m keeps the whole bone in frame above the
+  // toolbelt at the pitch below.
+  let sx = ox - 1.05;
   let sz = oz;
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    const x = ox - Math.sin(a) * 1.1;
-    const z = oz - Math.cos(a) * 1.1;
+    const x = ox - Math.sin(a) * 1.05;
+    const z = oz - Math.cos(a) * 1.05;
     if (!walkable(x, z)) continue;
     sx = x;
     sz = z;
     break;
   }
-  // The investigator is held on the floor the objective is on, upstairs or
-  // not, so the picture is of the object and not of a ceiling.
-  const stand = () => player.placeAt({ x: sx, y: oy + 1.01, z: sz });
+  // A crouched eye height, about 1.03 m above the floor: the body centre is
+  // held 0.36 m above the objective's floor, and the standing eye offset is
+  // 0.65 m (capsule half-height 0.69 + eyeOffset -0.04). Standing eye height
+  // (1.66 m) needs pitch -0.8 to show a floor item at all, which turned the
+  // photo into floorboards with a 70 px bone between the jars. From 1.03 m,
+  // pitch -0.5 rad (-28.6 deg) puts the 44 cm bone around the lower middle
+  // of the frame (~115 px tall along the view, wider across it), clear of
+  // the toolbelt, with the room still visible above it.
+  const stand = () => player.placeAt({ x: sx, y: oy + 0.36, z: sz });
   stand();
   // The hold is released before the investigator picks the objective up, or
   // it puts them back where they were.
   window.__objectiveHold = window.setInterval(stand, 16);
+  // The same spot at standing height, restored when the hold is released so
+  // the rest of the capture (pickup, opening view, shot 07) sees the pose it
+  // saw before.
+  window.__objectiveStand = { x: sx, y: oy + 1.01, z: sz };
   player.yaw = Math.atan2(-(ox - sx), -(oz - sz));
   // Looking down at the object: a positive pitch turns the camera up, so the
   // objective is below the investigator and the pitch is negative.
-  player.pitch = -0.8;
-  return { x: ox, y: oy, z: oz };
+  player.pitch = -0.5;
+  return { x: ox, y: oy, z: oz, sx, sz, pitch: -0.5, eyeAboveFloor: 1.03 };
 });
+console.log('objective pose', JSON.stringify(objective));
 await ensurePointerLock('06-objective');
 await subject(
   '06-objective',
@@ -1285,9 +1469,12 @@ await subject(
 await wait(2500);
 await shot('objective');
 if (objective) {
-  // Let the investigator go, then take the objective.
+  // Let the investigator go (standing on the floor again), then take the
+  // objective.
   await ask('release the objective hold', () => {
     if (window.__objectiveHold) window.clearInterval(window.__objectiveHold);
+    const stand = window.__objectiveStand;
+    if (stand) window.__umbra?.player?.placeAt(stand);
   });
   await press('KeyE');
   await wait(2000);
@@ -1364,17 +1551,17 @@ console.log('render cost', JSON.stringify(cost));
  * objective on the floor and left the camera pointing at the floorboards, so
  * the picture of the building was of the boards.
  */
-const face = async (tx, tz) => {
+const face = async (tx, tz, pitch = 0) => {
   await ask(
     'face the view',
-    ([x, z]) => {
+    ([x, z, tilt]) => {
       const g = window.__umbra;
       const p = g.player;
       if (!p) return;
       p.yaw = Math.atan2(-(x - p.position.x), -(z - p.position.z));
-      p.pitch = 0;
+      p.pitch = tilt;
     },
-    [tx, tz],
+    [tx, tz, pitch],
   );
 };
 
@@ -1385,9 +1572,17 @@ const view = await ask('view across the building', () => {
   const level = g.G.level;
   const player = g.player;
   const physics = g.G.physics;
+  const camera = g.G.render?.camera;
   if (!level || !player || !physics) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
+  // Every room is a candidate pair (the pre-scoring search did the same):
+  // on the seeded building no same-floor pair clears at eye height, but a
+  // cross-floor pair through the stairwell sightline does (CI
+  // 51706030108: same-floor pool -> view null). The floor filter survives
+  // only in scoring, where prop/lamp counts stay on the player's storey.
+  const floorY = player.position.y - 1.01;
+  const pool = rooms;
   const nav = level.nav;
   const walkable = (x, z) => {
     const cx = Math.floor((x - nav.origin.x) / nav.cell);
@@ -1395,28 +1590,35 @@ const view = await ask('view across the building', () => {
     if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
     return !!nav.walkable[cz * nav.width + cx];
   };
-  // Stand where the investigator can stand and where the far room is in
-  // sight: a photograph of a wall is not a photograph of the building. Every
-  // ordered room pair is tried, longest first — searching only from rooms[0]
-  // missed buildings where no spot in that room can see across, and failed
-  // the shot for a reason that was the search, not the building.
+  const eyeY = camera ? camera.position.y : player.position.y + 0.65;
+  // Every ordered room pair on this floor, longest first. A ray-clear line
+  // only guarantees a sightline, not a vista, so the candidates below are
+  // scored for what is actually in front of the camera.
   const pairs = [];
-  for (let i = 0; i < rooms.length; i++) {
-    for (let j = 0; j < rooms.length; j++) {
+  for (let i = 0; i < pool.length; i++) {
+    for (let j = 0; j < pool.length; j++) {
       if (i === j) continue;
       pairs.push({
-        here: rooms[i],
-        far: rooms[j],
-        d: Math.hypot(rooms[j].pos.x - rooms[i].pos.x, rooms[j].pos.z - rooms[i].pos.z),
+        here: pool[i],
+        far: pool[j],
+        d: Math.hypot(pool[j].pos.x - pool[i].pos.x, pool[j].pos.z - pool[i].pos.z),
       });
     }
   }
   pairs.sort((a, b) => b.d - a.d);
-  let spot = null;
-  let chosen = null;
+  const props = level.props ?? [];
+  const lamps = level.practicals ?? [];
+  let best = null;
+  let tested = 0;
+  // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
+  // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
+  // at the floorboards between stacked rooms); reject it before scoring.
   for (const pair of pairs) {
-    if (spot) break;
-    for (let i = 0; i < 24 && !spot; i++) {
+    // A vista needs real distance: under 6 m the "far" room is the next
+    // room over (or a stacked room), and the pitch maths degenerates to
+    // a floor close-up (CI 51713612980: d=1, pitch -1.06).
+    if (pair.d < 6) continue;
+    for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const x = pair.here.pos.x + Math.sin(a) * 1.6;
       const z = pair.here.pos.z + Math.cos(a) * 1.6;
@@ -1427,19 +1629,112 @@ const view = await ask('view across the building', () => {
         { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
       );
       if (reach < gap - 0.4) continue;
-      spot = { x, z };
-      chosen = pair;
+      tested += 1;
+      const dx = pair.far.pos.x - x;
+      const dz = pair.far.pos.z - z;
+      const len = Math.hypot(dx, dz) || 1;
+      const fx = dx / len;
+      const fz = dz / len;
+      // Props on this storey inside the horizontal cone (about 30 degrees
+      // off the axis, inside the 52 degree half field) and within 14 m.
+      let inView = 0;
+      for (const prop of props) {
+        if (Math.abs(prop.pos.y - floorY) > 1.2) continue;
+        const px = prop.pos.x - x;
+        const pz = prop.pos.z - z;
+        const pd = Math.hypot(px, pz);
+        if (pd < 0.5 || pd > 14) continue;
+        if ((px * fx + pz * fz) / pd < 0.86) continue;
+        inView += 1;
+      }
+      // Depth: how many rooms the sight line passes through. More than the
+      // room it starts in means a doorway/threshold in the frame, not one
+      // wall of one corner.
+      const seen = new Set();
+      for (let s = 0.5; s <= len; s += 1.2) {
+        const qx = x + fx * s;
+        const qz = z + fz * s;
+        for (const r of pool) {
+          if (
+            qx >= r.rect.minX &&
+            qx <= r.rect.maxX &&
+            qz >= r.rect.minZ &&
+            qz <= r.rect.maxZ
+          ) {
+            seen.add(r.id);
+            break;
+          }
+        }
+      }
+      // A ceiling lamp on the view axis blooms over the objective line at
+      // the top of the frame; a view that keeps the axis clear of fittings
+      // keeps that line legible.
+      let lampOnAxis = 0;
+      for (const lamp of lamps) {
+        // Only this storey's fittings: ceiling height above this floor.
+        if (lamp.pos.y < floorY + 1.5 || lamp.pos.y > floorY + 3.2) continue;
+        const lx = lamp.pos.x - x;
+        const lz = lamp.pos.z - z;
+        const ld = Math.hypot(lx, lz);
+        if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
+        const along = lx * fx + lz * fz;
+        if (along <= 0) continue;
+        const side = Math.abs(lx * fz - lz * fx);
+        if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeY, ld) < 0.62) {
+          lampOnAxis += 1;
+        }
+      }
+      // The pitch at this candidate must need no clamping: pairs whose
+      // true pitch falls outside the frameable band are cross-floor
+      // artefacts (camera at the boards or the ceiling), not vistas.
+      const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
+      if (candPitch < -0.35 || candPitch > 0.25) continue;
+      // A vista crosses thresholds: the sight line must leave the start
+      // room. Same-room pairs (however long) photograph one wall.
+      if (seen.size < 2) continue;
+      const score =
+        inView * 1.0 + seen.size * 3.0 + Math.min(15, pair.d * 0.5) - lampOnAxis * 8.0;
+      if (!best || score > best.score + 1e-9) {
+        best = {
+          score,
+          x,
+          z,
+          pair,
+          inView,
+          roomsOnLine: seen.size,
+          lampOnAxis,
+          gap: len,
+        };
+      }
     }
   }
-  if (!spot) return null;
-  window.__viewSpot = { x: spot.x, z: spot.z };
-  player.placeAt({ x: spot.x, y: player.position.y, z: spot.z });
+  if (!best) return null;
+  window.__viewSpot = {
+    x: best.x,
+    z: best.z,
+    distance: best.pair.d,
+    gap: best.gap,
+    roomsOnLine: best.roomsOnLine,
+  };
+  player.placeAt({ x: best.x, y: player.position.y, z: best.z });
+  // Aim at the far room at furniture height: a slight downward tilt keeps
+  // the floor and the room's contents in frame instead of a strip of ceiling.
+  // Clamped: a cross-floor pair with a level sightline can still pitch the
+  // camera at the boards (CI 51713612980: pitch -1.06, a carpet close-up).
+  const rawPitch = Math.atan2(best.pair.far.baseY + 0.6 - eyeY, best.gap);
+  const pitch = Math.max(-0.35, Math.min(0.25, rawPitch));
   return {
-    from: chosen.here.type,
-    to: chosen.far.type,
-    distance: Math.round(chosen.d),
-    x: chosen.far.pos.x,
-    z: chosen.far.pos.z,
+    from: best.pair.here.type,
+    to: best.pair.far.type,
+    distance: Math.round(best.pair.d),
+    propsInView: best.inView,
+    roomsOnLine: best.roomsOnLine,
+    lampOnAxis: best.lampOnAxis,
+    score: Math.round(best.score * 10) / 10,
+    tested,
+    x: best.pair.far.pos.x,
+    z: best.pair.far.pos.z,
+    pitch: Math.round(pitch * 1000) / 1000,
   };
 });
 console.log('view', JSON.stringify(view));
@@ -1453,12 +1748,77 @@ await subject(
     if (!window.__viewSpot) {
       return 'no walkable spot with a clear line across the building';
     }
+    // A spot is not a vista: the chosen line must actually cross the
+    // building (CI 51713612980 chose a 1 m stacked pair and photographed
+    // carpet). Require real distance and either depth or length.
+    const vs = window.__viewSpot;
+    // Mesh proof: doors are visual-only (no collider), so the physics
+    // sightline can be "clear" straight into a closed door mesh (CI
+    // 51733339571: wall and closed door 4-5 m ahead). Cast the real
+    // centre ray through the rendered meshes and require it to travel
+    // most of the chosen gap. three is reached via an existing object's
+    // constructor chain (the page exposes no THREE global).
+    const cam2 = window.__umbra?.G?.render?.camera;
+    const scene2 = window.__umbra?.G?.render?.scene;
+    let meshReach = null;
+    let meshHit = null;
+    if (cam2 && scene2) {
+      try {
+        const Raycaster =
+          cam2.raycaster?.constructor ?? scene2.children[0]?.raycaster?.constructor;
+        if (Raycaster) {
+          cam2.updateMatrixWorld(true);
+          const rc = new Raycaster();
+          const fwd = cam2.getWorldDirection(new cam2.position.constructor());
+          rc.set(cam2.position, fwd);
+          rc.far = 40;
+          const hits = rc.intersectObjects(scene2.children, true);
+          const first = hits.find(
+            (h) => h.object?.isMesh && h.object?.visible !== false,
+          );
+          if (first) {
+            meshReach = Math.round(first.distance * 10) / 10;
+            meshHit = first.object.name || first.object.type || 'mesh';
+          } else {
+            meshReach = 40;
+          }
+        }
+      } catch {
+        meshReach = null;
+      }
+    }
+    if (
+      meshReach !== null &&
+      vs.gap > 0 &&
+      meshReach < Math.min(vs.gap * 0.6, vs.gap - 1)
+    ) {
+      return (
+        'the centre ray stops at ' +
+        meshReach +
+        ' m (' +
+        meshHit +
+        ') of a ' +
+        Math.round(vs.gap * 10) / 10 +
+        ' m view — the picture would be that wall, not the building'
+      );
+    }
+    if (!(vs.distance >= 6 && (vs.roomsOnLine >= 2 || vs.gap >= 8))) {
+      return (
+        'the spot is not a view across the building (distance ' +
+        vs.distance +
+        ' m, gap ' +
+        Math.round(vs.gap * 10) / 10 +
+        ' m, rooms on line ' +
+        vs.roomsOnLine +
+        ')'
+      );
+    }
     return true;
   },
   30_000,
 );
 if (view) {
-  await face(view.x, view.z);
+  await face(view.x, view.z, view.pitch ?? 0);
   await wait(4000);
 }
 await shot('across-the-building');
@@ -1534,6 +1894,13 @@ const ghost = await ask('ghost placement', () => {
   // above the floor. Aim at that floating body and step back, so the tallest
   // roster silhouette clears the objective above and the toolbelt below.
   const aimY = floorY + 1.9;
+  // Ceiling-lamp shades hang at about the held ghost's crown height, so a
+  // hold spot on top of a fixture puts the lamp on the ghost's head. Keep the
+  // whole search clear of every ceiling lamp in the building, in XZ.
+  const LAMP_CLEARANCE = 1.5;
+  const lamps = (level.props ?? []).filter((p) => p.kind === 'ceiling_lamp');
+  const clearOfLamps = (x, z) =>
+    lamps.every((l) => Math.hypot(l.pos.x - x, l.pos.z - z) >= LAMP_CLEARANCE);
   let spot = null;
   for (const r of [2.6, 3.0, 3.4, 2.2, 1.8]) {
     for (let i = 0; i < 24 && !spot; i++) {
@@ -1541,6 +1908,8 @@ const ghost = await ask('ghost placement', () => {
       const x = px - Math.sin(a) * r;
       const z = pz - Math.cos(a) * r;
       if (!walkable(x, z)) continue;
+      // The shade must never intersect the ghost: reject a spot under a lamp.
+      if (!clearOfLamps(x, z)) continue;
       // The ghost has to be in sight from the investigator, or the picture is
       // of a wall.
       const reach = physics.firstHitDistance(
@@ -1873,9 +2242,89 @@ await shot('room');
  * room fails here by name.
  */
 await ensurePointerLock('14-dark-room');
+// Stage the bots out of the room for the dark pair: the torch-off mean
+// must measure the room's darkness, not teammates wandering through the
+// frame (CI 51713612980 measured 14.5 with a bot torch cone on the left
+// edge). One teleport is not enough — behaviour.update rewrites pos from
+// its wander target every tick, so the hold repeats like the ghost hold
+// (16 ms interval) for the length of the pair and is cleared after.
+await ask('stage bots out for the dark pair', () => {
+  const g = window.__umbra;
+  const bots = g?.G?.bots ?? [];
+  const van = g?.G?.level?.vanSpawn;
+  if (!van || bots.length === 0) return { moved: 0 };
+  window.__darkPairBotHome = bots.map((b) => ({
+    x: b.state.pos.x,
+    y: b.state.pos.y,
+    z: b.state.pos.z,
+  }));
+  const hold = () => {
+    const live = window.__umbra?.G?.bots ?? [];
+    live.forEach((b, i) => {
+      b.state.pos.x = van.x + (i - 1) * 1.2;
+      b.state.pos.y = van.y;
+      b.state.pos.z = van.z + 2;
+    });
+  };
+  hold();
+  window.__darkPairBotHold = window.setInterval(hold, 16);
+  return { moved: bots.length };
+});
 const litLuma = await frameLuma('12-room torch-on', lastCapture);
 await setTorch(false);
 await wait(4000);
+// Darkness diagnostics: the torch-off mean has moved 9.52 -> 24.04 across
+// rounds with the same seed while the grade code is untouched, so measure
+// what is actually lighting the frame before changing any calibration.
+const darkDiag = await ask('darkness diagnostics', () => {
+  const g = window.__umbra;
+  const scene = g?.G?.render?.scene;
+  const cam = g?.G?.render?.camera;
+  if (!scene || !cam) return null;
+  let hemi = null;
+  let practicalsLit = 0;
+  let practicalsTotal = 0;
+  let moon = null;
+  scene.traverse((o) => {
+    if (o.name === 'level:hemi') hemi = o.intensity;
+    if (o.name === 'level:moon') moon = o.intensity;
+    if (o.name.startsWith('level:practical:')) {
+      practicalsTotal += 1;
+      if (o.visible && o.intensity > 0.01) practicalsLit += 1;
+    }
+  });
+  const bots = (g?.G?.bots ?? []).map((b) => ({
+    d:
+      Math.round(
+        Math.hypot(b.state.pos.x - cam.position.x, b.state.pos.z - cam.position.z) * 10,
+      ) / 10,
+    on: b.state.flashlightOn === true,
+  }));
+  // Every visible light, so the residue can be named rather than guessed
+  // (round-9: moon/hemi/practicals all graded, frame still at 28).
+  const allLights = [];
+  scene.traverse((o) => {
+    if (!o.isLight || !o.visible || !(o.intensity > 0.001)) return;
+    const p = o.getWorldPosition(new o.position.constructor());
+    allLights.push({
+      name: o.name || o.type,
+      i: Math.round(o.intensity * 1000) / 1000,
+      d: Math.round(Math.hypot(p.x - cam.position.x, p.z - cam.position.z) * 10) / 10,
+    });
+  });
+  allLights.sort((a, b) => b.i - a.i);
+  return {
+    hemi,
+    moon,
+    practicalsLit,
+    practicalsTotal,
+    playerTorch: g?.player?.flashlightOn === true,
+    env: scene.environmentIntensity ?? null,
+    bots,
+    lights: allLights.slice(0, 12),
+  };
+});
+console.log('dark diag', JSON.stringify(darkDiag));
 await shot('dark-room', 14);
 const darkLuma = await frameLuma('14-dark-room torch-off', lastCapture);
 if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
@@ -1910,6 +2359,22 @@ if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
   missingSubjects.push(said);
   note(said);
 }
+await ask('restore bots after the dark pair', () => {
+  if (window.__darkPairBotHold) window.clearInterval(window.__darkPairBotHold);
+  window.__darkPairBotHold = null;
+  const g = window.__umbra;
+  const bots = g?.G?.bots ?? [];
+  const home = window.__darkPairBotHome ?? [];
+  bots.forEach((b, i) => {
+    const h = home[i];
+    if (!h) return;
+    b.state.pos.x = h.x;
+    b.state.pos.y = h.y;
+    b.state.pos.z = h.z;
+  });
+  window.__darkPairBotHome = null;
+  return true;
+});
 await setTorch(true);
 
 /**
@@ -1971,10 +2436,14 @@ const vanView = await ask('the van outside the front door', () => {
   // In front of the van's nose, where it faces away from the house.
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
-  const aimY = baseY + 1.15;
+  // Three-quarter view off the nose, aimed low enough to keep the wheels and
+  // the gravel pad in frame: head-on at 6 m flattened the van into a slab and
+  // hid its wheels behind the bumper. Positive offsets stand on the sliding-door
+  // side (+X in van local space).
+  const aimY = baseY + 0.95;
   let spot = null;
-  const offsets = [0.45, -0.45, 0.8, -0.8, 0.15, -0.15, 0];
-  const radii = [6.2, 5.4, 7.2, 8.2];
+  const offsets = [0.62, -0.62, 0.72, -0.72, 0.52, -0.52, 0.42, -0.42];
+  const radii = [7.2, 6.6, 7.8, 8.4, 6.0];
   for (const radius of radii) {
     if (spot) break;
     for (const off of offsets) {
@@ -2125,13 +2594,18 @@ const evidenceSpot = await ask('stage the witness candle', () => {
 console.log('evidence', JSON.stringify(evidenceSpot));
 await ensurePointerLock('16-evidence-world');
 // Crouch lowers the eye from 1.66 m to 1.01 m so the floor candle reads.
-const crouched = await page.keyboard
-  .down('KeyC')
-  .then(() => true)
-  .catch((err) => {
-    note('could not hold KeyC for 16-evidence-world: ' + String(err).split('\n')[0]);
-    return false;
-  });
+// The key is held through the game's own key set (the same state a real
+// KeyC hold produces, reached without depending on Playwright holding a
+// key across a 1fps renderer for two minutes — CI 51733339571 timed out
+// at 120s with the keyboard hold in place).
+const crouched = await ask('hold crouch for 16-evidence-world', () => {
+  const ctrl = window.__umbra?.player;
+  const input = ctrl?.input;
+  if (!ctrl || !input?.keys) return false;
+  input.keys.add('KeyC');
+  ctrl.crouch = true;
+  return input.keys.has('KeyC');
+});
 if (crouched) {
   try {
     await page.waitForFunction(
@@ -2139,15 +2613,24 @@ if (crouched) {
         const g = window.__umbra;
         const cam = g?.G?.render?.camera;
         const baseY = window.__roomSpot?.baseY;
+        // Settled = crouch held and the eye in the crouched band. The old
+        // ceiling (baseY+1.02) sat below the true settle point
+        // (crouchHeight 1.05 + eyeOffset -0.04 = +1.01, plus breath/bob
+        // sway up to ~+0.02), so it could never pass (CI 51750193241).
         return (
           g?.player?.crouch === true &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y <= baseY + 1.02
+          cam.position.y <= baseY + 1.08 &&
+          cam.position.y >= baseY + 0.92
         );
       },
       // The crouch eases over game frames on a ~1fps software renderer, so
       // the settle outlives Playwright's 30 s default (CI 51574649399).
+      // Options are the THIRD argument: as the second they became the
+      // page-function arg and the timeout silently stayed 30 s (CI
+      // 51725325056: "Timeout 30000ms" with this line in place).
+      undefined,
       { timeout: 120_000 },
     );
   } catch (err) {
@@ -2197,8 +2680,13 @@ await subject(
 await wait(2000);
 await shot('evidence-world', 16);
 if (crouched) {
+  await ask('release crouch after 16-evidence-world', () => {
+    const ctrl = window.__umbra?.player;
+    ctrl?.input?.keys?.delete('KeyC');
+    if (ctrl) ctrl.crouch = false;
+    return true;
+  });
   try {
-    await page.keyboard.up('KeyC');
     await page.waitForFunction(
       () => {
         const g = window.__umbra;
@@ -2208,9 +2696,10 @@ if (crouched) {
           g?.player?.crouch === false &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y >= baseY + 1.65
+          cam.position.y >= baseY + 1.55
         );
       },
+      undefined,
       { timeout: 120_000 },
     );
   } catch (err) {
@@ -2358,7 +2847,7 @@ try {
         waitUntil: 'domcontentloaded',
         timeout: COOP_BOOT_MS,
       });
-      await target.waitForFunction(() => window.__umbra !== undefined, {
+      await target.waitForFunction(() => window.__umbra !== undefined, undefined, {
         timeout: COOP_BOOT_MS,
       });
       return true;
