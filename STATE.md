@@ -985,3 +985,31 @@ profiling, Gameplay proximity swing).
 - Queue: relaunch killed lanes; perf shadow budget + candle pool size;
   audio death/heartbeat/spiritbox fixes; EMF screen emissive etc.;
   interior dressing depth; menu backdrop room choice.
+
+## Round 111 — PR #36 text pin fixed; grip hand re-anchored onto the barrel (2026-12-26)
+
+- Main run 51857213515 FULL GREEN incl. deploy (VERDICT PASS, 38/38
+  inspectors); live site serves `acf41ea` (deployment 8852366461,
+  asset index-DqNCxNAw.js byte-matched).
+- PR #36 run 51857786870: verify FAILED only on inspect-text — the
+  Enter-guard selector `"button, a, input, select"` (ui.ts:802) read as
+  stray English because `?.closest?.()` defeats the inspector's call
+  parser. Fixed to a plain `?.closest(...)` call (`9875992`); tsc,
+  inspect-text/ui/equipment/avatar, eslint, prettier all green locally.
+- Judge, firsthand (run 51857786870 shots, code-identical except the
+  selector chain): 17 grounded held; 16 trace faint under flashlight
+  held; 02 hint fits whole, dim text readable. GRIP REGRESSED: hand
+  floats bottom-right detached from the torch in 04/07/09/12/16/17 —
+  round-6 wrist (0.05,-0.072,0.044) sits ~13 cm off the barrel axis
+  (0,0.024,-0.02) and the sleeve is a 5 cm stub. 07 shows no
+  through-doorway depth again (shelf wall + closed-looking door).
+- Fix: grip re-anchored ON the barrel (palm under, fingers across the
+  top, thumb along the near side, forearm exiting bottom-right);
+  new contact pin in inspect-equipment — nearest grip-to-barrel vertex
+  0.0016 m (was ~0.13 m). Hotbar pin still all-clear.
+- Relaunched lanes (dressing, 07 far-room, net trust, main watcher)
+  died again on quota/ECONNRESET despite restored quota; watcher
+  verdict covered by the completed lane report. Salvage-first
+  relaunch continues one/two at a time.
+- Next: judge new PR #36 shots (grip contact in 04/12?, 07 through-view?),
+  relaunch 07 diagnosis + dressing + net trust, merge on green.
