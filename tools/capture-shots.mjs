@@ -3237,14 +3237,25 @@ try {
           const gap = Math.hypot(x - eye.x, aimY - eye.y, z - eye.z);
           const reach = physics.firstHitDistance(eye, { x, y: aimY, z });
           if (reach < gap - 0.3) continue;
-          at = { x, z, r };
+          // The guest stands on HIS floor: host py is the host's capsule
+          // centre; a nav cell on furniture height floating the guest a
+          // metre up read as standing on the furniture (CI 51790689496).
+          const roomAt = (level.rooms ?? []).find(
+            (rr) =>
+              x >= rr.rect.minX &&
+              x <= rr.rect.maxX &&
+              z >= rr.rect.minZ &&
+              z <= rr.rect.maxZ,
+          );
+          const guestY = roomAt ? (roomAt.baseY ?? 0) + 1.01 : py;
+          at = { x, z, r, y: guestY };
           break;
         }
       }
       if (!at) return { why: 'no walkable spot in front of the host camera' };
       return {
         x: at.x,
-        y: py,
+        y: at.y,
         z: at.z,
         hostX: px,
         hostY: py,
