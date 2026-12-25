@@ -1971,10 +1971,14 @@ const vanView = await ask('the van outside the front door', () => {
   // In front of the van's nose, where it faces away from the house.
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
-  const aimY = baseY + 1.15;
+  // Three-quarter view off the nose, aimed low enough to keep the wheels and
+  // the gravel pad in frame: head-on at 6 m flattened the van into a slab and
+  // hid its wheels behind the bumper. Positive offsets stand on the sliding-door
+  // side (+X in van local space).
+  const aimY = baseY + 0.95;
   let spot = null;
-  const offsets = [0.45, -0.45, 0.8, -0.8, 0.15, -0.15, 0];
-  const radii = [6.2, 5.4, 7.2, 8.2];
+  const offsets = [0.62, -0.62, 0.72, -0.72, 0.52, -0.52, 0.42, -0.42];
+  const radii = [7.2, 6.6, 7.8, 8.4, 6.0];
   for (const radius of radii) {
     if (spot) break;
     for (const off of offsets) {
