@@ -509,8 +509,10 @@
         #lobby .picks .pick {
           padding: 3px 8px;
           line-height: 1.3;
-          font-size: 10px;
-          letter-spacing: 0.04em;
+          /* 9px: "Find the keys, escape" measured 151px in a 148px pill
+             at 10px (CI 51790689496) — the widest label must fit whole. */
+          font-size: 9px;
+          letter-spacing: 0.02em;
         }
         /* Objective pills in two columns at 720p: seven single-column
            rows overflow the scroll fold even compacted (CI
