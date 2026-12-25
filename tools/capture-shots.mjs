@@ -999,127 +999,143 @@ await diagnoseScreen('lobby', 'lobby', 'btn-start');
 await overlayToast('02-lobby');
 
 /**
- * The lobby's objective select, with its label whole.
+ * The lobby's contract pickers.
  *
- * The studio's notes say the label is truncated, so the capture measures it
- * and says how much of it is missing, and then widens the select for the
- * picture: a shot of a label the player cannot read is a shot of the defect
- * and not of the game. The panel is widened by as much as the select is, so
- * the widened select still sits inside the panel, and both are put back
- * afterwards so the rest of the lobby is the lobby the player gets.
+ * The location pills are an even two-column grid, and the objective pills
+ * are the real control: the select behind them is a 1px value holder for
+ * lobby-refresh and e2e selectOption, so measuring it says nothing. Measure
+ * every objective pill's own box and require its label to fit
+ * (scrollWidth <= clientWidth, scrollHeight <= clientHeight) inside the panel.
  */
-const lobbySelect = await ask('the lobby objective select', () => {
-  const el = document.getElementById('lobby-objective');
-  if (!el) return null;
-  const style = window.getComputedStyle(el);
-  const panel = el.closest('.panel');
-  const section = el.closest('section');
-  const grid = section ? section.parentElement : null;
-  // A select does not lay its options out, so the label is measured with a
-  // canvas in the select's own font.
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const font =
-    (style.fontStyle || 'normal') +
-    ' ' +
-    (style.fontWeight || '400') +
-    ' ' +
-    (style.fontSize || '16px') +
-    ' ' +
-    (style.fontFamily || 'sans-serif');
-  const widthOf = (text) => {
-    if (!ctx || !text) return 0;
-    ctx.font = font;
-    return Math.ceil(ctx.measureText(text).width);
+const lobbyPicks = await ask('the lobby picker pills', () => {
+  const pillBoxes = (id) => {
+    const group = document.getElementById(id);
+    if (!group) return null;
+    const panel = group.closest('.panel');
+    const pb = panel ? panel.getBoundingClientRect() : null;
+    const pills = [...group.querySelectorAll('.pick')].map((pill) => {
+      const r = pill.getBoundingClientRect();
+      return {
+        text: (pill.textContent ?? '').trim(),
+        width: Math.round(r.width),
+        scrollWidth: pill.scrollWidth,
+        clientWidth: pill.clientWidth,
+        scrollHeight: pill.scrollHeight,
+        clientHeight: pill.clientHeight,
+        inPanel: pb
+          ? r.left >= pb.left - 1 &&
+            r.right <= pb.right + 1 &&
+            r.top >= pb.top - 1 &&
+            r.bottom <= pb.bottom + 1
+          : false,
+      };
+    });
+    const style = window.getComputedStyle(group);
+    return {
+      display: style.display,
+      columns:
+        style.gridTemplateColumns === 'none'
+          ? 0
+          : style.gridTemplateColumns.split(/\s+/).filter(Boolean).length,
+      pills,
+    };
   };
-  let widest = '';
-  let widestWidth = 0;
-  for (const option of el.options) {
-    const text = option.textContent.trim();
-    const w = widthOf(text);
-    if (w > widestWidth) {
-      widestWidth = w;
-      widest = text;
-    }
-  }
-  const selected = el.options[el.selectedIndex];
-  const text = selected ? selected.textContent.trim() : '';
-  const box = el.getBoundingClientRect();
-  // The room the arrow and the padding take in the select.
-  const chrome = 40;
-  const needed = Math.ceil(widestWidth + chrome);
-  const panelBox = panel ? panel.getBoundingClientRect() : null;
-  const gridStyle = grid ? window.getComputedStyle(grid) : null;
-  const column =
-    grid && gridStyle
-      ? (grid.clientWidth - parseFloat(gridStyle.columnGap || '0')) / 2
-      : box.width;
-  const overflow = Math.max(0, needed - column);
-  // The panel grows by twice the overflow, because the two columns of the
-  // lobby grow by half of it each.
-  const grown = panelBox
-    ? Math.min(
-        Math.round(panelBox.width + overflow * 2),
-        Math.round(window.innerWidth * 0.93),
-      )
-    : 0;
-  const inline = el.style.width;
-  const panelInline = panel ? panel.style.width : '';
-  const gridInline = grid ? grid.style.gridTemplateColumns : '';
-  if (el.style) el.style.width = needed + 'px';
-  if (panel && grown > panelBox.width) panel.style.width = grown + 'px';
+  const objectiveSelect = document.getElementById('lobby-objective');
+  const selectStyle = objectiveSelect ? window.getComputedStyle(objectiveSelect) : null;
   return {
-    label: text,
-    widest,
-    width: Math.round(box.width),
-    column: Math.round(column),
-    needed: Math.round(needed),
-    truncated: needed > column + 1,
-    inline,
-    panelInline,
-    gridInline,
-    grown,
+    objective: pillBoxes('lobby-objective-picks'),
+    map: pillBoxes('lobby-map-picks'),
+    mapCount: document.getElementById('lobby-map')?.options.length ?? 0,
+    selectActionable:
+      !!selectStyle &&
+      selectStyle.display !== 'none' &&
+      selectStyle.visibility !== 'hidden',
   };
 });
-console.log('lobby select', JSON.stringify(lobbySelect));
-if (lobbySelect?.truncated) {
-  note(
-    'the lobby objective select truncates its label: ' +
-      lobbySelect.needed +
-      ' px of select is needed and the lobby gives it ' +
-      lobbySelect.column +
-      ' px ("' +
-      lobbySelect.label +
-      '")',
-  );
+console.log('lobby picks', JSON.stringify(lobbyPicks));
+const lobbyFail = (why) => {
+  const said = '02-lobby: ' + why;
+  missingSubjects.push(said);
+  note(said);
+};
+if (!lobbyPicks) {
+  lobbyFail('the lobby picker pills could not be measured');
+} else {
+  const { objective, map } = lobbyPicks;
+  if (!objective || objective.pills.length === 0) {
+    lobbyFail('there are no objective pills to measure');
+  } else {
+    const clipped = objective.pills.filter(
+      (p) =>
+        !p.inPanel ||
+        p.width <= 0 ||
+        p.scrollWidth > p.clientWidth + 1 ||
+        p.scrollHeight > p.clientHeight + 1,
+    );
+    if (clipped.length > 0) {
+      lobbyFail(
+        'the objective pill labels are clipped: ' +
+          clipped
+            .map(
+              (p) =>
+                '"' +
+                p.text +
+                '" ' +
+                p.scrollWidth +
+                'x' +
+                p.scrollHeight +
+                ' in ' +
+                p.clientWidth +
+                'x' +
+                p.clientHeight +
+                (p.inPanel ? '' : ' (outside the panel)'),
+            )
+            .join(', '),
+      );
+    }
+  }
+  if (!lobbyPicks.selectActionable) {
+    lobbyFail('the hidden objective select is not actionable');
+  }
+  if (!map || map.pills.length === 0) {
+    lobbyFail('there are no location pills');
+  } else {
+    const widths = map.pills.map((p) => p.width);
+    const evenWidth = Math.max(...widths) - Math.min(...widths) <= 1;
+    if (
+      map.display !== 'grid' ||
+      map.columns !== 2 ||
+      map.pills.length !== lobbyPicks.mapCount ||
+      !evenWidth
+    ) {
+      lobbyFail(
+        'the location pills are not an even two-column grid: display ' +
+          map.display +
+          ', columns ' +
+          map.columns +
+          ', pills ' +
+          map.pills.length +
+          '/' +
+          lobbyPicks.mapCount +
+          ', widths ' +
+          widths.join('+'),
+      );
+    }
+  }
 }
 await shot('lobby');
-if (lobbySelect) {
-  // The lobby goes back to the shape the player gets.
-  await ask(
-    'put the lobby select back',
-    (back) => {
-      const el = document.getElementById('lobby-objective');
-      if (el) el.style.width = back.inline;
-      const panel = el ? el.closest('.panel') : null;
-      if (panel) panel.style.width = back.panelInline;
-      const section = el ? el.closest('section') : null;
-      const grid = section ? section.parentElement : null;
-      if (grid) grid.style.gridTemplateColumns = back.gridInline;
-      return true;
-    },
-    {
-      inline: lobbySelect.inline,
-      panelInline: lobbySelect.panelInline,
-      gridInline: lobbySelect.gridInline,
-    },
-  );
-}
 
 await diagnose('before the shop');
 await click('#btn-shop');
 await wait(1500);
 await diagnose('after the shop');
+/**
+ * The shop's whole catalogue is either inside the frame or reachable by a
+ * scroll that says so. The 13 cards cannot all fit at 720p with their full
+ * descriptions (five rows of ~181-228 px in a 418 px body), so the expected
+ * second state is the cue: a sticky `::after` naming the scroll, and every
+ * card able to be scrolled wholly into the body.
+ */
 await subject(
   '03-shop',
   'the truck shop',
@@ -1129,7 +1145,62 @@ await subject(
     if (!shop.classList.contains('active')) return 'the shop did not open';
     const grid = document.getElementById('shop-grid');
     if (!grid) return 'the shop has no #shop-grid';
-    if (grid.children.length === 0) return 'the shop has nothing in it';
+    const cards = [...grid.children];
+    if (cards.length === 0) return 'the shop has nothing in it';
+    const total = window.__umbra?.G?.toolCatalogue?.length ?? cards.length;
+    if (cards.length !== total) {
+      return 'the shop lists ' + cards.length + ' of ' + total + ' tools';
+    }
+    const scroller = grid.closest('.panel-scroll');
+    if (!scroller) return 'the shop catalogue has no scroll body';
+    const fits = scroller.scrollHeight <= scroller.clientHeight + 1;
+    const sc = scroller.getBoundingClientRect();
+    if (fits) {
+      const clipped = cards.filter((card) => {
+        const r = card.getBoundingClientRect();
+        return (
+          r.top < sc.top - 1 ||
+          r.bottom > sc.bottom + 1 ||
+          r.left < sc.left - 1 ||
+          r.right > sc.right + 1
+        );
+      });
+      if (clipped.length > 0) {
+        return (
+          'all ' + total + ' tools fit yet ' + clipped.length + ' card(s) are clipped'
+        );
+      }
+      return true;
+    }
+    const cue = window.getComputedStyle(scroller, '::after');
+    const cueText = (cue.content || '').replace(/^"|"$/g, '').trim();
+    if (!cueText || cue.position !== 'sticky') {
+      return 'the shop scrolls with no scroll cue';
+    }
+    if (Number(cue.opacity) < 0.5 || parseFloat(cue.height) <= 0) {
+      return 'the shop scroll cue is not visible';
+    }
+    const wasTop = scroller.scrollTop;
+    const maxTop = scroller.scrollHeight - scroller.clientHeight;
+    const unreachable = [];
+    for (const card of cards) {
+      const top = card.getBoundingClientRect().top - sc.top + scroller.scrollTop;
+      scroller.scrollTop = Math.max(0, Math.min(top, maxTop));
+      const c = card.getBoundingClientRect();
+      const box = scroller.getBoundingClientRect();
+      if (c.top < box.top - 1 || c.bottom > box.bottom + 1) {
+        unreachable.push((card.querySelector('.nm')?.textContent ?? '').trim());
+      }
+    }
+    scroller.scrollTop = wasTop;
+    if (unreachable.length > 0) {
+      return (
+        'the shop scroll cannot show ' +
+        unreachable.length +
+        ' tool(s): ' +
+        unreachable.join(', ')
+      );
+    }
     return true;
   },
   30_000,
