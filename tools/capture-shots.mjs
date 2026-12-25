@@ -1782,8 +1782,43 @@ await subject(
     }
     // A spot is not a vista: the chosen line must actually cross the
     // building (CI 51713612980 chose a 1 m stacked pair and photographed
-    // carpet). Require real distance and either depth or length.
+    // carpet). Require real distance and either depth or length. The mesh
+    // ray below is the real proof: it must travel most of the gap through
+    // rendered geometry (doors are visual-only, so physics rays lie).
     const vs = window.__viewSpot;
+    {
+      const cam3 = window.__umbra?.G?.render?.camera;
+      const scene3 = window.__umbra?.G?.render?.scene;
+      if (cam3 && scene3) {
+        try {
+          const Raycaster3 =
+            cam3.raycaster?.constructor ?? scene3.children[0]?.raycaster?.constructor;
+          if (Raycaster3) {
+            cam3.updateMatrixWorld(true);
+            const rc3 = new Raycaster3();
+            const fwd3 = cam3.getWorldDirection(new cam3.position.constructor());
+            rc3.set(cam3.position, fwd3);
+            rc3.far = 40;
+            const hits3 = rc3.intersectObjects(scene3.children, true);
+            const first3 = hits3.find(
+              (h) => h.object?.isMesh && h.object?.visible !== false,
+            );
+            const reach3 = first3 ? first3.distance : 40;
+            if (vs.gap > 0 && reach3 < Math.min(vs.gap * 0.6, vs.gap - 1)) {
+              return (
+                'the centre ray stops at ' +
+                Math.round(reach3 * 10) / 10 +
+                ' m of a ' +
+                Math.round(vs.gap * 10) / 10 +
+                ' m view — that wall is the picture, not the building'
+              );
+            }
+          }
+        } catch {
+          /* mesh proof unavailable: the numeric vista rules still apply */
+        }
+      }
+    }
     // Mesh proof: doors are visual-only (no collider), so the physics
     // sightline can be "clear" straight into a closed door mesh (CI
     // 51733339571: wall and closed door 4-5 m ahead). Cast the real
