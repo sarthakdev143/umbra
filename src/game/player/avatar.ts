@@ -981,6 +981,11 @@ export class RemoteAvatar {
     this.carrying = id;
     if (id === 'flashlight' || id === 'uv') {
       this.setBakedTorchVisible(true);
+      // The UV torch was pixel-identical to the flashlight for partners
+      // (same geometry, same amber lens) — actively misleading in co-op.
+      // Lens hue follows the tool: violet for UV, amber for flashlight.
+      this.torchLens.emissive.setHex(id === 'uv' ? 0x8a4dff : 0xffcf86);
+      this.torchLens.color.setHex(id === 'uv' ? 0x1c1030 : 0x241c10);
       return;
     }
     this.setBakedTorchVisible(false);
