@@ -103,6 +103,12 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     // rides the group, so bob/sway carry hand and tool together.
     const grip = new THREE.Group();
     grip.name = 'held:grip';
+    // Outboard + down from the tool axis: centred on the axis the barrel
+    // hides the hand completely and only the palm's underside pokes out
+    // as a pale blob (judge round 5, shot 04). Offset so fingers wrap
+    // the near side visibly; still inside the hotbar keep-clear box.
+    grip.position.set(0.02, -0.012, 0.008);
+    grip.rotation.z = -0.2;
     // A short cuff where the wrist leaves the frame: long enough to read
     // as a sleeve, short enough to stay inside the viewmodel's keep-clear
     // box above the hotbar (the pin measures every vertex).
