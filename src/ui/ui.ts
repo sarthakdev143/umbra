@@ -799,7 +799,7 @@ export class UIController {
       if (
         e.code === 'Enter' &&
         this.isVisible('journal') &&
-        !(e.target as HTMLElement | null)?.closest?.('button, a, input, select')
+        !(e.target as HTMLElement | null)?.closest('button, a, input, select')
       )
         this.hideJournal();
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
