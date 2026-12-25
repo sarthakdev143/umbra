@@ -205,7 +205,7 @@ const ROAM_CENTRE_ALPHA = 0.5;
 const HUNT_CENTRE_ALPHA = 0.85;
 
 /** Eye brightness multiplier relative to roam at full hunt. */
-const HUNT_EYE_GAIN = 2.6;
+const HUNT_EYE_GAIN = 1.8;
 
 /** Shoulder band width and bolster, sleeve and hand radii (× bulk). */
 const SHOULDER_BOLSTER = 0.08;
