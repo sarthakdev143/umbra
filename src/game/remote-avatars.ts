@@ -12,6 +12,7 @@
 import type { Scene } from 'three';
 import type { RemotePose } from './session';
 import { RemoteAvatar } from './player/avatar';
+import { PLAYER_FOOT_OFFSET } from './player/controller';
 import { t } from './text';
 
 /** The host state the remote avatar beat reads and writes. */
@@ -50,7 +51,12 @@ export function updateRemoteAvatars(view: RemoteAvatarsView, dt: number): void {
     if (id === selfId) continue;
     const a = ensureAvatar(view, id);
     const p = poses[id] as RemotePose;
-    a.setTarget(p.x, p.y, p.z, p.yaw);
+    // Poses carry the capsule CENTRE (floor+PLAYER_FOOT_OFFSET); the
+    // avatar group origin sits on the floor, so convert here at the
+    // pose boundary or every remote investigator floats ~1 m (CI
+    // 51799617571 shot 17: head clipped by the frame, feet at shin
+    // height of the host view).
+    a.setTarget(p.x, p.y - PLAYER_FOOT_OFFSET, p.z, p.yaw);
     a.setCrouch(p.crouch);
     a.setDead(p.dead);
     a.setPitch(p.pitch);
