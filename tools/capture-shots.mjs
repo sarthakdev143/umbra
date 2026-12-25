@@ -2479,6 +2479,21 @@ const vanView = await ask('the van outside the front door', () => {
         { x: target.x, y: aimY, z: target.z },
       );
       if (reach < gap - 3.0) continue;
+      // No tree trunk crossing the van: reject spots whose sightline
+      // passes within 1.2 m of a trunk (judge round 2: trunk parked on
+      // the van's nose in shot 15). Trunks are the tall thin wood parts;
+      // approximated by checking level.props for tree kinds near the line.
+      const nearTree = (level.props ?? []).some((p) => {
+        if (!/tree|trunk/i.test(p.kind ?? p.name ?? '')) return false;
+        const px3 = p.pos.x - x;
+        const pz3 = p.pos.z - z;
+        const along3 = (px3 * (target.x - x) + pz3 * (target.z - z)) / (gap || 1);
+        if (along3 < 0.5 || along3 > gap - 0.5) return false;
+        const side3 =
+          Math.abs(px3 * (target.z - z) - pz3 * (target.x - x)) / (gap || 1);
+        return side3 < 1.2;
+      });
+      if (nearTree) continue;
       spot = { x, z, gap };
     }
   }
