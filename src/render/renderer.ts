@@ -156,10 +156,13 @@ export const TORCH_OFF_AMBIENT_SCALE = 0.04;
 /**
  * Torch-off grades for the level's own lights (measured on CI capture
  * 51483017334: hemi-only grading left mean luma 32 vs 39 torch-on).
- * Moonlight through glass survives at a quarter; room practicals and the
- * flicker/TV points drop to 0.12 — dim hall glow, never a reading light.
+ * Moonlight through glass survives at 0.08 (re-derived CI 51747856732:
+ * at the low profile shadows are off, so graded intensity is the only
+ * occlusion the moon gets indoors; 0.25 left the torch-off room at
+ * mean 28/255 vs the <=12 gate); room practicals and the flicker/TV
+ * points drop to 0.05 — ember glow, never a reading light.
  */
-export const TORCH_OFF_MOON_SCALE = 0.25;
+export const TORCH_OFF_MOON_SCALE = 0.08;
 export const TORCH_OFF_PRACTICAL_SCALE = 0.05;
 
 /**

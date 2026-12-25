@@ -1071,6 +1071,9 @@ function buildLightRig(
     const inwardZ = run.axis === 'x' ? Math.sign(centre.z - z) || 1 : 0;
     const beam = new THREE.SpotLight(0x9fb8e0, 1.6, 15, 0.7, 0.75, 1.2);
     beam.name = `level:moonbeam:${i}`;
+    // Stamped so setTorchLit grading reaches it (unstamped lights are
+    // skipped by the grader and stay at full strength torch-off).
+    beam.userData.authoredIntensity = 1.6;
     beam.position.set(
       x + inward * 0.9,
       run.baseY + opening.sill + opening.height,

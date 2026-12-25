@@ -2598,11 +2598,16 @@ if (crouched) {
         const g = window.__umbra;
         const cam = g?.G?.render?.camera;
         const baseY = window.__roomSpot?.baseY;
+        // Settled = crouch held and the eye in the crouched band. The old
+        // ceiling (baseY+1.02) sat below the true settle point
+        // (crouchHeight 1.05 + eyeOffset -0.04 = +1.01, plus breath/bob
+        // sway up to ~+0.02), so it could never pass (CI 51750193241).
         return (
           g?.player?.crouch === true &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y <= baseY + 1.02
+          cam.position.y <= baseY + 1.08 &&
+          cam.position.y >= baseY + 0.92
         );
       },
       // The crouch eases over game frames on a ~1fps software renderer, so
@@ -2676,7 +2681,7 @@ if (crouched) {
           g?.player?.crouch === false &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y >= baseY + 1.65
+          cam.position.y >= baseY + 1.55
         );
       },
       undefined,
