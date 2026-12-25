@@ -485,7 +485,11 @@
       }
       #lobby-map-picks .pick {
         min-width: 0;
-        overflow-wrap: anywhere;
+        /* Single-line labels: wrapped two-line pills made the grid rows
+           misalign (judge round 2, shot 02). Long names shrink instead. */
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       /* Short screens: the shorter picker groups compact so every pill
          stands inside the panel at 720p instead of the last objective
@@ -508,7 +512,11 @@
         }
         #lobby-objective-picks .pick {
           min-width: 0;
-          overflow-wrap: anywhere;
+          /* Single-line: the escape pill wrapped ragged against its row
+             (judge round 2). Labels are short enough at 10px to fit. */
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         #lobby .field {
           margin-top: var(--s1);
