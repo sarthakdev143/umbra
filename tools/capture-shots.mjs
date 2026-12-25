@@ -797,7 +797,7 @@ const MENU_HERO_POSE = {
   y: 1.7,
   z: -5,
   yaw: (-98 * Math.PI) / 180,
-  pitch: (15 * Math.PI) / 180,
+  pitch: (11 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
