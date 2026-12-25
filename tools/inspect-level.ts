@@ -10,6 +10,9 @@ import type { DoorDef, MapSpec } from '../src/game/data/schema.js';
 import { buildProp } from '../src/game/level/props.js';
 import { MAP_SPECS } from '../src/game/data/maps.js';
 import { CELL, FLOOR_HEIGHT, WALL_THICKNESS } from '../src/game/level/rooms.js';
+import { SLOT_SPECS } from '../src/game/level/materials.js';
+import { readFileSync } from 'node:fs';
+import { repoPath } from './repo-root.js';
 
 const failures: string[] = [];
 
@@ -1221,6 +1224,48 @@ if (!spawnRoom) {
       2,
     ),
   );
+
+  // Interior studio pass (CTO round): the ceiling repeat must stay tight
+  // enough that no single stain reads as mould, plaster relief must not
+  // out-shout the albedo, and dark metal must stay readable in torchlight.
+  {
+    const ceil = SLOT_SPECS.ceiling;
+    const wall = SLOT_SPECS.wall;
+    const md = SLOT_SPECS.metalDark;
+    const lum = (hex: number): number => {
+      const r = ((hex >> 16) & 255) / 255;
+      const g = ((hex >> 8) & 255) / 255;
+      const b = (hex & 255) / 255;
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    check(
+      'ceiling texture tiles tight, plaster relief quiet, dark metal readable',
+      ceil.tile >= 1.2 &&
+        ceil.tile <= 1.6 &&
+        ceil.normalScale <= 0.25 &&
+        wall.normalScale <= 0.3 &&
+        lum(md.color) >= 0.3,
+      'ceiling tile ' +
+        ceil.tile +
+        ' normal ' +
+        ceil.normalScale +
+        ', wall normal ' +
+        wall.normalScale +
+        ', metalDark lum ' +
+        lum(md.color).toFixed(3),
+    );
+    const src = readFileSync(
+      repoPath('src', 'game', 'level', 'materials.ts'),
+      'utf8',
+    ).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    check(
+      'material values are the pinned ones (source)',
+      src.includes('tile: 1.4') &&
+        src.includes('normalScale: 0.18') &&
+        src.includes('0x565e66'),
+      'source pin',
+    );
+  }
 
   if (failures.length > 0) {
     console.error(failures.length + ' level check(s) failed.');
