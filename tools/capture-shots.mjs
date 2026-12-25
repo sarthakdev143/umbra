@@ -1664,6 +1664,19 @@ const view = await ask('view across the building', () => {
           return side <= 0.35;
         });
         if (gated && !throughDoor) continue;
+        // Fallback-pass preference (not a gate): any door the wider line
+        // passes near, anywhere along it. The shot that lost its vista
+        // (CI 51829413611) kept a closed door centre-frame because the
+        // fallback line's door sat past the opening window below.
+        const throughDoorWide = (level.doors ?? []).some((d) => {
+          if (d.open === undefined) return false;
+          const px3 = d.pos.x - x;
+          const pz3 = d.pos.z - z;
+          const along3 = (px3 * ldx + pz3 * ldz) / llen;
+          if (along3 < 0.5 || along3 > llen * 0.95) return false;
+          const side3 = Math.abs(px3 * ldz - pz3 * ldx) / llen;
+          return side3 <= 0.5;
+        });
         tested += 1;
         const dx = pair.far.pos.x - x;
         const dz = pair.far.pos.z - z;
@@ -1732,11 +1745,28 @@ const view = await ask('view across the building', () => {
         // 51825818620: "no walkable spot"), failing the whole shot.
         // Fall back to the best two-room line rather than missing.
         if (seen.size < 2) continue;
+        // A lit far room reads through the doorway; looking UP fills the
+        // frame with ceiling (the lost-vista shot pitched +0.098).
+        const farRect = pair.far.rect;
+        const farLit =
+          farRect &&
+          lamps.some(
+            (l) =>
+              l.pos.x >= farRect.minX &&
+              l.pos.x <= farRect.maxX &&
+              l.pos.z >= farRect.minZ &&
+              l.pos.z <= farRect.maxZ &&
+              l.pos.y > pair.far.baseY &&
+              l.pos.y < pair.far.baseY + 4,
+          );
         const score =
           inView * 1.0 +
           seen.size * 10.0 +
           Math.min(15, pair.d * 0.5) -
-          lampOnAxis * 8.0;
+          lampOnAxis * 8.0 +
+          (throughDoorWide ? 12 : 0) +
+          (farLit ? 4 : 0) -
+          Math.max(0, candPitch) * 18;
         if (!best || score > best.score + 1e-9) {
           best = {
             score,
@@ -1766,9 +1796,12 @@ const view = await ask('view across the building', () => {
       const px4 = d.pos.x - best.x;
       const pz4 = d.pos.z - best.z;
       const along4 = (px4 * bx + pz4 * bz) / bl;
-      if (along4 < 0.5 || along4 > bl * 0.6) continue;
+      // Match the wide preference above: open any door the chosen line
+      // passes near, wherever along the line it sits — a closed leaf
+      // centre-frame is the anti-vista (CI 51829413611 shot 07).
+      if (along4 < 0.5 || along4 > bl * 0.95) continue;
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
-      if (side4 <= 0.35 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
+      if (side4 <= 0.5 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
         window.__umbra.G.world.toggleDoor(d);
       }
     }
