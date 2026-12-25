@@ -935,3 +935,23 @@ profiling, Gameplay proximity swing).
   16 decal faint under flashlight), merge to main, continue the loop
   (interior dressing depth, avatar carried-tool readability beyond the
   baked torch, HD4000 measured fps).
+
+## Round 109 — PR #34 merged; round 5: vista settle wait, fainter trace, grip hand (2026-12-26)
+
+- Run 51839651117 FULL GREEN (VERDICT PASS 60/60); PR #34 squash-merged
+  as `d8adf31`. Post-merge main run 51844521329 in flight (watcher).
+- Judge of that run, firsthand: 16 print now dark indigo under
+  flashlight (not neon) but still crisp — off-scale 0.08 -> 0.04 in
+  round 5. 07 STILL a closed door centre-frame (pitch +0.098 again):
+  door swings take 0.75 s of game time and the software-rendered
+  capture runs game-time slow, so the shutter fired mid-swing; round 5
+  waits 5 s after opening doors and drops the along-line bound.
+  17 still grounded head-to-toe.
+- Round 5 (`feat/cto-critique-5`): cherry-picked staging/decal fixes
+  from the round-4 branch tip (never pushed there); held-grip hand
+  rebuilt as flattened palm + 3 curled finger capsules + thumb inside
+  the old envelope (was a scaled sphere reading as a pale egg in every
+  gameplay shot; hotbar keep-clear pin passes).
+- Next: judge PR #35 shots (07 door finally open?, 16 faint trace?,
+  grip hand in 04/12/14), merge, loop on (interior dressing depth,
+  HD4000 measured fps on the perf budget).
