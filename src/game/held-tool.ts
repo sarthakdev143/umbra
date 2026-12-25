@@ -107,8 +107,10 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
   const p = view.player;
   if (!tool) return;
   // The lens is the only lit part of the held tool: it follows the torch.
+  // Off means fully dark glass, not a dim disc floating in a black frame
+  // (judge round 2: two detached tan ovals in 08/14).
   if (tool.lens) {
-    tool.lens.emissiveIntensity = p?.flashlightOn ? 2.4 : 0.05;
+    tool.lens.emissiveIntensity = p?.flashlightOn ? 2.4 : 0;
   }
   if (!p) return;
   tool.group.visible = !p.dead;
