@@ -231,6 +231,13 @@ export async function buildLevel(
   if (menuLevel?.group) {
     render?.scene.remove(menuLevel.group);
   }
+  // The menu key light is scene-level (not in the menu group), so it
+  // survives the group removal above and would light the whole night
+  // through walls (CI 51764741602 diag: menu:keylight i=900 at 27 m in
+  // the torch-off kitchen). Every night passes through here, boot menu
+  // included; restoreMenuScene's removal covers only the teardown path.
+  const menuKey = render?.scene.getObjectByName('menu:keylight');
+  if (menuKey) render?.scene.remove(menuKey);
   render?.scene.add(level.group);
   view.setLevel(level);
   // The building says which night it was, and it has to be this one.

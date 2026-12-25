@@ -184,8 +184,9 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
     // (stamped authored, so torch grading restores this value, and the
     // match's own level re-authors its fill on load) and add one soft
     // warm key over the van apron. The key is scene-level, not a
-    // `level:practical:*`, so setTorchLit grading never touches it;
-    // restoreMenuScene removes it before every night.
+    // `level:practical:*`, so setTorchLit grading never touches it.
+    // Removal happens at level build (every night's funnel) and in
+    // restoreMenuScene; the boot->Play Alone path never restores first.
     const hemi = level.group.getObjectByName('level:hemi') as unknown as {
       intensity: number;
       userData: { authoredIntensity?: number };

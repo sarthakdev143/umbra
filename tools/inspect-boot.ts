@@ -5465,6 +5465,13 @@ check(
     levelBuildSrc.includes('collectLevelLights(level.group)') &&
     !/from ['"][^'"]*main(?:\.ts)?['"]/.test(levelBuildSrc),
 );
+check(
+  'level build removes the menu key light before the night (it is scene-level)',
+  levelBuildSrc.includes("getObjectByName('menu:keylight')") &&
+    levelBuildSrc.indexOf("getObjectByName('menu:keylight')") <
+      levelBuildSrc.indexOf('scene.add(level.group)'),
+  'menu:keylight removal precedes the night group add',
+);
 
 /* ------------------------------------- the session-host seam stays out */
 
