@@ -476,6 +476,17 @@
         opacity: 0.45;
         cursor: default;
       }
+      /* The location pills: two even columns, so each tile is the same
+         width and the rows line up instead of stacking ragged. */
+      #lobby-map-picks {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      #lobby-map-picks .pick {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
 
       .hint {
         font-family: var(--mono);
@@ -1532,6 +1543,49 @@
         display: flex;
         gap: 6px;
       }
+      /* The catalogue is longer than the panel at 720p, so the scroll body
+         says so: a sticky foot fades the next row into the panel and names
+         the way down, and the scrollbar takes the amber thumb where the
+         platform draws one. Without it the fold cuts a card with no cue. */
+      #shop .panel-scroll::after {
+        content: 'Scroll for more tools ↓';
+        position: sticky;
+        bottom: 0;
+        display: block;
+        margin-top: var(--s2);
+        padding: var(--s5) 0 var(--s2);
+        background: linear-gradient(
+          to bottom,
+          rgba(14, 14, 19, 0) 0,
+          var(--panel-solid) var(--s4),
+          var(--panel-solid) 100%
+        );
+        font-family: var(--mono);
+        font-size: var(--t-eyebrow);
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        text-align: center;
+        color: var(--amber);
+        pointer-events: none;
+      }
+      @supports (animation-timeline: scroll()) {
+        #shop .panel-scroll::after {
+          animation: shop-cue linear both;
+          animation-timeline: scroll(nearest block);
+          animation-range: 92% 100%;
+        }
+        @keyframes shop-cue {
+          to {
+            opacity: 0;
+          }
+        }
+      }
+      @supports not selector(::-webkit-scrollbar) {
+        #shop .panel-scroll {
+          scrollbar-color: rgba(255, 180, 84, 0.65) rgba(255, 255, 255, 0.06);
+          scrollbar-width: thin;
+        }
+      }
 
       /* ---------- the journal ---------- */
       /* The board holds fourteen evidence types and the whole roster, so it
@@ -1901,8 +1955,15 @@
         #map-canvas {
           height: min(46vh, 420px);
         }
+        /* Short screens: the cards compact so two whole rows stand above
+           the fold and the sticky scroll cue covers the next row. */
         .shopitem {
-          min-height: 158px;
+          min-height: 0;
+          padding: var(--s2) var(--s3);
+          gap: var(--s1);
+        }
+        .shopitem .ds {
+          line-height: 1.5;
         }
       }
       /* Short screens wide enough for two columns: the payout column
