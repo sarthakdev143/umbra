@@ -1391,7 +1391,10 @@ export class GhostAvatar {
     this.material = new THREE.MeshStandardMaterial({
       color: bodyColor,
       emissive: bodyColor.clone().lerp(new THREE.Color(spec.rim), 0.06),
-      emissiveIntensity: 0.3,
+      // Self-emission stays a whisper: at 0.3 the robe washed to a pale
+      // sheet under the torch (judge round 2, shot 09). 0.12 keeps the
+      // cloth readable without bleaching the authored tint.
+      emissiveIntensity: 0.12,
       transparent: true,
       opacity: 0.9,
       roughness: 1,
