@@ -1614,117 +1614,129 @@ const view = await ask('view across the building', () => {
   // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
   // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
   // at the floorboards between stacked rooms); reject it before scoring.
-  for (const pair of pairs) {
-    // A vista needs real distance: under 6 m the "far" room is the next
-    // room over (or a stacked room), and the pitch maths degenerates to
-    // a floor close-up (CI 51713612980: d=1, pitch -1.06).
-    if (pair.d < 6) continue;
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const x = pair.here.pos.x + Math.sin(a) * 1.6;
-      const z = pair.here.pos.z + Math.cos(a) * 1.6;
-      if (!walkable(x, z)) continue;
-      const gap = Math.hypot(pair.far.pos.x - x, pair.far.pos.z - z);
-      const reach = physics.firstHitDistance(
-        { x, y: 1.6, z },
-        { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
-      );
-      if (reach < gap - 0.4) continue;
-      // The sightline must leave through an OPEN doorway the camera is
-      // actually aligned with, not merely pass near one: require an open
-      // door whose centre sits within 0.35 m (perpendicular) of the line
-      // and whose threshold the line crosses in its first half. The old
-      // 0.4+width/2 tolerance still accepted wall shots (CI
-      // 51783453547: frame filled by one wall at 4-5 m).
-      const ldx = pair.far.pos.x - x;
-      const ldz = pair.far.pos.z - z;
-      const llen = Math.hypot(ldx, ldz) || 1;
-      const throughDoor = (level.doors ?? []).some((d) => {
-        if (!d.open) return false;
-        const px2 = d.pos.x - x;
-        const pz2 = d.pos.z - z;
-        const along = (px2 * ldx + pz2 * ldz) / llen;
-        if (along < 0.5 || along > llen * 0.5) return false;
-        const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
-        return side <= 0.35;
-      });
-      if (!throughDoor) continue;
-      tested += 1;
-      const dx = pair.far.pos.x - x;
-      const dz = pair.far.pos.z - z;
-      const len = Math.hypot(dx, dz) || 1;
-      const fx = dx / len;
-      const fz = dz / len;
-      // Props on this storey inside the horizontal cone (about 30 degrees
-      // off the axis, inside the 52 degree half field) and within 14 m.
-      let inView = 0;
-      for (const prop of props) {
-        if (Math.abs(prop.pos.y - floorY) > 1.2) continue;
-        const px = prop.pos.x - x;
-        const pz = prop.pos.z - z;
-        const pd = Math.hypot(px, pz);
-        if (pd < 0.5 || pd > 14) continue;
-        if ((px * fx + pz * fz) / pd < 0.86) continue;
-        inView += 1;
-      }
-      // Depth: how many rooms the sight line passes through. More than the
-      // room it starts in means a doorway/threshold in the frame, not one
-      // wall of one corner.
-      const seen = new Set();
-      for (let s = 0.5; s <= len; s += 1.2) {
-        const qx = x + fx * s;
-        const qz = z + fz * s;
-        for (const r of pool) {
-          if (
-            qx >= r.rect.minX &&
-            qx <= r.rect.maxX &&
-            qz >= r.rect.minZ &&
-            qz <= r.rect.maxZ
-          ) {
-            seen.add(r.id);
-            break;
+  // Doorway-gated pass first; if it finds nothing, a second pass along the
+  // same floor without the door requirement (CI 51790689496: strict gate
+  // returned view null on the seeded building).
+  const hereFloor = Math.round((player.position.y - 1.01) * 2) / 2;
+  for (let passGate = 0; passGate < 2 && !best; passGate++) {
+    const gated = passGate === 0;
+    for (const pair of pairs) {
+      if (!gated && Math.abs(pair.here.baseY - hereFloor) > 0.8) continue;
+      if (!gated && Math.abs(pair.far.baseY - hereFloor) > 0.8) continue;
+      // A vista needs real distance: under 6 m the "far" room is the next
+      // room over (or a stacked room), and the pitch maths degenerates to
+      // a floor close-up (CI 51713612980: d=1, pitch -1.06).
+      if (pair.d < 6) continue;
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const x = pair.here.pos.x + Math.sin(a) * 1.6;
+        const z = pair.here.pos.z + Math.cos(a) * 1.6;
+        if (!walkable(x, z)) continue;
+        const gap = Math.hypot(pair.far.pos.x - x, pair.far.pos.z - z);
+        const reach = physics.firstHitDistance(
+          { x, y: 1.6, z },
+          { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
+        );
+        if (reach < gap - 0.4) continue;
+        // The sightline must leave through an OPEN doorway the camera is
+        // actually aligned with, not merely pass near one: require an open
+        // door whose centre sits within 0.35 m (perpendicular) of the line
+        // and whose threshold the line crosses in its first half. The old
+        // 0.4+width/2 tolerance still accepted wall shots (CI
+        // 51783453547: frame filled by one wall at 4-5 m).
+        const ldx = pair.far.pos.x - x;
+        const ldz = pair.far.pos.z - z;
+        const llen = Math.hypot(ldx, ldz) || 1;
+        const throughDoor = (level.doors ?? []).some((d) => {
+          if (!d.open) return false;
+          const px2 = d.pos.x - x;
+          const pz2 = d.pos.z - z;
+          const along = (px2 * ldx + pz2 * ldz) / llen;
+          if (along < 0.5 || along > llen * 0.5) return false;
+          const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
+          return side <= 0.35;
+        });
+        if (gated && !throughDoor) continue;
+        tested += 1;
+        const dx = pair.far.pos.x - x;
+        const dz = pair.far.pos.z - z;
+        const len = Math.hypot(dx, dz) || 1;
+        const fx = dx / len;
+        const fz = dz / len;
+        // Props on this storey inside the horizontal cone (about 30 degrees
+        // off the axis, inside the 52 degree half field) and within 14 m.
+        let inView = 0;
+        for (const prop of props) {
+          if (Math.abs(prop.pos.y - floorY) > 1.2) continue;
+          const px = prop.pos.x - x;
+          const pz = prop.pos.z - z;
+          const pd = Math.hypot(px, pz);
+          if (pd < 0.5 || pd > 14) continue;
+          if ((px * fx + pz * fz) / pd < 0.86) continue;
+          inView += 1;
+        }
+        // Depth: how many rooms the sight line passes through. More than the
+        // room it starts in means a doorway/threshold in the frame, not one
+        // wall of one corner.
+        const seen = new Set();
+        for (let s = 0.5; s <= len; s += 1.2) {
+          const qx = x + fx * s;
+          const qz = z + fz * s;
+          for (const r of pool) {
+            if (
+              qx >= r.rect.minX &&
+              qx <= r.rect.maxX &&
+              qz >= r.rect.minZ &&
+              qz <= r.rect.maxZ
+            ) {
+              seen.add(r.id);
+              break;
+            }
           }
         }
-      }
-      // A ceiling lamp on the view axis blooms over the objective line at
-      // the top of the frame; a view that keeps the axis clear of fittings
-      // keeps that line legible.
-      let lampOnAxis = 0;
-      for (const lamp of lamps) {
-        // Only this storey's fittings: ceiling height above this floor.
-        if (lamp.pos.y < floorY + 1.5 || lamp.pos.y > floorY + 3.2) continue;
-        const lx = lamp.pos.x - x;
-        const lz = lamp.pos.z - z;
-        const ld = Math.hypot(lx, lz);
-        if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
-        const along = lx * fx + lz * fz;
-        if (along <= 0) continue;
-        const side = Math.abs(lx * fz - lz * fx);
-        if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeY, ld) < 0.62) {
-          lampOnAxis += 1;
+        // A ceiling lamp on the view axis blooms over the objective line at
+        // the top of the frame; a view that keeps the axis clear of fittings
+        // keeps that line legible.
+        let lampOnAxis = 0;
+        for (const lamp of lamps) {
+          // Only this storey's fittings: ceiling height above this floor.
+          if (lamp.pos.y < floorY + 1.5 || lamp.pos.y > floorY + 3.2) continue;
+          const lx = lamp.pos.x - x;
+          const lz = lamp.pos.z - z;
+          const ld = Math.hypot(lx, lz);
+          if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
+          const along = lx * fx + lz * fz;
+          if (along <= 0) continue;
+          const side = Math.abs(lx * fz - lz * fx);
+          if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeY, ld) < 0.62) {
+            lampOnAxis += 1;
+          }
         }
-      }
-      // The pitch at this candidate must need no clamping: pairs whose
-      // true pitch falls outside the frameable band are cross-floor
-      // artefacts (camera at the boards or the ceiling), not vistas.
-      const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
-      if (candPitch < -0.35 || candPitch > 0.25) continue;
-      // A vista crosses thresholds: the sight line must leave the start
-      // room. Same-room pairs (however long) photograph one wall.
-      if (seen.size < 2) continue;
-      const score =
-        inView * 1.0 + seen.size * 3.0 + Math.min(15, pair.d * 0.5) - lampOnAxis * 8.0;
-      if (!best || score > best.score + 1e-9) {
-        best = {
-          score,
-          x,
-          z,
-          pair,
-          inView,
-          roomsOnLine: seen.size,
-          lampOnAxis,
-          gap: len,
-        };
+        // The pitch at this candidate must need no clamping: pairs whose
+        // true pitch falls outside the frameable band are cross-floor
+        // artefacts (camera at the boards or the ceiling), not vistas.
+        const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
+        if (candPitch < -0.35 || candPitch > 0.25) continue;
+        // A vista crosses thresholds: the sight line must leave the start
+        // room. Same-room pairs (however long) photograph one wall.
+        if (seen.size < 2) continue;
+        const score =
+          inView * 1.0 +
+          seen.size * 3.0 +
+          Math.min(15, pair.d * 0.5) -
+          lampOnAxis * 8.0;
+        if (!best || score > best.score + 1e-9) {
+          best = {
+            score,
+            x,
+            z,
+            pair,
+            inView,
+            roomsOnLine: seen.size,
+            lampOnAxis,
+            gap: len,
+          };
+        }
       }
     }
   }
