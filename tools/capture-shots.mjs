@@ -3179,7 +3179,11 @@ try {
           const x = px - Math.sin(a) * r;
           const z = pz - Math.cos(a) * r;
           if (!walkable(x, z)) continue;
-          const aimY = py + 1.1;
+          // Aim at the guest's chest from the host's eye: py is the body
+          // centre (floor+1.01), so chest is py+0.45. The old py+1.1
+          // aimed ABOVE the guest's eye line and pitched the host camera
+          // up into a worm's-eye torso shot (judge round 2, shot 17).
+          const aimY = py + 0.45;
           const gap = Math.hypot(x - eye.x, aimY - eye.y, z - eye.z);
           const reach = physics.firstHitDistance(eye, { x, y: aimY, z });
           if (reach < gap - 0.3) continue;
@@ -3196,7 +3200,7 @@ try {
         hostY: py,
         hostZ: pz,
         hostEyeY: eye.y,
-        aimY: py + 1.1,
+        aimY: py + 0.45,
         guestYaw: Math.atan2(-(px - at.x), -(pz - at.z)),
       };
     });
