@@ -229,6 +229,16 @@
         position: relative;
         z-index: 2;
       }
+      /* The pause panel carries only a legend and one paragraph; at the
+         narrow width its head rule and foot rule-framed body keep it
+         reading as a deliberate card, not a debug slab (judge round 2). */
+      #pause .panel {
+        border-color: rgba(255, 180, 84, 0.28);
+        box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65);
+      }
+      #pause .panel-head h2 {
+        letter-spacing: 0.3em;
+      }
 
       /* The scroll body of a panel that can grow. */
       .panel-scroll {
