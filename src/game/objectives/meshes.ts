@@ -87,7 +87,9 @@ export function createBoneMesh(): THREE.Group {
   const shaftMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.48,
+    // Matte enough that a torch at 0.8 m shades instead of flattening
+    // (shot 06 still read blown at 0.48 after the emissive removal).
+    roughness: 0.72,
     metalness: 0.02,
     // No self-emission: under a close torch the old 0.1 ivory emissive
     // blew the bone to pure white (judge round 2, shot 06).
@@ -97,7 +99,7 @@ export function createBoneMesh(): THREE.Group {
   const jointMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.82,
+    roughness: 0.95,
     metalness: 0.02,
     emissive: 0x4a3d28,
     emissiveIntensity: 0,
