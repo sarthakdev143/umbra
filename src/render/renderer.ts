@@ -288,6 +288,8 @@ export class RenderSystem {
   private ambientFill: THREE.HemisphereLight;
   private ambientFillAuthored = 1.35;
   private torchLit = true;
+  /** HDRI image-based-lighting intensity as authored in applyEnv. */
+  private envIntensityAuthored = 0.28;
   /** The visible moon: a pale disc on the generator's moonlight ray. */
   private readonly skyMoon: THREE.Mesh;
   /** The stars on the night dome around the level centre. */
@@ -576,6 +578,13 @@ export class RenderSystem {
     this.torchLit = lit;
     this.ambientFill.intensity =
       this.ambientFillAuthored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
+    // Image-based lighting is ambient fill by another name: ungraded it
+    // held the torch-off room at mean 28/255 while every named light was
+    // collapsed (CI 51758287367 diag). Grade it with the same scale.
+    if (this.scene.environment) {
+      this.scene.environmentIntensity =
+        this.envIntensityAuthored * (lit ? 1 : TORCH_OFF_AMBIENT_SCALE);
+    }
     // CI capture 51483017334 measured the truth: with hemi collapsed the
     // torch-off room still averaged luma 32/255 vs 39 torch-on, because the
     // room's practicals + moon carried it. Grade them too (authored stamps
@@ -1218,7 +1227,9 @@ export class RenderSystem {
       this.envTexture?.dispose();
       this.envTexture = rt.texture;
       this.scene.environment = rt.texture;
-      this.scene.environmentIntensity = 0.28;
+      this.envIntensityAuthored = 0.28;
+      this.scene.environmentIntensity =
+        0.28 * (this.torchLit ? 1 : TORCH_OFF_AMBIENT_SCALE);
       // The sky is visible through the windows and around the house, kept dim so the
       // building still reads as the brightest thing in frame.
       this.scene.background = rt.texture;

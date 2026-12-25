@@ -2300,13 +2300,28 @@ const darkDiag = await ask('darkness diagnostics', () => {
       ) / 10,
     on: b.state.flashlightOn === true,
   }));
+  // Every visible light, so the residue can be named rather than guessed
+  // (round-9: moon/hemi/practicals all graded, frame still at 28).
+  const allLights = [];
+  scene.traverse((o) => {
+    if (!o.isLight || !o.visible || !(o.intensity > 0.001)) return;
+    const p = o.getWorldPosition(new o.position.constructor());
+    allLights.push({
+      name: o.name || o.type,
+      i: Math.round(o.intensity * 1000) / 1000,
+      d: Math.round(Math.hypot(p.x - cam.position.x, p.z - cam.position.z) * 10) / 10,
+    });
+  });
+  allLights.sort((a, b) => b.i - a.i);
   return {
     hemi,
     moon,
     practicalsLit,
     practicalsTotal,
     playerTorch: g?.player?.flashlightOn === true,
+    env: scene.environmentIntensity ?? null,
     bots,
+    lights: allLights.slice(0, 12),
   };
 });
 console.log('dark diag', JSON.stringify(darkDiag));
