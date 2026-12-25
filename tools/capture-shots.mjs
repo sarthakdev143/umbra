@@ -789,15 +789,15 @@ await shot('menu');
 // Stand on the grounds SW of the van and look across it at the facade:
 // the old pose (-16, 31.5deg up) framed mostly sky — van projected to a
 // 119x47px sliver at the frame bottom (CI 51589377033/51713612980).
-// Probed against the generated menu level: van x573..708 y492..542,
-// facade filling x622.. right/bottom, subjects below the button row.
+// Probed against the generated menu level: van x609..765 y481..537 at
+// this pose (156px wide, below the tagline), facade filling the right.
 // The lobby adds its 0.45 m drift to z (menuTime reset to 0 by the shot).
 const MENU_HERO_POSE = {
-  x: -6,
+  x: -3,
   y: 1.7,
-  z: -2,
-  yaw: (-96 * Math.PI) / 180,
-  pitch: (16 * Math.PI) / 180,
+  z: -5,
+  yaw: (-98 * Math.PI) / 180,
+  pitch: (15 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
