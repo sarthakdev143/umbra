@@ -796,7 +796,9 @@ const MENU_HERO_POSE = {
   x: -3,
   y: 1.7,
   z: -5,
-  yaw: (-98 * Math.PI) / 180,
+  // Yaw -108 (probe-verified): van centred x518..670 with the facade
+  // behind it, instead of the van buried under the button row at -98.
+  yaw: (-108 * Math.PI) / 180,
   pitch: (11 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
