@@ -1101,6 +1101,8 @@ const lobbyPicks = await ask('the lobby picker pills', () => {
     if (!group) return null;
     const panel = group.closest('.panel');
     const pb = panel ? panel.getBoundingClientRect() : null;
+    const scroller = group.closest('.panel-scroll');
+    const sb = scroller ? scroller.getBoundingClientRect() : null;
     const pills = [...group.querySelectorAll('.pick')].map((pill) => {
       const r = pill.getBoundingClientRect();
       return {
@@ -1115,6 +1117,12 @@ const lobbyPicks = await ask('the lobby picker pills', () => {
             r.right <= pb.right + 1 &&
             r.top >= pb.top - 1 &&
             r.bottom <= pb.bottom + 1
+          : false,
+        inScrollport: sb
+          ? r.left >= sb.left - 1 &&
+            r.right <= sb.right + 1 &&
+            r.top >= sb.top - 1 &&
+            r.bottom <= sb.bottom + 1
           : false,
       };
     });
@@ -1153,9 +1161,14 @@ if (!lobbyPicks) {
   if (!objective || objective.pills.length === 0) {
     lobbyFail('there are no objective pills to measure');
   } else {
+    // inPanel alone is blind: pills can sit inside the panel box yet be
+    // clipped by the scrollport above the foot (CI 51725325056: pill 7
+    // cut at the fold while inPanel read true). A pill counts as shown
+    // only if it is geometrically inside the visible scroll region too.
     const clipped = objective.pills.filter(
       (p) =>
         !p.inPanel ||
+        !p.inScrollport ||
         p.width <= 0 ||
         p.scrollWidth > p.clientWidth + 1 ||
         p.scrollHeight > p.clientHeight + 1,
@@ -1739,6 +1752,56 @@ await subject(
     // building (CI 51713612980 chose a 1 m stacked pair and photographed
     // carpet). Require real distance and either depth or length.
     const vs = window.__viewSpot;
+    // Mesh proof: doors are visual-only (no collider), so the physics
+    // sightline can be "clear" straight into a closed door mesh (CI
+    // 51733339571: wall and closed door 4-5 m ahead). Cast the real
+    // centre ray through the rendered meshes and require it to travel
+    // most of the chosen gap. three is reached via an existing object's
+    // constructor chain (the page exposes no THREE global).
+    const cam2 = window.__umbra?.G?.render?.camera;
+    const scene2 = window.__umbra?.G?.render?.scene;
+    let meshReach = null;
+    let meshHit = null;
+    if (cam2 && scene2) {
+      try {
+        const Raycaster =
+          cam2.raycaster?.constructor ?? scene2.children[0]?.raycaster?.constructor;
+        if (Raycaster) {
+          cam2.updateMatrixWorld(true);
+          const rc = new Raycaster();
+          const fwd = cam2.getWorldDirection(new cam2.position.constructor());
+          rc.set(cam2.position, fwd);
+          rc.far = 40;
+          const hits = rc.intersectObjects(scene2.children, true);
+          const first = hits.find(
+            (h) => h.object?.isMesh && h.object?.visible !== false,
+          );
+          if (first) {
+            meshReach = Math.round(first.distance * 10) / 10;
+            meshHit = first.object.name || first.object.type || 'mesh';
+          } else {
+            meshReach = 40;
+          }
+        }
+      } catch {
+        meshReach = null;
+      }
+    }
+    if (
+      meshReach !== null &&
+      vs.gap > 0 &&
+      meshReach < Math.min(vs.gap * 0.6, vs.gap - 1)
+    ) {
+      return (
+        'the centre ray stops at ' +
+        meshReach +
+        ' m (' +
+        meshHit +
+        ') of a ' +
+        Math.round(vs.gap * 10) / 10 +
+        ' m view — the picture would be that wall, not the building'
+      );
+    }
     if (!(vs.distance >= 6 && (vs.roomsOnLine >= 2 || vs.gap >= 8))) {
       return (
         'the spot is not a view across the building (distance ' +
@@ -2210,6 +2273,43 @@ await ask('stage bots out for the dark pair', () => {
 const litLuma = await frameLuma('12-room torch-on', lastCapture);
 await setTorch(false);
 await wait(4000);
+// Darkness diagnostics: the torch-off mean has moved 9.52 -> 24.04 across
+// rounds with the same seed while the grade code is untouched, so measure
+// what is actually lighting the frame before changing any calibration.
+const darkDiag = await ask('darkness diagnostics', () => {
+  const g = window.__umbra;
+  const scene = g?.G?.render?.scene;
+  const cam = g?.G?.render?.camera;
+  if (!scene || !cam) return null;
+  let hemi = null;
+  let practicalsLit = 0;
+  let practicalsTotal = 0;
+  let moon = null;
+  scene.traverse((o) => {
+    if (o.name === 'level:hemi') hemi = o.intensity;
+    if (o.name === 'level:moon') moon = o.intensity;
+    if (o.name.startsWith('level:practical:')) {
+      practicalsTotal += 1;
+      if (o.visible && o.intensity > 0.01) practicalsLit += 1;
+    }
+  });
+  const bots = (g?.G?.bots ?? []).map((b) => ({
+    d:
+      Math.round(
+        Math.hypot(b.state.pos.x - cam.position.x, b.state.pos.z - cam.position.z) * 10,
+      ) / 10,
+    on: b.state.flashlightOn === true,
+  }));
+  return {
+    hemi,
+    moon,
+    practicalsLit,
+    practicalsTotal,
+    playerTorch: g?.player?.flashlightOn === true,
+    bots,
+  };
+});
+console.log('dark diag', JSON.stringify(darkDiag));
 await shot('dark-room', 14);
 const darkLuma = await frameLuma('14-dark-room torch-off', lastCapture);
 if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
@@ -2479,13 +2579,18 @@ const evidenceSpot = await ask('stage the witness candle', () => {
 console.log('evidence', JSON.stringify(evidenceSpot));
 await ensurePointerLock('16-evidence-world');
 // Crouch lowers the eye from 1.66 m to 1.01 m so the floor candle reads.
-const crouched = await page.keyboard
-  .down('KeyC')
-  .then(() => true)
-  .catch((err) => {
-    note('could not hold KeyC for 16-evidence-world: ' + String(err).split('\n')[0]);
-    return false;
-  });
+// The key is held through the game's own key set (the same state a real
+// KeyC hold produces, reached without depending on Playwright holding a
+// key across a 1fps renderer for two minutes — CI 51733339571 timed out
+// at 120s with the keyboard hold in place).
+const crouched = await ask('hold crouch for 16-evidence-world', () => {
+  const ctrl = window.__umbra?.player;
+  const input = ctrl?.input;
+  if (!ctrl || !input?.keys) return false;
+  input.keys.add('KeyC');
+  ctrl.crouch = true;
+  return input.keys.has('KeyC');
+});
 if (crouched) {
   try {
     await page.waitForFunction(
@@ -2555,8 +2660,13 @@ await subject(
 await wait(2000);
 await shot('evidence-world', 16);
 if (crouched) {
+  await ask('release crouch after 16-evidence-world', () => {
+    const ctrl = window.__umbra?.player;
+    ctrl?.input?.keys?.delete('KeyC');
+    if (ctrl) ctrl.crouch = false;
+    return true;
+  });
   try {
-    await page.keyboard.up('KeyC');
     await page.waitForFunction(
       () => {
         const g = window.__umbra;
