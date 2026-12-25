@@ -3319,7 +3319,11 @@ try {
               z >= rr.rect.minZ &&
               z <= rr.rect.maxZ,
           );
-          const guestY = roomAt ? (roomAt.baseY ?? 0) : py - 1.01;
+          // Capsule-centre Y (floor + PLAYER_FOOT_OFFSET 1.01): placeAt
+          // takes centre Y, and the remote boundary subtracts the offset
+          // again — passing floor Y here buried the guest avatar 1 m
+          // under the boards (caught in review of debbbd9).
+          const guestY = roomAt ? (roomAt.baseY ?? 0) + 1.01 : py;
           at = { x, z, r, y: guestY };
           break;
         }
@@ -3333,10 +3337,9 @@ try {
         hostY: py,
         hostZ: pz,
         hostEyeY: eye.y,
-        // Chest height of the GROUNDED guest (floor + ~1.35 m), not the
-        // host's py+0.45: aiming at host-centre height framed shins when
-        // the guest stood on the floor (CI 51799617571 shot 17).
-        aimY: at.y + 1.35,
+        // Chest height of the GROUNDED guest: capsule centre (at.y) +
+        // 0.34 = floor + 1.35. (at.y is centre Y, see guestY above.)
+        aimY: at.y + 0.34,
         guestYaw: Math.atan2(-(px - at.x), -(pz - at.z)),
       };
     });
