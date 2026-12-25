@@ -29,6 +29,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createToolMesh } from '../equipment/meshes.js';
 import { Rng, hashSeed } from '../../core/rng.js';
+import { PLAYER_FOOT_OFFSET } from './controller.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -804,9 +805,17 @@ export class RemoteAvatar {
     (this.nameplate.material as THREE.SpriteMaterial).needsUpdate = true;
   }
 
-  /** Set the authoritative target transform; the avatar eases toward it. */
+  /**
+   * Set the authoritative target transform; the avatar eases toward it.
+   *
+   * Published poses carry the capsule CENTRE (floor+1.01); this group's
+   * origin sits on the floor like the ghost's, so the target drops by the
+   * foot offset (PLAYER_FOOT_OFFSET) or every remote investigator floats
+   * a metre above the floor (CI 51799617571 shot 17: head clipped, feet
+   * at shin height of the host view).
+   */
   setTarget(x: number, y: number, z: number, yaw: number): void {
-    this.target.set(x, y, z);
+    this.target.set(x, y - PLAYER_FOOT_OFFSET, z);
     this.targetYaw = yaw;
   }
 
