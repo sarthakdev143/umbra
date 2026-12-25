@@ -955,3 +955,33 @@ profiling, Gameplay proximity swing).
 - Next: judge PR #35 shots (07 door finally open?, 16 faint trace?,
   grip hand in 04/12/14), merge, loop on (interior dressing depth,
   HD4000 measured fps on the perf budget).
+
+## Round 110 — PR #35 merged; round 6: grip envelope, a11y, remote UV, vista flag-wait (2026-12-26)
+
+- Run 51849775489 FULL GREEN (VERDICT PASS 60/60); PR #35 squash-merged
+  as `acf41ea`. Post-merge main run 51857213515 in flight.
+- Judge, firsthand + watcher: grip still a pale mitten hanging below
+  the barrel (offset-only fix insufficient — palm occluded, gap to
+  barrel); 07 door CLOSED again in this run (wall-clock wait races
+  game-time swing under slow runners — flake across three runs);
+  16 trace faint (held); 17 grounded (held).
+- Parallel audit lanes (10 launched; 3 quota-killed: dressing, 07
+  far-room, net trust — relaunch pending quota). Landed findings acted
+  on in round 6: a11y (dim token 2.81:1 fails AA everywhere; Tab
+  hijacked document-wide so focus rings unreachable; Enter on journal
+  control also closed the board), remote tools (UV pixel-identical to
+  flashlight for partners; EMF/spiritbox/thermometer one dark box),
+  audio (death scream shadowed by ghost voice at events.ts:482;
+  client emits never reach peers, session.ts:824; heartbeat stacks;
+  8 recorded aliases rot to synth), perf (inspector certifies 0 shadow
+  draws while game renders shell into 2x2048 shadow maps/frame; 8-perm
+  candle pool unbacked; unknown-GPU auto-detect can pick ultra).
+- Round 6 (`feat/cto-critique-6`): wrist-anchored forearm + fingers/thumb
+  grip inside old envelope; hotbar pin rewritten per-vertex world-space
+  (measured local bounds before — passed vacuously for rounds); dim
+  token -> #807c76 (4.6:1); Tab scoped to play/board; Enter guard;
+  remote UV lens violet; vista polls door.open flag (55s) instead of
+  wall-clock wait.
+- Queue: relaunch killed lanes; perf shadow budget + candle pool size;
+  audio death/heartbeat/spiritbox fixes; EMF screen emissive etc.;
+  interior dressing depth; menu backdrop room choice.
