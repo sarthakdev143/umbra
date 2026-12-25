@@ -1630,11 +1630,12 @@ const view = await ask('view across the building', () => {
         { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
       );
       if (reach < gap - 0.4) continue;
-      // The sightline must leave through an OPENING (doorway), not stop
-      // at a wall the raycast happened to clear at y=1.6 while the frame
-      // shows a closed door: require a door within 0.4 m (perpendicular)
-      // of the line whose opening the line actually crosses within the
-      // first 60% of the gap. Cross-floor pairs follow the same rule.
+      // The sightline must leave through an OPEN doorway the camera is
+      // actually aligned with, not merely pass near one: require an open
+      // door whose centre sits within 0.35 m (perpendicular) of the line
+      // and whose threshold the line crosses in its first half. The old
+      // 0.4+width/2 tolerance still accepted wall shots (CI
+      // 51783453547: frame filled by one wall at 4-5 m).
       const ldx = pair.far.pos.x - x;
       const ldz = pair.far.pos.z - z;
       const llen = Math.hypot(ldx, ldz) || 1;
@@ -1643,9 +1644,9 @@ const view = await ask('view across the building', () => {
         const px2 = d.pos.x - x;
         const pz2 = d.pos.z - z;
         const along = (px2 * ldx + pz2 * ldz) / llen;
-        if (along < 0.5 || along > len * 0.6) return false;
+        if (along < 0.5 || along > llen * 0.5) return false;
         const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
-        return side <= 0.4 + (d.width || 0.9) / 2;
+        return side <= 0.35;
       });
       if (!throughDoor) continue;
       tested += 1;
