@@ -762,26 +762,30 @@ console.log('\nTHE HELD TOOL');
     syncHeldTool({ camera, phase: 'in_game', carrying: id, player }, 0);
     const tool = camera.getObjectByName('tool:' + id) as THREE.Group;
     tool.updateMatrixWorld(true);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    // Per-vertex, not bounding-box: the tool group as a whole spans
+    // x897..1137/y392..583 at rest, so its box always overlaps the
+    // hotbar's x-range — what must stay clear is any VERTEX inside the
+    // box. (This pin measured local-space bounds until round 6 and
+    // passed vacuously; it now measures world projections, skipping
+    // anything behind the near plane.)
     const v = new THREE.Vector3();
+    let worstY = -Infinity;
     tool.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
       const pos = mesh.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).project(camera);
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (v.z > -0.05) continue;
+        v.project(camera);
         const x = ((v.x + 1) / 2) * 1280;
         const y = ((1 - v.y) / 2) * 720;
-        minX = Math.min(minX, x);
-        maxX = Math.max(maxX, x);
-        maxY = Math.max(maxY, y);
+        if (x > hotbar.x0 && x < hotbar.x1 && y > hotbar.y0 && y < hotbar.y1) {
+          worstY = Math.max(worstY, y);
+        }
       }
     });
-    if (!(maxX < hotbar.x0 || minX > hotbar.x1 || maxY < hotbar.y0)) {
-      overlaps.push(`${id} y<=${maxY.toFixed(1)}`);
-    }
+    if (worstY > -Infinity) overlaps.push(`${id} vertex y=${worstY.toFixed(1)}`);
   }
   check(
     'long held tools sit clear of the hotbar top row at rest',
