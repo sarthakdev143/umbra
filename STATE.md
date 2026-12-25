@@ -909,3 +909,29 @@ profiling, Gameplay proximity swing).
   fits whole; shot 14 silhouettes readable (mean 6.66 vs torch-on 38.62).
 - Pending push of the 6 queued commits; then judge the new run's shots
   (17 framing, 07 vista, 18 hero, 09 rim) before any merge.
+
+## Round 108 — PR #33 merged; round 4 fixes UV gating + vista staging (2026-12-25)
+
+- Run 51829413611 FULL GREEN (verify VERDICT PASS 60/60, shots pass);
+  PR #33 squash-merged to main as `1ec9b1e`. Post-merge main run
+  51834270967 in flight (watcher lane on it). Prior main run
+  51824266980 completed success incl. deploy — the long contract gate
+  (~35 min) is normal, not a hang.
+- Judge of the green run, firsthand: 17 guest grounded head-to-toe with
+  nameplate + tool visible (fixed); 18 van fully visible below the hint
+  line (fixed); 09 robe dull grey, rim thinned (fixed); 02 hint fits
+  (fixed); 08/14 silhouettes readable (mean 7.3/6.7 vs torch-on ~41);
+  07 STILL weak — fallback 2-room line, closed door centre-frame, pitch
+  +0.098 ceiling-heavy.
+- Round 4 (`feat/cto-critique-4`): (1) UV evidence decals graded by held
+  tool — `setUvDecalsLit` in evidence-decals (faint trace 0.08x without
+  UV, full violet with it; graded at spawn too), called by the equipment
+  beat; pinned in inspect-equipment (shot 16 had shown a neon purple
+  splat under plain flashlight). (2) Vista staging: fallback pass now
+  prefers door-aligned lines (+12), lit far room (+4), level pitch
+  (positive pitch penalised); the door-opening window widened to match
+  (along <=95% of line, side <=0.5 m).
+- Next: push round 4, judge new shots (07 door open into lit far room?,
+  16 decal faint under flashlight), merge to main, continue the loop
+  (interior dressing depth, avatar carried-tool readability beyond the
+  baked torch, HD4000 measured fps).
