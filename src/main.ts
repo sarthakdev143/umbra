@@ -13,6 +13,7 @@ import type { PlayerController } from './game/player/controller';
 import type { RemoteAvatar } from './game/player/avatar';
 import type { GhostAvatar } from './game/player/ghost-avatar';
 import { equipmentContext, type EquipmentContextView } from './game/equipment-context';
+import { spawnEvidenceDecal } from './game/evidence-decals';
 import { ghostContext, type GhostContextView } from './game/ghost-context';
 import {
   nearLightAtGhost,
@@ -835,6 +836,8 @@ const G = {
   menuTime: 0,
   levelLights: [] as LevelLight[],
   propFactories: null as Record<string, () => SpawnableProp> | null,
+  /** Evidence-decal spawner exposed for capture staging (shot 16). */
+  spawnEvidenceDecal: spawnEvidenceDecal,
   liveProps: [] as LivePropEntry[],
   contractElapsed: 0,
   entering: false,
@@ -1287,6 +1290,9 @@ const sessionEventsView: SessionEventsView = {
     liveProps: G.liveProps,
     get propFactories() {
       return G.propFactories;
+    },
+    get spawnEvidenceDecal() {
+      return G.spawnEvidenceDecal;
     },
     get equipment() {
       return G.equipment;

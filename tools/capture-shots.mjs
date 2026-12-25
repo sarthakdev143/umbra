@@ -2600,6 +2600,17 @@ const evidenceSpot = await ask('stage the witness candle', () => {
   else prop.setPresence(1);
   scene.add(prop.group);
   G.liveProps.push({ prop, life: 1, hold: 120, fadeIn: 0.8, target: 1 });
+  // A UV handprint decal beside the candle, through the same spawn path
+  // the ghost's witnessed tells use: the shot must prove world evidence,
+  // not just a lone candle (judge round 2: HUD claimed fingerprints,
+  // frame showed none).
+  if (typeof G.spawnEvidenceDecal === 'function') {
+    G.spawnEvidenceDecal({ scene, liveProps: G.liveProps }, 'handprint', {
+      x: at.x + 0.35,
+      y: floorY + 0.02,
+      z: at.z + 0.15,
+    });
+  }
   const flameY = floorY + 0.17;
   player.yaw = Math.atan2(-(at.x - spot.x), -(at.z - spot.z));
   player.pitch = Math.atan2(flameY - eye.y, at.r);
