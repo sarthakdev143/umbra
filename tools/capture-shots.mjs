@@ -2683,16 +2683,19 @@ if (crouched) {
         const g = window.__umbra;
         const cam = g?.G?.render?.camera;
         const baseY = window.__roomSpot?.baseY;
-        // Settled = crouch held and the eye in the crouched band. The old
-        // ceiling (baseY+1.02) sat below the true settle point
-        // (crouchHeight 1.05 + eyeOffset -0.04 = +1.01, plus breath/bob
-        // sway up to ~+0.02), so it could never pass (CI 51750193241).
+        // Settled = crouch held and the capsule at crouched height. The
+        // eye oscillates with breath/bob around the settle point, so a
+        // camera-Y band can miss forever at 1fps sampling (CI
+        // 51790689496 timed out at the band). The capsule half-height is
+        // the state that actually settles: crouch target 0.365
+        // ((1.05-0.32)/2), standing 0.69.
+        const half = g?.player?.capsuleHalfHeight;
         return (
           g?.player?.crouch === true &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y <= baseY + 1.08 &&
-          cam.position.y >= baseY + 0.92
+          Number.isFinite(half) &&
+          half <= 0.42
         );
       },
       // The crouch eases over game frames on a ~1fps software renderer, so
@@ -2766,7 +2769,7 @@ if (crouched) {
           g?.player?.crouch === false &&
           !!cam &&
           Number.isFinite(baseY) &&
-          cam.position.y >= baseY + 1.55
+          (g?.player?.capsuleHalfHeight ?? 0) >= 0.62
         );
       },
       undefined,
