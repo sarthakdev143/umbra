@@ -381,8 +381,14 @@ console.log('\nTHE FLOOR PLAN');
       bodyRegion.includes('grid-column: 1 / -1'),
     'index.html #results-body',
   );
-  const shortAt = html.indexOf('@media (max-height: 780px)');
-  const shortRegion = shortAt >= 0 ? html.slice(shortAt, shortAt + 2500) : '';
+  // Every max-height block on short screens, not just the first: several
+  // surfaces compact there now (lobby picks, results report), and the pin
+  // is about the results rules existing somewhere in them.
+  const shortRegion = [
+    ...html.matchAll(/@media \(max-height: 780px\) \{([\s\S]*?)\n      \}/g),
+  ]
+    .map((m) => m[1])
+    .join('\n');
   check(
     'short screens compact the report rows',
     shortRegion.includes('.result-payout li') &&

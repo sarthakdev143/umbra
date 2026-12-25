@@ -487,6 +487,21 @@
         min-width: 0;
         overflow-wrap: anywhere;
       }
+      /* Short screens: the shorter picker groups compact so every pill
+         stands inside the panel at 720p instead of the last objective
+         pill falling below the fold (CI 51696726391: "Find the keys,
+         escape" outside the panel). */
+      @media (max-height: 780px) {
+        #lobby .picks .pick {
+          padding: 4px 8px;
+        }
+        #lobby .field {
+          margin-top: var(--s2);
+        }
+        #lobby .codebox {
+          padding: var(--s2) var(--s3);
+        }
+      }
 
       .hint {
         font-family: var(--mono);

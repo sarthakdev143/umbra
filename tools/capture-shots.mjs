@@ -63,6 +63,10 @@ const DARK_ROOM_MAX_LUMA = 12;
 const DARK_ROOM_RATIO = 4;
 
 const browser = await chromium.launch({
+  // Two software contexts at ~1 fps can take minutes to come up; the
+  // default 30 s launch timeout starved the coop guest boot (CI
+  // 51696726391: waitForFunction 30000ms while host opened fine).
+  timeout: 300_000,
   headless: true,
   args: [
     // Chromium ignores '--use-gl=swiftshader'; the software GL path is ANGLE
@@ -940,14 +944,72 @@ console.log('menu hero ' + JSON.stringify(menuHero));
  * fixed picture and above the erased one (mean 6, max 44).
  */
 const heroBytes = await page.screenshot();
+/**
+ * Region luminance over a PNG's lower-centre band (the van/building zone
+ * of the hero frame): the full-frame mean is propped up by the bright
+ * wordmark, so only a region measure can see a dark-but-projecting scene
+ * (CI 51696726391: full mean 14.0 passes; scene-only mean 8.6 does not).
+ */
+const regionLuma = async (label, png, box) => {
+  if (!png) return null;
+  const measured = await ask(
+    'the region luminance of ' + label,
+    async ({ base64, box }) => {
+      const binary = window.atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const bitmap = await window.createImageBitmap(
+        new Blob([bytes], { type: 'image/png' }),
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      const x0 = Math.max(0, Math.floor(box.x0 * bitmap.width));
+      const y0 = Math.max(0, Math.floor(box.y0 * bitmap.height));
+      const x1 = Math.min(bitmap.width, Math.ceil(box.x1 * bitmap.width));
+      const y1 = Math.min(bitmap.height, Math.ceil(box.y1 * bitmap.height));
+      const px = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      let sum = 0;
+      let max = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const luma = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        sum += luma;
+        if (luma > max) max = luma;
+      }
+      return {
+        mean: Math.round((sum / (px.length / 4)) * 100) / 100,
+        max: Math.round(max * 10) / 10,
+      };
+    },
+    { base64: png.toString('base64'), box },
+  );
+  console.log('region luma ' + label + ' ' + JSON.stringify(measured));
+  return measured;
+};
 const heroLuma = await frameLuma('18-menu-hero', heroBytes);
+const heroRegion = await regionLuma('18-menu-hero scene band', heroBytes, {
+  x0: 0.15,
+  y0: 0.55,
+  x1: 0.85,
+  y1: 1.0,
+});
 await shot('menu-hero', 18);
-if (heroLuma && (heroLuma.mean < 10 || heroLuma.max < 70)) {
+if (
+  (heroLuma && (heroLuma.mean < 10 || heroLuma.max < 70)) ||
+  (heroRegion && (heroRegion.mean < 12 || heroRegion.max < 90))
+) {
   const said =
     '18-menu-hero: the frame is erased (mean ' +
-    heroLuma.mean +
+    (heroLuma?.mean ?? 'n/a') +
     ', max ' +
-    heroLuma.max +
+    (heroLuma?.max ?? 'n/a') +
+    '; scene band mean ' +
+    (heroRegion?.mean ?? 'n/a') +
+    ', max ' +
+    (heroRegion?.max ?? 'n/a') +
     '); subjects project but nothing is lit';
   missingSubjects.push(said);
   note(said);
@@ -1532,7 +1594,7 @@ const view = await ask('view across the building', () => {
   let tested = 0;
   // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
   // wins ties.
-  for (const pair of pairs.slice(0, 40)) {
+  for (const pair of pairs) {
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const x = pair.here.pos.x + Math.sin(a) * 1.6;

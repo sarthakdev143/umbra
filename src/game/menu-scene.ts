@@ -177,6 +177,35 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
     // and van whole (18-menu-hero bottom luma 6/255). 0.02 keeps the mood.
     // The menu is darker and colder than a contract.
     render.setFog(0x05070c, 0.02);
+    // Key light for the grounds: the level's authored fill (hemi 0.09,
+    // moon 0.46) is interior night light; from 30 m the facade and van
+    // read as silhouettes whatever the fog density (CI 51696726391:
+    // scene band mean 8.6 at fog 0.02). Lift the menu building's fill
+    // (stamped authored, so torch grading restores this value, and the
+    // match's own level re-authors its fill on load) and add one soft
+    // warm key over the van apron. The key is scene-level, not a
+    // `level:practical:*`, so setTorchLit grading never touches it;
+    // restoreMenuScene removes it before every night.
+    const hemi = level.group.getObjectByName('level:hemi') as unknown as {
+      intensity: number;
+      userData: { authoredIntensity?: number };
+    } | null;
+    if (hemi) {
+      hemi.intensity = 0.35;
+      hemi.userData.authoredIntensity = 0.35;
+    }
+    const priorKey = render.scene.getObjectByName('menu:keylight');
+    if (priorKey) render.scene.remove(priorKey);
+    const THREE = await import('three');
+    const key = new THREE.PointLight(0xffe6c4, 60, 60, 1.6);
+    key.name = 'menu:keylight';
+    const spawn = (level as { vanSpawn?: Vec3 }).vanSpawn;
+    key.position.set(
+      (spawn?.x ?? room?.pos.x ?? 0) - 6,
+      7,
+      (spawn?.z ?? room?.pos.z ?? 0) - 6,
+    );
+    render.scene.add(key);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
@@ -209,6 +238,10 @@ export function restoreMenuScene(view: MenuSceneRestoreView): void {
   // The menu building keeps its authored fill: a torch switched off at
   // the end of the contract must not leave the menu graded dark.
   render.setTorchLit(true);
+  // The menu key light belongs to the menu only: it must never light a
+  // live contract (rebuilt fresh by buildMenuScene on the next menu).
+  const keyLight = render.scene.getObjectByName('menu:keylight');
+  if (keyLight) render.scene.remove(keyLight);
   // The night's building goes first: it stands where the menu's building
   // stands.
   view.removeLevelGroup();
