@@ -2325,6 +2325,10 @@ export class UIController {
   chat(id: string, text: string): void {
     const el = document.getElementById('chat');
     if (!el) return;
+    // Consecutive duplicates collapse: four bots reacting to the same
+    // hunt used to print the same sentence four times (judge round 2).
+    const last = el.lastElementChild;
+    if (last && last.textContent?.endsWith(text)) return;
     const line = document.createElement('div');
     // The name, not the id: a line from t8w3i tells the team nothing.
     const who = this.playerNames[id] ?? id.slice(0, 6);

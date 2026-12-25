@@ -144,17 +144,17 @@ export const BEAM_OPACITY = 0.06;
 /**
  * How much of the authored ambient fill survives with the torch off.
  *
- * 0.2 takes the renderer's 1.35 fill to ~0.27 and a level's 0.22 ambient
- * to ~0.044: moonlight through glass, enough for wall/floor silhouettes
+ * 0.32 takes the renderer's 1.35 fill to ~0.43 and a level's 0.22 ambient
+ * to ~0.07: moonlight through glass, enough for wall/floor silhouettes
  * but not a reading light (0.04 measured pitch black at mean 3.64, CI
- * 51771831352; 0.12 still read near-black in CI 51783453547 — shadows
- * need shapes). The torch beam
+ * 51771831352; 0.12 read near-black at 3.98, CI 51783453547 — shadows
+ * need shapes. The torch beam
  * (16 candela spotlight, penumbra 0.9) then carries the room on its own,
  * with falloff instead of the old hard disc. Re-derive from the CI
  * dark-room capture (tools/capture-shots.mjs 14-dark-room, mean luma
  * <= 12/255 and <= 1/4 of torch-on) once it runs.
  */
-export const TORCH_OFF_AMBIENT_SCALE = 0.2;
+export const TORCH_OFF_AMBIENT_SCALE = 0.32;
 
 /**
  * Torch-off grades for the level's own lights (measured on CI capture
