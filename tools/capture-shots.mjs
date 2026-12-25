@@ -1534,6 +1534,13 @@ const ghost = await ask('ghost placement', () => {
   // above the floor. Aim at that floating body and step back, so the tallest
   // roster silhouette clears the objective above and the toolbelt below.
   const aimY = floorY + 1.9;
+  // Ceiling-lamp shades hang at about the held ghost's crown height, so a
+  // hold spot on top of a fixture puts the lamp on the ghost's head. Keep the
+  // whole search clear of every ceiling lamp in the building, in XZ.
+  const LAMP_CLEARANCE = 1.5;
+  const lamps = (level.props ?? []).filter((p) => p.kind === 'ceiling_lamp');
+  const clearOfLamps = (x, z) =>
+    lamps.every((l) => Math.hypot(l.pos.x - x, l.pos.z - z) >= LAMP_CLEARANCE);
   let spot = null;
   for (const r of [2.6, 3.0, 3.4, 2.2, 1.8]) {
     for (let i = 0; i < 24 && !spot; i++) {
@@ -1541,6 +1548,8 @@ const ghost = await ask('ghost placement', () => {
       const x = px - Math.sin(a) * r;
       const z = pz - Math.cos(a) * r;
       if (!walkable(x, z)) continue;
+      // The shade must never intersect the ghost: reject a spot under a lamp.
+      if (!clearOfLamps(x, z)) continue;
       // The ghost has to be in sight from the investigator, or the picture is
       // of a wall.
       const reach = physics.firstHitDistance(

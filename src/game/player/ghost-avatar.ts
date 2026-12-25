@@ -26,9 +26,11 @@
  * -------------
  * A ghost is a presence, not a solid prop. The material's `opacity` still
  * follows the resolve/distance contract the game and the perf inspector
- * rely on, but the shader caps the rendered alpha at MANIFEST_ALPHA and
- * adds a small per-ghost vertex wobble, so even a hunting ghost up close is
- * translucent and slightly wrong instead of resolving into a solid body.
+ * rely on. While it roams the shader caps the rendered alpha at
+ * MANIFEST_ALPHA so it stays translucent and adds a small per-ghost vertex
+ * wobble. While it hunts the cap rises to HUNT_MANIFEST_ALPHA, the centre of
+ * the robe fills in, the hollow goes black and the eyes burn brighter, so the
+ * hunt reads as a solid apparition instead of a tint over the room.
  *
  * The silhouette
  * --------------
@@ -184,15 +186,31 @@ const FAR_OPACITY = 0.35;
 const SOLID_OPACITY = 0.75;
 
 /**
- * Ceiling on the figure's rendered alpha.
+ * Ceiling on the figure's rendered alpha while it roams.
  *
  * The material `opacity` is the contract callers read (near and hunting it is
- * above SOLID_OPACITY), but a manifested ghost must never paint as opaque
- * plastic: the shader multiplies its alpha by this, so even the edge of a
- * hunting ghost is visibly see-through and the room shows through its middle
- * far more again.
+ * above SOLID_OPACITY), but a roaming ghost is capped here so the room shows
+ * through it.
  */
 export const MANIFEST_ALPHA = 0.62;
+
+/**
+ * Ceiling on the figure's rendered alpha while hunting: near-solid. A hunting
+ * ghost in the beam has to read as a body, not a tint over the room.
+ */
+export const HUNT_MANIFEST_ALPHA = 0.96;
+
+/** Alpha factor at the centre of the body (facing the viewer), roam vs hunt. */
+const ROAM_CENTRE_ALPHA = 0.5;
+const HUNT_CENTRE_ALPHA = 0.85;
+
+/** Eye brightness multiplier relative to roam at full hunt. */
+const HUNT_EYE_GAIN = 1.8;
+
+/** Shoulder band width and bolster, sleeve and hand radii (× bulk). */
+const SHOULDER_BOLSTER = 0.14;
+const ARM_RADIUS = 0.072;
+const HAND_RADIUS = 0.07;
 
 /**
  * How long the body takes to close on the position it was told about.
@@ -997,6 +1015,7 @@ function robeProfile(spec: GhostSilhouette): Array<[number, number]> {
     radius *= 1 + (spec.hemFlare - 1) * (1 - smoothstep(0.05, 0.75, y));
     radius *= 1 + (spec.waist - 1) * band(y, 0.94, 0.34);
     radius *= 1 + (spec.shoulder - 1) * band(y, 1.34, 0.16);
+    radius *= 1 + SHOULDER_BOLSTER * band(y, 1.34, 0.18);
     return [radius, y * ys] as [number, number];
   });
 }
@@ -1123,14 +1142,14 @@ function buildBody(spec: GhostSilhouette): {
 
   // Sleeves, and the hands that hang from them.
   if (spec.armLength > 0) {
-    const radius = 0.052 * spec.bulk;
+    const radius = ARM_RADIUS * spec.bulk;
     const x = spec.armSpread * spec.bulk * spec.shoulder;
     for (const side of [-1, 1]) {
       const sleeve = new THREE.CapsuleGeometry(radius, spec.armLength * ys, 4, 10);
       sleeve.translate(side * x, spec.armY * ys, 0);
       parts.push(sleeve);
       if (spec.hand) {
-        const hand = new THREE.SphereGeometry(0.052 * spec.bulk, 8, 6);
+        const hand = new THREE.SphereGeometry(HAND_RADIUS * spec.bulk, 8, 6);
         hand.scale(0.9, 1.35, 0.75);
         hand.translate(side * x, (spec.armY - spec.armLength / 2 - 0.02) * ys, -0.01);
         parts.push(hand);
@@ -1316,6 +1335,10 @@ export class GhostAvatar {
   private lean = 0;
   private voidMaterial: THREE.MeshStandardMaterial;
   private eyeMaterial: THREE.MeshBasicMaterial;
+  /** Per-avatar shader uniforms driven by huntBlend in update(). */
+  private readonly manifestUniform = { value: MANIFEST_ALPHA };
+  private readonly centreAlphaUniform = { value: ROAM_CENTRE_ALPHA };
+  private readonly eyeBaseColor: THREE.Color;
   /**
    * The position the body was last told about.
    *
@@ -1367,8 +1390,8 @@ export class GhostAvatar {
       shader.uniforms.uHemLow = { value: HEM_LOW };
       shader.uniforms.uHemHigh = { value: spec.hemHigh };
       shader.uniforms.uNoise = { value: this.alphaNoise };
-      shader.uniforms.uCentreAlpha = { value: 0.5 };
-      shader.uniforms.uManifest = { value: MANIFEST_ALPHA };
+      shader.uniforms.uCentreAlpha = this.centreAlphaUniform;
+      shader.uniforms.uManifest = this.manifestUniform;
       shader.uniforms.uTime = this.timeUniform;
       shader.uniforms.uDistort = this.distortUniform;
       shader.vertexShader = shader.vertexShader
@@ -1444,11 +1467,12 @@ export class GhostAvatar {
     };
 
     // The hollow under the hood. It does not rim and it barely glows: the
-    // face is a hole in the figure, not a mask painted on it.
+    // face is a hole in the figure, not a mask painted on it. Kept almost
+    // black so the eyes have something to burn against.
     this.voidMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(spec.tint).multiplyScalar(0.12),
-      emissive: new THREE.Color(spec.rim).multiplyScalar(0.025),
-      emissiveIntensity: 0.12,
+      color: new THREE.Color(spec.tint).multiplyScalar(0.04),
+      emissive: new THREE.Color(spec.rim).multiplyScalar(0.006),
+      emissiveIntensity: 0.05,
       transparent: true,
       opacity: 0.9,
       roughness: 1,
@@ -1457,11 +1481,14 @@ export class GhostAvatar {
     });
 
     // The eyes in the hollow, shaped per ghost. They only burn when the ghost
-    // is hunting, are not tone mapped, and stay under the white clip. The
-    // colour stays under the white clip (0.85x the pale blue, not 1.5x).
-    const eyeColor = new THREE.Color(color ?? spec.eyes.color);
+    // is hunting, are not tone mapped, and gain brightness with the hunt so
+    // they stay the focal point of the face.
+    const eyeColor = new THREE.Color(color ?? spec.eyes.color).multiplyScalar(
+      0.85 * spec.eyes.glow,
+    );
+    this.eyeBaseColor = eyeColor;
     this.eyeMaterial = new THREE.MeshBasicMaterial({
-      color: eyeColor.multiplyScalar(0.85 * spec.eyes.glow),
+      color: eyeColor.clone(),
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -1569,6 +1596,17 @@ export class GhostAvatar {
     const rawPace = Math.min(CATCH_UP_SPEED, this.stepSpeed);
     this.pace += (rawPace - this.pace) * Math.min(1, step * 8);
     this.huntBlend += ((hunting ? 1 : 0) - this.huntBlend) * Math.min(1, step * 3.5);
+
+    // The hunt fills the apparition in: rendered alpha rises from the roam cap
+    // to near-solid, the centre of the robe closes, and the eyes brighten.
+    const hunt = this.huntBlend;
+    this.manifestUniform.value =
+      MANIFEST_ALPHA + (HUNT_MANIFEST_ALPHA - MANIFEST_ALPHA) * hunt;
+    this.centreAlphaUniform.value =
+      ROAM_CENTRE_ALPHA + (HUNT_CENTRE_ALPHA - ROAM_CENTRE_ALPHA) * hunt;
+    this.eyeMaterial.color
+      .copy(this.eyeBaseColor)
+      .multiplyScalar(1 + (HUNT_EYE_GAIN - 1) * hunt);
 
     const gait = this.gait;
     const speedNorm = Math.min(1.6, this.pace / ROAM_PACE);
