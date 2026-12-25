@@ -42,6 +42,19 @@ export const JOURNAL = {
   /** The mark between two readings on the hint line. */
   'journal.hints.separator': ' \u00b7 ',
 
+  /**
+   * The caption on the bar under the hint line.
+   *
+   * The bar measures how close the board is to a conclusion - the share of
+   * the roster the reliable readings have ruled out - not how many of the
+   * readings have been found. Without the caption it read as a checklist
+   * filled by the "Look for" readings above it.
+   */
+  'journal.progress.label':
+    'Progress to a conclusion: {percent}% of the roster ruled out',
+  /** The caption on the same bar once the board can name one ghost. */
+  'journal.progress.solved': 'Conclusion reached: the board names one ghost',
+
   /** The line that says the candidate names can be clicked to vote. */
   'journal.vote.hint': 'Click a name to vote for the ghost.',
   /** The line that shows the vote this investigator has cast. */
