@@ -19,15 +19,18 @@
  * Run it with: node tools/run-inspect.mjs tools/inspect-ghost-avatar.ts
  */
 
+import { readFileSync } from 'node:fs';
 import type * as THREE from 'three';
 import { GHOST_ROSTER } from '../src/game/data/ghosts.js';
 import {
   GhostAvatar,
   GHOST_SILHOUETTES,
+  HUNT_MANIFEST_ALPHA,
   MANIFEST_ALPHA,
   ghostAvatarSpec,
 } from '../src/game/player/ghost-avatar.js';
 import type { EyeShape, GhostSilhouette } from '../src/game/player/ghost-avatar.js';
+import { repoPath } from './repo-root.js';
 
 const failures: string[] = [];
 
@@ -59,6 +62,8 @@ interface Measured {
   hem: number;
   waist: number;
   shoulders: number;
+  /** Robe depth at the shoulder line (y 1.30..1.40), clear of the sleeves. */
+  shoulderDepth: number;
   eyeVertices: number;
   eyeShape: EyeShape;
   eyeMinX: number;
@@ -68,6 +73,9 @@ interface Measured {
   eyeMinZ: number;
   eyeMaxZ: number;
   bodyMaterial: THREE.MeshStandardMaterial;
+  voidMaterial: THREE.MeshStandardMaterial | undefined;
+  eyeMaterial: THREE.MeshBasicMaterial | undefined;
+  uniforms: Record<string, { value: unknown }> | null;
   meshes: number;
   callbackInjected: boolean;
 }
@@ -93,6 +101,7 @@ function measure(avatar: GhostAvatar): Measured {
   let hem = 0;
   let waist = 0;
   let shoulders = 0;
+  let shoulderDepth = 0;
   if (bodyPositions) {
     for (let i = 0; i < bodyPositions.count; i++) {
       const x = bodyPositions.getX(i);
@@ -107,19 +116,25 @@ function measure(avatar: GhostAvatar): Measured {
       const radius = Math.hypot(x, z);
       if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
       if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
-      if (y >= 1.3 && y <= 1.4) shoulders = Math.max(shoulders, radius);
+      if (y >= 1.3 && y <= 1.4) {
+        shoulders = Math.max(shoulders, radius);
+        shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
+      }
     }
   }
 
   const eyes = meshes.find(
     (mesh) => (mesh.material as THREE.Material).type === 'MeshBasicMaterial',
   );
+  const hollow = meshes.find((mesh) => mesh !== body && mesh !== eyes);
   eyes?.geometry.computeBoundingBox();
   const box = eyes?.geometry.boundingBox ?? null;
 
   // Inject the body shader's onBeforeCompile into a fake shader to prove what
-  // it actually contributes, without needing a WebGL context.
+  // it actually contributes, without needing a WebGL context. The injected
+  // uniform objects are kept so the pin can read what update() drives them to.
   let callbackInjected = false;
+  let uniforms: Record<string, { value: unknown }> | null = null;
   if (bodyMaterial && typeof bodyMaterial.onBeforeCompile === 'function') {
     const fake = {
       uniforms: {} as Record<string, { value: unknown }>,
@@ -133,6 +148,7 @@ function measure(avatar: GhostAvatar): Measured {
         // Only the fields the callback touches are read.
       } as unknown as THREE.WebGLRenderer,
     );
+    uniforms = fake.uniforms;
     callbackInjected =
       fake.uniforms.uManifest !== undefined &&
       fake.uniforms.uHemHigh !== undefined &&
@@ -154,6 +170,7 @@ function measure(avatar: GhostAvatar): Measured {
     hem,
     waist,
     shoulders,
+    shoulderDepth,
     eyeVertices: eyes?.geometry.getAttribute('position')?.count ?? 0,
     eyeShape: avatar.spec.eyes.shape,
     eyeMinX: box?.min.x ?? 0,
@@ -163,6 +180,9 @@ function measure(avatar: GhostAvatar): Measured {
     eyeMinZ: box?.min.z ?? 0,
     eyeMaxZ: box?.max.z ?? 0,
     bodyMaterial,
+    voidMaterial: hollow?.material as THREE.MeshStandardMaterial | undefined,
+    eyeMaterial: eyes?.material as THREE.MeshBasicMaterial | undefined,
+    uniforms,
     meshes: meshes.length,
     callbackInjected,
   };
@@ -372,20 +392,61 @@ check(
 
 /* ------------------------------------------------------- manifestation */
 
-console.log('\nManifestation: translucent and slightly wrong at every distance.');
+console.log(
+  '\nManifestation: translucent while roaming, a solid apparition in the hunt.',
+);
 spirit.update({ x: 0, y: 0, z: 0 }, 'hunt', true, 1, { x: 0, y: 0, z: 1 });
 const nearOpacity = spiritMesh.bodyMaterial.opacity;
-const effectiveAlpha = nearOpacity * MANIFEST_ALPHA;
+const huntManifest = Number(spiritMesh.uniforms?.uManifest?.value);
+const huntCentre = Number(spiritMesh.uniforms?.uCentreAlpha?.value);
+const huntAlpha = huntManifest * huntCentre;
 check(
   'the material opacity contract is kept for callers and inspect-perf',
   nearOpacity > 0.75 && spiritMesh.bodyMaterial.depthWrite,
   `opacity ${nearOpacity.toFixed(2)}, depthWrite ${spiritMesh.bodyMaterial.depthWrite}`,
 );
 check(
-  'the shader caps rendered alpha below opaque even when hunting up close',
-  MANIFEST_ALPHA < 0.75 && effectiveAlpha < 0.75,
-  `material opacity ${nearOpacity.toFixed(2)} x manifest ${MANIFEST_ALPHA} = ` +
-    `${effectiveAlpha.toFixed(2)}`,
+  'hunting raises the rendered alpha from the roam cap to near-solid',
+  huntManifest === HUNT_MANIFEST_ALPHA &&
+    HUNT_MANIFEST_ALPHA > 0.9 &&
+    huntCentre >= 0.8 &&
+    huntAlpha >= 0.8,
+  `hunt manifest ${huntManifest} x centre ${huntCentre.toFixed(2)} = ` +
+    `${huntAlpha.toFixed(2)} (roam cap was ${MANIFEST_ALPHA})`,
+);
+const voidColor = spiritMesh.voidMaterial?.color;
+const voidLum = voidColor
+  ? 0.2126 * voidColor.r + 0.7152 * voidColor.g + 0.0722 * voidColor.b
+  : 1;
+check(
+  'the hunt hollow is near-black and opaque behind the eyes',
+  voidLum < 0.001 &&
+    (spiritMesh.voidMaterial?.opacity ?? 0) > 0.95 &&
+    (spiritMesh.voidMaterial?.emissiveIntensity ?? 1) <= 0.1,
+  `void luminance ${voidLum.toFixed(6)}, opacity ` +
+    `${(spiritMesh.voidMaterial?.opacity ?? 0).toFixed(2)}`,
+);
+const eyeColor = spiritMesh.eyeMaterial?.color;
+const eyePeak = eyeColor ? Math.max(eyeColor.r, eyeColor.g, eyeColor.b) : 0;
+check(
+  'hunting eyes brighten to a focal glow',
+  eyePeak > 1.0 && (spiritMesh.eyeMaterial?.opacity ?? 0) > 0.95,
+  `eye peak channel ${eyePeak.toFixed(2)}, opacity ` +
+    `${(spiritMesh.eyeMaterial?.opacity ?? 0).toFixed(2)}`,
+);
+spirit.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1, { x: 8, y: 0, z: 0 });
+const roamManifest = Number(spiritMesh.uniforms?.uManifest?.value);
+const roamEyePeak = eyeColor ? Math.max(eyeColor.r, eyeColor.g, eyeColor.b) : 0;
+check(
+  'roaming returns to the 0.62 manifest alpha contract and thins with distance',
+  roamManifest === MANIFEST_ALPHA &&
+    MANIFEST_ALPHA < 0.75 &&
+    spiritMesh.bodyMaterial.opacity < 0.75 &&
+    !spiritMesh.bodyMaterial.depthWrite &&
+    roamEyePeak < eyePeak,
+  `roam manifest ${roamManifest}, material opacity ` +
+    `${spiritMesh.bodyMaterial.opacity.toFixed(2)}, eye peak ` +
+    `${roamEyePeak.toFixed(2)} vs hunt ${eyePeak.toFixed(2)}`,
 );
 spirit.update({ x: 0, y: 0, z: 0 }, 'roam', true, 1, { x: 0, y: 0, z: 40 });
 check(
@@ -394,7 +455,43 @@ check(
   `opacity ${spiritMesh.bodyMaterial.opacity.toFixed(2)}, ` +
     `depthWrite ${spiritMesh.bodyMaterial.depthWrite}`,
 );
+check(
+  'shoulders and sleeves are thickened so the apparition reads as a body',
+  spiritMesh.shoulderDepth >= 0.3 && spiritMesh.widthX >= 0.66,
+  `shoulder half-depth ${spiritMesh.shoulderDepth.toFixed(3)} m, ` +
+    `body width ${spiritMesh.widthX.toFixed(3)} m`,
+);
 spirit.dispose();
+
+/* ---------------------------------------------------- ghost shot staging */
+
+console.log('\nGhost shot staging: the hold spot clears every ceiling lamp.');
+{
+  // The lamp shade hangs at the held ghost's crown height, so the capture's
+  // hold-spot search has to reject spots under a ceiling_lamp prop. Read the
+  // real placement block from the capture and prove the rejection is there
+  // and sits inside the radius/angle search, before the line-of-sight test.
+  const capture = readFileSync(repoPath('tools', 'capture-shots.mjs'), 'utf8');
+  const start = capture.indexOf("const ghost = await ask('ghost placement'");
+  const end = capture.indexOf("console.log('ghost'", start);
+  const block = start >= 0 && end > start ? capture.slice(start, end) : '';
+  const clearance = Number(/const LAMP_CLEARANCE = ([\d.]+);/.exec(block)?.[1] ?? NaN);
+  const usesFixtures =
+    /filter\(\(p\) => p\.kind === 'ceiling_lamp'\)/.test(block) &&
+    /lamps\.every\(\(l\) => Math\.hypot\(l\.pos\.x - x, l\.pos\.z - z\) >= LAMP_CLEARANCE\)/.test(
+      block,
+    );
+  const rejectsInSearch =
+    /for \(const r of \[2\.6, 3\.0, 3\.4, 2\.2, 1\.8\]\)[\s\S]*?if \(!clearOfLamps\(x, z\)\) continue;[\s\S]*?const reach = physics\.firstHitDistance/.test(
+      block,
+    );
+  check(
+    'the hold-spot search rejects spots within 1.5 m of a ceiling_lamp prop',
+    clearance >= 1.4 && clearance <= 1.6 && usesFixtures && rejectsInSearch,
+    `clearance ${clearance} m, fixture filter ${usesFixtures}, ` +
+      `rejection inside search ${rejectsInSearch}`,
+  );
+}
 
 /* --------------------------------------------------------------- the gait */
 
