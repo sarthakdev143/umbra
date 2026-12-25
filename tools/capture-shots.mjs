@@ -2485,6 +2485,18 @@ const vanView = await ask('the van outside the front door', () => {
       const dz = fx * s + fz * c;
       const x = target.x + dx * radius;
       const z = target.z + dz * radius;
+      // The camera must stand OUTSIDE the building: a spot inside a room
+      // rect photographs a wall from inside the house (CI 51790689496:
+      // van log said distance 7.2, frame was interior wall + door).
+      const insideRoom = (level.rooms ?? []).some(
+        (r) =>
+          x >= r.rect.minX - 0.3 &&
+          x <= r.rect.maxX + 0.3 &&
+          z >= r.rect.minZ - 0.3 &&
+          z <= r.rect.maxZ + 0.3 &&
+          Math.abs((r.baseY ?? 0) - baseY) < 1.5,
+      );
+      if (insideRoom) continue;
       const gap = Math.hypot(target.x - x, target.z - z);
       const reach = physics.firstHitDistance(
         { x, y: eyeY, z },
