@@ -56,8 +56,7 @@ export const LOBBY = {
   'lobby.eyebrow.contract': 'The contract',
 
   /** The line under the contract settings. */
-  'lobby.hint':
-    'The shop is open until the night starts. Everything bought there is yours for the contract.',
+  'lobby.hint': 'Shop open until the night starts. Gear stays with you.',
   /** The note beside the buttons of the lobby. */
   'lobby.hint.keys': 'Tab opens the board \u00b7 M opens the plan',
 } as const;

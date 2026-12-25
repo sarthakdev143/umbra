@@ -1720,11 +1720,13 @@ const view = await ask('view across the building', () => {
         const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
         if (candPitch < -0.35 || candPitch > 0.25) continue;
         // A vista crosses thresholds: the sight line must leave the start
-        // room. Same-room pairs (however long) photograph one wall.
-        if (seen.size < 2) continue;
+        // room. Same-room pairs (however long) photograph one wall. Three
+        // rooms on the line minimum: two-room lines framed a doorway
+        // slot, not a building view (CI 51799617571 shot 07).
+        if (seen.size < 3) continue;
         const score =
           inView * 1.0 +
-          seen.size * 3.0 +
+          seen.size * 6.0 +
           Math.min(15, pair.d * 0.5) -
           lampOnAxis * 8.0;
         if (!best || score > best.score + 1e-9) {
