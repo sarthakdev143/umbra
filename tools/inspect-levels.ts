@@ -756,9 +756,12 @@ allProblems.push(
     const problems: string[] = [];
     // Construction bounds from the generator: one practical per room plus
     // at most the flicker tube and the TV glow; at most three moon shafts;
-    // one moon and one fill; and no level light casts a shadow map (the
-    // torch is the only shadow caster, and it is player-side). The drawn
-    // counts are the culling rule's business and are pinned in perf.
+    // one moon and one fill; and exactly one level light casts a shadow
+    // map — the moon, over structure only (level-build.ts keeps casters
+    // to wall/ceiling/door leaves; the torch spotlight is player-side).
+    // Shadowless moonlight flooded interiors at torch-off (CI
+    // 51742211481: mean 30/255 vs the <=12 gate). The drawn counts are
+    // the culling rule's business and are pinned in perf.
     for (const spec of MAP_SPECS) {
       for (const runSeed of [20251214, 987654321, 424242]) {
         const level = generateLevel(spec, runSeed);
@@ -767,6 +770,7 @@ allProblems.push(
         let directional = 0;
         let hemisphere = 0;
         let shadowLights = 0;
+        let moonCasters = 0;
         level.group.traverse((obj) => {
           const light = obj as THREE.Light & {
             isPointLight?: boolean;
@@ -780,7 +784,10 @@ allProblems.push(
           else if (light.isSpotLight) spots++;
           else if (light.isDirectionalLight) directional++;
           else if (light.isHemisphereLight) hemisphere++;
-          if (light.castShadow) shadowLights++;
+          if (light.castShadow) {
+            shadowLights++;
+            if (light.name === 'level:moon') moonCasters++;
+          }
         });
         const at = `map "${spec.id}" seed ${runSeed}`;
         if (points > level.rooms.length + 2)
@@ -791,8 +798,10 @@ allProblems.push(
           problems.push(`${at}: ${spots} spot lights (moon shafts cap at 3)`);
         if (directional > 1) problems.push(`${at}: ${directional} directional lights`);
         if (hemisphere > 1) problems.push(`${at}: ${hemisphere} hemisphere lights`);
-        if (shadowLights > 0)
-          problems.push(`${at}: ${shadowLights} level light(s) cast shadows`);
+        if (shadowLights !== 1 || moonCasters !== 1)
+          problems.push(
+            `${at}: ${shadowLights} shadow-casting level light(s) (${moonCasters} moon), want exactly the moon`,
+          );
       }
     }
     return problems;

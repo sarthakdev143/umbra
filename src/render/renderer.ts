@@ -595,6 +595,11 @@ export class RenderSystem {
         name === 'level:tv'
       ) {
         scale = lit ? 1 : TORCH_OFF_PRACTICAL_SCALE;
+      } else if (name.startsWith('level:moonbeam:')) {
+        // Window shafts are moonlight by another name: same grade as the
+        // moon itself, or they light the room at full strength with the
+        // torch off (CI 51747856732 diag: ungraded 1.6 spots).
+        scale = lit ? 1 : TORCH_OFF_MOON_SCALE;
       } else {
         return;
       }
@@ -608,8 +613,33 @@ export class RenderSystem {
     grade(this.scene.getObjectByName('level:flicker') as THREE.Object3D);
     grade(this.scene.getObjectByName('level:tv') as THREE.Object3D);
     this.scene.traverse((obj) => {
-      if (obj.name.startsWith('level:practical:')) grade(obj);
+      if (
+        obj.name.startsWith('level:practical:') ||
+        obj.name.startsWith('level:moonbeam:')
+      )
+        grade(obj);
     });
+    // Moon shadow strength follows the torch state: soft shapes (0.32)
+    // with the torch on, full occlusion with it off — otherwise the
+    // shadowed interior still receives ~68% of the graded moon and the
+    // torch-off room never goes dark (CI 51747856732).
+    const moonLight = this.scene.getObjectByName('level:moon') as {
+      shadow?: {
+        intensity: number;
+        userData?: Record<string, unknown>;
+      };
+    } | null;
+    if (moonLight?.shadow) {
+      if (moonLight.shadow.userData?.authoredShadowIntensity === undefined) {
+        moonLight.shadow.userData = {
+          ...(moonLight.shadow.userData ?? {}),
+          authoredShadowIntensity: moonLight.shadow.intensity,
+        };
+      }
+      moonLight.shadow.intensity = lit
+        ? (moonLight.shadow.userData.authoredShadowIntensity as number)
+        : 1;
+    }
     // The ceiling lamp bulb is an emissive material, not a Light, so grading
     // the practicals alone leaves it a pure-white orb in a torch-off room.
     // Dim the shared warm emissive (bulbs and candle flames) with them.
