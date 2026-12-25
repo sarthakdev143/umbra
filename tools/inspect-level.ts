@@ -1438,7 +1438,7 @@ if (!spawnRoom) {
       'material values are the pinned ones (source)',
       src.includes('tile: 1.4') &&
         src.includes('normalScale: 0.18') &&
-        src.includes('0x565e66'),
+        src.includes('0x4a5158'),
       'source pin',
     );
   }

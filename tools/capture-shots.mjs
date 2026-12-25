@@ -1560,12 +1560,14 @@ const view = await ask('view across the building', () => {
   if (!level || !player || !physics) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
-  // The investigator stays on their own storey: another floor's rooms share
-  // the footprint, so mixing them puts the camera in the wrong room.
+  // Every room is a candidate pair (the pre-scoring search did the same):
+  // on the seeded building no same-floor pair clears at eye height, but a
+  // cross-floor pair through the stairwell sightline does (CI
+  // 51706030108: same-floor pool -> view null). The floor filter survives
+  // only in scoring, where prop/lamp counts stay on the player's storey.
   const floorY = player.position.y - 1.01;
-  const mine = rooms.filter((r) => Math.abs(r.baseY - floorY) <= 0.8);
-  const pool = mine.length >= 2 ? mine : rooms;
-  const nav = (mine.length >= 2 ? level.navFloors?.[mine[0].floor] : null) ?? level.nav;
+  const pool = rooms;
+  const nav = level.nav;
   const walkable = (x, z) => {
     const cx = Math.floor((x - nav.origin.x) / nav.cell);
     const cz = Math.floor((z - nav.origin.z) / nav.cell);

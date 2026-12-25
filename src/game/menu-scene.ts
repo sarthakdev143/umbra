@@ -197,13 +197,15 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
     const priorKey = render.scene.getObjectByName('menu:keylight');
     if (priorKey) render.scene.remove(priorKey);
     const THREE = await import('three');
-    const key = new THREE.PointLight(0xffe6c4, 60, 60, 1.6);
+    // Physical falloff over ~8 m to the facade: intensity sized for that
+    // range (the first cut at 60/decay 1.6 left the band at mean 10.3).
+    const key = new THREE.PointLight(0xffe6c4, 260, 0, 1.7);
     key.name = 'menu:keylight';
     const spawn = (level as { vanSpawn?: Vec3 }).vanSpawn;
     key.position.set(
-      (spawn?.x ?? room?.pos.x ?? 0) - 6,
-      7,
-      (spawn?.z ?? room?.pos.z ?? 0) - 6,
+      (spawn?.x ?? room?.pos.x ?? 0) - 4,
+      9,
+      (spawn?.z ?? room?.pos.z ?? 0) - 4,
     );
     render.scene.add(key);
   } catch (e: unknown) {

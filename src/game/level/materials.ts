@@ -151,7 +151,7 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
   },
   metalDark: {
     match: [['metal', 'dark'], ['rust'], ['iron']],
-    color: 0x565e66,
+    color: 0x4a5158,
     roughness: 0.62,
     metalness: 0.7,
     tile: 1.0,
