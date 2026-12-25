@@ -1522,11 +1522,23 @@ export class UIController {
         : '';
     }
 
-    // How close the team is to a conclusion.
+    // How close the team is to a conclusion. The bar is the share of the
+    // roster the reliable readings have ruled out (1 when a ghost is named),
+    // and its caption says so: it is not the share of readings found.
     const bar = document.getElementById('journal-progress');
     if (bar) {
       const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
       bar.style.width = pct + '%';
+      bar.parentElement?.setAttribute('aria-valuenow', String(pct));
+    }
+    const barLabel = document.getElementById('journal-progress-label');
+    if (barLabel) {
+      barLabel.textContent =
+        progress >= 1
+          ? t('journal.progress.solved')
+          : t('journal.progress.label', {
+              percent: Math.round(Math.max(0, Math.min(1, progress)) * 100),
+            });
     }
     // The board can be opened from the pause screen, and then the pause
     // stays behind it: closing the board has to leave the player where

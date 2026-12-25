@@ -1556,6 +1556,18 @@
         background: linear-gradient(90deg, #ffb454, #ffd9a0);
         transition: width 0.25s ease;
       }
+      /* The bar's caption reads as the bar's caption, not as a second hint:
+         it names the measure (roster ruled out), so the bar cannot be read
+         as the completion of the "Look for" readings above it. */
+      #journal-progress-label {
+        margin-top: var(--s3);
+        color: var(--dim);
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+      }
+      #journal-progress-label + .progress {
+        margin-top: 4px;
+      }
       #journal-body {
         overflow-y: auto;
         min-height: 0;
@@ -2259,7 +2271,17 @@
           <p class="lead" id="journal-summary"></p>
         </div>
         <div class="hint" id="journal-hints"></div>
-        <div class="progress"><div id="journal-progress"></div></div>
+        <div class="hint" id="journal-progress-label"></div>
+        <div
+          class="progress"
+          role="progressbar"
+          aria-labelledby="journal-progress-label"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div id="journal-progress"></div>
+        </div>
         <div id="journal-body">
           <div class="grid" id="journal-grid"></div>
           <div id="journal-candidates">
