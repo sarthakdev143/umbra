@@ -39,8 +39,8 @@ const UP = new THREE.Vector3(0, 1, 0);
  * tools lie along the torch axis, boxy devices turn their faces forward.
  */
 const LONG_TOOLS = new Set(['thermometer', 'smudge']);
-const LONG_POSE = { x: 0, y: -0.015, z: 0.005, rx: 0, ry: 0, rz: 0 };
-const BOXY_POSE = { x: 0, y: -0.04, z: 0.005, rx: 0, ry: Math.PI, rz: 0 };
+const LONG_POSE = { x: 0, y: -0.015, z: -0.07, rx: 0, ry: 0, rz: 0, s: 1.25 };
+const BOXY_POSE = { x: 0, y: -0.04, z: -0.07, rx: 0, ry: Math.PI, rz: 0, s: 1.25 };
 
 /** Skeleton slots, in bind order. */
 const BONE_ROOT = 0;
@@ -983,6 +983,7 @@ export class RemoteAvatar {
     const pose = LONG_TOOLS.has(id) ? LONG_POSE : BOXY_POSE;
     group.position.set(pose.x, pose.y, pose.z);
     group.rotation.set(pose.rx, pose.ry, pose.rz);
+    group.scale.setScalar(pose.s);
     this.torchGroup.add(group);
     this.carried = { id, group };
   }

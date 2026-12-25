@@ -208,7 +208,7 @@ const HUNT_CENTRE_ALPHA = 0.85;
 const HUNT_EYE_GAIN = 1.8;
 
 /** Shoulder band width and bolster, sleeve and hand radii (× bulk). */
-const SHOULDER_BOLSTER = 0.14;
+const SHOULDER_BOLSTER = 0.08;
 const ARM_RADIUS = 0.072;
 const HAND_RADIUS = 0.07;
 
@@ -1140,18 +1140,37 @@ function buildBody(spec: GhostSilhouette): {
     }
   }
 
-  // Sleeves, and the hands that hang from them.
+  // Sleeves, and the hands that hang from them. Two segments with an
+  // elbow: the upper arm hangs from the shoulder, the forearm angles
+  // slightly forward and inward, so the silhouette reads as arms
+  // reaching rather than sticks fused to the robe.
   if (spec.armLength > 0) {
     const radius = ARM_RADIUS * spec.bulk;
     const x = spec.armSpread * spec.bulk * spec.shoulder;
+    const upperLen = spec.armLength * 0.55 * ys;
+    const foreLen = spec.armLength * 0.45 * ys;
     for (const side of [-1, 1]) {
-      const sleeve = new THREE.CapsuleGeometry(radius, spec.armLength * ys, 4, 10);
-      sleeve.translate(side * x, spec.armY * ys, 0);
-      parts.push(sleeve);
+      const upper = new THREE.CapsuleGeometry(radius, upperLen, 4, 10);
+      upper.translate(side * x, (spec.armY - upperLen / 2) * ys, 0);
+      parts.push(upper);
+      const elbowY = (spec.armY - upperLen) * ys;
+      const fore = new THREE.CapsuleGeometry(radius * 0.82, foreLen, 4, 10);
+      fore.rotateX(-0.38);
+      fore.rotateZ(side * 0.3);
+      fore.translate(
+        side * (x - Math.sin(0.3) * foreLen * 0.75),
+        elbowY - Math.cos(0.38) * foreLen * 0.5,
+        -Math.sin(0.38) * foreLen * 0.5,
+      );
+      parts.push(fore);
       if (spec.hand) {
         const hand = new THREE.SphereGeometry(HAND_RADIUS * spec.bulk, 8, 6);
         hand.scale(0.9, 1.35, 0.75);
-        hand.translate(side * x, (spec.armY - spec.armLength / 2 - 0.02) * ys, -0.01);
+        hand.translate(
+          side * (x - Math.sin(0.3) * foreLen * 1.5),
+          elbowY - Math.cos(0.38) * foreLen - 0.02 * ys,
+          -Math.sin(0.38) * foreLen - 0.01,
+        );
         parts.push(hand);
       }
     }

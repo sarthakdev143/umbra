@@ -192,8 +192,8 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
       userData: { authoredIntensity?: number };
     } | null;
     if (hemi) {
-      hemi.intensity = 0.9;
-      hemi.userData.authoredIntensity = 0.9;
+      hemi.intensity = 0.55;
+      hemi.userData.authoredIntensity = 0.55;
     }
     const priorKey = render.scene.getObjectByName('menu:keylight');
     if (priorKey) render.scene.remove(priorKey);
@@ -202,7 +202,7 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
     // range (60/decay 1.6 left the band at 10.3; 260/decay 1.7 at 11.2 —
     // the point key barely moves the band, so the hemi fill carries the
     // lift and this is sized for the van's near field only).
-    const key = new THREE.PointLight(0xffe6c4, 900, 0, 1.7);
+    const key = new THREE.PointLight(0xffe6c4, 260, 0, 1.7);
     key.name = 'menu:keylight';
     const spawn = (level as { vanSpawn?: Vec3 }).vanSpawn;
     key.position.set(

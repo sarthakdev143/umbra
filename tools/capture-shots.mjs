@@ -1418,14 +1418,15 @@ const objective = await ask('objective', () => {
   };
   // Walk a step toward the objective, where the investigator can stand: the
   // objective is on the floor of a room, and half the time the middle of the
-  // room is inside a wardrobe. 1.05 m keeps the whole bone in frame above the
-  // toolbelt at the pitch below.
-  let sx = ox - 1.05;
+  // room is inside a wardrobe. 0.82 m (CTO round 2: the 1.05 m pose left
+  // the bone a ~70 px token between the jars; closer makes it the subject
+  // while the stand() eye height below keeps it clear of the toolbelt).
+  let sx = ox - 0.82;
   let sz = oz;
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    const x = ox - Math.sin(a) * 1.05;
-    const z = oz - Math.cos(a) * 1.05;
+    const x = ox - Math.sin(a) * 0.82;
+    const z = oz - Math.cos(a) * 0.82;
     if (!walkable(x, z)) continue;
     sx = x;
     sz = z;
@@ -1629,6 +1630,24 @@ const view = await ask('view across the building', () => {
         { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
       );
       if (reach < gap - 0.4) continue;
+      // The sightline must leave through an OPENING (doorway), not stop
+      // at a wall the raycast happened to clear at y=1.6 while the frame
+      // shows a closed door: require a door within 0.4 m (perpendicular)
+      // of the line whose opening the line actually crosses within the
+      // first 60% of the gap. Cross-floor pairs follow the same rule.
+      const ldx = pair.far.pos.x - x;
+      const ldz = pair.far.pos.z - z;
+      const llen = Math.hypot(ldx, ldz) || 1;
+      const throughDoor = (level.doors ?? []).some((d) => {
+        if (!d.open) return false;
+        const px2 = d.pos.x - x;
+        const pz2 = d.pos.z - z;
+        const along = (px2 * ldx + pz2 * ldz) / llen;
+        if (along < 0.5 || along > len * 0.6) return false;
+        const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
+        return side <= 0.4 + (d.width || 0.9) / 2;
+      });
+      if (!throughDoor) continue;
       tested += 1;
       const dx = pair.far.pos.x - x;
       const dz = pair.far.pos.z - z;

@@ -2035,6 +2035,9 @@
         #results-body:has(> .result-payout) > .result-readings + .result-note {
           grid-column: 2;
           grid-row: 6;
+          /* The vote sentence must clear the scrollport bottom at 720p
+             (CI 51771831352: clipped mid-line by the footer). */
+          transform: translateY(calc(var(--s2) * -1));
         }
         #results-body:has(> .result-payout) > .result-verdict {
           grid-column: 1 / -1;

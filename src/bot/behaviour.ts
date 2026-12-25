@@ -362,8 +362,8 @@ const NO_ROOMS: PlacedRoom[] = [];
 
 /** Seconds between ordinary lines from one investigator. */
 const SAY_COOLDOWN = 6;
-/** Shorter gap for a warning that must not be swallowed by chatter. */
-const URGENT_COOLDOWN = 4;
+/** Urgent lines still wait a little: simultaneous warnings are one warning. */
+const URGENT_COOLDOWN = 2;
 /** How many recent lines one investigator avoids repeating. */
 const RECENT_LINES = 6;
 
@@ -1087,7 +1087,7 @@ export class BotBehaviourEngine implements BotBehaviour {
     vars?: TextVars,
     urgent = false,
   ): boolean {
-    if (!urgent && this.sayCooldown > 0) return false;
+    if (this.sayCooldown > 0) return false;
     const key = this.pickLine(pool, ctx);
     this.sayCooldown = urgent ? URGENT_COOLDOWN : SAY_COOLDOWN;
     ctx.say?.(t(key, vars));
