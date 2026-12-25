@@ -496,6 +496,18 @@
           padding: 3px 8px;
           line-height: 1.3;
         }
+        /* Objective pills in two columns at 720p: seven single-column
+           rows overflow the scroll fold even compacted (CI
+           51713612980: pills 6-7 below the visible list). */
+        #lobby-objective-picks {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px;
+        }
+        #lobby-objective-picks .pick {
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
         #lobby .field {
           margin-top: var(--s1);
         }

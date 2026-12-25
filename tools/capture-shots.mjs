@@ -786,15 +786,18 @@ await shot('menu');
  * teleporting. The picture is taken whatever the in-page checks say, and
  * every missed subject is a named missing subject.
  */
-// Raise the look and drift the camera onto the building wing so the whole
-// roofline sits below the menu hint (y>520) while the moon, the lit neighbor
-// window and the van stay in frame. The lobby adds its 0.45 m drift to z.
+// Stand on the grounds SW of the van and look across it at the facade:
+// the old pose (-16, 31.5deg up) framed mostly sky — van projected to a
+// 119x47px sliver at the frame bottom (CI 51589377033/51713612980).
+// Probed against the generated menu level: van x573..708 y492..542,
+// facade filling x622.. right/bottom, subjects below the button row.
+// The lobby adds its 0.45 m drift to z (menuTime reset to 0 by the shot).
 const MENU_HERO_POSE = {
-  x: -16,
+  x: -6,
   y: 1.7,
-  z: 0.5,
-  yaw: (-102 * Math.PI) / 180,
-  pitch: (31.5 * Math.PI) / 180,
+  z: -2,
+  yaw: (-96 * Math.PI) / 180,
+  pitch: (16 * Math.PI) / 180,
 };
 const menuHeroFail = (what, why) => {
   const said = '18-menu-hero: ' + what + (why ? ' (' + why + ')' : '');
@@ -1595,8 +1598,13 @@ const view = await ask('view across the building', () => {
   let best = null;
   let tested = 0;
   // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
-  // wins ties.
+  // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
+  // at the floorboards between stacked rooms); reject it before scoring.
   for (const pair of pairs) {
+    // A vista needs real distance: under 6 m the "far" room is the next
+    // room over (or a stacked room), and the pitch maths degenerates to
+    // a floor close-up (CI 51713612980: d=1, pitch -1.06).
+    if (pair.d < 6) continue;
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const x = pair.here.pos.x + Math.sin(a) * 1.6;
@@ -1680,11 +1688,20 @@ const view = await ask('view across the building', () => {
     }
   }
   if (!best) return null;
-  window.__viewSpot = { x: best.x, z: best.z };
+  window.__viewSpot = {
+    x: best.x,
+    z: best.z,
+    distance: best.pair.d,
+    gap: best.gap,
+    roomsOnLine: best.roomsOnLine,
+  };
   player.placeAt({ x: best.x, y: player.position.y, z: best.z });
   // Aim at the far room at furniture height: a slight downward tilt keeps
   // the floor and the room's contents in frame instead of a strip of ceiling.
-  const pitch = Math.atan2(best.pair.far.baseY + 0.6 - eyeY, best.gap);
+  // Clamped: a cross-floor pair with a level sightline can still pitch the
+  // camera at the boards (CI 51713612980: pitch -1.06, a carpet close-up).
+  const rawPitch = Math.atan2(best.pair.far.baseY + 0.6 - eyeY, best.gap);
+  const pitch = Math.max(-0.35, Math.min(0.25, rawPitch));
   return {
     from: best.pair.here.type,
     to: best.pair.far.type,
@@ -1709,6 +1726,21 @@ await subject(
     if (rooms.length < 2) return 'the level has fewer than two rooms';
     if (!window.__viewSpot) {
       return 'no walkable spot with a clear line across the building';
+    }
+    // A spot is not a vista: the chosen line must actually cross the
+    // building (CI 51713612980 chose a 1 m stacked pair and photographed
+    // carpet). Require real distance and either depth or length.
+    const vs = window.__viewSpot;
+    if (!(vs.distance >= 6 && (vs.roomsOnLine >= 2 || vs.gap >= 8))) {
+      return (
+        'the spot is not a view across the building (distance ' +
+        vs.distance +
+        ' m, gap ' +
+        Math.round(vs.gap * 10) / 10 +
+        ' m, rooms on line ' +
+        vs.roomsOnLine +
+        ')'
+      );
     }
     return true;
   },
@@ -2139,6 +2171,29 @@ await shot('room');
  * room fails here by name.
  */
 await ensurePointerLock('14-dark-room');
+// Stage the bots out of the room for the dark pair: the torch-off mean
+// must measure the room's darkness, not teammates wandering through the
+// frame (CI 51713612980 measured 14.5 with a bot torch cone on the left
+// edge). Bots step to the van apron for both frames of the pair and are
+// put back after; the behaviour owns their pos vectors, so writing them
+// moves their next update's origin (same mechanism as the ghost hold).
+await ask('stage bots out for the dark pair', () => {
+  const g = window.__umbra;
+  const bots = g?.G?.bots ?? [];
+  const van = g?.G?.level?.vanSpawn;
+  if (!van || bots.length === 0) return { moved: 0 };
+  window.__darkPairBotHome = bots.map((b) => ({
+    x: b.state.pos.x,
+    y: b.state.pos.y,
+    z: b.state.pos.z,
+  }));
+  bots.forEach((b, i) => {
+    b.state.pos.x = van.x + (i - 1) * 1.2;
+    b.state.pos.y = van.y;
+    b.state.pos.z = van.z + 2;
+  });
+  return { moved: bots.length };
+});
 const litLuma = await frameLuma('12-room torch-on', lastCapture);
 await setTorch(false);
 await wait(4000);
@@ -2176,6 +2231,20 @@ if (!litLuma || !darkLuma || !(litLuma.mean > 0)) {
   missingSubjects.push(said);
   note(said);
 }
+await ask('restore bots after the dark pair', () => {
+  const g = window.__umbra;
+  const bots = g?.G?.bots ?? [];
+  const home = window.__darkPairBotHome ?? [];
+  bots.forEach((b, i) => {
+    const h = home[i];
+    if (!h) return;
+    b.state.pos.x = h.x;
+    b.state.pos.y = h.y;
+    b.state.pos.z = h.z;
+  });
+  window.__darkPairBotHome = null;
+  return true;
+});
 await setTorch(true);
 
 /**
