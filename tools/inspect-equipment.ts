@@ -918,6 +918,11 @@ console.log('\nTHE EVIDENCE DECALS');
     const offOk = uvMats.every(
       (m, i) => Math.abs(m.emissiveIntensity - authored[i] * UV_DECAL_OFF_SCALE) < 1e-9,
     );
+    // Diffuse too: the authored violet base colour alone reads neon in
+    // torchlight; the off state must darken it well below authored.
+    const offRed = (uvMats[0].color.getHex() >> 16) & 255;
+    const authoredRed = ((uvMats[0].userData.authoredColorHex as number) >> 16) & 255;
+    const colourDimmed = offRed < authoredRed * 0.5;
     setUvDecalsLit(scene, true);
     const onOk = uvMats.every(
       (m, i) => Math.abs(m.emissiveIntensity - authored[i]) < 1e-9,
@@ -928,8 +933,8 @@ console.log('\nTHE EVIDENCE DECALS');
     );
     check(
       'uv decals: faint traces without the UV light, full glow with it, both ways',
-      uvMats.length === 2 && offOk && onOk && offAgain,
-      `meshes=${uvMats.length} off=${offOk} on=${onOk} offAgain=${offAgain}`,
+      uvMats.length === 2 && offOk && onOk && offAgain && colourDimmed,
+      `meshes=${uvMats.length} off=${offOk} on=${onOk} offAgain=${offAgain} colourDimmed=${colourDimmed}`,
     );
   }
 }

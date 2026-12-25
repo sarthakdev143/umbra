@@ -39,6 +39,14 @@ function gradeUvMesh(mesh: THREE.Mesh, on: boolean): void {
     mat.emissiveIntensity;
   mat.userData.authoredEmissiveIntensity = authored;
   mat.emissiveIntensity = authored * (on ? 1 : UV_DECAL_OFF_SCALE);
+  // The violet diffuse alone reads as a neon splat in torchlight even
+  // with the emissive dimmed (judge round 4, shot 16 re-check): off
+  // state darkens the base colour too, so the trace is a faint smudge
+  // until the UV light brings the authored violet back.
+  const authoredHex =
+    (mat.userData.authoredColorHex as number | undefined) ?? mat.color.getHex();
+  mat.userData.authoredColorHex = authoredHex;
+  mat.color.setHex(authoredHex).multiplyScalar(on ? 1 : UV_DECAL_OFF_SCALE);
 }
 
 /** Grade every UV-print decal under `root` for the current UV state. */

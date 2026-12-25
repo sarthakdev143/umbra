@@ -1798,10 +1798,13 @@ const view = await ask('view across the building', () => {
       const along4 = (px4 * bx + pz4 * bz) / bl;
       // Match the wide preference above: open any door the chosen line
       // passes near, wherever along the line it sits — a closed leaf
-      // centre-frame is the anti-vista (CI 51829413611 shot 07).
-      if (along4 < 0.5 || along4 > bl * 0.95) continue;
+      // centre-frame is the anti-vista (CI 51829413611 shot 07). Doors
+      // are cosmetic (no colliders), so the ray proof passes through a
+      // closed leaf the camera still sees: widen to side <= 1.0 m and
+      // past the far centre so no in-frame leaf stays shut.
+      if (along4 < 0.5 || along4 > bl * 1.15) continue;
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
-      if (side4 <= 0.5 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
+      if (side4 <= 1.0 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
         window.__umbra.G.world.toggleDoor(d);
       }
     }
