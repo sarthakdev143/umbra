@@ -20,6 +20,11 @@ import {
   createToolMesh,
 } from '../src/game/equipment/meshes.js';
 import { clearHeldTool, syncHeldTool } from '../src/game/held-tool.js';
+import {
+  setUvDecalsLit,
+  spawnEvidenceDecal,
+  UV_DECAL_OFF_SCALE,
+} from '../src/game/evidence-decals.js';
 import { createEquipmentSystem } from '../src/game/equipment/index.js';
 import type { EquipmentContext } from '../src/game/equipment/index.js';
 import { repoPath } from './repo-root.js';
@@ -895,6 +900,38 @@ console.log('\nTHE EVIDENCE DECALS');
     freezingTranslucent,
   );
   check('unknown decal kind returns null', createEvidenceDecal('not-a-decal') === null);
+  {
+    // UV prints: authored emissive is the UV-lit look; without the UV
+    // tool in hand a spawned print stays a faint trace, and toggling
+    // the state re-grades live decals (judge round 3, shot 16).
+    const scene = new THREE.Scene();
+    const liveProps: never[] = [];
+    setUvDecalsLit(scene, false);
+    spawnEvidenceDecal({ scene, liveProps }, 'handprint', { x: 0, y: 0, z: 0 });
+    spawnEvidenceDecal({ scene, liveProps }, 'footprints', { x: 1, y: 0, z: 0 });
+    const uvMats: THREE.MeshStandardMaterial[] = [];
+    scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) uvMats.push(mesh.material as THREE.MeshStandardMaterial);
+    });
+    const authored = uvMats.map((m) => m.userData.authoredEmissiveIntensity as number);
+    const offOk = uvMats.every(
+      (m, i) => Math.abs(m.emissiveIntensity - authored[i] * UV_DECAL_OFF_SCALE) < 1e-9,
+    );
+    setUvDecalsLit(scene, true);
+    const onOk = uvMats.every(
+      (m, i) => Math.abs(m.emissiveIntensity - authored[i]) < 1e-9,
+    );
+    setUvDecalsLit(scene, false);
+    const offAgain = uvMats.every(
+      (m, i) => Math.abs(m.emissiveIntensity - authored[i] * UV_DECAL_OFF_SCALE) < 1e-9,
+    );
+    check(
+      'uv decals: faint traces without the UV light, full glow with it, both ways',
+      uvMats.length === 2 && offOk && onOk && offAgain,
+      `meshes=${uvMats.length} off=${offOk} on=${onOk} offAgain=${offAgain}`,
+    );
+  }
 }
 
 console.log('');

@@ -19,9 +19,10 @@
  *   ghost.
  */
 
-import type { Camera } from 'three';
+import type { Camera, Scene } from 'three';
 import type { Phase } from '../core/types';
 import { equipmentContext, type EquipmentContextView } from './equipment-context';
+import { setUvDecalsLit } from './evidence-decals';
 import { syncHeldTool } from './held-tool';
 
 /** The local investigator slice the equipment beat reads and mirrors into. */
@@ -68,6 +69,8 @@ export interface EquipmentBeatView {
   player(): EquipmentBeatPlayer | null | undefined;
   /** The render camera the held tool mounts to. */
   camera(): Camera | null | undefined;
+  /** The scene UV-print decals grade against (optional: fakes omit it). */
+  scene?(): Scene | null | undefined;
   /** The current game phase. */
   phase(): Phase;
   /** The local equipment system, when one is built. */
@@ -150,6 +153,10 @@ export function updateEquipmentBeat(view: EquipmentBeatView, dt: number): void {
     },
     dt,
   );
+
+  // UV prints glow only while the UV light is in hand; the decal module
+  // remembers the state so prints spawned later grade at spawn too.
+  setUvDecalsLit(view.scene?.(), equipment?.carrying === 'uv');
 
   equipment?.tick(dt, equipmentContext(view.equipmentContextView()));
 
