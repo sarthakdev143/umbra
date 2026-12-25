@@ -1011,14 +1011,15 @@ check(
     'updateRemoteAvatars skips self, drives each pose field in order, then advances every avatar',
     drive.join('|') ===
       [
-        'far.target:1,2,3,0.5',
+        // Pose y=2 is capsule centre; the boundary converts to floor space (2 - PLAYER_FOOT_OFFSET 1.01 = 0.99).
+        'far.target:1,0.99,3,0.5',
         'far.crouch:true',
         'far.dead:true',
         'far.pitch:0.1',
         'far.flash:true',
         'far.carry:camera',
         'far.visible:true',
-        'bare.target:1,2,3,0.5',
+        'bare.target:1,0.99,3,0.5',
         'bare.crouch:true',
         'bare.dead:true',
         'bare.pitch:0.1',
