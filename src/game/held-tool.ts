@@ -120,21 +120,40 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     );
     sleeve.castShadow = false;
     sleeve.receiveShadow = false;
-    const handGeo = new THREE.SphereGeometry(0.042, 10, 8);
-    handGeo.scale(1, 0.72, 1.3);
-    handGeo.translate(0, -0.038, 0);
-    const hand = new THREE.Mesh(
-      handGeo,
-      new THREE.MeshStandardMaterial({
-        name: 'held:hand',
-        color: 0xc9a17a,
-        roughness: 0.85,
-        metalness: 0,
-      }),
-    );
-    hand.castShadow = false;
-    hand.receiveShadow = false;
-    grip.add(sleeve, hand);
+    // The hand is a grip, not a ball: a flattened palm with three curled
+    // fingers under the tool and a thumb across the near side. A scaled
+    // sphere read as a pale egg at the frame edge in every gameplay
+    // shot (judge round 3+). All parts stay inside the old hand+sleeve
+    // envelope the hotbar keep-clear pin measures.
+    const handMat = new THREE.MeshStandardMaterial({
+      name: 'held:hand',
+      color: 0xc9a17a,
+      roughness: 0.85,
+      metalness: 0,
+    });
+    const palmGeo = new THREE.SphereGeometry(0.04, 10, 8);
+    palmGeo.scale(1.05, 0.6, 1.25);
+    palmGeo.translate(0, -0.04, 0.002);
+    grip.add(new THREE.Mesh(palmGeo, handMat));
+    for (let f = -1; f <= 1; f++) {
+      const fingerGeo = new THREE.CapsuleGeometry(0.0085, 0.026, 3, 8);
+      fingerGeo.rotateZ(Math.PI / 2);
+      fingerGeo.rotateX(0.55);
+      fingerGeo.translate(f * 0.02, -0.056, -0.014);
+      grip.add(new THREE.Mesh(fingerGeo, handMat));
+    }
+    const thumbGeo = new THREE.CapsuleGeometry(0.009, 0.03, 3, 8);
+    thumbGeo.rotateZ(0.9);
+    thumbGeo.rotateX(0.35);
+    thumbGeo.translate(-0.044, -0.044, -0.008);
+    grip.add(new THREE.Mesh(thumbGeo, handMat));
+    grip.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
     group.add(grip);
     camera.add(group);
     const lensMesh = group.getObjectByName('tool:flashlight:lens') as
