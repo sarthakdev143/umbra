@@ -145,7 +145,10 @@ export const SLOT_SPECS: Record<MatSlot, SlotSpec> = {
     match: [['metal'], ['steel'], ['iron']],
     color: 0x8d9299,
     roughness: 0.42,
-    metalness: 0.85,
+    // Rendered near-black at 0.85: the night's dim IBL gives a mirror
+    // almost nothing to reflect (judge round 2: the light-plastic fridge
+    // read as a black monolith). 0.45 keeps the steel read under torch.
+    metalness: 0.45,
     tile: 1.0,
     normalScale: 0.45,
   },
