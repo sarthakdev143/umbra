@@ -217,7 +217,7 @@ export const MAP_SPECS: MapSpec[] = [
   },
   {
     id: 'brownstone',
-    name: 'Brownstone High School',
+    name: 'Brownstone School',
     subtitle:
       'Shut down due to unnatural deaths, this isolated school has been abandoned for decades.',
     buildingStyle: 'school',
@@ -508,7 +508,7 @@ export const MAP_SPECS: MapSpec[] = [
   },
   {
     id: 'sunny_meadows',
-    name: 'Sunny Meadows Mental Institution',
+    name: 'Sunny Meadows',
     subtitle:
       'Five wings of wards, cells and an operating theatre, plus an outdoor courtyard.',
     buildingStyle: 'hospital',
