@@ -1091,3 +1091,14 @@ profiling, Gameplay proximity swing).
   green; then 07 far-room darkness (why the far room reads black even
   with the leaf open: practicals default-off + torch-off grading),
   dressing depth, net trust — one lane at a time on DeepSeek.
+
+## Round 114 addendum — push identity
+
+- Push of the round-114 commits was denied twice: first to
+  `doomscroller-ops` (a stale gh active account), then to
+  `sarthakdev143-lite` (the git commit author, not a credential with
+  push rights). Succeeded under `sarthakdev143` (repo owner).
+  Rule: push identity is the gh ACTIVE account == repo owner;
+  commit author is independent. New run `52026397372` (head
+  `b27ded7`) supersedes `52025368407` (head `2191f33`, verify still
+  in flight, will be cancelled/superseded).
