@@ -1013,3 +1013,28 @@ profiling, Gameplay proximity swing).
   relaunch continues one/two at a time.
 - Next: judge new PR #36 shots (grip contact in 04/12?, 07 through-view?),
   relaunch 07 diagnosis + dressing + net trust, merge on green.
+
+## Round 112 — PR #36 merged; round 7: death plays its own table (2026-12-26)
+
+- Resumed session `ses_d562f7459ffeP2uPq2PStD6YBJ` (interrupted after
+  round 111). PR #36 run `51866035415` FULL GREEN (assets/lint/build/
+  verify/shots); judged firsthand from its screenshots: grip now
+  contacts the barrel in 04/12/16/17 (fingers over the top, forearm
+  connected — crude but anchored, detached-egg regression gone); 16
+  trace faint held; 17 grounded held; 07 doorway dark behind the shelf
+  with no lit far room (pre-existing, queued below — same call as
+  rounds 33–35). Squash-merged to main as `35191f8`; post-merge main
+  run `51872453173` in flight.
+- Audio death-shadowing FIXED (`feat/cto-critique-7`): `kill()` stamped
+  `sound: def.sound.hunt` on the playerDeath event, and
+  `resolveEventSounds` lets `data.sound` win over the table — so a
+  death played the ghost's hunt voice instead of the death table
+  (human scream + bodyFall). One-line removal at the emitter; pins in
+  inspect-hunt (death event names no sound — reproduced first:
+  `data.sound=voice-1lvp8co-hunt`) and inspect-audio (death-shaped
+  event resolves to `scream,bodyFall`). Local: inspect-hunt +
+  inspect-audio 0, tsc/eslint/prettier 0.
+- Relaunched (DeepSeek, salvage-first): 07 far-room diagnosis, dressing
+  depth audit. Net trust lane stays queued behind them.
+- Next: judge PR #37 CI + shots (no audio shot exists — pins carry it),
+  merge on green, land 07/dressing findings as round 8.
