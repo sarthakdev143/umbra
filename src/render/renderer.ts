@@ -167,7 +167,12 @@ export const TORCH_OFF_AMBIENT_SCALE = 0.45;
  * points drop to 0.05 — ember glow, never a reading light.
  */
 export const TORCH_OFF_MOON_SCALE = 0.08;
-export const TORCH_OFF_PRACTICAL_SCALE = 0.05;
+// Round 8: 0.05 left every far room pitch black through a doorway at
+// 18 m (shot 07, runs 51844812614-52025368407). 0.12 keeps a lit far
+// room readable at distance; the 08/14 darkness gates (mean <= 12,
+// >=4x darker than torch-on, darkDiag in the shots log) are the check —
+// if they trip, this is the constant that moves back.
+export const TORCH_OFF_PRACTICAL_SCALE = 0.12;
 
 /**
  * The alpha the beam's shader computes, as the expression it computes it with.
