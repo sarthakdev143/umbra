@@ -1102,3 +1102,38 @@ profiling, Gameplay proximity swing).
   commit author is independent. New run `52026397372` (head
   `b27ded7`) supersedes `52025368407` (head `2191f33`, verify still
   in flight, will be cancelled/superseded).
+
+## Round 115 — PR #37 shots judged (superseded head); 07 darkness diagnosed (2026-12-27)
+
+- PR #37 run `52026464273` (head `dae4532`) in flight at audit time:
+  assets/lint/build success, verify+shots running. Earlier heads
+  `52025368407`/`52026397372` cancelled by supersession.
+- Judge, firsthand (run `52025368407` screenshots, head `2191f33` —
+  includes death-sound fix, tool screens, skin round 1; predates the
+  angle wait and skin round 2): 04 grip contacts barrel but fingers
+  still clip near-white (round-2 skin fix already landed); 17 grounded
+  held INCLUDING a green glow at the guest's hand — the EMF screen
+  emissive is visible on the remote avatar (remote-tool fix works);
+  07 still a shelf wall, door leaf shut behind the shelving, no lit
+  far room.
+- 07 DARKNESS DIAGNOSIS (self, code-read): not a staging bug alone.
+  (a) The chosen line is a fallback 2-room garage->bedroom (`tested:2`,
+  score 45.9, pitch +0.071): the gated pass found almost no candidates
+  because `throughDoor` requires side <= 0.35 m AND along <= 50% — the
+  1.6 m camera ring rarely aligns that tightly, so the fallback wins
+  and the far room is whatever the 2-room line happens to end in.
+  (b) Even with the leaf open, the far room reads near-black through
+  the doorway: `setTorchLit(false)` grades practicals to
+  TORCH_OFF_PRACTICAL_SCALE 0.05 and moon to 0.08 (renderer.ts:170);
+  the elevated ambient scale 0.45 (line 158) is the only thing keeping
+  interiors readable, and it falls off over 18 m + fog. The farLit
+  score (+4) checks a practical EXISTS in the rect, not that it is lit
+  at grading time.
+- Fixes queued for round 8 (not stacked on PR #37): (1) widen the
+  gated pass (side <= 0.6, along <= 0.75) and raise farLit weight so a
+  lit 3-room line beats the dark 2-room fallback; (2) torch-off
+  practical scale 0.05 -> ~0.12 so a lit far room survives the doorway
+  at distance while the 08/14 dark gates (mean <= 12, >=4x darker than
+  torch-on) still hold — verify against darkDiag output in the run log.
+- Next: judge run `52026464273` shots (07 with angle wait, skin round
+  2), merge PR #37 on green, land round-8 07 fixes on a fresh branch.
