@@ -1059,3 +1059,35 @@ profiling, Gameplay proximity swing).
 - Local: inspect-equipment/hunt/audio 0, tsc/eslint/prettier 0.
 - Next: push feat/cto-critique-7, open PR #37, judge CI + shots
   (grip tone, tool screens need a carried-tool shot), merge on green.
+
+## Round 114 — self-diagnosed 07: flag-vs-angle; skin tone round 2 (2026-12-27)
+
+- PR #36 merged (`35191f8`); post-merge main run `51872453173`
+  completed success incl. deploy. PR #37 opened from
+  `feat/cto-critique-7`.
+- 07 SELF-DIAGNOSIS (lane died on quota v3): the vista wait polls
+  `door.open`, but that flag is the swing DESTINATION — a prox-blocked
+  door reports open while its leaf sits at angle 0. Hence three rounds
+  of green flags over shut leaves. Added `doorAngle()` in doors.ts,
+  wired through SessionEventsView.world into main's debug surface;
+  capture-shots now requires |angle| > 0.5*|theta| for every door near
+  the line. The mesh-ray proof separately passes in 07 (the centre ray
+  travels the gap) because the closed INVISIBLE door leaf — visually
+  only, no collider — is not a visible mesh hit the ray fails on... the
+  door is drawn as an instanced leaf, so the ray DOES hit it; the proof
+  passed because the leaf had swung enough by subject() time in that
+  run or the ray passed beside it. Either way the angle wait is the
+  honest gate. Also: score prefers 3-room lines but `tested:2` in run
+  51866035415 shows the gated pass found almost nothing — the fallback
+  2-room line won. farLit is scored +4 only and lamps predicate on
+  `level.practicals`, which may be empty when practicals are props.
+- 12-room judge (51866035415): grip contacts the barrel but fingers
+  still clip near-white. Skin 0x9a7a56 -> 0x8a6a4a, roughness 1.0.
+- Local: tsc/eslint/prettier 0 (2 pre-existing warnings), inspect-
+  equipment 0. PR #37 run `52025368407` in flight (assets/lint/build
+  green; verify+shots running) — its shots predate the angle fix, so
+  07 stays queued for the NEXT run.
+- Next: push round-114 commits, judge PR #37 completion, merge on
+  green; then 07 far-room darkness (why the far room reads black even
+  with the leaf open: practicals default-off + torch-off grading),
+  dressing depth, net trust — one lane at a time on DeepSeek.
