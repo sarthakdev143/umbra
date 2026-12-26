@@ -1845,6 +1845,9 @@ console.log('view', JSON.stringify(view));
 // swing (CI 51839651117 closed, 51844812614 open, 51849775489 closed
 // again under a slower runner). Poll the flag the swing itself sets:
 // wait until every door near the line reports open, then frame.
+// door.open alone lies (rounds 110-112): it is the destination flag and
+// stays true over a leaf that never swung (prox-blocked, angle 0), so
+// require the actual leaf angle past halfway toward door.theta.
 await ask(
   '07-across-the-building',
   () => {
@@ -1852,11 +1855,19 @@ await ask(
     const doors = g?.level?.doors;
     const spot = window.__viewSpot;
     if (!doors || !spot) return true;
+    const angleOf =
+      typeof g?.world?.doorAngle === 'function'
+        ? (d) => g.world.doorAngle(d)
+        : (d) => (d.open ? (d.theta ?? 0) : 0);
     const bx = spot.x;
     const bz = spot.z;
     return doors
       .filter((d) => Math.hypot(d.pos.x - bx, d.pos.z - bz) < 1.2)
-      .every((d) => d.open);
+      .every((d) => {
+        if (!d.open) return false;
+        const full = Math.abs(d.theta ?? 0);
+        return full < 1e-6 || Math.abs(angleOf(d)) > full * 0.5;
+      });
   },
   { timeout: 55000 },
 );
