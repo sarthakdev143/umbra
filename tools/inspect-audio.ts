@@ -90,6 +90,15 @@ check(
   'a death carries the body fall',
   (EVENT_TABLE.playerDeath?.sounds ?? []).some((s) => s.id === 'bodyFall'),
 );
+check(
+  'a death as the killer emits it resolves to scream + body fall',
+  resolveEventSounds('playerDeath', { ghost: 'demon', cause: 'hunt' })
+    .map((s) => s.id)
+    .join(',') === 'scream,bodyFall',
+  resolveEventSounds('playerDeath', { ghost: 'demon', cause: 'hunt' })
+    .map((s) => s.id)
+    .join(','),
+);
 
 // Recorded casting: the engine's recorded-first probe matches manifest ids
 // by direct key or RECORDED_ALIASES, so a cue is heard recorded only when

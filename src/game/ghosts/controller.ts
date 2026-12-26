@@ -1556,7 +1556,7 @@ class GhostBrain implements GhostController {
       kind: 'playerDeath',
       pos: target.pos,
       id: target.id,
-      data: { ghost: this.def.id, cause: 'hunt', sound: this.def.sound.hunt },
+      data: { ghost: this.def.id, cause: 'hunt' },
     });
     this.mode = 'retreat';
     this.modeTimer = 4 + this.def.aggression * 4;
