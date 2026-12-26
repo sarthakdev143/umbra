@@ -775,7 +775,13 @@ export class UIController {
     );
 
     document.addEventListener('keydown', (e) => {
-      if (e.code === 'Tab') {
+      // Tab belongs to the board only while playing or while the board
+      // is open. Everywhere else (menu, lobby, shop, settings) it must
+      // move focus: hijacking it document-wide made every button
+      // unreachable by keyboard (a11y audit, round 6).
+      const hudLive =
+        document.getElementById('hud')?.classList.contains('active') ?? false;
+      if (e.code === 'Tab' && (this.isVisible('journal') || hudLive)) {
         e.preventDefault();
         // Tab toggles the board, so the same key opens and closes it.
         if (this.isVisible('journal')) this.hideJournal();
@@ -788,7 +794,14 @@ export class UIController {
         e.stopImmediatePropagation();
         e.preventDefault();
       }
-      if (e.code === 'Enter' && this.isVisible('journal')) this.hideJournal();
+      // Enter on a focused control inside the board votes/closes via
+      // that control, not by also hiding the board (a11y audit).
+      if (
+        e.code === 'Enter' &&
+        this.isVisible('journal') &&
+        !(e.target as HTMLElement | null)?.closest('button, a, input, select')
+      )
+        this.hideJournal();
       if (e.code === 'Enter' && this.isVisible('joinpanel')) {
         q<HTMLButtonElement>('btn-join-go').click();
       }

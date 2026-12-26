@@ -1841,10 +1841,25 @@ const view = await ask('view across the building', () => {
 });
 console.log('view', JSON.stringify(view));
 // Door swings take 0.75 s of GAME time; the software-rendered capture
-// runs game time well under wall time, so the shutter used to fire
-// mid-swing on a still-closed leaf (CI 51839651117 shot 07). Let the
-// leaves settle before framing.
-await wait(5000);
+// runs game time well under wall time, so a wall-clock wait races the
+// swing (CI 51839651117 closed, 51844812614 open, 51849775489 closed
+// again under a slower runner). Poll the flag the swing itself sets:
+// wait until every door near the line reports open, then frame.
+await ask(
+  '07-across-the-building',
+  () => {
+    const g = window.__umbra?.G;
+    const doors = g?.level?.doors;
+    const spot = window.__viewSpot;
+    if (!doors || !spot) return true;
+    const bx = spot.x;
+    const bz = spot.z;
+    return doors
+      .filter((d) => Math.hypot(d.pos.x - bx, d.pos.z - bz) < 1.2)
+      .every((d) => d.open);
+  },
+  { timeout: 55000 },
+);
 await ensurePointerLock('07-across-the-building');
 await subject(
   '07-across-the-building',

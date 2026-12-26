@@ -955,3 +955,61 @@ profiling, Gameplay proximity swing).
 - Next: judge PR #35 shots (07 door finally open?, 16 faint trace?,
   grip hand in 04/12/14), merge, loop on (interior dressing depth,
   HD4000 measured fps on the perf budget).
+
+## Round 110 — PR #35 merged; round 6: grip envelope, a11y, remote UV, vista flag-wait (2026-12-26)
+
+- Run 51849775489 FULL GREEN (VERDICT PASS 60/60); PR #35 squash-merged
+  as `acf41ea`. Post-merge main run 51857213515 in flight.
+- Judge, firsthand + watcher: grip still a pale mitten hanging below
+  the barrel (offset-only fix insufficient — palm occluded, gap to
+  barrel); 07 door CLOSED again in this run (wall-clock wait races
+  game-time swing under slow runners — flake across three runs);
+  16 trace faint (held); 17 grounded (held).
+- Parallel audit lanes (10 launched; 3 quota-killed: dressing, 07
+  far-room, net trust — relaunch pending quota). Landed findings acted
+  on in round 6: a11y (dim token 2.81:1 fails AA everywhere; Tab
+  hijacked document-wide so focus rings unreachable; Enter on journal
+  control also closed the board), remote tools (UV pixel-identical to
+  flashlight for partners; EMF/spiritbox/thermometer one dark box),
+  audio (death scream shadowed by ghost voice at events.ts:482;
+  client emits never reach peers, session.ts:824; heartbeat stacks;
+  8 recorded aliases rot to synth), perf (inspector certifies 0 shadow
+  draws while game renders shell into 2x2048 shadow maps/frame; 8-perm
+  candle pool unbacked; unknown-GPU auto-detect can pick ultra).
+- Round 6 (`feat/cto-critique-6`): wrist-anchored forearm + fingers/thumb
+  grip inside old envelope; hotbar pin rewritten per-vertex world-space
+  (measured local bounds before — passed vacuously for rounds); dim
+  token -> #807c76 (4.6:1); Tab scoped to play/board; Enter guard;
+  remote UV lens violet; vista polls door.open flag (55s) instead of
+  wall-clock wait.
+- Queue: relaunch killed lanes; perf shadow budget + candle pool size;
+  audio death/heartbeat/spiritbox fixes; EMF screen emissive etc.;
+  interior dressing depth; menu backdrop room choice.
+
+## Round 111 — PR #36 text pin fixed; grip hand re-anchored onto the barrel (2026-12-26)
+
+- Main run 51857213515 FULL GREEN incl. deploy (VERDICT PASS, 38/38
+  inspectors); live site serves `acf41ea` (deployment 8852366461,
+  asset index-DqNCxNAw.js byte-matched).
+- PR #36 run 51857786870: verify FAILED only on inspect-text — the
+  Enter-guard selector `"button, a, input, select"` (ui.ts:802) read as
+  stray English because `?.closest?.()` defeats the inspector's call
+  parser. Fixed to a plain `?.closest(...)` call (`9875992`); tsc,
+  inspect-text/ui/equipment/avatar, eslint, prettier all green locally.
+- Judge, firsthand (run 51857786870 shots, code-identical except the
+  selector chain): 17 grounded held; 16 trace faint under flashlight
+  held; 02 hint fits whole, dim text readable. GRIP REGRESSED: hand
+  floats bottom-right detached from the torch in 04/07/09/12/16/17 —
+  round-6 wrist (0.05,-0.072,0.044) sits ~13 cm off the barrel axis
+  (0,0.024,-0.02) and the sleeve is a 5 cm stub. 07 shows no
+  through-doorway depth again (shelf wall + closed-looking door).
+- Fix: grip re-anchored ON the barrel (palm under, fingers across the
+  top, thumb along the near side, forearm exiting bottom-right);
+  new contact pin in inspect-equipment — nearest grip-to-barrel vertex
+  0.0016 m (was ~0.13 m). Hotbar pin still all-clear.
+- Relaunched lanes (dressing, 07 far-room, net trust, main watcher)
+  died again on quota/ECONNRESET despite restored quota; watcher
+  verdict covered by the completed lane report. Salvage-first
+  relaunch continues one/two at a time.
+- Next: judge new PR #36 shots (grip contact in 04/12?, 07 through-view?),
+  relaunch 07 diagnosis + dressing + net trust, merge on green.

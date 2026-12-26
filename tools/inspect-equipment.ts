@@ -762,32 +762,83 @@ console.log('\nTHE HELD TOOL');
     syncHeldTool({ camera, phase: 'in_game', carrying: id, player }, 0);
     const tool = camera.getObjectByName('tool:' + id) as THREE.Group;
     tool.updateMatrixWorld(true);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    // Per-vertex, not bounding-box: the tool group as a whole spans
+    // x897..1137/y392..583 at rest, so its box always overlaps the
+    // hotbar's x-range — what must stay clear is any VERTEX inside the
+    // box. (This pin measured local-space bounds until round 6 and
+    // passed vacuously; it now measures world projections, skipping
+    // anything behind the near plane.)
     const v = new THREE.Vector3();
+    let worstY = -Infinity;
     tool.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
       const pos = mesh.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).project(camera);
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (v.z > -0.05) continue;
+        v.project(camera);
         const x = ((v.x + 1) / 2) * 1280;
         const y = ((1 - v.y) / 2) * 720;
-        minX = Math.min(minX, x);
-        maxX = Math.max(maxX, x);
-        maxY = Math.max(maxY, y);
+        if (x > hotbar.x0 && x < hotbar.x1 && y > hotbar.y0 && y < hotbar.y1) {
+          worstY = Math.max(worstY, y);
+        }
       }
     });
-    if (!(maxX < hotbar.x0 || minX > hotbar.x1 || maxY < hotbar.y0)) {
-      overlaps.push(`${id} y<=${maxY.toFixed(1)}`);
-    }
+    if (worstY > -Infinity) overlaps.push(`${id} vertex y=${worstY.toFixed(1)}`);
   }
   check(
     'long held tools sit clear of the hotbar top row at rest',
     overlaps.length === 0,
     overlaps.join(', ') || 'all clear',
   );
+
+  // Grip contact: the round-6 hand passed the hotbar pin while floating
+  // ~13 cm off the barrel (shots 04/12). The nearest grip vertex must
+  // actually touch the flashlight body.
+  {
+    syncHeldTool({ camera, phase: 'in_game', carrying: 'flashlight', player }, 0);
+    const tool = camera.getObjectByName('tool:flashlight') as THREE.Group;
+    const gripGroup = tool.getObjectByName('held:grip') as THREE.Group;
+    const bodyMesh = tool.getObjectByName('tool:flashlight:body') as THREE.Mesh;
+    tool.updateMatrixWorld(true);
+    const pts = (root: THREE.Object3D): THREE.Vector3[] => {
+      const out: THREE.Vector3[] = [];
+      const p = new THREE.Vector3();
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const pos = mesh.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          out.push(
+            p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).clone(),
+          );
+        }
+      });
+      return out;
+    };
+    const gripPts = pts(gripGroup);
+    const bodyPos = bodyMesh.geometry.getAttribute('position');
+    const bodyPts: THREE.Vector3[] = [];
+    const bp = new THREE.Vector3();
+    for (let i = 0; i < bodyPos.count; i++) {
+      bodyPts.push(
+        bp.fromBufferAttribute(bodyPos, i).applyMatrix4(bodyMesh.matrixWorld).clone(),
+      );
+    }
+    let minD = Infinity;
+    for (const g of gripPts) {
+      for (const b of bodyPts) {
+        const d = g.distanceTo(b);
+        if (d < minD) minD = d;
+      }
+    }
+    check(
+      'held grip touches the flashlight barrel',
+      minD < 0.015,
+      `nearest grip-to-barrel vertex ${minD.toFixed(4)} m`,
+    );
+  }
   clearHeldTool(camera);
 
   const heldSrc = readFileSync(repoPath('src', 'game', 'held-tool.ts'), 'utf8');

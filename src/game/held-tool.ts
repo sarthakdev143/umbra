@@ -103,55 +103,59 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     // rides the group, so bob/sway carry hand and tool together.
     const grip = new THREE.Group();
     grip.name = 'held:grip';
-    // Outboard + down from the tool axis: centred on the axis the barrel
-    // hides the hand completely and only the palm's underside pokes out
-    // as a pale blob (judge round 5, shot 04). Offset so fingers wrap
-    // the near side visibly; still inside the hotbar keep-clear box.
-    grip.position.set(0.02, -0.012, 0.008);
-    grip.rotation.z = -0.2;
-    // A short cuff where the wrist leaves the frame: long enough to read
-    // as a sleeve, short enough to stay inside the viewmodel's keep-clear
-    // box above the hotbar (the pin measures every vertex).
-    const sleeveGeo = new THREE.CylinderGeometry(0.034, 0.042, 0.07, 10);
-    sleeveGeo.rotateZ(0.7);
-    sleeveGeo.translate(0.035, -0.035, 0.03);
-    const sleeve = new THREE.Mesh(
-      sleeveGeo,
-      new THREE.MeshStandardMaterial({
-        name: 'held:sleeve',
-        color: 0x3d4a3a,
-        roughness: 0.9,
-        metalness: 0,
-      }),
+    // The forearm runs from off-frame bottom-right to the WRIST at the
+    // tool's grip point, and the hand wraps that point. Round 6 anchored
+    // the wrist at (0.05,-0.072,0.044) — 13 cm off the flashlight barrel
+    // axis (0,0.024,-0.02) — so the hand floated detached below the torch
+    // in shots 04/12. The grip now sits ON the barrel: palm under it,
+    // fingers over the top, thumb along the near side.
+    // shortcut: grip geometry is anchored to the flashlight barrel; boxy
+    // tools share the origin neighbourhood only. Upgrade when a boxy-tool
+    // hero shot frames the hand.
+    const wrist = new THREE.Vector3(0.014, 0.002, -0.018);
+    // Cuff exits toward the camera's bottom-right (+X/-Y/+Z local), past
+    // the hotbar's x1 edge (944px) so the sleeve never crosses the belt.
+    const cuffEnd = new THREE.Vector3(0.115, -0.075, 0.075);
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      name: 'held:sleeve',
+      color: 0x3d4a3a,
+      roughness: 0.9,
+      metalness: 0,
+    });
+    const sleeveDir = cuffEnd.clone().sub(wrist);
+    const sleeveLen = sleeveDir.length();
+    const sleeveGeo = new THREE.CylinderGeometry(0.03, 0.036, sleeveLen, 10);
+    sleeveGeo.translate(0, sleeveLen / 2, 0);
+    const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
+    sleeve.position.copy(wrist);
+    sleeve.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      sleeveDir.clone().normalize(),
     );
-    sleeve.castShadow = false;
-    sleeve.receiveShadow = false;
-    // The hand is a grip, not a ball: a flattened palm with three curled
-    // fingers under the tool and a thumb across the near side. A scaled
-    // sphere read as a pale egg at the frame edge in every gameplay
-    // shot (judge round 3+). All parts stay inside the old hand+sleeve
-    // envelope the hotbar keep-clear pin measures.
+    grip.add(sleeve);
     const handMat = new THREE.MeshStandardMaterial({
       name: 'held:hand',
       color: 0xc9a17a,
       roughness: 0.85,
       metalness: 0,
     });
-    const palmGeo = new THREE.SphereGeometry(0.04, 10, 8);
-    palmGeo.scale(1.05, 0.6, 1.25);
-    palmGeo.translate(0, -0.04, 0.002);
+    // Palm elongated along the barrel (Z), top overlapping the barrel's
+    // underside (axis y0.024, r0.022 -> bottom y0.002, the wrist height).
+    const palmGeo = new THREE.SphereGeometry(0.023, 10, 8);
+    palmGeo.scale(0.95, 0.8, 1.45);
+    palmGeo.translate(wrist.x - 0.004, wrist.y - 0.002, wrist.z);
     grip.add(new THREE.Mesh(palmGeo, handMat));
-    for (let f = -1; f <= 1; f++) {
-      const fingerGeo = new THREE.CapsuleGeometry(0.0085, 0.026, 3, 8);
+    // Fingers lie ACROSS the barrel top (axis along X), spaced along Z.
+    for (const dz of [-0.016, -0.003, 0.01]) {
+      const fingerGeo = new THREE.CapsuleGeometry(0.008, 0.02, 3, 8);
       fingerGeo.rotateZ(Math.PI / 2);
-      fingerGeo.rotateX(0.55);
-      fingerGeo.translate(f * 0.02, -0.056, -0.014);
+      fingerGeo.translate(-0.002, 0.04, wrist.z + dz);
       grip.add(new THREE.Mesh(fingerGeo, handMat));
     }
-    const thumbGeo = new THREE.CapsuleGeometry(0.009, 0.03, 3, 8);
-    thumbGeo.rotateZ(0.9);
-    thumbGeo.rotateX(0.35);
-    thumbGeo.translate(-0.044, -0.044, -0.008);
+    // Thumb runs along the barrel's near (+X) side.
+    const thumbGeo = new THREE.CapsuleGeometry(0.0085, 0.026, 3, 8);
+    thumbGeo.rotateX(Math.PI / 2);
+    thumbGeo.translate(0.021, 0.026, wrist.z);
     grip.add(new THREE.Mesh(thumbGeo, handMat));
     grip.traverse((o) => {
       const mesh = o as THREE.Mesh;
