@@ -1038,3 +1038,24 @@ profiling, Gameplay proximity swing).
   depth audit. Net trust lane stays queued behind them.
 - Next: judge PR #37 CI + shots (no audio shot exists — pins carry it),
   merge on green, land 07/dressing findings as round 8.
+
+## Round 113 — firsthand grip verdict; remote tool screens; skin/sleeve tone (2026-12-27)
+
+- PR #36 squash-merged to main as `35191f8`; post-merge main run
+  `51872453173` completed success incl. deploy. Live site still to
+  re-confirm at the next deploy check.
+- Judge, firsthand (run 51866035415 shots): grip now CONTACTS the
+  barrel in 04/07/16/17 — detached-egg regression gone — but fingers
+  blow out near-white under the torch spot and the sleeve reads as a
+  flat khaki tube. Fixed: hand colour 0xc9a17a -> 0x9a7a56 rough 0.95;
+  sleeve 0x3d4a3a -> 0x2e382c rough 0.95.
+- Remote-tool readability (audit lane): EMF screen -> emissive green
+  0.9; spiritbox gains a red signal bar (emissive 1.6); thermometer
+  display -> emissive blue 0.9. All in equipment/meshes.ts; shared by
+  held + remote avatars.
+- 07 again a shelf wall with a dark doorway — no lit far room; the
+  diagnosis lane died on quota v3. Self-diagnosis next round before
+  relaunching.
+- Local: inspect-equipment/hunt/audio 0, tsc/eslint/prettier 0.
+- Next: push feat/cto-critique-7, open PR #37, judge CI + shots
+  (grip tone, tool screens need a carried-tool shot), merge on green.
