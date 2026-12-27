@@ -1192,3 +1192,21 @@ profiling, Gameplay proximity swing).
   shots (07 with widened gate + angle wait + 0.12 practicals;
   12-room with restored furniture; 08/14 darkness gates);
   merge on green.
+
+## Round 116 addendum — main green/live; PR #38 opened
+
+- Post-merge main run `52031986168` FULL GREEN incl. deploy;
+  live deployment `8872609209` serves `8e08181`. PR #37 branch
+  deleted on merge.
+- Round 8 pushed as `feat/cto-critique-8`; PR #38 opened (run
+  `52061483151` queued at open). Push/PR needed the gh active
+  account switched to `sarthakdev143` in the SAME shell command:
+  the active account drifts back to `doomscroller-ops` between
+  calls (403 "must be a collaborator" on PR create, 403 on push).
+  Rule stands: switch + verify `gh api user` in the same command
+  as the mutation.
+- Next: judge PR #38 CI + shots (07 lit far room?, 12-room
+  furniture restored?, 08/14 darkness gates with practicals
+  0.12), merge on green, then the AAA-gate queue: ghost hands/
+  sleeves (audit lane), menu scrim/camera (audit lane), audio
+  heartbeat stacking + spiritbox variants, UI a11y remainder.
