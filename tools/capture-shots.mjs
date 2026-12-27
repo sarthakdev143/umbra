@@ -2367,43 +2367,68 @@ const room = await ask('the room', () => {
   // the finished floor the room names.
   const bodyY = player.position.y;
   const floorY = bodyY - 1.01;
+  // Round-15 (12-room framing diagnosis): count only same-storey SEATING
+  // furniture. Round 8 counted every prop in the XZ rect across all
+  // storeys, so the kitchen (rect overlapped by the upstairs bedroom)
+  // won on 15 invisible props and the camera framed its wall run with
+  // the table under the lens. On-storey seating count picks the living
+  // room (coffee_table + armchair + sofa) on the capture seed.
+  const SEATING = new Set([
+    'sofa',
+    'armchair',
+    'coffee_table',
+    'dining_table',
+    'chair',
+  ]);
+  const storeyOf = (y) => Math.round((y - 1.0) / 3.0);
+  const seatingIn = (r) =>
+    (level.props ?? []).filter(
+      (p) =>
+        SEATING.has(p.kind) &&
+        storeyOf(p.pos.y) === r.floor &&
+        p.pos.x >= r.rect.minX &&
+        p.pos.x <= r.rect.maxX &&
+        p.pos.z >= r.rect.minZ &&
+        p.pos.z <= r.rect.maxZ,
+    );
   let best = null;
   for (const r of rooms) {
     if (Math.abs(r.baseY - floorY) > 0.8) continue;
-    let count = 0;
-    for (const prop of level.props ?? []) {
-      if (
-        prop.pos.x >= r.rect.minX &&
-        prop.pos.x <= r.rect.maxX &&
-        prop.pos.z >= r.rect.minZ &&
-        prop.pos.z <= r.rect.maxZ
-      ) {
-        count += 1;
-      }
-    }
+    const count = seatingIn(r).length;
     if (!best || count > best.count) best = { room: r, count };
   }
-  if (!best) return null;
+  if (!best || best.count === 0) return null;
   const r = best.room;
   const cx = (r.rect.minX + r.rect.maxX) * 0.5;
   const cz = (r.rect.minZ + r.rect.maxZ) * 0.5;
   const halfX = (r.rect.maxX - r.rect.minX) * 0.5;
   const halfZ = (r.rect.maxZ - r.rect.minZ) * 0.5;
   const eyeY = camera.position.y;
-  // The investigator stands at the near edge of the room and looks at the
-  // far side of it, so the picture is of the room and not of the wall they
-  // are standing against.
+  // Aim at the seating centroid when the room has one, so the furniture
+  // is centred instead of under the lens or below the frame.
+  const seats = seatingIn(r);
+  const fx = seats.length ? seats.reduce((s, p) => s + p.pos.x, 0) / seats.length : cx;
+  const fz = seats.length ? seats.reduce((s, p) => s + p.pos.z, 0) / seats.length : cz;
+  // Stand off from the focus at ring radii, inside the rect (with a
+  // small margin), with a clear physics ray to the focus.
   let spot = null;
-  for (const inset of [1.5, 2.1, 1.0, 2.6]) {
+  for (const rad of [2.5, 2.2, 2.8, 1.8]) {
     for (let i = 0; i < 16 && !spot; i++) {
       const a = (i / 16) * Math.PI * 2;
-      const x = cx + Math.sin(a) * Math.max(0.6, halfX - inset);
-      const z = cz + Math.cos(a) * Math.max(0.6, halfZ - inset);
+      const x = fx + Math.sin(a) * rad;
+      const z = fz + Math.cos(a) * rad;
+      if (
+        x < r.rect.minX + 0.45 ||
+        x > r.rect.maxX - 0.45 ||
+        z < r.rect.minZ + 0.45 ||
+        z > r.rect.maxZ - 0.45
+      )
+        continue;
       if (!walkable(x, z)) continue;
-      const gap = Math.hypot(cx - x, cz - z);
+      const gap = Math.hypot(fx - x, fz - z);
       const reach = physics.firstHitDistance(
         { x, y: eyeY, z },
-        { x: cx, y: eyeY, z: cz },
+        { x: fx, y: eyeY, z: fz },
       );
       if (reach < gap - 0.4) continue;
       spot = { x, z, gap };
@@ -2415,10 +2440,13 @@ const room = await ask('the room', () => {
   // The nerve is put back, so the picture is of the room and not of the
   // sanity effect.
   player.sanity = 100;
-  player.yaw = Math.atan2(-(cx - spot.x), -(cz - spot.z));
-  // A little down, so the floor and the furniture are in the picture and not
-  // only the ceiling.
-  player.pitch = -0.16;
+  player.yaw = Math.atan2(-(fx - spot.x), -(fz - spot.z));
+  // Down enough for the floor and furniture, clamped so a short gap
+  // cannot pitch into the boards.
+  player.pitch = Math.max(
+    -0.55,
+    Math.min(-0.08, Math.atan2(r.baseY + 0.7 - eyeY, spot.gap)),
+  );
   // Remembered so the room can be returned to after the exterior shots.
   window.__roomSpot = {
     x: spot.x,
@@ -2452,7 +2480,8 @@ await subject(
     const g = window.__umbra;
     const level = g?.G?.level;
     const player = g?.player;
-    if (!level || !player) return 'there is no building to look at';
+    const camera = g?.G?.render?.camera;
+    if (!level || !player || !camera) return 'there is no building to look at';
     const x = player.position.x;
     const z = player.position.z;
     const room = (level.rooms ?? []).find(
@@ -2460,6 +2489,45 @@ await subject(
         x >= r.rect.minX && x <= r.rect.maxX && z >= r.rect.minZ && z <= r.rect.maxZ,
     );
     if (!room) return 'the investigator is not in a room';
+    // Round-15: the frame must contain actual seating furniture, not a
+    // wall run. Project this room's same-storey seating kinds and
+    // require at least two distinct kinds inside the frame.
+    const SEATING = new Set([
+      'sofa',
+      'armchair',
+      'coffee_table',
+      'dining_table',
+      'chair',
+    ]);
+    const storeyOf = (y) => Math.round((y - 1.0) / 3.0);
+    camera.updateMatrixWorld(true);
+    const V3 = camera.position.constructor;
+    const fwd = camera.getWorldDirection(new V3());
+    const seenKinds = new Set();
+    for (const p of level.props ?? []) {
+      if (!SEATING.has(p.kind)) continue;
+      if (storeyOf(p.pos.y) !== room.floor) continue;
+      if (
+        p.pos.x < room.rect.minX ||
+        p.pos.x > room.rect.maxX ||
+        p.pos.z < room.rect.minZ ||
+        p.pos.z > room.rect.maxZ
+      )
+        continue;
+      const v = new V3(p.pos.x, room.baseY + 0.4, p.pos.z);
+      const to = v.clone().sub(camera.position);
+      if (to.dot(fwd) <= 0) continue;
+      if (to.length() > 7) continue;
+      const ndc = v.project(camera);
+      if (Math.abs(ndc.x) <= 0.95 && Math.abs(ndc.y) <= 0.95) seenKinds.add(p.kind);
+    }
+    if (seenKinds.size < 2) {
+      return (
+        'no furnished seating in frame (saw: ' +
+        ([...seenKinds].join(', ') || 'none') +
+        ')'
+      );
+    }
     return true;
   },
   30_000,
