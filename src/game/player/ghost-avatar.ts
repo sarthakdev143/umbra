@@ -1548,12 +1548,18 @@ export class GhostAvatar {
             // silhouette edge is the most solid. Back faces contribute less
             // again, so folded cloth does not stack up opaque.
             'float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
-            'float rim = pow(1.0 - facing, 4.0);',
+            // Silhouette-only rim (round 10): pow 6 narrows the band so
+            // interior seams (sleeve/robe, veil/robe) no longer draw the
+            // same bright outline as the outer silhouette.
+            'float rim = pow(1.0 - facing, 6.0);',
             'rim *= gl_FrontFacing ? 1.0 : 0.0;',
             // Rim is an edge, not a wash: 1.4 flooded the whole robe pale
             // under the torch (judge round 2/3, shot 09). 0.55 keeps the
             // outline and lets the authored dark tint carry the body.
-            'totalEmissiveRadiance += uRim * rim * 0.55;',
+            // The vLocalY term gives the flat interior a whisper of
+            // vertical form (brighter toward the cowl) instead of one
+            // uniform fill.
+            'totalEmissiveRadiance += uRim * (rim * 0.55 + smoothstep(0.15, 1.05, vLocalY) * 0.03);',
             'diffuseColor.a *= mix(uCentreAlpha, 1.0, pow(1.0 - facing, 1.5));',
             'diffuseColor.a *= gl_FrontFacing ? 1.0 : 0.75;',
           ].join('\n'),
@@ -1572,7 +1578,9 @@ export class GhostAvatar {
             'float noise = texture2D(uNoise, vGhostUv * vec2(3.0, 2.0)).g;',
             'float hemWeight = 1.0 - smoothstep(0.06, 0.55, vLocalY);',
             'diffuseColor.a *= mix(1.0, smoothstep(0.25, 0.85, noise), hemWeight);',
-            'diffuseColor.a *= mix(0.88, 1.0, smoothstep(0.2, 0.9, noise));',
+            // Round 10: stronger interior erosion so the torso reads as
+            // wisp, not flat fill (was 0.88, nearly clean).
+            'diffuseColor.a *= mix(0.72, 1.0, smoothstep(0.2, 0.9, noise));',
           ].join('\n'),
         );
     };
