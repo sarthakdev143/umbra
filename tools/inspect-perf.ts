@@ -501,7 +501,11 @@ check(
   // against representative strings; ultra must stay unreachable from
   // detection alone (only the ?quality= override may pick it).
   const cases: Array<[string, number, string]> = [
-    ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero, SwiftShader Driver)), SwiftShader driver)', 8, 'low'],
+    [
+      'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero, SwiftShader Driver)), SwiftShader driver)',
+      8,
+      'low',
+    ],
     ['llvmpipe (LLVM 15.0.7, 256 bits)', 8, 'low'],
     ['Microsoft Basic Render Driver', 8, 'low'],
     ['ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0)', 4, 'low'],
@@ -522,7 +526,8 @@ check(
   const bad: string[] = [];
   for (const [renderer, cores, want] of cases) {
     const got = qualityForRenderer(renderer, cores);
-    if (got !== want) bad.push(`"${renderer.slice(0, 28)}" ${cores}c -> ${got} (want ${want})`);
+    if (got !== want)
+      bad.push(`"${renderer.slice(0, 28)}" ${cores}c -> ${got} (want ${want})`);
   }
   check(
     'qualityForRenderer never guesses high/ultra for unknown or integrated GPUs',
