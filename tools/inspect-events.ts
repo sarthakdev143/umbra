@@ -49,9 +49,21 @@ console.log('\nTHE WORLD EVENTS');
 console.log('  kinds in the vocabulary: ' + WORLD_EVENT_KINDS.length);
 
 const silentEvents: string[] = [];
+/**
+ * Kinds that resolve empty ON PURPOSE. `heartbeat` (round-12): the
+ * hunt emits no heartbeat events any more — the director's continuous
+ * heartbeat loop owns the pulse — so the rule is silent by design and
+ * a stray emit can never stack a 4 s blob. Anything else silent here
+ * is a behaviour with no sound and fails below.
+ */
+const INTENTIONALLY_SILENT = new Set(['heartbeat']);
 for (const kind of WORLD_EVENT_KINDS) {
   const sounds = resolveEventSounds(kind, {});
   if (sounds.length === 0) {
+    if (INTENTIONALLY_SILENT.has(kind)) {
+      console.log('  mute  ' + kind.padEnd(20) + '(intentionally silent)');
+      continue;
+    }
     silentEvents.push(kind);
     continue;
   }
