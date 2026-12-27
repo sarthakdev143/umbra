@@ -477,6 +477,13 @@
         letter-spacing: 0.1em;
         cursor: pointer;
         border-radius: 0;
+        /* Round-13: 24px minimum target (a11y audit). The <=780px block
+           below compacts padding but keeps this height; its savings
+           offset the growth so every pill still fits the 720p fold. */
+        min-height: 24px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
       }
       .picks .pick:hover:not(:disabled) {
         border-color: var(--amber);
@@ -488,8 +495,14 @@
         background: rgba(231, 179, 92, 0.1);
       }
       .picks .pick:disabled {
-        opacity: 0.45;
+        /* Round-13: no opacity dim — at 0.45 the muted text fell to
+           2.04:1. Native disabled state + cursor carry the meaning. */
         cursor: default;
+      }
+      .picks .pick:focus-visible,
+      #journal-candidates .chip:focus-visible {
+        outline: 1px solid var(--amber);
+        outline-offset: 2px;
       }
       /* The location pills: two even columns, so each tile is the same
          width and the rows line up instead of stacking ragged. */
@@ -518,6 +531,19 @@
              at 10px (CI 51790689496) — the widest label must fit whole. */
           font-size: 9px;
           letter-spacing: 0.02em;
+        }
+        /* Round-13 compensation for the 24px pill minimum (+~39px over
+           9 rows): tighten gaps/margins inside the same block so every
+           objective pill still fits the visible scrollport at 720p. */
+        #lobby-map-picks {
+          gap: 3px;
+        }
+        #lobby .field {
+          margin-bottom: 4px;
+        }
+        #lobby .panel-foot {
+          margin-top: 4px;
+          padding-top: 4px;
         }
         /* Objective pills in two columns at 720p: seven single-column
            rows overflow the scroll fold even compacted (CI
@@ -922,14 +948,19 @@
       }
       .slot.active {
         border-color: var(--amber);
-        background: rgba(255, 180, 84, 0.08);
+        /* Round-13: opaque dark instead of an 8% wash — the key ratio
+           must not depend on the scene behind the slot. */
+        background: rgba(20, 17, 14, 0.94);
         box-shadow: 0 0 16px rgba(255, 180, 84, 0.18) inset;
       }
       .slot.active .slot-name {
         color: var(--amber);
       }
       .slot.active .slot-key {
-        color: var(--amber-dim);
+        /* Round-13: --amber (was --amber-dim at ~2.7:1 on the dark
+           composite); with the opaque background above the ratio no
+           longer depends on the scene behind the slot. */
+        color: var(--amber);
       }
 
       /* ---------- the tool in hand ---------- */
@@ -1179,9 +1210,10 @@
       }
       .ht-tool .d {
         color: var(--dim);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        /* Round-13: descriptions wrap instead of ellipsizing — at
+           desktop widths every one of the 9 was truncated. The panel
+           scrolls, so the extra lines are absorbed. */
+        min-width: 0;
       }
       .ht-keys {
         display: grid;
