@@ -1330,3 +1330,29 @@ profiling, Gameplay proximity swing).
 - Next: on PR #41 green, squash-merge, verify main/live, then
   rebase/push r11 menu, r12 audio, r13 a11y, r14 dressing,
   r15 framing in that order.
+
+## Round 122 — direction change recorded; 12-room framing fix built (r15)
+
+- Owner redirected the game toward Indian horror (Sanatan/lore,
+  desi streamer-friendly): GOAL.md created in the main checkout
+  recording the new objective, golden-slice definition of done
+  (inferred, flagged), constraints, plan, and handoff. Three
+  research lanes launched: TRELLIS.2 pipeline fit, design-brief
+  fit audit vs current systems, market/streaming fit.
+- PR #41 (r10 ghost) run `52109746698` in flight (lint/assets/
+  build green, shots+verify running at last check).
+- 12-room framing fix built in `feat/cto-critique-15` (r15):
+  room selection now counts same-storey SEATING kinds only
+  (storey predicate per inspect-level T1; living_room wins on
+  the capture seed with coffee_table+armchair+sofa), camera
+  stands off the seating centroid, and the subject predicate
+  requires ≥2 seating kinds projected inside the frame.
+  tsc/eslint/prettier 0 locally. RISK (lane-flagged): the
+  living-room pose adds TV + moonbeams to the torch-off frame;
+  14-dark gates (mean ≤12, ≥4x darker) must be re-measured on
+  CI — if they trip, the levers are kitchen pose or reducing
+  TORCH_OFF_PRACTICAL_SCALE back toward 0.05.
+- Merge queue unchanged: r10 ghost (PR #41) → r11 menu → r12
+  audio → r13 a11y → r14 dressing → r15 framing, each rebased
+  in turn. GOAL.md rides with the next STATE commit on main's
+  successor branch (do not commit on main directly).
