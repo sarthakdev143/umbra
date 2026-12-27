@@ -435,8 +435,9 @@ export const LOCAL_TABLE: Record<string, readonly EventSound[]> = {
 export const TOOL_TABLE: Record<string, readonly EventSound[]> = {
   emf: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2, duration: 0.35 })],
   // Round-12: the press plays a squelch, never the answer itself — the
-  // raised spiritBox event carries the yes/no sound, so the old table
-  // entry stacked two identical whispers on one frame.
+  // raised spiritBox event carries the yes/no sound. (The director's
+  // madeInHand dedupe already prevented a literal double whisper; this
+  // keeps the press texture distinct from the answer regardless.)
   spiritbox: [
     proc('staticBurst', { space: 'local', gain: 0.3, rate: 1.8, duration: 0.3 }),
   ],
