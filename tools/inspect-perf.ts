@@ -28,6 +28,7 @@ import {
   BEAM_OPACITY,
   RenderSystem,
   beamAlpha,
+  qualityForRenderer,
 } from '../src/render/renderer.js';
 import { CONFIG } from '../src/core/config.js';
 import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
@@ -401,6 +402,17 @@ check(
     `${CANDLE_POOL_SIZE} pooled lights, ${CANDLE_POOL_POINTS} reserved`,
   );
 
+  // Right-sized, not just agreed (round-9 perf audit): the pool is the
+  // tell's proven concurrency ceiling — 14.3 s candle life over a
+  // 3.92 s minimum refire (Onryo base 9.804 s, 3 of 4 seats dead) = 4.
+  // A bigger pool pays per-fragment lights forever for candles that
+  // cannot exist; a smaller one drops real flames to flame-only.
+  check(
+    'the candle pool is exactly the proven concurrency ceiling (4)',
+    CANDLE_POOL_SIZE === 4,
+    `pool ${CANDLE_POOL_SIZE}; ceiling = ceil(14.3 / 3.92) = 4`,
+  );
+
   const basePoints = pointsInScene();
   check(
     'no candle pool lights sit in the scene before the first candle',
@@ -447,7 +459,11 @@ check(
     }
 
     // Past the pool, a candle burns flame-only: the count cannot grow.
-    const extras = Array.from({ length: 8 }, (_, i) => spawnCandle(4 + i));
+    // (One past the proven ceiling of 4; the old test spawned 8 extras
+    // against the old pool of 8.)
+    const extras = Array.from({ length: CANDLE_POOL_SIZE + 1 }, (_, i) =>
+      spawnCandle(4 + i),
+    );
     check(
       'candles past the pool burn flame-only and add no lights',
       poolLights().length === CANDLE_POOL_SIZE &&
@@ -474,6 +490,45 @@ check(
     );
     second.dispose();
   }
+}
+
+/* --------------------------------------------- the GPU tier mapping */
+
+{
+  // Round-9 perf audit: unknown/AMD renderer strings used to fall
+  // through to high/ultra (e.g. an HD4000 i7 without
+  // WEBGL_debug_renderer_info got ultra). The mapping is pinned here
+  // against representative strings; ultra must stay unreachable from
+  // detection alone (only the ?quality= override may pick it).
+  const cases: Array<[string, number, string]> = [
+    ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero, SwiftShader Driver)), SwiftShader driver)', 8, 'low'],
+    ['llvmpipe (LLVM 15.0.7, 256 bits)', 8, 'low'],
+    ['Microsoft Basic Render Driver', 8, 'low'],
+    ['ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0)', 4, 'low'],
+    ['ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0)', 8, 'low'],
+    ['Intel(R) HD Graphics P4000', 8, 'low'],
+    ['Intel(R) UHD Graphics 620', 4, 'low'],
+    ['Intel(R) UHD Graphics 620', 8, 'medium'],
+    ['AMD Radeon(TM) Vega 8 Graphics', 4, 'low'],
+    ['AMD Radeon(TM) Vega 8 Graphics', 8, 'medium'],
+    ['AMD Radeon(TM) Graphics', 4, 'low'],
+    ['Apple M2', 8, 'medium'],
+    ['Apple M1 Pro', 4, 'low'],
+    ['', 4, 'medium'],
+    ['', 8, 'medium'],
+    ['Some Unknown GPU', 4, 'medium'],
+    ['Some Unknown GPU', 8, 'medium'],
+  ];
+  const bad: string[] = [];
+  for (const [renderer, cores, want] of cases) {
+    const got = qualityForRenderer(renderer, cores);
+    if (got !== want) bad.push(`"${renderer.slice(0, 28)}" ${cores}c -> ${got} (want ${want})`);
+  }
+  check(
+    'qualityForRenderer never guesses high/ultra for unknown or integrated GPUs',
+    bad.length === 0,
+    bad.join('; ') || `${cases.length} renderer strings mapped`,
+  );
 }
 
 /* ------------------------------------------------ the post-processing chain */
