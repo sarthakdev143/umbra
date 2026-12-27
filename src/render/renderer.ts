@@ -1170,11 +1170,15 @@ export class RenderSystem {
       }
       // The moon gets the same sizing as the torch: its shadow map was
       // fixed at 2048² at every quality while the torch followed the
-      // profile. The moon currently casts nothing (generator.ts: level
-      // meshes are stripped at load in both main paths, leaving only the
-      // moving avatars), so this is inert today and keeps the map inside
-      // the profile if that changes. Found by name because the level —
-      // and its moon — is added to the scene from outside the renderer.
+      // profile. The moon DOES cast the building shell since 6d427f8
+      // (level-build.ts sets structure casters), and its map is frozen
+      // (autoUpdate=false, invalidated on level load, door swings and
+      // here on resize) — so a resize must also flag needsUpdate or the
+      // disposed map stays blank until the next door moves. Found by
+      // name because the level — and its moon — is added to the scene
+      // from outside the renderer. (Round-9 perf audit: the old "moon
+      // casts nothing" claim here was stale and hid the per-frame
+      // 2048² re-render.)
       const moon = this.scene.getObjectByName('level:moon') as
         THREE.DirectionalLight | undefined;
       if (moon) {
@@ -1184,6 +1188,7 @@ export class RenderSystem {
           (moon.shadow as unknown as { map: THREE.WebGLRenderTarget | null }).map =
             null;
         }
+        moon.shadow.needsUpdate = true;
       }
       this.buildComposer(true);
       this.resize();
