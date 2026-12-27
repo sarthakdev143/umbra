@@ -458,10 +458,13 @@ console.log("\nTHE WORLD'S EVENTS");
 const kinds = worldEventKinds();
 check('the world event kinds were found', kinds.length > 0, kinds.length + ' kinds');
 
+// Round-12: `heartbeat` resolves empty on purpose — the director loop
+// owns the pulse and the hunt no longer emits stacking event blobs.
+const INTENTIONALLY_SILENT = new Set(['heartbeat']);
 const silentEvents: string[] = [];
 for (const kind of kinds) {
   const sounds = resolveEventSounds(kind);
-  if (sounds.length === 0) silentEvents.push(kind);
+  if (sounds.length === 0 && !INTENTIONALLY_SILENT.has(kind)) silentEvents.push(kind);
 }
 check(
   'every world event is heard',
