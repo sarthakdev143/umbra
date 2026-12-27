@@ -427,8 +427,7 @@ function invalidateMoonShadow(mesh: THREE.InstancedMesh): void {
   let root: THREE.Object3D = mesh;
   while (root.parent) root = root.parent;
   const moon = root.getObjectByName('level:moon') as
-    | { shadow?: { needsUpdate?: boolean } }
-    | undefined;
+    { shadow?: { needsUpdate?: boolean } } | undefined;
   if (moon?.shadow) moon.shadow.needsUpdate = true;
 }
 

@@ -2496,10 +2496,7 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 
   // The moon freeze lives outside the renderer (level-build.ts sets it,
   // doors.ts invalidates it, renderer.ts re-invalidates on resize).
-  const levelBuildSrc = readFileSync(
-    repoPath('src', 'game', 'level-build.ts'),
-    'utf8',
-  );
+  const levelBuildSrc = readFileSync(repoPath('src', 'game', 'level-build.ts'), 'utf8');
   const doorsSrc = readFileSync(repoPath('src', 'game', 'level', 'doors.ts'), 'utf8');
   check(
     'the moon shadow map is frozen at load and invalidated on door moves and resizes',

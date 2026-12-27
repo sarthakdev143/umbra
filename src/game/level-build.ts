@@ -271,9 +271,7 @@ export async function buildLevel(
   // ONCE per level/quality/door-move instead of every frame — and again
   // inside SSAO's second scene pass on high/ultra. Round-9 perf audit.
   const moon = render?.scene.getObjectByName('level:moon') as
-    | { shadow?: { autoUpdate?: boolean; needsUpdate?: boolean } }
-    | null
-    | undefined;
+    { shadow?: { autoUpdate?: boolean; needsUpdate?: boolean } } | null | undefined;
   if (moon?.shadow) {
     moon.shadow.autoUpdate = false;
     moon.shadow.needsUpdate = true;
