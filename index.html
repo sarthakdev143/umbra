@@ -298,16 +298,21 @@
           0 0 40px rgba(0, 0, 0, 0.8);
       }
 
-      /* A scrim keeps the menu text readable over the environment image. */
+      /* A scrim keeps the menu text readable over the environment image.
+         Round-11 lightening (menu backdrop audit): the old stops
+         transmitted only 12%/26%/8%, crushing the backdrop to half the
+         in-game room's brightness. Centre 0.62 and mid 0.40 roughly
+         triple transmission; text shadows carry the small print, and
+         the 18-menu-hero luma gate in capture-shots guards the band. */
       #menu::before {
         content: '';
         position: absolute;
         inset: 0;
         background: radial-gradient(
           ellipse at center,
-          rgba(4, 4, 8, 0.88) 0%,
-          rgba(4, 4, 8, 0.74) 38%,
-          rgba(4, 4, 8, 0.92) 100%
+          rgba(4, 4, 8, 0.62) 0%,
+          rgba(4, 4, 8, 0.4) 38%,
+          rgba(4, 4, 8, 0.9) 100%
         );
         pointer-events: none;
       }
