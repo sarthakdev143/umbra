@@ -27,6 +27,8 @@ export interface MenuSceneLevel {
   group: THREE.Group;
   materials?: { dispose(): void } | null;
   rooms: readonly {
+    id?: string;
+    type?: string;
     pos: Vec3;
     floor?: number;
     baseY?: number;
@@ -136,7 +138,13 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
           p.pos.z <= rect.maxZ + 0.3,
       );
     });
-    const pool = lit.length > 0 ? lit : level.rooms;
+    // Round-11 room choice (menu backdrop audit): prefer the room types a
+    // player recognises as a home interior; area alone can tie-break to
+    // the basement on a future layout. Falls back to the lit pool, then
+    // every room, so the menu always has a building to frame.
+    const HOME_TYPES = new Set(['living_room', 'dining_room', 'kitchen', 'foyer']);
+    const home = lit.filter((r) => HOME_TYPES.has(r.type ?? ''));
+    const pool = home.length > 0 ? home : lit.length > 0 ? lit : level.rooms;
     const room = pool.reduce<(typeof pool)[number] | undefined>((best, r) => {
       if (!best) return r;
       const area = (x: (typeof pool)[number]) =>
@@ -146,17 +154,28 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
     }, undefined);
     if (room?.rect) {
       const baseY = room.baseY ?? 0;
+      const rect = room.rect;
+      // Rect-fraction corner placement with a drift-proof inset: the
+      // frame loop adds ±0.45 m of drift (frame-head.ts), walls sit
+      // 0.08 m inside the rect, so inset >= 0.45+0.08+0.30 = 0.83 m
+      // keeps >= 0.30 m from the wall face at every drift extreme.
+      const W = rect.maxX - rect.minX;
+      const D = rect.maxZ - rect.minZ;
+      const insetX = Math.max(0.1 * W, 0.83);
+      const insetZ = Math.max(0.1 * D, 0.83);
       const corners = [
-        { x: room.rect.minX + 0.7, z: room.rect.minZ + 0.7 },
-        { x: room.rect.minX + 0.7, z: room.rect.maxZ - 0.7 },
-        { x: room.rect.maxX - 0.7, z: room.rect.minZ + 0.7 },
-        { x: room.rect.maxX - 0.7, z: room.rect.maxZ - 0.7 },
+        { x: rect.minX + insetX, z: rect.minZ + insetZ },
+        { x: rect.minX + insetX, z: rect.maxZ - insetZ },
+        { x: rect.maxX - insetX, z: rect.minZ + insetZ },
+        { x: rect.maxX - insetX, z: rect.maxZ - insetZ },
       ];
+      // Same-floor doors only: the old scan counted upstairs doors when
+      // picking the corner farthest from "its" doors.
       const doorClear = (c: { x: number; z: number }): number =>
-        level.doors.reduce(
-          (m, d) => Math.min(m, Math.hypot(d.pos.x - c.x, d.pos.z - c.z)),
-          Infinity,
-        );
+        level.doors.reduce((m, d) => {
+          if (Math.abs(d.pos.y - baseY) > 0.8) return m;
+          return Math.min(m, Math.hypot(d.pos.x - c.x, d.pos.z - c.z));
+        }, Infinity);
       const corner = corners.reduce((best, c) =>
         doorClear(c) > doorClear(best) ? c : best,
       );
@@ -192,34 +211,44 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
       userData: { authoredIntensity?: number };
     } | null;
     if (hemi) {
-      hemi.intensity = 0.75;
-      hemi.userData.authoredIntensity = 0.75;
+      // Round-11 rebalance (menu backdrop audit): 0.75 was 8x the game's
+      // authored 0.09 and flattened the interior; 0.30 keeps a lift
+      // without washing the framed room. Stamped authored so torch
+      // grading restores this menu value, not the night value.
+      hemi.intensity = 0.3;
+      hemi.userData.authoredIntensity = 0.3;
     }
-    // The framed room's practicals at full authored strength: the menu
-    // backdrop read as a muddy near-black interior because the room's
-    // own pendant was the only light and every fill sits at night grade
-    // (judge round 2, shot 01). Menu-only objects, removed with the
-    // group at level build like everything else menu-level.
-    level.group.traverse((obj) => {
-      if (!obj.name.startsWith('level:practical:')) return;
-      const l = obj as unknown as {
+    // The framed room's pendant raised to a menu-only 24 cd (round-11
+    // rebalance): the backdrop read as a muddy near-black interior
+    // because the room's own 7.5 cd pendant was the only light and
+    // every fill sits at night grade (judge round 2, shot 01). Only the
+    // FRAMED room's fitting is raised — other practicals stay authored.
+    // Menu-only objects, removed with the group at level build.
+    if (room?.id) {
+      const pendant = level.group.getObjectByName(
+        `level:practical:${room.id}`,
+      ) as unknown as {
         intensity: number;
         userData: { authoredIntensity?: number; baseIntensity?: number };
-      };
-      const authored = l.userData.authoredIntensity ?? l.userData.baseIntensity;
-      if (authored !== undefined) {
-        l.intensity = authored;
-        l.userData.authoredIntensity = authored;
+      } | null;
+      if (pendant) {
+        pendant.intensity = 24;
+        pendant.userData.authoredIntensity = 24;
       }
-    });
+    }
     const priorKey = render.scene.getObjectByName('menu:keylight');
-    if (priorKey) render.scene.remove(priorKey);
+    if (priorKey) priorKey.parent?.remove(priorKey);
     const THREE = await import('three');
     // Physical falloff over ~8 m to the facade: intensity sized for that
     // range (60/decay 1.6 left the band at 10.3; 260/decay 1.7 at 11.2 —
     // the point key barely moves the band, so the hemi fill carries the
     // lift and this is sized for the van's near field only).
-    const key = new THREE.PointLight(0xffe6c4, 500, 0, 1.7);
+    // Round-11: distance 12 m bounds it to the van apron — at distance 0
+    // it also lit the framed room through walls at several times the
+    // pendant (menu backdrop audit). Parenting it to the menu group
+    // (not the scene) means restoreMenuScene brings it back with the
+    // building, fixing first-boot vs post-match menu parity.
+    const key = new THREE.PointLight(0xffe6c4, 500, 12, 1.7);
     key.name = 'menu:keylight';
     const spawn = (level as { vanSpawn?: Vec3 }).vanSpawn;
     key.position.set(
@@ -227,7 +256,7 @@ export async function buildMenuScene(view: MenuSceneBuildView): Promise<void> {
       9,
       (spawn?.z ?? room?.pos.z ?? 0) - 4,
     );
-    render.scene.add(key);
+    level.group.add(key);
   } catch (e: unknown) {
     console.warn('[main] menu scene unavailable', e);
   }
