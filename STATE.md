@@ -1244,3 +1244,15 @@ profiling, Gameplay proximity swing).
 - Next: confirm main run `52067242695` green + live serves
   `eccb590`; push PR #39; judge 07 (lit far room through an
   open doorway?), 08/14 gates; merge on green.
+
+## Round 119 — PR #39 lint failure was STATE.md formatting
+
+- PR #39 run `52072134900` FAILED at lint: prettier flagged
+  STATE.md only (round-118 append never formatted; same class
+  as round 117). Fixed (`4ae7ec1`), whole-tree prettier check
+  green locally, pushed. New run `52072699292` queued,
+  watcher attached. Rule: every STATE.md append runs
+  `prettier --write STATE.md` in the same command as the commit.
+- Next: judge run `52072699292` shots (07 mesh-verified vista?),
+  merge PR #39 on green, verify main/live, then round 10
+  ghost batch from the scoping lane.
