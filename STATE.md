@@ -1356,3 +1356,35 @@ profiling, Gameplay proximity swing).
   audio → r13 a11y → r14 dressing → r15 framing, each rebased
   in turn. GOAL.md rides with the next STATE commit on main's
   successor branch (do not commit on main directly).
+
+## Round 124 — 07 bar decision landed: same-storey room-entry contract built (r16)
+
+- Decision lane (v2): the old far-centre contract has NO valid
+  frame on the capture seed (0 physics+mesh clears; all 11
+  mesh clears end on exterior walls), and the mesh proof never
+  actually ran — `camera.raycaster`/`scene.children[0].raycaster`
+  are undefined in Three 0.187, so verification and BOTH subject
+  mesh checks silently skipped for rounds. The door angle-wait
+  was likewise vacuous (nearest door 4.69 m from the filter point).
+- Built in `feat/cto-critique-16` (r16, unpushed): debug handle
+  publishes the real THREE.Raycaster constructor; 07 search is
+  now same-storey pairs x 3x3 far-room target grid, collected
+  WITHOUT the physics prefilter, mesh-verified in score order
+  (first hit must land inside the far room past 60% of gap3),
+  doors toggled along the chosen line, angle-wait by door id,
+  and the subject proof moved AFTER face()+wait at the final
+  pose with missing-Raycaster as a hard failure. `view` log now
+  carries stageX/Z, eyeY, target, gap3, meshReach/Hit/HitRoom,
+  bar, verified, raycasterOk, tested, lineDoors. tsc/eslint/
+  prettier/build green locally; diff confined to the 07 block.
+- armY audit (v1 lane, completed): remove `armY`/`armSpread`
+  from the spec (option b) — geometry effect confined to
+  deogen/poltergeist anchors, clearance/distinctness unchanged
+  (closest pair gallu vs obambo 0.061 m). Implementation queued
+  in r10 next.
+- PR #43 (r12 audio) fresh run `52136360495` in flight
+  (assets/lint/build green); PR #44 (r13 a11y) green behind it.
+  Merge order stands: #43 -> rebase #44 -> r14 -> r15 -> r16.
+- Note: 07 v3 lane relaunched this session died on quota
+  again (v2 report above is the landed evidence; do not relaunch
+  a third time — implement from the v2 findings).
