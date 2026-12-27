@@ -20,6 +20,20 @@ import type { Transport } from '../net/protocol';
 import type { GameSession } from './session';
 import type { PlayerController } from './player/controller';
 
+/** A constructible Three.js raycaster, published for capture tooling. */
+export type DebugRaycasterFactory = new () => {
+  set(origin: unknown, direction: unknown): void;
+  far: number;
+  intersectObjects(
+    objects: readonly unknown[],
+    recursive: boolean,
+  ): Array<{
+    distance: number;
+    point: { x: number; y: number; z: number };
+    object: { name?: string; isMesh?: boolean; visible?: boolean };
+  }>;
+};
+
 /** The host state the debug handle reads. */
 export interface DebugHandleView<State = unknown> {
   transport(): Transport | null;
@@ -29,6 +43,8 @@ export interface DebugHandleView<State = unknown> {
   ready(): boolean;
   /** The live game state, exposed as the G property. */
   state(): State;
+  /** Three's Raycaster constructor, for in-page capture proofs. */
+  raycaster(): DebugRaycasterFactory | null;
 }
 
 /** The debug handle published on window.__umbra. */
@@ -39,6 +55,7 @@ export interface DebugHandle<State = unknown> {
   readonly player: PlayerController | null;
   readonly ready: boolean;
   readonly G: State;
+  readonly Raycaster: DebugRaycasterFactory | null;
 }
 
 /** Publish the debug handle on window.__umbra. */
@@ -60,5 +77,8 @@ export function publishDebugHandle<State>(view: DebugHandleView<State>): void {
       return view.ready();
     },
     G: view.state(),
+    get Raycaster() {
+      return view.raycaster();
+    },
   };
 }

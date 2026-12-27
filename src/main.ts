@@ -135,7 +135,7 @@ import { ghostDef, takeOverContract, type TakeoverCallbacks } from './game/takeo
 import type { LivePropEntry } from './game/witness-props';
 import type { MaterialLibrary } from './game/level/materials';
 import type { ObjectiveKind } from './game/match';
-import type { Group } from 'three';
+import { Raycaster, type Group } from 'three';
 import type { createEquipmentSystem } from './game/equipment/index.js';
 import { doorAngle, nearestDoorAt, toggleDoor } from './game/level/doors.js';
 import type {
@@ -2332,6 +2332,7 @@ const debugHandleView: DebugHandleView<typeof G> = {
   player: () => G.player,
   ready: () => ready,
   state: () => G,
+  raycaster: () => Raycaster,
 };
 
 void boot().then(
