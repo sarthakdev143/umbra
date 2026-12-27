@@ -1140,36 +1140,122 @@ function buildBody(spec: GhostSilhouette): {
     }
   }
 
-  // Sleeves, and the hands that hang from them. Two segments with an
-  // elbow: the upper arm hangs from the shoulder, the forearm angles
-  // slightly forward and inward, so the silhouette reads as arms
-  // reaching rather than sticks fused to the robe.
+  // Sleeves, and the hands that hang from them. Round-10 rebuild: the
+  // old transforms never pivoted at the elbow (the forearm was rotated
+  // then translated with a 0.75 factor, the hand with 1.5), so every
+  // hand sat 4.6-16.3 cm INSIDE the robe skirt (scoping lane, measured
+  // per-vertex). Now each segment pivots at its joint: the upper cap is
+  // anchored in the shoulder mass, the forearm pivots on the elbow and
+  // swings OUTBOARD, a cuff ring marks the wrist, and the hand hangs
+  // beyond it — clear of the skirt on every roster ghost.
   if (spec.armLength > 0) {
     const radius = ARM_RADIUS * spec.bulk;
-    const x = spec.armSpread * spec.bulk * spec.shoulder;
+    const spreadX = spec.armSpread * spec.bulk * spec.shoulder;
     const upperLen = spec.armLength * 0.55 * ys;
     const foreLen = spec.armLength * 0.45 * ys;
+    // Robe radius at the shoulder anchor (canonical profile, bulk-scaled,
+    // with the shoulder band applied like robeProfile does).
+    const robeAt = (yCanon: number): number => {
+      const prof = ROBE_PROFILE;
+      let r = prof[prof.length - 1][0];
+      for (let i = 1; i < prof.length; i++) {
+        if (yCanon <= prof[i][1]) {
+          const [r0, y0] = prof[i - 1];
+          const [r1, y1] = prof[i];
+          r = r0 + ((r1 - r0) * (yCanon - y0)) / Math.max(1e-6, y1 - y0);
+          break;
+        }
+      }
+      r *= spec.bulk;
+      r *= 1 + (spec.shoulder - 1) * band(yCanon, 1.34, 0.16);
+      r *= 1 + SHOULDER_BOLSTER * band(yCanon, 1.34, 0.18);
+      return r;
+    };
+    const yTop = 1.32 * ys;
+    const xTop = Math.max(robeAt(1.32) - 0.15 * radius, spreadX);
+    // Direction from shoulder anchor to elbow: down, out 0.26 rad, and
+    // slightly forward, so the sleeve leaves the robe's silhouette.
+    const upOut = 0.26;
+    const upFwd = 0.12;
+    const upDir = {
+      x: Math.sin(upOut),
+      y: -Math.cos(upOut),
+      z: -Math.sin(upFwd),
+    };
+    const elbow = {
+      x: xTop + upDir.x * upperLen,
+      y: yTop + upDir.y * upperLen,
+      z: upDir.z * upperLen,
+    };
+    const foreOut = 0.34;
+    const foreDir = {
+      x: Math.sin(foreOut),
+      y: -Math.cos(foreOut),
+      z: -Math.sin(upFwd),
+    };
+    const wrist = {
+      x: elbow.x + foreDir.x * foreLen,
+      y: elbow.y + foreDir.y * foreLen,
+      z: elbow.z + foreDir.z * foreLen,
+    };
+    const placeCapsule = (
+      geo: THREE.CapsuleGeometry,
+      from: { x: number; y: number; z: number },
+      dir: { x: number; y: number; z: number },
+      len: number,
+    ): THREE.CapsuleGeometry => {
+      // CapsuleGeometry runs along +Y centred at the origin; hang it from
+      // `from` along `dir`, centred len/2 down the axis.
+      geo.translate(0, -len / 2, 0);
+      const q = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, -1, 0),
+        new THREE.Vector3(dir.x, dir.y, dir.z).normalize(),
+      );
+      geo.applyQuaternion(q);
+      geo.translate(from.x, from.y, from.z);
+      return geo;
+    };
     for (const side of [-1, 1]) {
-      const upper = new THREE.CapsuleGeometry(radius, upperLen, 4, 10);
-      upper.translate(side * x, (spec.armY - upperLen / 2) * ys, 0);
+      const sx = (v: { x: number; y: number; z: number }) => ({
+        x: side * v.x,
+        y: v.y,
+        z: v.z,
+      });
+      const upper = placeCapsule(
+        new THREE.CapsuleGeometry(radius, upperLen, 4, 10),
+        sx({ x: xTop, y: yTop, z: 0 }),
+        sx(upDir),
+        upperLen,
+      );
       parts.push(upper);
-      const elbowY = (spec.armY - upperLen) * ys;
-      const fore = new THREE.CapsuleGeometry(radius * 0.82, foreLen, 4, 10);
-      fore.rotateX(-0.38);
-      fore.rotateZ(side * 0.3);
-      fore.translate(
-        side * (x - Math.sin(0.3) * foreLen * 0.75),
-        elbowY - Math.cos(0.38) * foreLen * 0.5,
-        -Math.sin(0.38) * foreLen * 0.5,
+      const foreR = radius * 0.68;
+      const fore = placeCapsule(
+        new THREE.CapsuleGeometry(foreR, foreLen, 4, 10),
+        sx(elbow),
+        sx(foreDir),
+        foreLen,
       );
       parts.push(fore);
+      // Cuff: a short wider ring at the wrist — the sleeve mouth that
+      // reads as a break between cloth and hand.
+      const cuff = placeCapsule(
+        new THREE.CapsuleGeometry(foreR * 1.22, 0.05 * ys, 1, 8),
+        sx({
+          x: wrist.x - foreDir.x * 0.03 * ys,
+          y: wrist.y - foreDir.y * 0.03 * ys,
+          z: wrist.z - foreDir.z * 0.03 * ys,
+        }),
+        sx(foreDir),
+        0.05 * ys,
+      );
+      parts.push(cuff);
       if (spec.hand) {
         const hand = new THREE.SphereGeometry(HAND_RADIUS * spec.bulk, 8, 6);
         hand.scale(0.9, 1.35, 0.75);
         hand.translate(
-          side * (x - Math.sin(0.3) * foreLen * 1.5),
-          elbowY - Math.cos(0.38) * foreLen - 0.02 * ys,
-          -Math.sin(0.38) * foreLen - 0.01,
+          side * (wrist.x + foreDir.x * 0.05 * ys),
+          wrist.y + foreDir.y * 0.05 * ys - 0.015 * ys,
+          wrist.z + foreDir.z * 0.05 * ys - 0.01,
         );
         parts.push(hand);
       }
@@ -1462,12 +1548,18 @@ export class GhostAvatar {
             // silhouette edge is the most solid. Back faces contribute less
             // again, so folded cloth does not stack up opaque.
             'float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
-            'float rim = pow(1.0 - facing, 4.0);',
+            // Silhouette-only rim (round 10): pow 6 narrows the band so
+            // interior seams (sleeve/robe, veil/robe) no longer draw the
+            // same bright outline as the outer silhouette.
+            'float rim = pow(1.0 - facing, 6.0);',
             'rim *= gl_FrontFacing ? 1.0 : 0.0;',
             // Rim is an edge, not a wash: 1.4 flooded the whole robe pale
             // under the torch (judge round 2/3, shot 09). 0.55 keeps the
             // outline and lets the authored dark tint carry the body.
-            'totalEmissiveRadiance += uRim * rim * 0.55;',
+            // The vLocalY term gives the flat interior a whisper of
+            // vertical form (brighter toward the cowl) instead of one
+            // uniform fill.
+            'totalEmissiveRadiance += uRim * (rim * 0.55 + smoothstep(0.15, 1.05, vLocalY) * 0.03);',
             'diffuseColor.a *= mix(uCentreAlpha, 1.0, pow(1.0 - facing, 1.5));',
             'diffuseColor.a *= gl_FrontFacing ? 1.0 : 0.75;',
           ].join('\n'),
@@ -1486,7 +1578,9 @@ export class GhostAvatar {
             'float noise = texture2D(uNoise, vGhostUv * vec2(3.0, 2.0)).g;',
             'float hemWeight = 1.0 - smoothstep(0.06, 0.55, vLocalY);',
             'diffuseColor.a *= mix(1.0, smoothstep(0.25, 0.85, noise), hemWeight);',
-            'diffuseColor.a *= mix(0.88, 1.0, smoothstep(0.2, 0.9, noise));',
+            // Round 10: stronger interior erosion so the torso reads as
+            // wisp, not flat fill (was 0.88, nearly clean).
+            'diffuseColor.a *= mix(0.72, 1.0, smoothstep(0.2, 0.9, noise));',
           ].join('\n'),
         );
     };

@@ -846,11 +846,15 @@ function measureFigure(positions: THREE.BufferAttribute): FigureShape {
     const y = positions.getY(i);
     minY = Math.min(minY, y);
     maxY = Math.max(maxY, y);
-    // The widest the figure is in each band, sleeves and all. The capsule
-    // sleeves carry vertices only in their caps, so the waist band holds the
-    // robe alone.
+    // The widest hem/shoulder radius, sleeves and all. The waist band
+    // (y 0.9-1.1) is TORSO-ONLY since the round-10 sleeve rebuild: the
+    // sleeves now pass that band outboard of the robe by design, so the
+    // torso radius is the band's minimum (the robe is a surface of
+    // revolution present at every height; sleeves only add wider
+    // vertices). The old comment claimed capsules carry vertices only
+    // in their caps so the band held the robe alone — stale.
     if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
-    if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
+    if (y >= 0.9 && y <= 1.1) waist = waist === 0 ? radius : Math.min(waist, radius);
     if (y >= 1.3 && y <= 1.4) shoulders = Math.max(shoulders, radius);
   }
   return { minY, maxY, hem, waist, shoulders };

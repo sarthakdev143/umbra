@@ -118,7 +118,12 @@ function measure(avatar: GhostAvatar): Measured {
       maxZ = Math.max(maxZ, z);
       const radius = Math.hypot(x, z);
       if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
-      if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
+      // Torso-only waist (round-10): the rebuilt sleeves now legitimately
+      // pass through y 0.9-1.1 outboard of the robe, so the band's widest
+      // radius measures arms, not waist. The robe is a surface of
+      // revolution present at every height, so the torso radius is the
+      // band's MINIMUM radius; sleeves only add wider vertices.
+      if (y >= 0.9 && y <= 1.1) waist = waist === 0 ? radius : Math.min(waist, radius);
       if (y >= 1.3 && y <= 1.4) {
         shoulders = Math.max(shoulders, radius);
         shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
@@ -470,6 +475,133 @@ check(
     `sleeve reach ${spiritMesh.armSpan.toFixed(3)} m`,
 );
 spirit.dispose();
+
+/* -------------------------------------------- arms clear the robe skirt */
+
+// Round-10 regression pin (scoping lane): the old arm transforms put
+// every hand 4.6-16.3 cm INSIDE the robe. The merged mesh cannot tag
+// hand vertices, so this recomputes buildBody's arm joints analytically
+// from the spec (same constants) and asserts hand-centre and wrist
+// radial clearance over the robe radius at that height. A transform
+// regression (wrong pivot, inward swing, wrong factor) fails here even
+// though the merged-geometry pins above stay green.
+console.log('\nArms: hands and wrists clear the robe skirt.');
+{
+  const ROBE: Array<[number, number]> = [
+    [0.0, -0.03],
+    [0.14, -0.02],
+    [0.24, 0.005],
+    [0.305, 0.06],
+    [0.335, 0.16],
+    [0.33, 0.27],
+    [0.288, 0.42],
+    [0.252, 0.6],
+    [0.224, 0.78],
+    [0.208, 0.94],
+    [0.21, 1.06],
+    [0.222, 1.17],
+    [0.252, 1.27],
+    [0.285, 1.35],
+    [0.282, 1.39],
+    [0.25, 1.43],
+    [0.195, 1.46],
+    [0.15, 1.475],
+  ];
+  const sstep = (a: number, b: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const bandNear = (y: number, c: number, w: number): number =>
+    sstep(c - w, c, y) * (1 - sstep(c, c + w, y));
+  const offenders: string[] = [];
+  for (const m of measured) {
+    const spec = m.spec;
+    if (spec.armLength <= 0) continue;
+    const ys = spec.height / (1.4 + (1.99 - 1.4) * spec.hoodRise);
+    const radius = 0.072 * spec.bulk;
+    const spreadX = spec.armSpread * spec.bulk * spec.shoulder;
+    const upperLen = spec.armLength * 0.55 * ys;
+    const foreLen = spec.armLength * 0.45 * ys;
+    const robeAt = (yc: number): number => {
+      let r = ROBE[ROBE.length - 1][0];
+      for (let i = 1; i < ROBE.length; i++) {
+        if (yc <= ROBE[i][1]) {
+          const [r0, y0] = ROBE[i - 1];
+          const [r1, y1] = ROBE[i];
+          r = r0 + ((r1 - r0) * (yc - y0)) / Math.max(1e-6, y1 - y0);
+          break;
+        }
+      }
+      r *= spec.bulk;
+      r *= 1 + (spec.shoulder - 1) * bandNear(yc, 1.34, 0.16);
+      r *= 1 + 0.08 * bandNear(yc, 1.34, 0.18);
+      r *= 1 + (spec.hemFlare - 1) * (1 - sstep(0.05, 0.75, yc));
+      return r;
+    };
+    const yTop = 1.32 * ys;
+    const xTop = Math.max(robeAt(1.32) - 0.15 * radius, spreadX);
+    const elbow = {
+      x: xTop + Math.sin(0.26) * upperLen,
+      y: yTop - Math.cos(0.26) * upperLen,
+      z: -Math.sin(0.12) * upperLen,
+    };
+    const wrist = {
+      x: elbow.x + Math.sin(0.34) * foreLen,
+      y: elbow.y - Math.cos(0.34) * foreLen,
+      z: elbow.z - Math.sin(0.12) * foreLen,
+    };
+    // Surface clearance, not centre clearance (review finding): subtract
+    // the cuff's own radius (0.68*1.22*R) at the wrist and the hand's
+    // horizontal semi-axis (0.9*HAND_RADIUS*bulk) at the hand, so the
+    // 3 cm bar is measured from the actual surface.
+    const foreR = radius * 0.68;
+    const cuffR = foreR * 1.22;
+    const handSemi = 0.9 * 0.07 * spec.bulk;
+    const wristClear =
+      Math.hypot(wrist.x, wrist.z) -
+      cuffR -
+      robeAt(wrist.y / ys) *
+        (1 + (spec.waist - 1) * bandNear(wrist.y / ys, 0.94, 0.34));
+    if (wristClear < 0.03)
+      offenders.push(`${m.id} wrist-surface ${wristClear.toFixed(3)}`);
+    if (spec.hand) {
+      const hand = {
+        x: wrist.x + Math.sin(0.34) * 0.05 * ys,
+        y: wrist.y - Math.cos(0.34) * 0.05 * ys - 0.015 * ys,
+        z: wrist.z - Math.sin(0.12) * 0.05 * ys - 0.01,
+      };
+      const handClear =
+        Math.hypot(hand.x, hand.z) -
+        handSemi -
+        robeAt(hand.y / ys) *
+          (1 + (spec.waist - 1) * bandNear(hand.y / ys, 0.94, 0.34));
+      if (handClear < 0.03)
+        offenders.push(`${m.id} hand-surface ${handClear.toFixed(3)}`);
+    }
+  }
+  check(
+    'every wrist and hand surface sits at least 3 cm proud of the robe',
+    offenders.length === 0,
+    offenders.join('; ') || 'all armed ghosts clear (surface-measured)',
+  );
+}
+
+/* ------------------------------------------- rim is silhouette-only */
+
+{
+  const src = readFileSync(
+    repoPath('src', 'game', 'player', 'ghost-avatar.ts'),
+    'utf8',
+  );
+  check(
+    'the rim is silhouette-only (pow 6) with a vLocalY interior term',
+    src.includes('pow(1.0 - facing, 6.0)') &&
+      src.includes('rim * 0.55') &&
+      src.includes('smoothstep(0.15, 1.05, vLocalY)') &&
+      src.includes('mix(0.72, 1.0, smoothstep(0.2, 0.9, noise))'),
+    'pow6 + 0.55 gain + vertical form + stronger interior erosion',
+  );
+}
 
 /* ---------------------------------------------------- ghost shot staging */
 

@@ -1273,3 +1273,30 @@ profiling, Gameplay proximity swing).
   round 9b/PR #40 and judge 07 again — a candidate with an
   open doorway and a lit far room, or the honest nearest
   equivalent the subject proof accepts.
+
+## Round 121 — PR #40 merged; r10 rebased and re-verified
+
+- PR #40 run `52079390227` FULL GREEN (assets/lint/build/shots/
+  verify); 07 STILL the dark shelf wall firsthand — even with
+  leaves excluded, no candidate clears 60% mesh reach on the
+  capture seed, so the physics fallback stands. The bar itself
+  is the next judged decision (offline candidate table in
+  round 118; analytic reach shows garage->bedroom frac 1.16
+  exists but mesh truth differs). Queued, not relaxed blindly.
+- Post-merge main run `52079168231` FULL GREEN incl. deploy
+  (live `afa6262`); PR #40 squash-merged as `d09b65a`; its
+  post-merge main run `52101010446` in flight.
+- Audio review fixes (r12): inspect-audio-director intentional-
+  silent allowlist; heartbeat loop now runs during hunts at any
+  distance; dead heartbeatTimer removed; press comment corrected
+  (madeInHand dedupe already prevented the double whisper).
+- Ghost review fixes (r10): clearance pin now measures surfaces
+  (cuff radius + hand semi-axis subtracted), still green.
+  Waist-min caveat (shear makes it a lower bound) and dead
+  armY/armSpread spec data recorded as follow-ups.
+- r10 rebased onto `d09b65a` clean (5 commits); re-verified
+  after rebase: tsc/ghost/perf/prettier 0. Push + PR next,
+  then r11 menu, r12 audio, r13 a11y, r14 dressing in sequence.
+- New project subordinate `.opencode/agents/umbra-auditor.md`
+  (mode subagent, deepseek-v4.1-flash-free, read-only) created
+  and validated via `opencode debug agents` for future lanes.
