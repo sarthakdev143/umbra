@@ -1219,7 +1219,7 @@ profiling, Gameplay proximity swing).
   04 grip reads skin-on-barrel (stone-cold fix held); 17
   grounded. BUT 07 is STILL the dark shelf wall: log
   `view {"from":"garage","to":"bedroom","distance":18,
-"roomsOnLine":2,"tested":2,"score":57.5,"pitch":0.098}` —
+  "roomsOnLine":2,"tested":2,"score":57.5,"pitch":0.098}` —
   the round-8 gate widening did not change the winner.
   12-room still frames the kitchen run (room-count predicate
   counts props across storeys; unchanged, known).
