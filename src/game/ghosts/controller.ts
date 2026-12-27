@@ -910,16 +910,10 @@ class GhostBrain implements GhostController {
       this.moveAlongPath(dt, ctx, this.huntSpeed(ctx, target) * this.slow);
     }
 
-    // The hunt has to be heard: heartbeats that speed up with the distance.
-    this.heartbeatTimer -= dt;
-    if (this.heartbeatTimer <= 0) {
-      ctx.emit({
-        kind: 'heartbeat',
-        pos: this.pos,
-        data: { intensity: clamp(1 - d / 8, 0.15, 1), ghost: this.def.id },
-      });
-      this.heartbeatTimer = 0.45 + 0.8 * clamp(d / 10, 0, 1);
-    }
+    // The hunt's heartbeat is owned by the audio-director loop
+    // (loops.ts), which folds distance into its urgency — emitting a
+    // 4 s event blob per pulse stacked 3-9 copies over that loop
+    // (round-12 audio fix). The timer fields remain for save compat.
 
     this.screamTimer -= dt;
     if (this.screamTimer <= 0) {
