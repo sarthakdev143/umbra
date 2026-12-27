@@ -118,7 +118,12 @@ function measure(avatar: GhostAvatar): Measured {
       maxZ = Math.max(maxZ, z);
       const radius = Math.hypot(x, z);
       if (y >= 0 && y <= 0.2) hem = Math.max(hem, radius);
-      if (y >= 0.9 && y <= 1.1) waist = Math.max(waist, radius);
+      // Torso-only waist (round-10): the rebuilt sleeves now legitimately
+      // pass through y 0.9-1.1 outboard of the robe, so the band's widest
+      // radius measures arms, not waist. The robe is a surface of
+      // revolution present at every height, so the torso radius is the
+      // band's MINIMUM radius; sleeves only add wider vertices.
+      if (y >= 0.9 && y <= 1.1) waist = waist === 0 ? radius : Math.min(waist, radius);
       if (y >= 1.3 && y <= 1.4) {
         shoulders = Math.max(shoulders, radius);
         shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
