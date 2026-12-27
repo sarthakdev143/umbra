@@ -550,11 +550,20 @@ console.log('\nArms: hands and wrists clear the robe skirt.');
       y: elbow.y - Math.cos(0.34) * foreLen,
       z: elbow.z - Math.sin(0.12) * foreLen,
     };
+    // Surface clearance, not centre clearance (review finding): subtract
+    // the cuff's own radius (0.68*1.22*R) at the wrist and the hand's
+    // horizontal semi-axis (0.9*HAND_RADIUS*bulk) at the hand, so the
+    // 3 cm bar is measured from the actual surface.
+    const foreR = radius * 0.68;
+    const cuffR = foreR * 1.22;
+    const handSemi = 0.9 * 0.07 * spec.bulk;
     const wristClear =
       Math.hypot(wrist.x, wrist.z) -
+      cuffR -
       robeAt(wrist.y / ys) *
         (1 + (spec.waist - 1) * bandNear(wrist.y / ys, 0.94, 0.34));
-    if (wristClear < 0.03) offenders.push(`${m.id} wrist ${wristClear.toFixed(3)}`);
+    if (wristClear < 0.03)
+      offenders.push(`${m.id} wrist-surface ${wristClear.toFixed(3)}`);
     if (spec.hand) {
       const hand = {
         x: wrist.x + Math.sin(0.34) * 0.05 * ys,
@@ -563,15 +572,17 @@ console.log('\nArms: hands and wrists clear the robe skirt.');
       };
       const handClear =
         Math.hypot(hand.x, hand.z) -
+        handSemi -
         robeAt(hand.y / ys) *
           (1 + (spec.waist - 1) * bandNear(hand.y / ys, 0.94, 0.34));
-      if (handClear < 0.03) offenders.push(`${m.id} hand ${handClear.toFixed(3)}`);
+      if (handClear < 0.03)
+        offenders.push(`${m.id} hand-surface ${handClear.toFixed(3)}`);
     }
   }
   check(
-    'every wrist and hand sits at least 3 cm proud of the robe surface',
+    'every wrist and hand surface sits at least 3 cm proud of the robe',
     offenders.length === 0,
-    offenders.join('; ') || 'all armed ghosts clear',
+    offenders.join('; ') || 'all armed ghosts clear (surface-measured)',
   );
 }
 
