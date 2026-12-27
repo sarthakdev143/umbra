@@ -1828,7 +1828,16 @@ const view = await ask('view across the building', () => {
         rc.set(camV.position, camV.getWorldDirection(new V3()));
         rc.far = 40;
         const hits = rc.intersectObjects(sceneV.children, true);
-        const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+        // Door leaves are excluded: they start shut and are toggled open
+        // for the winner below (the angle-wait then proves the chosen
+        // leaf actually swung). Verifying against shut leaves first —
+        // the round-9 ordering bug — failed every long candidate.
+        const first = hits.find(
+          (h) =>
+            h.object?.isMesh &&
+            h.object?.visible !== false &&
+            h.object?.name !== 'level:doorLeaves',
+        );
         const reach = first ? first.distance : 40;
         if (reach >= Math.min(cand.gap * 0.6, cand.gap - 1)) {
           best = cand;
