@@ -418,6 +418,21 @@ const states = new WeakMap<DoorDef, DoorState>();
 const swingingDoors = new Set<DoorDef>();
 
 /**
+ * Flag the moon's frozen shadow map dirty: door leaves are moon casters
+ * (level-build.ts), and the map only re-renders when told to since the
+ * round-9 perf freeze. Found via the leaf mesh's scene so this module
+ * needs no renderer reference; a leaf outside every scene is a no-op.
+ */
+function invalidateMoonShadow(mesh: THREE.InstancedMesh): void {
+  let root: THREE.Object3D = mesh;
+  while (root.parent) root = root.parent;
+  const moon = root.getObjectByName('level:moon') as
+    | { shadow?: { needsUpdate?: boolean } }
+    | undefined;
+  if (moon?.shadow) moon.shadow.needsUpdate = true;
+}
+
+/**
  * Doors mid-write in swingDoor(), so a door with no state does not re-enter
  * itself forever through its own `open` setter.
  */
@@ -486,6 +501,7 @@ export function swingDoor(
   if (!seat) return;
   seat.mesh.setMatrixAt(seat.index, leafMatrix(door, open));
   seat.mesh.instanceMatrix.needsUpdate = true;
+  invalidateMoonShadow(seat.mesh);
   // The mesh culls as one bounding sphere, so it has to cover where the leaf is now.
   seat.mesh.computeBoundingSphere();
 }
@@ -516,6 +532,7 @@ export function snapDoor(door: DoorDef, open: boolean): void {
   if (!seat) return;
   seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, angle));
   seat.mesh.instanceMatrix.needsUpdate = true;
+  invalidateMoonShadow(seat.mesh);
   seat.mesh.computeBoundingSphere();
 }
 
@@ -665,6 +682,7 @@ export function updateDoors(dt: number, playerPos?: Vec3): void {
     if (!seat) continue;
     seat.mesh.setMatrixAt(seat.index, leafMatrixAt(door, state.angle));
     seat.mesh.instanceMatrix.needsUpdate = true;
+    invalidateMoonShadow(seat.mesh);
     seat.mesh.computeBoundingSphere();
   }
 }
