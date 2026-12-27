@@ -133,17 +133,21 @@ interface MapReport {
 }
 
 /**
- * The shadow-map draws a level may cost in this measurement: none.
+ * The shadow-map draws a level may cost in this measurement: the frozen
+ * moon's structure casters only (wall/ceiling merged buckets + the
+ * instanced door leaves = 3 meshes) plus the torch's cone.
  *
- * Measured across all eight maps at the yaw-sweep maximum (2026-12-18):
- * 0 on every map. That is structural, not luck — the inspector strips
- * castShadow from every level mesh (the game does the same at load), and
- * the RenderSystem's own meshes do not cast, so no shadow pass has
- * anything to draw. If a future change gives a level mesh a caster, this
- * bound fails and the caster must be justified here with a measured
- * headroom rule, not silently allowed.
+ * Round-9 perf audit: the old bound of 0 rested on stripping every
+ * caster — true before 6d427f8, false since. The game now casts the
+ * building shell into the moon (level-build.ts) so interiors occlude,
+ * and freezes that map (autoUpdate=false; invalidated on level load,
+ * quality resize and door swings). Measured structure-only shadow
+ * draws at seed 20251214: max 6 per map (moon 3 + torch ≤3, no avatars
+ * in the rig — the real game adds ≤4 avatars × 3 meshes, still inside
+ * FRAME_BUDGET.shadowCasters). This bound now fails if a new caster
+ * class appears, which is the point: justify it here, don't strip it.
  */
-const SHADOW_DRAW_BOUND = 0;
+const SHADOW_DRAW_BOUND = 6;
 
 const reports: MapReport[] = [];
 let anyDropped = false;
@@ -159,11 +163,18 @@ for (const { spec, runSeed } of MAP_SEED_RUNS) {
   // The high preset is the one the numbers are reported at.
   system.setQuality('high');
   system.scene.add(level.group);
-  // The game turns the building's shadow casting off when it loads it, so
-  // the measurement does the same: it has to measure the game.
+  // The game's own caster policy (level-build.ts): structure only —
+  // wall/wallAccent/ceiling/doorLeaves cast into the moon, everything
+  // else stripped. The measurement applies the same predicate instead
+  // of blanket-stripping, so a new caster class shows up here.
   level.group.traverse((obj) => {
-    const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
-    if (mesh.isMesh) mesh.castShadow = false;
+    const mesh = obj as { isMesh?: boolean; castShadow?: boolean; name?: string };
+    if (!mesh.isMesh) return;
+    mesh.castShadow =
+      mesh.name === 'level:wall' ||
+      mesh.name === 'level:wallAccent' ||
+      mesh.name === 'level:ceiling' ||
+      mesh.name === 'level:doorLeaves';
   });
 
   const camera = system.camera;
@@ -2435,17 +2446,20 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 /* ------------------- shadow policy: per-frame, by proof, not habit */
 
 /**
- * The only shadow-casting light in the game is the flashlight, parented
- * to the camera: its shadow camera moves on any look input, so its map
- * must re-render whenever the camera moves — in active play, most
- * frames. The casters are the avatar parts (transforms eased toward
- * network targets every update), while level and loose-prop casters are
- * stripped at load and the ghost does not cast at all. Nothing in the
- * renderer can prove a frame in which no caster moved — remote avatar
- * motion arrives from outside it — so the policy stays three's default:
- * shadowMap.autoUpdate untouched (per-frame), needsUpdate never used.
- * These pins guard that policy against a future "optimization" that
- * would stale the torch shadows of moving players.
+ * Two shadow policies, one per light (round-9 perf audit):
+ *
+ * - Torch (flashlight): camera-parented, its shadow camera moves on
+ *   any look input, casters include moving avatars — per-frame
+ *   autoUpdate stays. Pin below guards against freezing it.
+ * - Moon: casters are the static building shell plus door leaves
+ *   (structure only, level-build.ts), so its map is frozen
+ *   (autoUpdate=false) and invalidated on level load, quality resize
+ *   (renderer.ts) and every door-leaf write (doors.ts). The ghost
+ *   casts into neither map.
+ *
+ * The old pin claimed the moon cast nothing; that was stale since
+ * 6d427f8 and hid a 2048² static map re-rendering every frame (twice
+ * under SSAO on high/ultra).
  */
 {
   const shadowSystem = new RenderSystem();
@@ -2472,12 +2486,29 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 
   const rendererSrc = readFileSync(repoPath('src', 'render', 'renderer.ts'), 'utf8');
   check(
-    'the renderer keeps three per-frame shadow updates (no needsUpdate gating)',
+    'the renderer keeps the torch shadow map per-frame (no global freeze)',
     rendererSrc.includes('shadowMap.enabled = this.profile.shadows') &&
       rendererSrc.includes('PCFShadowMap') &&
       !rendererSrc.includes('shadowMap.autoUpdate = false') &&
       !rendererSrc.includes('shadowMap.needsUpdate'),
-    'enabled/type come from the profile; autoUpdate and needsUpdate are never touched',
+    'enabled/type come from the profile; the GLOBAL shadowMap is never frozen (that would stale torch shadows)',
+  );
+
+  // The moon freeze lives outside the renderer (level-build.ts sets it,
+  // doors.ts invalidates it, renderer.ts re-invalidates on resize).
+  const levelBuildSrc = readFileSync(
+    repoPath('src', 'game', 'level-build.ts'),
+    'utf8',
+  );
+  const doorsSrc = readFileSync(repoPath('src', 'game', 'level', 'doors.ts'), 'utf8');
+  check(
+    'the moon shadow map is frozen at load and invalidated on door moves and resizes',
+    levelBuildSrc.includes('moon.shadow.autoUpdate = false') &&
+      levelBuildSrc.includes('moon.shadow.needsUpdate = true') &&
+      doorsSrc.includes('invalidateMoonShadow') &&
+      (doorsSrc.match(/invalidateMoonShadow\(seat\.mesh\)/g)?.length ?? 0) >= 3 &&
+      rendererSrc.includes('moon.shadow.needsUpdate = true'),
+    'freeze once per level; invalidate on every leaf write + quality resize',
   );
 }
 
