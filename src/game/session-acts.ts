@@ -96,9 +96,10 @@ export interface SessionActsCallbacks {
  * Wire the host's act authority into the session.
  *
  * Order stays: objective and permadeath endings and identify first, each with
- * its own host/in-game guard, then salt scatter (finite position only, before
- * the shared host gate), then the shared host gate and self-sender skip, then
- * crucifix, smudge and salt with sender proximity and their ceilings.
+ * its own host/in-game guard, then salt scatter (on the host only from the
+ * host machine itself, finite position, before the shared host gate), then
+ * the shared host gate and self-sender skip, then crucifix, smudge and salt
+ * with sender proximity and their ceilings.
  */
 export function sessionActsCallbacks(
   view: SessionActsView,
@@ -292,11 +293,19 @@ export function sessionActsCallbacks(
         return;
       }
       if (kind === 'saltScatter') {
-        // The host says the ghost walked over this pile.
+        // The host says the ghost walked over this pile. The legitimate
+        // sender is main's host-side scatterSalt, which broadcasts this act
+        // from the host machine itself; a guest copy must not break host
+        // salt or mint the disturbed-salt reading. On a non-host this
+        // branch is the local visual mirror of the host's saltBreak.
         const act = payload as { pos?: Vec3 } | undefined;
         // Finite only, no pose check: the sender here is the host ghost
         // context reporting a pile it scattered, so the pile position is
         // legitimately far from any player pose.
+        if (view.session.transport?.isHost && from !== view.player.selfId) {
+          reject('saltScatter');
+          return;
+        }
         if (!finiteVec(act?.pos)) {
           reject('saltScatter');
           return;

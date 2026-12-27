@@ -120,7 +120,9 @@ export function toggleDoorUnderCrosshair(view: CarriedToolsView): boolean {
   if (!door) return false;
   // Doors are cosmetic (no colliders, no gameplay state rides them), so the
   // toggle needs no host validation: it swings locally through swingDoor's
-  // claim and mirrors the ghost door event shape for every other machine.
+  // claim and plays the ghost door event shape on THIS machine only — a
+  // client emit never reaches the wire (session.emit is host-published),
+  // so other machines see this door only through the host's door state.
   const open = view.toggleDoor(door);
   view.emit({
     kind: 'door',

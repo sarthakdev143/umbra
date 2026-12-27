@@ -266,6 +266,16 @@ export async function buildLevel(
       mesh.name === 'level:doorLeaves';
     mesh.castShadow = structure;
   });
+  // The moon's casters are the static shell (plus door leaves, whose
+  // swings invalidate the map in doors.ts), so its 2048² map renders
+  // ONCE per level/quality/door-move instead of every frame — and again
+  // inside SSAO's second scene pass on high/ultra. Round-9 perf audit.
+  const moon = render?.scene.getObjectByName('level:moon') as
+    { shadow?: { autoUpdate?: boolean; needsUpdate?: boolean } } | null | undefined;
+  if (moon?.shadow) {
+    moon.shadow.autoUpdate = false;
+    moon.shadow.needsUpdate = true;
+  }
   for (const c of level.colliders) {
     physics?.addStaticBox(c.pos, c.half, c.rotY);
     physics?.addOccluder(c.pos, c.half, c.rotY);

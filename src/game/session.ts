@@ -43,6 +43,7 @@ import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 import { EVIDENCE_DEFS } from './data/evidence.js';
 import { TOOL_DEFS } from './data/equipment.js';
+import { GHOST_ROSTER } from './data/ghosts.js';
 import type { FlightSnapshot, LandedTransform } from './props/thrown.js';
 import { momentForEvent, voiceFor } from './audio-director/voices.js';
 import { ruleFor } from './ghosts/rules.js';
@@ -459,6 +460,7 @@ export class GameSession {
         this.rateBuckets.delete(id + ':chat');
         this.rateBuckets.delete(id + ':evidence');
         this.rateBuckets.delete(id + ':act');
+        this.rateBuckets.delete(id + ':hello');
       }),
     );
     this.unsubs.push(
@@ -880,9 +882,26 @@ export class GameSession {
     // Values are levels, temperatures, flags or short labels, so finite /
     // length checks are the whole sane range available - EvidenceDef
     // carries no per-evidence range to clamp to.
-    // The unreliable flag remains sender-chosen: the tier lie is rolled
-    // on the sender machine (equipment system), so the host cannot
-    // re-derive it; it is normalized to a plain boolean here.
+    // Provenance (round-9 evidence-semantics audit): for a REMOTE sender
+    // the host is authoritative. The tier lie is rolled sender-side, so
+    // the host cannot re-derive that roll — but it CAN check the reading
+    // against the real ghost's evidence list, which it owns. An
+    // off-list remote reading is forced unreliable even when the sender
+    // cleared the flag, so a forged false positive can never narrow the
+    // board away from the ghost in the building. Host-local producers
+    // (host human, bots, ghost tells) keep the sender flag as-is: the
+    // host ran them. An in-list forgery can still accelerate the correct
+    // deduction — no wire proof can stop that short of host tool
+    // simulation — but it can never name a wrong ghost.
+    const remote = playerId !== this.transport.selfId;
+    let markedUnreliable = unreliable === true;
+    if (remote) {
+      const ghostId = this.match.ghostId ?? this.lastGhost?.id ?? null;
+      const possible = ghostId
+        ? (GHOST_ROSTER.find((g) => g.id === ghostId)?.evidence.includes(id) ?? false)
+        : (this.lastGhost?.evidence?.includes(id) ?? false);
+      if (!possible) markedUnreliable = true;
+    }
     const valueOk =
       typeof value === 'number'
         ? Number.isFinite(value)
@@ -914,7 +933,7 @@ export class GameSession {
       value,
       tick: this.tick,
       playerId,
-      unreliable: unreliable === true ? true : undefined,
+      unreliable: markedUnreliable ? true : undefined,
     };
     if (!this.journal.add(entry)) return;
     this.match.journal = this.journal.list();
@@ -1010,9 +1029,29 @@ export class GameSession {
     switch (msg.t) {
       case 'hello': {
         if (this.transport.isHost) {
-          this.match.players[from] = {
+          // Boundary check, like the colour: the wire name is untyped and
+          // unbounded, and the lobby prints it as HTML. A non-string or
+          // overlong name never reaches the roster; the sender keeps the
+          // id-only fallback the OUTSIDE_ROOM path already uses.
+          const rawName: unknown = msg.name;
+          const knownName = this.match.players[from]?.name;
+          const name =
+            typeof rawName === 'string' && rawName.trim().length > 0
+              ? rawName.trim().slice(0, 32)
+              : typeof knownName === 'string' && knownName.length > 0
+                ? knownName
+                : 'Investigator';
+          // Hello is a join/rejoin handshake, not a heartbeat: a generous
+          // bucket (4 burst, 0.5/s) still covers reconnect storms, and
+          // every accepted hello republishes the whole contract state.
+          if (!this.rateOk(from + ':hello', 4, 0.5)) {
+            console.warn('[session] rate-limited hello from ' + from);
+            break;
+          }
+          const prev = this.match.players[from];
+          const next = {
             id: from,
-            name: msg.name,
+            name,
             // The colour is checked here, at the boundary: the lobby prints it.
             color: playerColor(msg.color),
             // The machine that owns the room is the host, whoever says hello:
@@ -1021,6 +1060,17 @@ export class GameSession {
             isBot: false,
             ready: false,
           };
+          // Unchanged roster entry: the publish below would bulldoze every
+          // peer with the full state for nothing (hello floods).
+          if (
+            prev &&
+            prev.name === next.name &&
+            prev.color === next.color &&
+            prev.isHost === next.isHost
+          ) {
+            break;
+          }
+          this.match.players[from] = next;
           this.cb.onPlayersChanged?.(this.match.players);
           this.publishState();
         }
@@ -1034,11 +1084,18 @@ export class GameSession {
       case 'chat': {
         // Chat has no dedupe backstop: a generous bucket (4 burst, 1/s
         // refill, human-paced chat never reaches it) drops floods here.
+        // The text is untyped on the wire: a non-string throws in the UI
+        // escaper, and an unbounded string is clamped to a chat line.
+        // Checked before the bucket so malformed spam cannot spend the
+        // honest sender's own tokens... they are keyed by sender either
+        // way, so shape first keeps the warning honest.
+        const text: unknown = msg.text;
+        if (typeof text !== 'string' || text.length === 0) break;
         if (!this.rateOk(from + ':chat', 4, 1)) {
           console.warn('[session] rate-limited chat from ' + from);
           break;
         }
-        this.cb.onChat?.(from, msg.text);
+        this.cb.onChat?.(from, text.slice(0, 200));
         break;
       }
       case 'evidence': {

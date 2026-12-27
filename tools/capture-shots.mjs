@@ -1659,9 +1659,13 @@ const view = await ask('view across the building', () => {
           const px2 = d.pos.x - x;
           const pz2 = d.pos.z - z;
           const along = (px2 * ldx + pz2 * ldz) / llen;
-          if (along < 0.5 || along > llen * 0.5) return false;
+          // Round 8 (07 self-diagnosis): the old 0.35 m / 50% gate almost
+          // never passed from the 1.6 m camera ring (run 51866035415:
+          // tested 2, fallback 2-room line won, far room black). Widen to
+          // 0.6 m / 75% — the mesh-ray proof below still judges honestly.
+          if (along < 0.5 || along > llen * 0.75) return false;
           const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
-          return side <= 0.35;
+          return side <= 0.6;
         });
         if (gated && !throughDoor) continue;
         // Fallback-pass preference (not a gate): any door the wider line
@@ -1759,13 +1763,15 @@ const view = await ask('view across the building', () => {
               l.pos.y > pair.far.baseY &&
               l.pos.y < pair.far.baseY + 4,
           );
+        // farLit outweighs one extra room (10): a lit far room through the
+        // doorway beats a longer dark line (round-8 07 diagnosis).
         const score =
           inView * 1.0 +
           seen.size * 10.0 +
           Math.min(15, pair.d * 0.5) -
           lampOnAxis * 8.0 +
           (throughDoorWide ? 12 : 0) +
-          (farLit ? 4 : 0) -
+          (farLit ? 16 : 0) -
           Math.max(0, candPitch) * 18;
         if (!best || score > best.score + 1e-9) {
           best = {

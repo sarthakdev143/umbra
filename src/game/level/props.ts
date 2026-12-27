@@ -3202,9 +3202,17 @@ function furnish(spec: Furnishing, ctx: RoomLayoutCtx): PropBlueprint[] {
     const cz = Math.max(-(d / 2 - hz - 0.12), Math.min(d / 2 - hz - 0.12, p.z));
     if (ctx.doors.some((door) => Math.hypot(door.x - cx, door.z - cz) < hx + 0.85))
       return false;
+    // Floor coverings lie under furniture and claim no space (mirrors the
+    // generator's exemption, so a host standing on a rug survives here too).
+    const floorCovering = (kind: string, y0: number, top: number): boolean => {
+      const m = buildProp(kind);
+      return !!m && !m.collide && !m.throwable && y0 + top <= 0.09;
+    };
+    if (floorCovering(p.kind, p.y0, p.top)) return true;
     const before = placed.indexOf(p);
     for (let i = 0; i < before; i++) {
       const o = placed[i];
+      if (floorCovering(o.kind, o.y0, o.top)) continue;
       const oh = halfOf(o.kind);
       const oc = Math.abs(Math.cos(o.rotY));
       const os = Math.abs(Math.sin(o.rotY));
@@ -3412,12 +3420,15 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
     purpose: 'The way in: a bench, a coat stand and the door to the street.',
     surface: 'tile',
     walls: [
-      { side: 'west', items: [{ kind: 'dresser' }, { kind: 'plant' }] },
+      { side: 'west', items: [{ kind: 'dresser' }] },
       { side: 'east', items: [{ kind: 'bookshelf' }] },
     ],
     centre: [
       { kind: 'bench', z: -1.25, rotY: 0 },
       { kind: 'coat_stand', x: 0.55, z: -0.2, rotY: 0 },
+      // A free corner, not packed behind the dresser on the west run
+      // (dressing audit: 17 of 24 foyer plants died to that packing).
+      { kind: 'plant', x: 1.45, z: 1.9, rotY: 0 },
       { kind: 'rug', z: 1.2, scale: 0.6, rotY: 0 },
     ],
     clutter: [{ kind: 'shoe', byDoor: true }],
@@ -3543,10 +3554,22 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
             { side: 'east', items: [{ kind: 'dresser' }] },
             { side: 'west', items: [{ kind: 'shelf' }] },
           ],
+    // Centre furniture, measured across all 24 inspector map-seeds
+    // (round-8 fate probe): table centred (x 0, z 1.1) clears every
+    // doorway — the old x -0.7/z -0.3 spot died to point_hope's west
+    // door (-2,0) in the 4-wide kitchen, and z 0.9+ keeps the south
+    // doors (z +3) and the interior door (1,-1) beyond hx+0.85. Chairs
+    // sit at the table's SHORT ends, ±1.3 m: the gap to the table
+    // footprint (hx 0.73 max at scale 0.7 + chair 0.24 + 0.04 rule)
+    // survives the ±0.12 centre jitter on both pieces, which the old
+    // coordinates (centres inside the footprint) and the first fix
+    // (±0.97, gap 0.00) never did. An east chair may still drop in the
+    // 4-wide kitchen against the east dresser; the west chair carries
+    // the signature there.
     centre: [
-      { kind: 'dining_table', x: -0.7, z: 0.9, scale: 0.7 },
-      { kind: 'chair', x: -1.35, z: 0.9, rotY: Math.PI / 2 },
-      { kind: 'chair', x: -0.05, z: 0.9, rotY: -Math.PI / 2 },
+      { kind: 'dining_table', x: 0, z: 1.1, scale: 0.7 },
+      { kind: 'chair', x: -1.3, z: 1.1, rotY: Math.PI / 2 },
+      { kind: 'chair', x: 1.3, z: 1.1, rotY: -Math.PI / 2 },
     ],
     clutter: [
       { kind: 'can', on: 'dresser', dx: 0.2, dz: 0.05 },
@@ -3581,12 +3604,14 @@ export const FURNISHINGS: Record<string, PlaceFurnishing> = {
         items: [{ kind: 'bed', scale: 1.05 }, { kind: 'nightstand' }],
       },
       { side: 'east', items: [{ kind: 'wardrobe' }] },
-      { side: 'west', items: [{ kind: 'dresser' }] },
+      // Armchair on the SOUTH wall beside the rug: the old centre spot
+      // (x 1.4, z 0.8) sat inside the west door's clearance on every seed,
+      // and the west wall run puts it inside the dresser's span in a
+      // 6-deep room (round-8 probe). The south wall is door-free in the
+      // probed seeds and the rug is a floor covering, so this survives.
+      { side: 'south', items: [{ kind: 'armchair' }] },
     ],
-    centre: [
-      { kind: 'rug', z: 1.4, scale: 1 },
-      { kind: 'armchair', x: 1.4, z: 0.8, rotY: -0.8 },
-    ],
+    centre: [{ kind: 'rug', z: 1.4, scale: 1 }],
     clutter: [
       { kind: 'book', on: 'nightstand', dx: 0, dz: 0.1 },
       { kind: 'shoe', byDoor: true },

@@ -497,9 +497,11 @@ if (!spawnRoom) {
   // signature kinds are there in every map and on every seed.
   const SIGNATURES: Record<string, (style: MapSpec['buildingStyle']) => string[]> = {
     bedroom: () => ['bed'],
-    master_bedroom: () => ['bed'],
-    living_room: () => ['sofa', 'side_table'],
-    kitchen: () => ['stove', 'counter'],
+    // armchair: the rug used to claim the centre and drop it every time
+    // (dressing audit, round 8); the floor-covering exemption restored it.
+    master_bedroom: () => ['bed', 'armchair'],
+    living_room: () => ['sofa', 'side_table', 'coffee_table', 'armchair'],
+    kitchen: () => ['stove', 'counter', 'dining_table', 'chair'],
     bathroom: (style) =>
       style === 'prison' || style === 'school' || style === 'hospital'
         ? ['mirror']
@@ -520,6 +522,12 @@ if (!spawnRoom) {
     'coat_stand',
     'bench',
     'barrel',
+    // Restored by the round-8 dressing fixes: they must still respect the
+    // doorway rule now that they actually survive placement.
+    'coffee_table',
+    'armchair',
+    'dining_table',
+    'chair',
   ]);
   const sigStats: Record<
     string,

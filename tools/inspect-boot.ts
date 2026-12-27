@@ -6296,6 +6296,17 @@ console.log('\nTHE SESSION-ACT AUTHORITY ORDER');
     calls.join('|') || 'no calls',
   );
 
+  // Net-trust round: on the HOST the same act from a guest is forged salt —
+  // only the host machine itself may scatter. (Round-8 audit finding 1.)
+  reset();
+  view.session.transport = { isHost: true };
+  cb.onAct?.('guest', 'saltScatter', { pos: { x: 3, y: 0, z: 0 } });
+  check(
+    'a host rejects a guest saltScatter: only the host machine scatters',
+    calls.length === 0 && warns.join('|').includes('saltScatter'),
+    calls.join('|') + ' warns=' + warns.join('|'),
+  );
+
   reset();
   view.session.transport = { isHost: true };
   cb.onAct?.('me', 'crucifix', { pos: { x: 0, y: 1, z: 0 } });

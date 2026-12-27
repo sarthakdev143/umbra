@@ -817,6 +817,140 @@ check(
     evidence.filter((e) => e.evidence === 'fingerprints').length === 1,
   evidence.map((e) => e.evidence).join(','),
 );
+/* ------------------------------------------------------ evidence provenance */
+
+// Round-9 evidence-semantics audit: the host marks remote readings it
+// cannot reconcile with the real ghost's evidence list. The contract
+// ghost here is the revenant (evidence set by the roster lookup below);
+// an honest guest reading in that set stays reliable, a forged
+// off-list reading is forced unreliable even with the flag cleared.
+console.log('\nTHE EVIDENCE PROVENANCE');
+
+{
+  // Pair ids the guest has NOT recorded yet in this room (journal dedupe
+  // is per evidence+player, so re-sending an old pair silently drops):
+  // freezing/thermometer is in the revenant's list but was only ever
+  // sent here with the wrong tool (dropped); spiritbox/spiritbox was
+  // only sent with tool 'laser' (dropped).
+  const honestBefore = evidence.length;
+  guest.send('all', {
+    t: 'evidence',
+    id: 'freezing',
+    tool: 'thermometer',
+    value: 1,
+    unreliable: false,
+  });
+  await waitFor(
+    () => evidence.length > honestBefore,
+    'the honest in-list reading to arrive',
+  );
+  const honest = evidence.find((e) => e.evidence === 'freezing');
+  check(
+    'an honest in-list guest reading stays reliable',
+    honest !== undefined && honest.unreliable !== true,
+    `entry unreliable=${String(honest?.unreliable)}`,
+  );
+
+  const forgedBefore = evidence.length;
+  guest.send('all', {
+    t: 'evidence',
+    id: 'spiritbox',
+    tool: 'spiritbox',
+    value: 5,
+    unreliable: false,
+  });
+  await waitFor(
+    () => evidence.length > forgedBefore,
+    'the forged off-list reading to be recorded',
+  );
+  const forged = evidence.find((e) => e.evidence === 'spiritbox');
+  check(
+    'a forged off-list reading with a cleared flag is forced unreliable',
+    forged?.unreliable === true,
+    `entry unreliable=${String(forged?.unreliable)}`,
+  );
+}
+
+/* ------------------------------------------------------------ the hellos */
+
+console.log('\nTHE HELLOS');
+
+// Boundary (round-8 net-trust audit): the wire name is untyped and
+// unbounded; the lobby prints it. A forged hello must not store a
+// non-string or an overlong name, and a repeated identical hello must
+// not republish the whole contract state.
+{
+  const beforeName = ownerSession.match.players[guest.selfId]?.name;
+  guest.send('all', {
+    t: 'hello',
+    name: 42,
+    color: '#8fa3b8',
+  } as unknown as NetMessage);
+  await sleep(150);
+  const afterForged = ownerSession.match.players[guest.selfId]?.name;
+  check(
+    'a hello with a non-string name keeps the known name',
+    typeof afterForged === 'string' &&
+      (afterForged === beforeName || afterForged === undefined),
+    'before=' + String(beforeName) + ' after=' + String(afterForged),
+  );
+  guest.send('all', {
+    t: 'hello',
+    name: 'N'.repeat(80),
+    color: '#8fa3b8',
+  } as unknown as NetMessage);
+  await sleep(150);
+  const longName = ownerSession.match.players[guest.selfId]?.name;
+  check(
+    'a hello name is clamped to 32 characters at the boundary',
+    typeof longName !== 'string' || longName.length <= 32,
+    'len=' + (typeof longName === 'string' ? longName.length : -1),
+  );
+  const statesBeforeHellos = states;
+  for (let i = 0; i < 6; i++) {
+    guest.send('all', {
+      t: 'hello',
+      name: longName,
+      color: '#8fa3b8',
+    } as unknown as NetMessage);
+  }
+  await sleep(200);
+  check(
+    'identical hellos do not republish the whole contract state',
+    states - statesBeforeHellos === 0,
+    states - statesBeforeHellos + ' republishes for 6 identical hellos',
+  );
+}
+
+/* --------------------------------------------------------- malformed chat */
+
+{
+  const chatsBefore = ownerChats.length;
+  guest.send('all', { t: 'chat', id: guest.selfId, text: 42 } as unknown as NetMessage);
+  guest.send('all', { t: 'chat', id: guest.selfId, text: '' });
+  guest.send('all', {
+    t: 'chat',
+    id: guest.selfId,
+    text: 'x'.repeat(300),
+  });
+  await sleep(200);
+  const gained = ownerChats.slice(chatsBefore);
+  check(
+    'a non-string or empty chat line never reaches the UI callback',
+    gained.every((t) => typeof t === 'string' && t.length > 0),
+    gained.length + ' chats accepted, lens ' + gained.map((t) => t.length).join(','),
+  );
+  check(
+    'an overlong chat line is clamped to a chat line',
+    gained.every((t) => t.length <= 200),
+    gained.map((t) => t.length).join(',') || 'none accepted',
+  );
+  // The malformed block spent one honest token (the 300-char line). Let
+  // the bucket refill before the flood counts below, or the exact-count
+  // check measures the refill instead of the bound.
+  await sleep(1100);
+}
+
 /* ---------------------------------------------------------------- the floods */
 
 console.log('\nTHE FLOODS');

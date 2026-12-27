@@ -28,6 +28,7 @@ import {
   BEAM_OPACITY,
   RenderSystem,
   beamAlpha,
+  qualityForRenderer,
 } from '../src/render/renderer.js';
 import { CONFIG } from '../src/core/config.js';
 import { GhostAvatar } from '../src/game/player/ghost-avatar.js';
@@ -132,17 +133,21 @@ interface MapReport {
 }
 
 /**
- * The shadow-map draws a level may cost in this measurement: none.
+ * The shadow-map draws a level may cost in this measurement: the frozen
+ * moon's structure casters only (wall/ceiling merged buckets + the
+ * instanced door leaves = 3 meshes) plus the torch's cone.
  *
- * Measured across all eight maps at the yaw-sweep maximum (2026-12-18):
- * 0 on every map. That is structural, not luck — the inspector strips
- * castShadow from every level mesh (the game does the same at load), and
- * the RenderSystem's own meshes do not cast, so no shadow pass has
- * anything to draw. If a future change gives a level mesh a caster, this
- * bound fails and the caster must be justified here with a measured
- * headroom rule, not silently allowed.
+ * Round-9 perf audit: the old bound of 0 rested on stripping every
+ * caster — true before 6d427f8, false since. The game now casts the
+ * building shell into the moon (level-build.ts) so interiors occlude,
+ * and freezes that map (autoUpdate=false; invalidated on level load,
+ * quality resize and door swings). Measured structure-only shadow
+ * draws at seed 20251214: max 6 per map (moon 3 + torch ≤3, no avatars
+ * in the rig — the real game adds ≤4 avatars × 3 meshes, still inside
+ * FRAME_BUDGET.shadowCasters). This bound now fails if a new caster
+ * class appears, which is the point: justify it here, don't strip it.
  */
-const SHADOW_DRAW_BOUND = 0;
+const SHADOW_DRAW_BOUND = 6;
 
 const reports: MapReport[] = [];
 let anyDropped = false;
@@ -158,11 +163,18 @@ for (const { spec, runSeed } of MAP_SEED_RUNS) {
   // The high preset is the one the numbers are reported at.
   system.setQuality('high');
   system.scene.add(level.group);
-  // The game turns the building's shadow casting off when it loads it, so
-  // the measurement does the same: it has to measure the game.
+  // The game's own caster policy (level-build.ts): structure only —
+  // wall/wallAccent/ceiling/doorLeaves cast into the moon, everything
+  // else stripped. The measurement applies the same predicate instead
+  // of blanket-stripping, so a new caster class shows up here.
   level.group.traverse((obj) => {
-    const mesh = obj as { isMesh?: boolean; castShadow?: boolean };
-    if (mesh.isMesh) mesh.castShadow = false;
+    const mesh = obj as { isMesh?: boolean; castShadow?: boolean; name?: string };
+    if (!mesh.isMesh) return;
+    mesh.castShadow =
+      mesh.name === 'level:wall' ||
+      mesh.name === 'level:wallAccent' ||
+      mesh.name === 'level:ceiling' ||
+      mesh.name === 'level:doorLeaves';
   });
 
   const camera = system.camera;
@@ -401,6 +413,17 @@ check(
     `${CANDLE_POOL_SIZE} pooled lights, ${CANDLE_POOL_POINTS} reserved`,
   );
 
+  // Right-sized, not just agreed (round-9 perf audit): the pool is the
+  // tell's proven concurrency ceiling — 14.3 s candle life over a
+  // 3.92 s minimum refire (Onryo base 9.804 s, 3 of 4 seats dead) = 4.
+  // A bigger pool pays per-fragment lights forever for candles that
+  // cannot exist; a smaller one drops real flames to flame-only.
+  check(
+    'the candle pool is exactly the proven concurrency ceiling (4)',
+    CANDLE_POOL_SIZE === 4,
+    `pool ${CANDLE_POOL_SIZE}; ceiling = ceil(14.3 / 3.92) = 4`,
+  );
+
   const basePoints = pointsInScene();
   check(
     'no candle pool lights sit in the scene before the first candle',
@@ -447,7 +470,11 @@ check(
     }
 
     // Past the pool, a candle burns flame-only: the count cannot grow.
-    const extras = Array.from({ length: 8 }, (_, i) => spawnCandle(4 + i));
+    // (One past the proven ceiling of 4; the old test spawned 8 extras
+    // against the old pool of 8.)
+    const extras = Array.from({ length: CANDLE_POOL_SIZE + 1 }, (_, i) =>
+      spawnCandle(4 + i),
+    );
     check(
       'candles past the pool burn flame-only and add no lights',
       poolLights().length === CANDLE_POOL_SIZE &&
@@ -474,6 +501,50 @@ check(
     );
     second.dispose();
   }
+}
+
+/* --------------------------------------------- the GPU tier mapping */
+
+{
+  // Round-9 perf audit: unknown/AMD renderer strings used to fall
+  // through to high/ultra (e.g. an HD4000 i7 without
+  // WEBGL_debug_renderer_info got ultra). The mapping is pinned here
+  // against representative strings; ultra must stay unreachable from
+  // detection alone (only the ?quality= override may pick it).
+  const cases: Array<[string, number, string]> = [
+    [
+      'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero, SwiftShader Driver)), SwiftShader driver)',
+      8,
+      'low',
+    ],
+    ['llvmpipe (LLVM 15.0.7, 256 bits)', 8, 'low'],
+    ['Microsoft Basic Render Driver', 8, 'low'],
+    ['ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0)', 4, 'low'],
+    ['ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0)', 8, 'low'],
+    ['Intel(R) HD Graphics P4000', 8, 'low'],
+    ['Intel(R) UHD Graphics 620', 4, 'low'],
+    ['Intel(R) UHD Graphics 620', 8, 'medium'],
+    ['AMD Radeon(TM) Vega 8 Graphics', 4, 'low'],
+    ['AMD Radeon(TM) Vega 8 Graphics', 8, 'medium'],
+    ['AMD Radeon(TM) Graphics', 4, 'low'],
+    ['Apple M2', 8, 'medium'],
+    ['Apple M1 Pro', 4, 'low'],
+    ['', 4, 'medium'],
+    ['', 8, 'medium'],
+    ['Some Unknown GPU', 4, 'medium'],
+    ['Some Unknown GPU', 8, 'medium'],
+  ];
+  const bad: string[] = [];
+  for (const [renderer, cores, want] of cases) {
+    const got = qualityForRenderer(renderer, cores);
+    if (got !== want)
+      bad.push(`"${renderer.slice(0, 28)}" ${cores}c -> ${got} (want ${want})`);
+  }
+  check(
+    'qualityForRenderer never guesses high/ultra for unknown or integrated GPUs',
+    bad.length === 0,
+    bad.join('; ') || `${cases.length} renderer strings mapped`,
+  );
 }
 
 /* ------------------------------------------------ the post-processing chain */
@@ -2375,17 +2446,20 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 /* ------------------- shadow policy: per-frame, by proof, not habit */
 
 /**
- * The only shadow-casting light in the game is the flashlight, parented
- * to the camera: its shadow camera moves on any look input, so its map
- * must re-render whenever the camera moves — in active play, most
- * frames. The casters are the avatar parts (transforms eased toward
- * network targets every update), while level and loose-prop casters are
- * stripped at load and the ghost does not cast at all. Nothing in the
- * renderer can prove a frame in which no caster moved — remote avatar
- * motion arrives from outside it — so the policy stays three's default:
- * shadowMap.autoUpdate untouched (per-frame), needsUpdate never used.
- * These pins guard that policy against a future "optimization" that
- * would stale the torch shadows of moving players.
+ * Two shadow policies, one per light (round-9 perf audit):
+ *
+ * - Torch (flashlight): camera-parented, its shadow camera moves on
+ *   any look input, casters include moving avatars — per-frame
+ *   autoUpdate stays. Pin below guards against freezing it.
+ * - Moon: casters are the static building shell plus door leaves
+ *   (structure only, level-build.ts), so its map is frozen
+ *   (autoUpdate=false) and invalidated on level load, quality resize
+ *   (renderer.ts) and every door-leaf write (doors.ts). The ghost
+ *   casts into neither map.
+ *
+ * The old pin claimed the moon cast nothing; that was stale since
+ * 6d427f8 and hid a 2048² static map re-rendering every frame (twice
+ * under SSAO on high/ultra).
  */
 {
   const shadowSystem = new RenderSystem();
@@ -2412,12 +2486,26 @@ function fakeComposerModules(onBuild: () => void): Record<string, unknown> {
 
   const rendererSrc = readFileSync(repoPath('src', 'render', 'renderer.ts'), 'utf8');
   check(
-    'the renderer keeps three per-frame shadow updates (no needsUpdate gating)',
+    'the renderer keeps the torch shadow map per-frame (no global freeze)',
     rendererSrc.includes('shadowMap.enabled = this.profile.shadows') &&
       rendererSrc.includes('PCFShadowMap') &&
       !rendererSrc.includes('shadowMap.autoUpdate = false') &&
       !rendererSrc.includes('shadowMap.needsUpdate'),
-    'enabled/type come from the profile; autoUpdate and needsUpdate are never touched',
+    'enabled/type come from the profile; the GLOBAL shadowMap is never frozen (that would stale torch shadows)',
+  );
+
+  // The moon freeze lives outside the renderer (level-build.ts sets it,
+  // doors.ts invalidates it, renderer.ts re-invalidates on resize).
+  const levelBuildSrc = readFileSync(repoPath('src', 'game', 'level-build.ts'), 'utf8');
+  const doorsSrc = readFileSync(repoPath('src', 'game', 'level', 'doors.ts'), 'utf8');
+  check(
+    'the moon shadow map is frozen at load and invalidated on door moves and resizes',
+    levelBuildSrc.includes('moon.shadow.autoUpdate = false') &&
+      levelBuildSrc.includes('moon.shadow.needsUpdate = true') &&
+      doorsSrc.includes('invalidateMoonShadow') &&
+      (doorsSrc.match(/invalidateMoonShadow\(seat\.mesh\)/g)?.length ?? 0) >= 3 &&
+      rendererSrc.includes('moon.shadow.needsUpdate = true'),
+    'freeze once per level; invalidate on every leaf write + quality resize',
   );
 }
 
