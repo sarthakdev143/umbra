@@ -43,6 +43,7 @@ import type { ActKind, NetMessage, Transport } from '../net/protocol';
 import { Journal, emptyMatch, type MatchState, type Objective } from './match';
 import { EVIDENCE_DEFS } from './data/evidence.js';
 import { TOOL_DEFS } from './data/equipment.js';
+import { GHOST_ROSTER } from './data/ghosts.js';
 import type { FlightSnapshot, LandedTransform } from './props/thrown.js';
 import { momentForEvent, voiceFor } from './audio-director/voices.js';
 import { ruleFor } from './ghosts/rules.js';
@@ -881,9 +882,26 @@ export class GameSession {
     // Values are levels, temperatures, flags or short labels, so finite /
     // length checks are the whole sane range available - EvidenceDef
     // carries no per-evidence range to clamp to.
-    // The unreliable flag remains sender-chosen: the tier lie is rolled
-    // on the sender machine (equipment system), so the host cannot
-    // re-derive it; it is normalized to a plain boolean here.
+    // Provenance (round-9 evidence-semantics audit): for a REMOTE sender
+    // the host is authoritative. The tier lie is rolled sender-side, so
+    // the host cannot re-derive that roll — but it CAN check the reading
+    // against the real ghost's evidence list, which it owns. An
+    // off-list remote reading is forced unreliable even when the sender
+    // cleared the flag, so a forged false positive can never narrow the
+    // board away from the ghost in the building. Host-local producers
+    // (host human, bots, ghost tells) keep the sender flag as-is: the
+    // host ran them. An in-list forgery can still accelerate the correct
+    // deduction — no wire proof can stop that short of host tool
+    // simulation — but it can never name a wrong ghost.
+    const remote = playerId !== this.transport.selfId;
+    let markedUnreliable = unreliable === true;
+    if (remote) {
+      const ghostId = this.match.ghostId ?? this.lastGhost?.id ?? null;
+      const possible = ghostId
+        ? (GHOST_ROSTER.find((g) => g.id === ghostId)?.evidence.includes(id) ?? false)
+        : (this.lastGhost?.evidence?.includes(id) ?? false);
+      if (!possible) markedUnreliable = true;
+    }
     const valueOk =
       typeof value === 'number'
         ? Number.isFinite(value)
@@ -915,7 +933,7 @@ export class GameSession {
       value,
       tick: this.tick,
       playerId,
-      unreliable: unreliable === true ? true : undefined,
+      unreliable: markedUnreliable ? true : undefined,
     };
     if (!this.journal.add(entry)) return;
     this.match.journal = this.journal.list();
