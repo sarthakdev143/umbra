@@ -258,9 +258,15 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     },
   },
 
-  /* A scare pulse. */
+  /* A scare pulse. Round-12: the hunt's heartbeat events resolve to
+   * silence on purpose — the continuous `heartbeat` loop (loops.ts)
+   * owns the pulse with one modulated voice. The old table pointed at
+   * the continuous generator, so every 0.45–1.25 s hunt pulse stacked
+   * another 4 s blob over the loop (3–9 overlapping copies). The rule
+   * stays so the kind still resolves (inspectors pin non-empty
+   * resolution for known kinds); it just never spawns a voice. */
   heartBeat: {
-    sounds: [proc('heartbeat', { space: 'local', gain: 0.5, duration: 4 })],
+    sounds: [],
   },
 
   /* The player died — a scream where they fell, and the body hitting the floor. */
@@ -301,9 +307,21 @@ export const EVENT_TABLE: Record<string, EventRule> = {
     sounds: [proc('thermometerClick', { space: 'local', gain: 0.6, duration: 0.4 })],
   },
 
-  /* The spirit box answers. */
+  /* The spirit box answers. Round-12: yes/no are different sounds —
+   * a charged box whispers the answer, an uncharged tick is static.
+   * variantOf keys off data.response (equipment system emits it on
+   * both the periodic tick and the press reply). The ghostEvent
+   * whisper path keeps its own spatial spiritBoxResponse below. */
   spiritBox: {
-    sounds: [proc('spiritBoxResponse', { space: 'local', gain: 0.8, duration: 0.75 })],
+    sounds: [
+      proc('staticBurst', { space: 'local', gain: 0.35, rate: 1.6, duration: 0.35 }),
+    ],
+    variants: {
+      yes: [proc('spiritBoxResponse', { space: 'local', gain: 0.8, duration: 0.75 })],
+      no: [
+        proc('staticBurst', { space: 'local', gain: 0.35, rate: 1.6, duration: 0.35 }),
+      ],
+    },
   },
 
   /* The EMF needle ticks to a new level. */
@@ -416,7 +434,13 @@ export const LOCAL_TABLE: Record<string, readonly EventSound[]> = {
  */
 export const TOOL_TABLE: Record<string, readonly EventSound[]> = {
   emf: [proc('staticBurst', { space: 'local', gain: 0.16, rate: 2, duration: 0.35 })],
-  spiritbox: [proc('spiritBoxResponse', { space: 'local', gain: 0.7, duration: 0.75 })],
+  // Round-12: the press plays a squelch, never the answer itself — the
+  // raised spiritBox event carries the yes/no sound. (The director's
+  // madeInHand dedupe already prevented a literal double whisper; this
+  // keeps the press texture distinct from the answer regardless.)
+  spiritbox: [
+    proc('staticBurst', { space: 'local', gain: 0.3, rate: 1.8, duration: 0.3 }),
+  ],
   camera: [proc('cameraShutter', { space: 'local', gain: 0.8, duration: 0.3 })],
   thermometer: [proc('thermometerClick', { space: 'local', gain: 0.6, duration: 0.4 })],
   crucifix: [proc('crucifixBurn', { space: 'local', gain: 0.7, duration: 2 })],
@@ -561,6 +585,10 @@ function namedSound(id: string): EventSound {
 function variantOf(kind: string, data?: Record<string, unknown>): string {
   if (typeof data?.variant === 'string') return data.variant;
   if (typeof data?.state === 'string') return data.state;
+  // The spirit box names its answer structurally: charged or not.
+  if (kind === 'spiritBox' && typeof data?.response === 'boolean') {
+    return data.response ? 'yes' : 'no';
+  }
   if (kind === 'door' && typeof data?.open === 'boolean') {
     return data.open ? 'open' : 'close';
   }

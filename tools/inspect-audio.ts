@@ -13,7 +13,11 @@ import { reachGain } from '../src/audio/spatial';
 import { MAP_BEDS, bedMaterial } from '../src/audio/ambience';
 import { MAP_SPECS } from '../src/game/data/maps';
 import { getGenerator } from '../src/audio/synthesis';
-import { EVENT_TABLE, resolveEventSounds } from '../src/game/audio-director/events';
+import {
+  EVENT_TABLE,
+  resolveEventSounds,
+  resolveLocalSounds,
+} from '../src/game/audio-director/events';
 import { GHOST_RULES } from '../src/game/ghosts/rules';
 import { readFileSync } from 'node:fs';
 
@@ -141,6 +145,9 @@ check(
 // controller actually emit resolves to a non-empty sound list, so no
 // behaviour is silent. ghostEvent is included bare (table default) and
 // with the airball/mimic types that have no cue-name mapping (voice path).
+// 'heartbeat' is deliberately absent (round-12): the hunt no longer
+// emits it — the director loop owns the pulse — and its table rule
+// resolves empty on purpose so a stray emit can never stack a blob.
 for (const kind of [
   'footstep',
   'door',
@@ -149,7 +156,6 @@ for (const kind of [
   'ghostBall',
   'ghostCandle',
   'ghostDoll',
-  'heartbeat',
   'breath',
   'playerDeath',
   'saltBreak',
@@ -167,6 +173,31 @@ for (const type of ['airball', 'mimic']) {
     `ghostEvent type ${type} resolves to a sound`,
     resolveEventSounds('ghostEvent', { type, ghost: 'myling' }).length > 0,
     type,
+  );
+}
+
+// Round-12 audio fixes: the heartbeat loop owns the pulse (the event
+// resolves empty), and the spirit box's yes/no are different sounds
+// with a press squelch that is not the answer whisper.
+{
+  const hb = resolveEventSounds('heartbeat', { intensity: 1 });
+  check(
+    'heartbeat events resolve to silence (the loop owns the pulse)',
+    hb.length === 0,
+    `${hb.length} sounds`,
+  );
+  const yes = resolveEventSounds('spiritBox', { response: true })[0];
+  const no = resolveEventSounds('spiritBox', { response: false })[0];
+  check(
+    'spiritbox yes and no are different sounds',
+    !!yes && !!no && yes.id !== no.id,
+    `yes=${yes?.id} no=${no?.id}`,
+  );
+  const press = resolveLocalSounds('tool:spiritbox')[0];
+  check(
+    'the spiritbox press squelch is not the answer whisper',
+    !!press && press.id !== 'spiritBoxResponse',
+    `press=${press?.id}`,
   );
 }
 
