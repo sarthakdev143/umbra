@@ -301,10 +301,6 @@ export interface GhostSilhouette {
   hornSpread: number;
   /** Sleeve capsule length, metres (0 = no arms). */
   armLength: number;
-  /** Sleeve centre height, metres. */
-  armY: number;
-  /** Sleeve sideways offset, metres. */
-  armSpread: number;
   /** Whether a hand hangs at the end of each sleeve. */
   hand: boolean;
   /** Whether a second cowl grows beside the first (The Twins). */
@@ -351,8 +347,6 @@ const SPIRIT: GhostSilhouette = {
   horns: 0,
   hornSpread: 0.15,
   armLength: 0.42,
-  armY: 1.1,
-  armSpread: 0.262,
   hand: false,
   twin: false,
   hemHigh: 0.22,
@@ -430,7 +424,6 @@ export const GHOST_SILHOUETTES = {
     veil: 0.25,
     veilFlare: 0.1,
     armLength: 0.3,
-    armY: 1.12,
     tint: 0x1f1a24,
     rim: 0xc9a8e0,
     eyes: { shape: 'pits', spacing: 0.045, scale: 0.85, glow: 0.8, color: 0xd8c8f0 },
@@ -472,8 +465,6 @@ export const GHOST_SILHOUETTES = {
     hoodWidth: 1.05,
     hoodRise: 0.82,
     armLength: 0.5,
-    armY: 1.02,
-    armSpread: 0.29,
     hand: true,
     tint: 0x1d211b,
     rim: 0x9fbf9a,
@@ -526,7 +517,6 @@ export const GHOST_SILHOUETTES = {
     hoodRise: 0.9,
     collar: 0.35,
     armLength: 0.4,
-    armY: 1.12,
     hand: true,
     tint: 0x121c28,
     rim: 0x9fd8ff,
@@ -555,7 +545,6 @@ export const GHOST_SILHOUETTES = {
     hoodRise: 0.92,
     collar: 0.45,
     armLength: 0.64,
-    armY: 1.04,
     hand: true,
     tint: 0x1b1a16,
     rim: 0xb0a890,
@@ -599,7 +588,6 @@ export const GHOST_SILHOUETTES = {
     hoodWidth: 1.04,
     hoodRise: 1.05,
     armLength: 0.26,
-    armY: 1.14,
     tint: 0x181d22,
     rim: 0xa8c0d8,
     eyes: { shape: 'pits', spacing: 0.042, scale: 1, glow: 0.9, color: 0xd8ecff },
@@ -644,7 +632,6 @@ export const GHOST_SILHOUETTES = {
     collar: 0.75,
     horns: 0.26,
     armLength: 0.6,
-    armY: 1.06,
     hand: true,
     tint: 0x241711,
     rim: 0xff8060,
@@ -706,7 +693,6 @@ export const GHOST_SILHOUETTES = {
     hoodRise: 0.92,
     collar: 0.2,
     armLength: 0.56,
-    armSpread: 0.32,
     hand: true,
     tint: 0x1c1a1d,
     rim: 0xc0b0c8,
@@ -723,7 +709,6 @@ export const GHOST_SILHOUETTES = {
     horns: 0.32,
     hornSpread: 0.11,
     armLength: 0.5,
-    armY: 1.08,
     hand: true,
     tint: 0x141a22,
     rim: 0x90d0ff,
@@ -737,7 +722,6 @@ export const GHOST_SILHOUETTES = {
     hunch: 0.12,
     hoodWidth: 0.82,
     armLength: 0.68,
-    armY: 1.02,
     hand: true,
     tint: 0x1f1d18,
     rim: 0xb8b090,
@@ -769,7 +753,6 @@ export const GHOST_SILHOUETTES = {
     veil: 0.2,
     veilFlare: 0.1,
     armLength: 0.32,
-    armY: 1.12,
     tint: 0x1b1f1c,
     rim: 0xa8c0b8,
     eyes: { shape: 'pits', spacing: 0.048, scale: 0.9, glow: 0.9, color: 0xd8f0e8 },
@@ -1150,7 +1133,6 @@ function buildBody(spec: GhostSilhouette): {
   // beyond it — clear of the skirt on every roster ghost.
   if (spec.armLength > 0) {
     const radius = ARM_RADIUS * spec.bulk;
-    const spreadX = spec.armSpread * spec.bulk * spec.shoulder;
     const upperLen = spec.armLength * 0.55 * ys;
     const foreLen = spec.armLength * 0.45 * ys;
     // Robe radius at the shoulder anchor (canonical profile, bulk-scaled,
@@ -1172,7 +1154,7 @@ function buildBody(spec: GhostSilhouette): {
       return r;
     };
     const yTop = 1.32 * ys;
-    const xTop = Math.max(robeAt(1.32) - 0.15 * radius, spreadX);
+    const xTop = robeAt(1.32) - 0.15 * radius;
     // Direction from shoulder anchor to elbow: down, out 0.26 rad, and
     // slightly forward, so the sleeve leaves the robe's silhouette.
     const upOut = 0.26;
