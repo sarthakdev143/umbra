@@ -167,7 +167,16 @@ function createEmfMesh(): THREE.Group {
     ),
     merge(
       [placed(new THREE.BoxGeometry(0.036, 0.004, 0.032), 0.01, 0.028, 0.028)],
-      standard('tool:emf:screen', 0x9fb39a, 0.35, 0.05),
+      // Green-lit screen (remote-tool audit, round 7): the old pale panel
+      // was dead glass that made every boxy tool read as one dark box.
+      new THREE.MeshStandardMaterial({
+        name: 'tool:emf:screen',
+        color: 0x0d2a16,
+        roughness: 0.35,
+        metalness: 0.05,
+        emissive: 0x2aff66,
+        emissiveIntensity: 0.9,
+      }),
       'tool:emf:screen',
     ),
     merge(
@@ -213,13 +222,16 @@ function createSpiritboxMesh(): THREE.Group {
       [
         placed(new THREE.BoxGeometry(0.007, 0.003, 0.007), 0.02, 0.0295, -0.044),
         placed(new THREE.BoxGeometry(0.007, 0.003, 0.007), 0.009, 0.0295, -0.044),
+        // Red signal bar across the top face (remote-tool audit): the two
+        // dots alone vanished at partner distance.
+        placed(new THREE.BoxGeometry(0.04, 0.003, 0.008), 0, 0.0295, 0.045),
       ],
       new THREE.MeshStandardMaterial({
         name: 'tool:spiritbox:led',
         color: 0x2a1010,
         roughness: 0.4,
         emissive: 0xff3d2a,
-        emissiveIntensity: 2,
+        emissiveIntensity: 1.6,
       }),
       'tool:spiritbox:led',
     ),
@@ -253,7 +265,15 @@ function createThermometerMesh(): THREE.Group {
     ),
     merge(
       [placed(new THREE.BoxGeometry(0.046, 0.004, 0.046), -0.006, 0.046, 0.054)],
-      standard('tool:thermometer:display', 0x9fb7a8, 0.35, 0.05),
+      // Blue-lit display (remote-tool audit): pale dead glass before.
+      new THREE.MeshStandardMaterial({
+        name: 'tool:thermometer:display',
+        color: 0x0a1e35,
+        roughness: 0.35,
+        metalness: 0.05,
+        emissive: 0x3d8bff,
+        emissiveIntensity: 0.9,
+      }),
       'tool:thermometer:display',
     ),
   );

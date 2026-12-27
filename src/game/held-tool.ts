@@ -118,8 +118,8 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
     const cuffEnd = new THREE.Vector3(0.115, -0.075, 0.075);
     const sleeveMat = new THREE.MeshStandardMaterial({
       name: 'held:sleeve',
-      color: 0x3d4a3a,
-      roughness: 0.9,
+      color: 0x2e382c,
+      roughness: 0.95,
       metalness: 0,
     });
     const sleeveDir = cuffEnd.clone().sub(wrist);
@@ -133,10 +133,14 @@ export function syncHeldTool(view: HeldToolView, dt = 0): void {
       sleeveDir.clone().normalize(),
     );
     grip.add(sleeve);
+    // Skin tone judged from runs 51866035415/51857786870: 0xc9a17a blew
+    // out to near-white under the torch spot at 0.45 m; 0x9a7a56 still
+    // clips in 12-room. Full roughness + a mid-brown keeps the fingers
+    // reading as skin instead of chalk (tone mapping compresses the rest).
     const handMat = new THREE.MeshStandardMaterial({
       name: 'held:hand',
-      color: 0xc9a17a,
-      roughness: 0.85,
+      color: 0x8a6a4a,
+      roughness: 1.0,
       metalness: 0,
     });
     // Palm elongated along the barrel (Z), top overlapping the barrel's

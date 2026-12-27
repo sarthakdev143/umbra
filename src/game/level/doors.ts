@@ -529,6 +529,17 @@ export function doorTargetOpen(door: DoorDef): boolean {
 }
 
 /**
+ * Current swing angle in radians (0 = shut, door.theta = fully open).
+ * Staging tools read this, not the destination flag: a door can report
+ * open while its leaf still sits at 0 (prox-blocked), which is how shot
+ * 07 framed a shut leaf behind a green flag for three rounds.
+ */
+export function doorAngle(door: DoorDef): number {
+  const state = states.get(door);
+  return state ? state.angle : door.open ? (door.theta ?? 0) : 0;
+}
+
+/**
  * The door a player facing `yaw` from `pos` is looking at: the nearest
  * doorway within reach whose centre lies in the front half-cone
  * (cos ≥ 0.5, about 60°). Standing in the doorway counts as facing it.

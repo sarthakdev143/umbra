@@ -137,7 +137,7 @@ import type { MaterialLibrary } from './game/level/materials';
 import type { ObjectiveKind } from './game/match';
 import type { Group } from 'three';
 import type { createEquipmentSystem } from './game/equipment/index.js';
-import { nearestDoorAt, toggleDoor } from './game/level/doors.js';
+import { doorAngle, nearestDoorAt, toggleDoor } from './game/level/doors.js';
 import type {
   GhostMode,
   GhostSnapshot,
@@ -1298,6 +1298,7 @@ const sessionEventsView: SessionEventsView = {
       toggleDoor(d as Parameters<typeof toggleDoor>[0]);
       return true;
     },
+    doorAngle: (d: unknown) => doorAngle(d as Parameters<typeof doorAngle>[0]),
     get equipment() {
       return G.equipment;
     },

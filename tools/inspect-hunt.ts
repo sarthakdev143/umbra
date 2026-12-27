@@ -42,7 +42,7 @@ function hunts(
   teamSanity: number,
   huntFrequency: number,
   seconds: number,
-): { starts: number[]; deaths: number } {
+): { starts: number[]; deaths: number; deathSound: unknown } {
   const base = getGhost(ghostId);
   if (!base) throw new Error('no such ghost: ' + ghostId);
   const def = { ...base, huntFrequency };
@@ -102,7 +102,8 @@ function hunts(
     // The ghost stops at a body, so it moves on to somebody else.
   }
   const deaths = events.filter((e) => e.kind === 'playerDeath').length;
-  return { starts, deaths };
+  const deathSound = events.find((e) => e.kind === 'playerDeath')?.data?.sound;
+  return { starts, deaths, deathSound };
 }
 
 const gap = (list: number[]): number =>
@@ -127,6 +128,11 @@ console.log(
   '  an insane contract: ' + insane.starts.map((v) => v.toFixed(0) + 's').join(', '),
 );
 console.log('  the investigators killed: ' + calm.deaths);
+check(
+  'a death names no sound of its own, so the scream + body-fall table plays',
+  calm.deaths > 0 && calm.deathSound === undefined,
+  'data.sound=' + String(calm.deathSound),
+);
 
 check(
   'the ghost comes even when the team is holding on',
