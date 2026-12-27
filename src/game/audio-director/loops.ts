@@ -210,16 +210,21 @@ export class LoopManager {
 
     /* ------------------------------------------------------- heartbeat */
     // Round-12: this loop is the ONLY heartbeat. The hunt controller's
-    // per-pulse events are gone (they stacked 4 s blobs); distance now
-    // folds into urgency here so the cadence still quickens as the
-    // ghost closes, on top of the sanity curve.
+    // per-pulse events are gone (they stacked 4 s blobs). The loop runs
+    // near the ghost OR during a hunt at any distance (review finding:
+    // hunts are sanity-triggered, not proximity-triggered, so a distant
+    // hunt was silent); distance folds into urgency so the cadence
+    // quickens as the ghost closes, on top of the sanity curve.
+    const hunting = ctx.ghost?.mode === 'hunt';
     const ghostNear =
-      ctx.active && ctx.ghost !== null && ctx.ghost.distance <= GHOST_NEAR_DISTANCE;
-    if (ghostNear) {
+      ctx.active &&
+      ctx.ghost !== null &&
+      (hunting || ctx.ghost.distance <= GHOST_NEAR_DISTANCE);
+    if (ghostNear && ctx.ghost) {
       const bySanity = clamp01((100 - player.sanity) / (100 - SANITY_HEARTBEAT_URGENT));
-      const byDistance = clamp01(
-        1 - (ctx.ghost?.distance ?? GHOST_NEAR_DISTANCE) / GHOST_NEAR_DISTANCE,
-      );
+      const byDistance = hunting
+        ? clamp01(1 - ctx.ghost.distance / (GHOST_NEAR_DISTANCE * 2))
+        : clamp01(1 - ctx.ghost.distance / GHOST_NEAR_DISTANCE);
       const urgency = clamp01(Math.max(bySanity, byDistance * 0.85));
       const gain = Math.min(
         LAYER_CEILINGS[LOOP_LAYER.heartbeat],
