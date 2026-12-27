@@ -249,6 +249,31 @@ export const PROFILES: Record<QualityLevel, QualityProfile> = {
   },
 };
 
+/**
+ * The quality tier for a renderer string and a core count (pure, so the
+ * perf inspector can pin the mapping without a DOM).
+ *
+ * Round-9 perf audit: the old fall-through sent every UNKNOWN string —
+ * AMD/Radeon integrated parts, and the empty string when
+ * WEBGL_debug_renderer_info is unavailable — to high/ultra. An HD4000
+ * i7 without debug info got ultra (4096² shadow maps + SSAO). Unknown
+ * strings are now medium at worst; ultra is reachable only through the
+ * ?quality= override (boot-renderer.ts).
+ */
+export function qualityForRenderer(renderer: string, cores: number): QualityLevel {
+  if (/swiftshader|llvmpipe|software|microsoft basic/i.test(renderer)) return 'low';
+  if (renderer.trim() === '') return 'medium';
+  // Very old integrated parts cannot carry the post-processing chain.
+  const oldIntel = /HD Graphics P?(\d{4})/i.exec(renderer);
+  if (oldIntel && Number(oldIntel[1]) <= 5000) return 'low';
+  const integrated =
+    /intel|uhd|iris|apple m\d|apple gpu|adreno|mali|amd|radeon|advanced micro devices/i.test(
+      renderer,
+    );
+  if (integrated) return cores >= 8 ? 'medium' : 'low';
+  return 'medium';
+}
+
 /** Best-effort GPU tier detection so the game looks right on first load. */
 export function detectQuality(): QualityLevel {
   try {
@@ -259,16 +284,7 @@ export function detectQuality(): QualityLevel {
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     const cores = navigator.hardwareConcurrency ?? 4;
-    const software = /swiftshader|llvmpipe|software|microsoft basic/i.test(renderer);
-    if (software) return 'low';
-    const integrated = /intel|uhd|iris|apple m1|adreno|mali/i.test(renderer);
-    // Very old integrated parts cannot carry the post-processing chain.
-    if (/HD Graphics (\d{4})/i.test(renderer)) {
-      const gen = Number(/HD Graphics (\d{4})/i.exec(renderer)?.[1] ?? 0);
-      if (gen <= 5000) return 'low';
-    }
-    if (integrated) return cores >= 8 ? 'medium' : 'low';
-    return cores >= 8 ? 'ultra' : 'high';
+    return qualityForRenderer(renderer, cores);
   } catch {
     return 'medium';
   }
