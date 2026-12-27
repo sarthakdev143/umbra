@@ -1300,3 +1300,33 @@ profiling, Gameplay proximity swing).
 - New project subordinate `.opencode/agents/umbra-auditor.md`
   (mode subagent, deepseek-v4.1-flash-free, read-only) created
   and validated via `opencode debug agents` for future lanes.
+
+## Round 123 — PR #41 awaiting verify; dressing built; research recorded
+
+- PR #41 (r10 ghost) run `52109746698`: assets/build/shots
+  success, verify in flight at last check; shots artifact
+  downloaded and 09 judged: sleeves now hang outside the robe
+  with readable arms/hands and a quieter rim (no wireframe
+  seams), though the silhouette remains simple at capture
+  resolution.
+- Direction research complete and saved under
+  `.jarvis/research/` (local notes): TRELLIS.2 =
+  hybrid-for-X only (one-prop sofa pilot, hard gates);
+  direction audit = mostly rename/reuse, with voice phrases,
+  hiding spots, and cursed relics explicitly missing/new;
+  market lane = temper the pivot (folklore flavour + creator
+  mode/recap, fictional entities, no real-deity mockery;
+  $1k/mo needs thousands of DAU — a scale milestone).
+- Dressing pass built in `feat/cto-critique-14`: longest-run
+  accent skin + room-side wainscot band; one existing curtain
+  per corner-clear eligible room; wallAccent removed from both
+  moon-caster predicates (measured 8>6 if cast). Commits
+  `9c44709`, `bc276b3`; local inspect-perf + inspect-level
+  were green before commit.
+- Local-only artifacts not yet on a branch: `GOAL.md`,
+  `.opencode/agents/umbra-auditor.md`, `.jarvis/research/**`.
+  Carry them on the next mainline STATE commit; do not commit
+  directly on main.
+- Next: on PR #41 green, squash-merge, verify main/live, then
+  rebase/push r11 menu, r12 audio, r13 a11y, r14 dressing,
+  r15 framing in that order.
