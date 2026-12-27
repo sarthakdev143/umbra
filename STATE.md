@@ -1256,3 +1256,20 @@ profiling, Gameplay proximity swing).
 - Next: judge run `52072699292` shots (07 mesh-verified vista?),
   merge PR #39 on green, verify main/live, then round 10
   ghost batch from the scoping lane.
+
+## Round 120 — PR #39 07 still dark: verification ran against shut leaves
+
+- PR #39 run `52072699292`: shots job SUCCESS; 07 judged
+  firsthand — STILL the dark shelf wall with a shut-looking
+  door. Verify still in flight at audit time.
+- Root cause in my own round-9 fix: the mesh-ray verification
+  casts BEFORE the door-toggle loop below it, so every long
+  candidate still has a closed leaf on its line and fails the
+  60% reach bar; the physics fallback wins by construction.
+  Fixed locally (unpushed): verification excludes
+  `level:doorLeaves` meshes (the toggle loop + angle-wait
+  below already prove the chosen leaf opens and swings).
+- Next: on PR #39 merge, rebase r9's follow-up onto main as
+  round 9b/PR #40 and judge 07 again — a candidate with an
+  open doorway and a lit far room, or the honest nearest
+  equivalent the subject proof accepts.
