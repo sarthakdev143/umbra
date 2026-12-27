@@ -94,17 +94,17 @@ export const LIGHT_BUDGET: Record<QualityLevel, LightBudget> = {
  * real shader cost and the budget reserves for it explicitly:
  * lightsAllowed() includes these points at every preset.
  *
- * Low preset arithmetic: 3 culled points + 8 pool = 11 point lights in
- * the shader (17 lights total, carried and always included). That is
- * accepted, not hidden: the pool only enters a scene after the ghost's
- * candle tell, so most scenes never pay it, and the alternative —
- * reserving by cutting the cull — would leave low with no lit room
- * lights once a candle spawned (3 - 8 < 0). No GPU measurement backs
- * this number; the performance inspector bounds it by asserting drawn
- * stays inside the pool-aware allowance with a lit candle in the scene,
- * at every preset. This must equal CANDLE_POOL_SIZE in candle.ts.
+ * Low preset arithmetic: 3 culled points + 4 pool = 7 point lights in
+ * the shader (13 lights total, carried and always included). The pool
+ * only enters a scene after the ghost's candle tell, so most scenes
+ * never pay it, and reserving by cutting the cull would leave low with
+ * no lit room lights once a candle spawned (3 - 4 < 0). The pool size
+ * is the tell's proven concurrency ceiling (see candle.ts); the
+ * performance inspector bounds it by asserting drawn stays inside the
+ * pool-aware allowance with a lit candle in the scene, at every
+ * preset. This must equal CANDLE_POOL_SIZE in candle.ts.
  */
-export const CANDLE_POOL_POINTS = 8;
+export const CANDLE_POOL_POINTS = 4;
 
 /**
  * How many lights one frame may submit, at a quality level.

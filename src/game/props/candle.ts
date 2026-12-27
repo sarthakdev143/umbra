@@ -58,18 +58,24 @@ const FLAME_EMISSIVE_INTENSITY = 3.6;
 const CORE_EMISSIVE_INTENSITY = 5.8;
 
 /**
- * How many pooled candle lights exist. The ghost-candle tell refires at
- * fastest about every 7 s (a 12 s base scaled by ghost aggression and
- * difficulty) and a witnessed candle lives about 14 s, so two or three burn
- * at once in practice; 8 is headroom over that. Past the pool a candle burns
- * flame-only, with no light — the pool is never grown at runtime.
+ * How many pooled candle lights exist. Round-9 perf audit, measured
+ * against the tell's own constants: a witnessed candle lives 14.3 s
+ * (fadeIn 0.8 + hold 12 + fadeOut 1.5) and the fastest refire is
+ * 9.804 s base / (1 + 3 dead × 0.5) = 3.92 s (Onryo, 3 fallen of a
+ * 4-seat room), so at most 4 candles can burn at once — spawns at
+ * 0/3.92/7.84/11.76 s, the fifth lands after the first dies at 14.3 s.
+ * Current content allows only 2 (maple_lodge's two campfires are the
+ * only flame props in any map). 4 is the proven ceiling, not headroom
+ * over a guess: the old 8 sat in the shader permanently once attached.
+ * Past the pool a candle burns flame-only, with no light — the pool is
+ * never grown at runtime.
  *
  * Must equal CANDLE_POOL_POINTS in src/render/perf/budget.ts: the pool
  * lights live in the scene permanently once attached, and three.js
  * evaluates every visible light per fragment, so the budget reserves for
  * them explicitly. The performance inspector asserts the two agree.
  */
-export const CANDLE_POOL_SIZE = 8;
+export const CANDLE_POOL_SIZE = 4;
 
 /** Where the light sits inside the candle group: at the flame's middle. */
 const FLAME_LIGHT_OFFSET = new THREE.Vector3(0, 0.174, 0);
