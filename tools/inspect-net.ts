@@ -817,6 +817,86 @@ check(
     evidence.filter((e) => e.evidence === 'fingerprints').length === 1,
   evidence.map((e) => e.evidence).join(','),
 );
+/* ------------------------------------------------------------ the hellos */
+
+console.log('\nTHE HELLOS');
+
+// Boundary (round-8 net-trust audit): the wire name is untyped and
+// unbounded; the lobby prints it. A forged hello must not store a
+// non-string or an overlong name, and a repeated identical hello must
+// not republish the whole contract state.
+{
+  const beforeName = ownerSession.match.players[guest.selfId]?.name;
+  guest.send('all', {
+    t: 'hello',
+    name: 42,
+    color: '#8fa3b8',
+  } as unknown as NetMessage);
+  await sleep(150);
+  const afterForged = ownerSession.match.players[guest.selfId]?.name;
+  check(
+    'a hello with a non-string name keeps the known name',
+    typeof afterForged === 'string' &&
+      (afterForged === beforeName || afterForged === undefined),
+    'before=' + String(beforeName) + ' after=' + String(afterForged),
+  );
+  guest.send('all', {
+    t: 'hello',
+    name: 'N'.repeat(80),
+    color: '#8fa3b8',
+  } as unknown as NetMessage);
+  await sleep(150);
+  const longName = ownerSession.match.players[guest.selfId]?.name;
+  check(
+    'a hello name is clamped to 32 characters at the boundary',
+    typeof longName !== 'string' || longName.length <= 32,
+    'len=' + (typeof longName === 'string' ? longName.length : -1),
+  );
+  const statesBeforeHellos = states;
+  for (let i = 0; i < 6; i++) {
+    guest.send('all', {
+      t: 'hello',
+      name: longName,
+      color: '#8fa3b8',
+    } as unknown as NetMessage);
+  }
+  await sleep(200);
+  check(
+    'identical hellos do not republish the whole contract state',
+    states - statesBeforeHellos === 0,
+    states - statesBeforeHellos + ' republishes for 6 identical hellos',
+  );
+}
+
+/* --------------------------------------------------------- malformed chat */
+
+{
+  const chatsBefore = ownerChats.length;
+  guest.send('all', { t: 'chat', id: guest.selfId, text: 42 } as unknown as NetMessage);
+  guest.send('all', { t: 'chat', id: guest.selfId, text: '' });
+  guest.send('all', {
+    t: 'chat',
+    id: guest.selfId,
+    text: 'x'.repeat(300),
+  });
+  await sleep(200);
+  const gained = ownerChats.slice(chatsBefore);
+  check(
+    'a non-string or empty chat line never reaches the UI callback',
+    gained.every((t) => typeof t === 'string' && t.length > 0),
+    gained.length + ' chats accepted, lens ' + gained.map((t) => t.length).join(','),
+  );
+  check(
+    'an overlong chat line is clamped to a chat line',
+    gained.every((t) => t.length <= 200),
+    gained.map((t) => t.length).join(',') || 'none accepted',
+  );
+  // The malformed block spent one honest token (the 300-char line). Let
+  // the bucket refill before the flood counts below, or the exact-count
+  // check measures the refill instead of the bound.
+  await sleep(1100);
+}
+
 /* ---------------------------------------------------------------- the floods */
 
 console.log('\nTHE FLOODS');
