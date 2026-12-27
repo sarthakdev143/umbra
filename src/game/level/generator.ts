@@ -581,24 +581,34 @@ function buildProps(
         const maxZw = pz + hz;
         const minY = py;
         const maxY = py + hy * 2;
+        // Floor coverings (rug/runner: collide=false, top at 0.04-0.08 m)
+        // lie UNDER furniture, they do not claim its space: a coffee table
+        // or armchair standing on a rug is the room working as designed.
+        // Before this, the rug placed first claimed the centre and every
+        // living room lost its coffee_table + armchair (dressing audit).
+        const floorCovering = !model.collide && !model.throwable && maxY <= 0.09;
         let overlap = false;
-        for (const other of taken) {
-          if (
-            minX >= other.maxX + 0.04 ||
-            maxXw <= other.minX - 0.04 ||
-            minZ >= other.maxZ + 0.04 ||
-            maxZw <= other.minZ - 0.04
-          )
-            continue;
-          if (minY >= other.maxY - 0.01 || maxY <= other.minY + 0.01) continue;
-          overlap = true;
-          break;
+        if (!floorCovering) {
+          for (const other of taken) {
+            if (
+              minX >= other.maxX + 0.04 ||
+              maxXw <= other.minX - 0.04 ||
+              minZ >= other.maxZ + 0.04 ||
+              maxZw <= other.minZ - 0.04
+            )
+              continue;
+            if (minY >= other.maxY - 0.01 || maxY <= other.minY + 0.01) continue;
+            overlap = true;
+            break;
+          }
         }
         if (overlap) {
           drops.overlap++;
           continue;
         }
-        taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw, minY, maxY });
+        if (!floorCovering) {
+          taken.push({ minX, maxX: maxXw, minZ, maxZ: maxZw, minY, maxY });
+        }
 
         const id = `${key}-p${props.length}`;
 
