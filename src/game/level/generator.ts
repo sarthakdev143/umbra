@@ -340,6 +340,21 @@ function buildShell(
     }
   }
 
+  // Round-14 dressing: one accent wall per room — its longest owned run
+  // (first wins ties). Every room owns ≥1 run on all probed seeds.
+  const accentRuns = new Set<WallRun>();
+  {
+    const bestByRoom = new Map<string, { run: WallRun; len: number }>();
+    for (const run of plan.walls) {
+      if (run.roomIndex < 0) continue;
+      const key = `${run.floor}:${run.roomIndex}`;
+      const len = run.end - run.start;
+      const cur = bestByRoom.get(key);
+      if (!cur || len > cur.len) bestByRoom.set(key, { run, len });
+    }
+    for (const { run } of bestByRoom.values()) accentRuns.add(run);
+  }
+
   for (const run of plan.walls) {
     const floor = plan.floors[run.floor];
     const room = run.roomIndex >= 0 ? floor?.rooms[run.roomIndex] : undefined;
@@ -347,7 +362,7 @@ function buildShell(
       room && run.roomIndex >= 0
         ? roomTintOf(run.floor, run.roomIndex).clone().multiply(palette.wall)
         : palette.wall.clone();
-    buildWallRun(geo, run, wall, palette.trim.clone());
+    buildWallRun(geo, run, wall, palette.trim.clone(), room, accentRuns.has(run));
   }
 }
 
@@ -363,6 +378,8 @@ function buildWallRun(
   run: WallRun,
   tint: THREE.Color,
   trimTint: THREE.Color,
+  room?: PlacedRoom,
+  isAccent = false,
 ): void {
   const sorted = [...run.openings].sort((a, b) => a.offset - b.offset);
   const spans: Array<[number, number]> = [];
@@ -402,6 +419,41 @@ function buildWallRun(
     return { pos: { x, y: yBottom, z }, half: { x: sx / 2, y: height / 2, z: sz / 2 } };
   };
 
+  // Room-side dressing (round-14): a wainscot/dado band on every
+  // room-owned run, plus a wallAccent skin above it on the room's
+  // longest run. Both sit on the room face only; the structural wall
+  // box and its collider are untouched underneath.
+  const roomSide =
+    room && run.roomIndex >= 0
+      ? run.axis === 'x'
+        ? Math.sign(room.pos.z - run.fixed) || 1
+        : Math.sign(room.pos.x - run.fixed) || 1
+      : 0;
+  const DADO_TOP = 0.95;
+  const skinBox = (
+    slot: 'wallAccent' | 'trim',
+    a: number,
+    b: number,
+    yBottom: number,
+    height: number,
+    thickness: number,
+    color: THREE.Color,
+  ): void => {
+    const len = b - a;
+    if (len <= 1e-3 || height <= 1e-3) return;
+    const mid = (a + b) / 2;
+    const off = roomSide * (run.thickness / 2 + thickness / 2);
+    const x = run.axis === 'x' ? mid : run.fixed + off;
+    const z = run.axis === 'x' ? run.fixed + off : mid;
+    const piece = boxGeometry(
+      run.axis === 'x' ? len : thickness,
+      height,
+      run.axis === 'x' ? thickness : len,
+    );
+    piece.translate(x, yBottom + height / 2, z);
+    geo.add(slot, piece, color);
+  };
+
   for (const [a, b] of spans) {
     place(a, b, run.baseY, run.height, run.thickness);
     // Skirting board on both faces.
@@ -420,6 +472,21 @@ function buildWallRun(
       );
       piece.translate(x, run.baseY + sk / 2, z);
       geo.add('trim', piece, trimTint);
+    }
+    if (roomSide !== 0) {
+      // Wainscot band: skirting top (0.13) to the dado line (0.95).
+      skinBox('trim', a, b, run.baseY + sk, DADO_TOP - sk, 0.022, trimTint);
+      if (isAccent) {
+        skinBox(
+          'wallAccent',
+          a,
+          b,
+          run.baseY + DADO_TOP,
+          Math.max(0, run.height - DADO_TOP),
+          0.012,
+          tint,
+        );
+      }
     }
   }
 
@@ -1179,6 +1246,12 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
     { doors: DoorDef[]; matrices: THREE.Matrix4[] }
   >();
   let doorIndex = 0;
+  // Round-14 curtains: the finished curtain model (props.ts) hung on the
+  // room side of eligible windows, one per room. Merged into the
+  // existing fabric/metal buckets (+0 draw calls); uncapped placement
+  // would blow the worst-map triangle budget on brownstone.
+  const curtainModel = buildProp('curtain');
+  const curtainedRooms = new Set<string>();
   for (const run of plan.walls) {
     for (const opening of run.openings) {
       const placement = toPlacement(
@@ -1191,6 +1264,41 @@ export function generateLevel(spec: MapSpec, seed: number): LevelData {
       );
       if (opening.kind === 'window') {
         buildWindow(geo, placement, mood.view, opening.outward ?? { x: 0, z: 1 });
+        if (curtainModel && run.roomIndex >= 0) {
+          const roomKey = `${run.floor}:${run.roomIndex}`;
+          const owner = plan.floors[run.floor]?.rooms[run.roomIndex];
+          const along = run.start + opening.offset;
+          const lo = run.axis === 'x' ? owner?.rect.minX : owner?.rect.minZ;
+          const hi = run.axis === 'x' ? owner?.rect.maxX : owner?.rect.maxZ;
+          const cornerClear =
+            lo !== undefined && hi !== undefined
+              ? Math.min(along - lo, hi - along) >= WALL_THICKNESS / 2 + 0.96
+              : false;
+          if (!curtainedRooms.has(roomKey) && cornerClear) {
+            curtainedRooms.add(roomKey);
+            const outward = opening.outward ?? { x: 0, z: 1 };
+            const nx = Math.sin(placement.rotY);
+            const nz = Math.cos(placement.rotY);
+            const inside = outward.x * nx + outward.z * nz >= 0 ? -1 : 1;
+            const off = inside * (WALL_THICKNESS / 2 + 0.06);
+            const matrix = new THREE.Matrix4().compose(
+              new THREE.Vector3(
+                placement.centre.x + nx * off,
+                run.baseY,
+                placement.centre.z + nz * off,
+              ),
+              new THREE.Quaternion().setFromEuler(
+                new THREE.Euler(0, placement.rotY, 0),
+              ),
+              new THREE.Vector3(1, 1, 1),
+            );
+            for (const part of curtainModel.parts) {
+              const clone = part.geo.clone();
+              clone.applyMatrix4(matrix);
+              geo.add(part.slot, clone, part.color);
+            }
+          }
+        }
         continue;
       }
       const built = buildDoor(geo, placement, rng);
