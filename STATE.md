@@ -1210,3 +1210,37 @@ profiling, Gameplay proximity swing).
   0.12), merge on green, then the AAA-gate queue: ghost hands/
   sleeves (audit lane), menu scrim/camera (audit lane), audio
   heartbeat stacking + spiritbox variants, UI a11y remainder.
+
+## Round 118 — PR #38 merged; 07 still dark (physics pre-filter starves the gated pass)
+
+- PR #38 run `52061982571` FULL GREEN after the prettier fix;
+  shots judged firsthand: 08/14 darkness gates HOLD at
+  practicals 0.12 (14 mean 8.42 <= 12, 12 torch-on 40.74);
+  04 grip reads skin-on-barrel (stone-cold fix held); 17
+  grounded. BUT 07 is STILL the dark shelf wall: log
+  `view {"from":"garage","to":"bedroom","distance":18,
+"roomsOnLine":2,"tested":2,"score":57.5,"pitch":0.098}` —
+  the round-8 gate widening did not change the winner.
+  12-room still frames the kitchen run (room-count predicate
+  counts props across storeys; unchanged, known).
+- Squash-merged as `eccb590` (gh active account had drifted to
+  doomscroller-ops again; switch+verify in-command). Post-merge
+  main run `52067242695` in flight (assets/lint/build success),
+  watcher attached.
+- 07 OFFLINE DIAGNOSIS (r9 worktree probes): without the
+  physics ray, 1129 candidates survive and the best gated line
+  scores 94.0 (bathroom#1->foyer#0, 5 rooms, farLit, gap 36 m)
+  vs the live winner's 57.5. The physics pre-filter
+  (firstHitDistance at fixed y=1.6 through occluder boxes,
+  reach >= gap-0.4) rejects nearly everything cross-floor/long,
+  so `tested` collapses to 2. The mesh-ray subject proof
+  (>=60% of gap) is the real judge and disagrees with the
+  pre-filter.
+- FIX (round 9, `feat/cto-critique-9`): collect top-14 scored
+  candidates; mesh-ray each from its staging pose (eyeY on the
+  here floor, aimed at far centre, pitch clamped as staged);
+  first candidate clearing >=60% of gap wins; physics winner
+  stands if none verifies. Local: tsc/eslint/prettier 0.
+- Next: confirm main run `52067242695` green + live serves
+  `eccb590`; push PR #39; judge 07 (lit far room through an
+  open doorway?), 08/14 gates; merge on green.

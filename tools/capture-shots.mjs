@@ -1616,6 +1616,7 @@ const view = await ask('view across the building', () => {
   const lamps = level.practicals ?? [];
   let best = null;
   let tested = 0;
+  const topCands = [];
   // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
   // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
   // at the floorboards between stacked rooms); reject it before scoring.
@@ -1773,22 +1774,74 @@ const view = await ask('view across the building', () => {
           (throughDoorWide ? 12 : 0) +
           (farLit ? 16 : 0) -
           Math.max(0, candPitch) * 18;
-        if (!best || score > best.score + 1e-9) {
-          best = {
-            score,
-            x,
-            z,
-            pair,
-            inView,
-            roomsOnLine: seen.size,
-            lampOnAxis,
-            gap: len,
-          };
-        }
+        const cand = {
+          score,
+          x,
+          z,
+          pair,
+          inView,
+          roomsOnLine: seen.size,
+          lampOnAxis,
+          gap: len,
+        };
+        if (!best || score > best.score + 1e-9) best = cand;
+        // Keep the top scored candidates for the mesh-ray verification
+        // below (round 9): the physics pre-filter above is stricter
+        // than the rendered-mesh proof the shot is judged by, and on
+        // the capture seed it starved the gated pass to a 2-room
+        // fallback (tested 2, runs 51866035415-52061982571).
+        topCands.push(cand);
+        topCands.sort((a, b) => b.score - a.score);
+        if (topCands.length > 14) topCands.length = 14;
       }
     }
   }
   if (!best) return null;
+  // Mesh-ray verification (round 9): cast the real centre ray for each
+  // top candidate from its staging pose (eye height on the here floor,
+  // aimed at the far centre at furniture height — the same pose
+  // placeAt+face will use) and keep the best-scoring candidate whose
+  // rendered reach clears the subject proof's bar (60% of gap). This
+  // replaces the physics-only pre-filter's verdict where the two
+  // disagree; if none verifies, the physics winner stands and the
+  // subject proof below judges it honestly.
+  try {
+    const camV = g.G.render?.camera;
+    const sceneV = g.G.render?.scene;
+    const RaycasterV =
+      camV?.raycaster?.constructor ?? sceneV?.children[0]?.raycaster?.constructor;
+    if (camV && sceneV && RaycasterV) {
+      const V3 = camV.position.constructor;
+      const savedPos = camV.position.clone();
+      const savedQuat = camV.quaternion.clone();
+      for (const cand of topCands) {
+        const rawP = Math.atan2(cand.pair.far.baseY + 0.6 - eyeY, cand.gap);
+        const p = Math.max(-0.35, Math.min(0.25, rawP));
+        camV.position.set(cand.x, eyeY, cand.z);
+        const yaw = Math.atan2(
+          -(cand.pair.far.pos.x - cand.x),
+          -(cand.pair.far.pos.z - cand.z),
+        );
+        camV.rotation.set(p, yaw, 0, 'YXZ');
+        camV.updateMatrixWorld(true);
+        const rc = new RaycasterV();
+        rc.set(camV.position, camV.getWorldDirection(new V3()));
+        rc.far = 40;
+        const hits = rc.intersectObjects(sceneV.children, true);
+        const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+        const reach = first ? first.distance : 40;
+        if (reach >= Math.min(cand.gap * 0.6, cand.gap - 1)) {
+          best = cand;
+          break;
+        }
+      }
+      camV.position.copy(savedPos);
+      camV.quaternion.copy(savedQuat);
+      camV.updateMatrixWorld(true);
+    }
+  } catch {
+    /* verification unavailable: the physics winner stands */
+  }
   // Open the doorway the chosen line passes through: doors are visual
   // leaves on hinges, and a closed leaf fills the frame where the vista
   // should be. toggleDoor is the game's own verb (in-page via G).
