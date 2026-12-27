@@ -1137,3 +1137,58 @@ profiling, Gameplay proximity swing).
   torch-on) still hold — verify against darkDiag output in the run log.
 - Next: judge run `52026464273` shots (07 with angle wait, skin round
   2), merge PR #37 on green, land round-8 07 fixes on a fresh branch.
+
+## Round 116 — PR #37 merged; round 8 built locally (vista, net trust, dressing, perf)
+
+- PR #37 run `52027181476` FULL GREEN (assets/lint/build/shots/
+  verify; VERDICT PASS). Squash-merged as `8e08181` after one
+  identity retry (gh active account had drifted to
+  doomscroller-ops; rule from round 114 addendum applies: switch
+  to sarthakdev143 before merge/push). Post-merge main run
+  `52031986168` in flight (assets/lint/build/shots success,
+  verify running).
+- Round 8 (`feat/cto-critique-8`, worktree `..\umbra-r8`, 17
+  commits over `8e08181`, LOCAL ONLY — push after main run green):
+  (1) Vista: gated pass widened (side <= 0.6, along <= 0.75),
+  farLit weight 4 -> 16, torch-off practical scale 0.05 -> 0.12.
+  (2) Net trust (audit v3): host rejects guest saltScatter acts;
+  hello name type/clamp/bucket + unchanged-republish skip; chat
+  shape-checked + clamped 200; guest door-emit comment corrected.
+  Pins in inspect-boot/inspect-net. (3) Dressing (audit v4):
+  floor coverings (rug/runner) exempt from the furniture overlap
+  claim in generator + survives() — every living room keeps its
+  coffee_table + armchair; kitchen table re-centred (0, 1.1) with
+  short-end chairs at ±1.3 (jitter-proof gap); master-bedroom
+  armchair to the south wall; signatures tightened (SIG +
+  SIG-D door kinds). Measured across all 24 inspector map-seeds:
+  living A=1/CT=1 everywhere, master armchair survives, kitchen
+  table 23/24 (point_hope 4-wide loses it to the west door at
+  (-2,0) — accepted, documented in props.ts). inspect-level +
+  inspect-perf green. (4) Perf (audit): qualityForRenderer()
+  pure helper — unknown/empty/AMD strings no longer fall through
+  to high/ultra (17-string pin); candle pool 8 -> 4 (proven
+  concurrency ceiling 14.3 s / 3.92 s); moon shadow map FROZEN
+  (autoUpdate=false at level build, invalidated on door-leaf
+  writes in doors.ts and on quality resize in renderer.ts);
+  inspect-perf now applies the real structure-caster policy and
+  bounds shadow draws at 6 (measured 6/6 on all 24 map-seeds)
+  instead of stripping to a false 0.
+- Evidence provenance (design lane, implemented): remote evidence
+  readings the real ghost cannot have left are forced unreliable
+  at the host (session.ts recordEvidence, GHOST_ROSTER lookup by
+  match.ghostId / lastGhost fallback). Honest in-list guest
+  readings stay reliable; host-local producers untouched. Pinned
+  in inspect-net (provenance block); tier/identify/boot/bots
+  green. Residual: in-list forgeries can still accelerate the
+  correct deduction — no wire proof stops that short of host
+  tool simulation.
+- Local gate: tsc/eslint/prettier 0 (pre-existing warnings only);
+  run-all-inspect 37/38 — inspect-audio-director fails on 2
+  missing local recording files (footsteps_grass/gravel), proven
+  pre-existing by stash-baseline (CI fetches assets; not a
+  round-8 regression).
+- Next: confirm main run `52031986168` green + live serves
+  `8e08181`; push feat/cto-critique-8, open PR #38; judge CI
+  shots (07 with widened gate + angle wait + 0.12 practicals;
+  12-room with restored furniture; 08/14 darkness gates);
+  merge on green.
