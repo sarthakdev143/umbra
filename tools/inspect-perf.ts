@@ -164,15 +164,16 @@ for (const { spec, runSeed } of MAP_SEED_RUNS) {
   system.setQuality('high');
   system.scene.add(level.group);
   // The game's own caster policy (level-build.ts): structure only —
-  // wall/wallAccent/ceiling/doorLeaves cast into the moon, everything
-  // else stripped. The measurement applies the same predicate instead
-  // of blanket-stripping, so a new caster class shows up here.
+  // wall/ceiling/doorLeaves cast into the moon; wallAccent is a cosmetic
+  // skin over the wall box and never casts (casting it measured 8 > 6).
+  // Everything else stripped. The measurement applies the same
+  // predicate instead of blanket-stripping, so a new caster class
+  // shows up here.
   level.group.traverse((obj) => {
     const mesh = obj as { isMesh?: boolean; castShadow?: boolean; name?: string };
     if (!mesh.isMesh) return;
     mesh.castShadow =
       mesh.name === 'level:wall' ||
-      mesh.name === 'level:wallAccent' ||
       mesh.name === 'level:ceiling' ||
       mesh.name === 'level:doorLeaves';
   });

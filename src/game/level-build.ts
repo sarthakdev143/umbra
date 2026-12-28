@@ -259,9 +259,11 @@ export async function buildLevel(
       name?: string;
     };
     if (!mesh.isMesh) return;
+    // level:wallAccent is deliberately NOT a caster (round-14): it is a
+    // cosmetic skin over the retained level:wall box, which occludes.
+    // Casting it too pushed shadow draws 6 -> 8 over the bound.
     const structure =
       mesh.name === 'level:wall' ||
-      mesh.name === 'level:wallAccent' ||
       mesh.name === 'level:ceiling' ||
       mesh.name === 'level:doorLeaves';
     mesh.castShadow = structure;
