@@ -1779,6 +1779,15 @@ const view = await ask('view across the building', () => {
         p.y >= r.baseY &&
         p.y <= r.baseY + 2.8,
     ) ?? null;
+  // Mesh-only cast list (round-16 fix): casting against every scene
+  // child hits THREE.Sprite raycast, which dereferences
+  // raycaster.camera (null here) and throws — that killed run
+  // 52253295276 before any candidate was tested. Meshes only, and
+  // rc.camera set regardless.
+  const vistaMeshes = [];
+  scene.traverse((o) => {
+    if (o.isMesh && o.visible !== false) vistaMeshes.push(o);
+  });
   const castAt = (cand) => {
     const savedPos = camera.position.clone();
     const savedQuat = camera.quaternion.clone();
@@ -1789,8 +1798,9 @@ const view = await ask('view across the building', () => {
       camera.updateMatrixWorld(true);
       const rc = new Raycaster();
       rc.set(camera.position, camera.getWorldDirection(new V3()));
+      rc.camera = camera;
       rc.far = 40;
-      const hits = rc.intersectObjects(scene.children, true);
+      const hits = rc.intersectObjects(vistaMeshes, false);
       const first = hits.find(
         (h) =>
           h.object?.isMesh &&
@@ -1984,8 +1994,15 @@ await subject(
     cam.updateMatrixWorld(true);
     const rc = new Raycaster();
     rc.set(cam.position, cam.getWorldDirection(new cam.position.constructor()));
+    rc.camera = cam;
     rc.far = 40;
-    const hits = rc.intersectObjects(scene.children, true);
+    // Meshes only (round-16 fix): scene-wide casts hit THREE.Sprite
+    // raycast, which dereferences raycaster.camera.
+    const proofMeshes = [];
+    scene.traverse((o) => {
+      if (o.isMesh && o.visible !== false) proofMeshes.push(o);
+    });
+    const hits = rc.intersectObjects(proofMeshes, false);
     const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
     const reach = first ? first.distance : 40;
     const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
