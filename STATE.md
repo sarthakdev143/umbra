@@ -1388,3 +1388,16 @@ profiling, Gameplay proximity swing).
 - Note: 07 v3 lane relaunched this session died on quota
   again (v2 report above is the landed evidence; do not relaunch
   a third time — implement from the v2 findings).
+
+## Round 125 — PR #47 first run failed: Sprite raycast + boot pin
+
+- Run 52253295276: shots+verify FAILED. Two causes, both mine:
+  (1) Mesh verification cast against every scene child, hitting
+  THREE.Sprite raycast which dereferences raycaster.camera (null)
+  and threw before any candidate was tested — the honest failure
+  path worked (view null, subject error), just on a bug.
+  (2) inspect-boot debug-handle key-order pin missed the new
+  Raycaster key.
+- Fixes: mesh-only cast lists + rc.camera set in both casts;
+  boot pin updated (six getters + Raycaster). Local: tsc, boot,
+  lint, prettier, build green. Pushed for a fresh run.
