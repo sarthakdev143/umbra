@@ -802,9 +802,10 @@ export class UIController {
         !(e.target as HTMLElement | null)?.closest('button, a, input, select')
       )
         this.hideJournal();
-      if (e.code === 'Enter' && this.isVisible('joinpanel')) {
-        q<HTMLButtonElement>('btn-join-go').click();
-      }
+      // Round-13: no document-level Enter for the join panel — it
+      // double-fired onJoinRoom with the input-scoped handler above
+      // (and hijacked Enter on the panel's own buttons). Enter in the
+      // code input still submits via joinInput's listener.
       // Escape closes the panels that are open, and every one of them says
       // the key on its own foot. A key that closed a panel is used up: the
       // pause toggle reads the same key after this handler.
@@ -817,6 +818,12 @@ export class UIController {
           q<HTMLButtonElement>('btn-again').click();
         } else if (this.isVisible('career')) {
           this.hide('career');
+        } else if (this.isVisible('settingspanel')) {
+          // Round-13: close through the real button so pushSettings and
+          // the return screen run exactly as a click would.
+          q<HTMLButtonElement>('btn-settings-close').click();
+        } else if (this.isVisible('map')) {
+          q<HTMLButtonElement>('btn-map-close').click();
         } else {
           return;
         }
@@ -1082,6 +1089,7 @@ export class UIController {
         const pill = document.createElement(PILL_TAG);
         pill.type = PILL_TAG;
         pill.className = 'pick' + (option.value === sel.value ? ' on' : '');
+        pill.setAttribute('aria-pressed', String(option.value === sel.value));
         pill.textContent = option.textContent ?? option.value;
         pill.disabled = sel.disabled;
         pill.addEventListener('click', () => {
@@ -1471,6 +1479,7 @@ export class UIController {
       const chip = document.createElement('button');
       chip.className =
         'chip' + (solved ? ' solved' : '') + (myVote === ghostId ? ' voted' : '');
+      chip.setAttribute('aria-pressed', String(myVote === ghostId));
       chip.textContent =
         c.name +
         (voters.length ? t('journal.vote.tally', { count: voters.length }) : '');
@@ -1483,6 +1492,7 @@ export class UIController {
         this.h.onVote?.(ghostId);
         for (const other of chipEls) {
           other.classList.toggle('voted', other === chip);
+          other.setAttribute('aria-pressed', String(other === chip));
         }
         if (voteHint) voteHint.textContent = t('journal.vote.yours', { name: c.name });
       });
