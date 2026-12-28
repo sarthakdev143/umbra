@@ -1408,3 +1408,9 @@ profiling, Gameplay proximity swing).
 - Fix: verification now runs door-line candidates first (score order within group), tests up to 3000 casts, and returns diagnostics ({verified:false, candidates, doorCandidates, tested, bestRatio, samples}) instead of bare null so the node log carries evidence. Staging guard is now view?.verified.
 - Eye check: staged eye is floor+1.66 in game code (foot offset + capsule half-height + eyeOffset), matching the capture pose; probe eye 2.0 was approximate and is not relied on.
 - Local: node --check, eslint, prettier green on capture-shots.mjs. Pushed for a fresh run.
+
+## Round 127 — PR #47 third run: diagnostics name the 0.6 m hit
+
+- Run 52260437214 (head 707352b): verify SUCCESS (boot pin fixed); shots FAILED twice over. (1) 07: view diagnostics {candidates:7402, doorCandidates:2501, tested:3000, bestRatio:0.16} — first samples died at reach 0.6 m on an unnamed Mesh inside the here room. Root cause: verification/final casts traversed the whole live scene (local investigator head/torch at the eye) while probe6 cast level.group + exterior ground only. (2) 14-dark-room missed its gate by 0.21 (mean 3.70 vs 3.49 ceiling, ratio 3.76x); dark diag showed two full-intensity practicals (i=0.9) 2.6 m from the ring-2.5 camera in neighbouring rooms — torch-off grading only reaches the player room, so the spot inherited neighbour spill.
+- Fixes (capture tooling only): both casts now collect level.group meshes + level:exterior:ground; the 12-room ring tie-breaks equally-clear spots by nearest foreign practical distance.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
