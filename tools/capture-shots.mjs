@@ -1746,6 +1746,7 @@ const view = await ask('view across the building', () => {
             z,
             pair,
             inView,
+            throughDoorWide,
             roomsOnLine: seen.size,
             lampOnAxis,
             gap: len,
@@ -1823,10 +1824,29 @@ const view = await ask('view across the building', () => {
   let meshReach = null;
   let meshHit = null;
   let meshHitRoom = null;
-  for (const cand of topCands) {
+  // Verify door-line candidates first, score order within each group,
+  // and do not stop at an arbitrary count. Measured (probe6, capture
+  // seed): 6945 rays, only 31 room-entry clears, and under the
+  // seen-weighted score the clears rank past 400 — the first run's
+  // topCands[0..399] were long multi-room lines whose rays die on
+  // intermediate walls, so verification exhausted its cap before
+  // reaching a valid foyer<->kitchen line. A clear ray must pass a
+  // doorway at every wall, so throughDoorWide candidates go first;
+  // the mesh cast stays the only gate. 3000 is a time bound, not a
+  // quality bar: 400 casts took ~3 s in CI, and every door-line
+  // candidate sits far inside the first 3000 of this order.
+  const verifyOrder = [...topCands].sort(
+    (a, b) =>
+      Number(b.throughDoorWide === true) - Number(a.throughDoorWide === true) ||
+      b.score - a.score,
+  );
+  const failSamples = [];
+  let bestRatio = 0;
+  for (const cand of verifyOrder) {
     tested += 1;
     const { reach, hitRoom, hitName } = castAt(cand);
     const bar = Math.min(cand.gap3 * 0.6, cand.gap3 - 1);
+    bestRatio = Math.max(bestRatio, reach / bar);
     if (reach >= bar && hitRoom?.id === cand.pair.far.id) {
       verified = cand;
       meshReach = Math.round(reach * 10) / 10;
@@ -1834,9 +1854,31 @@ const view = await ask('view across the building', () => {
       meshHitRoom = hitRoom.id;
       break;
     }
-    if (tested >= 400) break;
+    if (failSamples.length < 3) {
+      failSamples.push({
+        pair: cand.pair.here.type + '->' + cand.pair.far.type,
+        reach: Math.round(reach * 10) / 10,
+        bar: Math.round(bar * 10) / 10,
+        hit: hitName,
+        hitRoom: hitRoom?.id ?? null,
+        door: cand.throughDoorWide === true,
+      });
+    }
+    if (tested >= 3000) break;
   }
-  if (!verified) return null;
+  if (!verified) {
+    // Diagnostics, not a bare null: the node-side `view` log is the
+    // only evidence this search leaves behind, and `view null` cost
+    // a full CI cycle to say nothing.
+    return {
+      verified: false,
+      candidates: topCands.length,
+      doorCandidates: verifyOrder.filter((c) => c.throughDoorWide === true).length,
+      tested,
+      bestRatio: Math.round(bestRatio * 100) / 100,
+      samples: failSamples,
+    };
+  }
   best = verified;
   const bar = Math.min(best.gap3 * 0.6, best.gap3 - 1);
   // Open every doorway the chosen line passes near (along the line,
@@ -1968,7 +2010,7 @@ await ask(
   { timeout: 55000 },
 );
 await ensurePointerLock('07-across-the-building');
-if (view) {
+if (view?.verified) {
   await face(view.x, view.z, view.pitch ?? 0);
   await wait(4000);
 }
