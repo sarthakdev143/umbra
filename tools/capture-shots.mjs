@@ -1910,13 +1910,16 @@ const view = await ask('view across the building', () => {
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
       if (side4 > 1.0) continue;
       lineDoors.push(d);
-      // Toggle only doors that are actually shut. Run 52293010737:
-      // the foyer->kitchen line passed two doors; both were already
-      // open (d.open true) so the toggle was skipped, yet the final
-      // proof stopped at 2.4 m on level:doorLeaves — the leaf sat
-      // shut with the flag true (prox-blocked at angle 0). Checking
-      // d.open alone repeats the rounds 110-112 lie; check the
-      // leaf angle, and toggle whenever it is not swung open.
+      // Open every line door staging-side, by swing, and prove the
+      // swing below. Capture tooling must not depend on the match's
+      // door truth: run 52360549331's 07 png showed a CLOSED door in
+      // the centre of the frame (red leaf filling the doorway) while
+      // every numeric proof passed — verification excludes leaves
+      // and the angle-wait trusted destination flags. swingDoor()
+      // sets state.open before beginSwing, and toggleDoor() flips
+      // the destination, so toggling a door whose state.open is
+      // already true would CLOSE it; gate on the live leaf angle
+      // (doorAngle): swing when the leaf is not past halfway open.
       const world = window.__umbra?.G?.world;
       const angleNow =
         typeof world?.doorAngle === 'function'
@@ -2033,7 +2036,12 @@ await ask(
       .every((d) => {
         if (!d.open) return false;
         const full = Math.abs(d.theta ?? 0);
-        return full < 1e-6 || Math.abs(angleOf(d)) > full * 0.5;
+        // Past 90% of the swing, not halfway: a leaf at 60% still
+        // crosses the centre ray. Run 52360549331's png showed the
+        // closed red leaf centred in frame while this wait had
+        // passed on a half-swung leaf plus a raycast that excludes
+        // leaves entirely.
+        return full < 1e-6 || Math.abs(angleOf(d)) > full * 0.9;
       });
   },
   { timeout: 55000 },
@@ -2080,25 +2088,14 @@ await subject(
     const ground = scene.getObjectByName('level:exterior:ground');
     if (ground?.isMesh) proofMeshes.push(ground);
     const hits = rc.intersectObjects(proofMeshes, false);
-    // Door leaves are skipped here, as in verification. Runs
-    // 52293010737/52302562696 both passed verification (12.4 m
-    // through the doorways, leaves excluded) then failed this proof
-    // at 2.4 m on level:doorLeaves even after the angle-keyed toggle
-    // — the leaf meshes are instanced per shape with a shared
-    // bounding sphere, so a ray through an opened doorway still
-    // intersects the leaf mesh. What proves the line doors actually
-    // swung is the angle-wait above (55 s poll on doorAngle >
-    // theta/2 for exactly lineDoorIds, before this proof runs);
-    // what this proof adds is reach + landing inside the far room
-    // on a non-leaf mesh. A shut non-line leaf still blocks the
-    // ray and fails it. (instanceId cannot identify the leaf:
-    // seats are bucket-local per shape, doors.ts attachDoorLeaf.)
-    const first = hits.find(
-      (h) =>
-        h.object?.isMesh &&
-        h.object?.visible !== false &&
-        h.object.name !== 'level:doorLeaves',
-    );
+    // The proof ray includes door leaves (run 52360549331's png had
+    // a closed leaf centred in frame while numeric proofs passed):
+    // raycast reads the swung instance matrices updateDoors writes,
+    // so an opened leaf is out of the doorway and the ray passes;
+    // a shut leaf blocks at ~2.4 m and fails honestly. The 55 s
+    // doorAngle > 90% wait above proves the swing; this proof adds
+    // reach + landing inside the far room.
+    const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
     const reach = first ? first.distance : 40;
     const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
     const bar = Math.min(vs.gap3 * 0.6, vs.gap3 - 1);
