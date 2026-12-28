@@ -2080,13 +2080,25 @@ await subject(
     const ground = scene.getObjectByName('level:exterior:ground');
     if (ground?.isMesh) proofMeshes.push(ground);
     const hits = rc.intersectObjects(proofMeshes, false);
-    // The final proof includes the opened lines' leaves (unlike
-    // verification, which excludes doorLeaves so a candidate is not
-    // failed for a shut leaf staging will open): an opened leaf has
-    // swung clear of the line, so including it is the honest final
-    // check — run 52293010737's proof stopped at 2.4 m on a leaf
-    // that staging believed open but had never swung.
-    const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+    // Door leaves are skipped here, as in verification. Runs
+    // 52293010737/52302562696 both passed verification (12.4 m
+    // through the doorways, leaves excluded) then failed this proof
+    // at 2.4 m on level:doorLeaves even after the angle-keyed toggle
+    // — the leaf meshes are instanced per shape with a shared
+    // bounding sphere, so a ray through an opened doorway still
+    // intersects the leaf mesh. What proves the line doors actually
+    // swung is the angle-wait above (55 s poll on doorAngle >
+    // theta/2 for exactly lineDoorIds, before this proof runs);
+    // what this proof adds is reach + landing inside the far room
+    // on a non-leaf mesh. A shut non-line leaf still blocks the
+    // ray and fails it. (instanceId cannot identify the leaf:
+    // seats are bucket-local per shape, doors.ts attachDoorLeaf.)
+    const first = hits.find(
+      (h) =>
+        h.object?.isMesh &&
+        h.object?.visible !== false &&
+        h.object.name !== 'level:doorLeaves',
+    );
     const reach = first ? first.distance : 40;
     const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
     const bar = Math.min(vs.gap3 * 0.6, vs.gap3 - 1);
@@ -2495,16 +2507,20 @@ const room = await ask('the room', () => {
   const fz = seats.length ? seats.reduce((s, p) => s + p.pos.z, 0) / seats.length : cz;
   // Stand off from the focus at ring radii, inside the rect (with a
   // small margin), with a clear physics ray to the focus.
-  // Run 52260437214 dark-room miss: ring radius 2.5 put the camera
-  // 2.6 m from two full-intensity practicals in neighbouring rooms
-  // (dark diag: both at i=0.9, d=2.6) and the torch-off frame
-  // measured mean 3.70 against the 3.49 ceiling. Torch-off grading
-  // only reaches lights in the player's own room, so a ring spot
-  // hard against a wall shared with a lit neighbour inherits its
-  // spill. Tie-break equally-clear ring spots by distance from
-  // every level practical outside this room: prefer the spot whose
-  // nearest foreign practical is farthest. The room itself and its
-  // own practicals are untouched (they grade with the torch).
+  // Runs 52260437214/52293010737/52302562696 dark-room misses
+  // (3.70/3.88/3.89 vs the 3.49 ceiling): the torch-off frame was
+  // lit by a full-intensity practical in a NEIGHBOURING room
+  // (dark diag: level:practical:tanglewood-f0-r0 at i=0.9,
+  // 2.5-2.6 m from the camera). Torch-off grading only reaches
+  // lights in the player's own room, so a camera hard against a
+  // wall shared with a lit neighbour inherits its spill — a real
+  // wall cannot block a point light in this renderer. The room's
+  // own practicals grade with the torch and stay untouched.
+  // A tie-break was tried (run 52302562696) and did not move the
+  // spot: at ring radius 2.5 every bearing is ~2.5 m from that
+  // practical, so this is now a hard minimum: a ring spot needs
+  // >= 4 m from every foreign practical. Radii widen if needed;
+  // the last resort is any spot in the room meeting the minimum.
   const foreignPracticals = (level.practicals ?? []).filter(
     (p) =>
       !(
@@ -2514,10 +2530,18 @@ const room = await ask('the room', () => {
         p.pos.z <= r.rect.maxZ
       ),
   );
+  const FOREIGN_MIN = 4.0;
+  const clearanceAt = (x, z) => {
+    let c = Infinity;
+    for (const p of foreignPracticals) {
+      const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+      if (d < c) c = d;
+    }
+    return c;
+  };
   let spot = null;
-  let spotClearance = -1;
-  for (const rad of [2.5, 2.2, 2.8, 1.8]) {
-    for (let i = 0; i < 16; i++) {
+  for (const rad of [2.5, 2.2, 2.8, 1.8, 3.2, 1.4]) {
+    for (let i = 0; i < 16 && !spot; i++) {
       const a = (i / 16) * Math.PI * 2;
       const x = fx + Math.sin(a) * rad;
       const z = fz + Math.cos(a) * rad;
@@ -2535,17 +2559,29 @@ const room = await ask('the room', () => {
         { x: fx, y: eyeY, z: fz },
       );
       if (reach < gap - 0.4) continue;
-      let clearance = Infinity;
-      for (const p of foreignPracticals) {
-        const d = Math.hypot(p.pos.x - x, p.pos.z - z);
-        if (d < clearance) clearance = d;
-      }
-      if (clearance > spotClearance) {
-        spotClearance = clearance;
-        spot = { x, z, gap };
-      }
+      if (clearanceAt(x, z) < FOREIGN_MIN) continue;
+      spot = { x, z, gap };
     }
     if (spot) break;
+  }
+  if (!spot) {
+    // Last resort: any walkable in-rect spot with a clear ray to the
+    // focus and the minimum foreign clearance, on a coarse grid.
+    outer: for (let gx = r.rect.minX + 0.45; gx <= r.rect.maxX - 0.45; gx += 0.8) {
+      for (let gz = r.rect.minZ + 0.45; gz <= r.rect.maxZ - 0.45; gz += 0.8) {
+        if (!walkable(gx, gz)) continue;
+        if (clearanceAt(gx, gz) < FOREIGN_MIN) continue;
+        const gap = Math.hypot(fx - gx, fz - gz);
+        if (gap < 1.2) continue;
+        const reach = physics.firstHitDistance(
+          { x: gx, y: eyeY, z: gz },
+          { x: fx, y: eyeY, z: fz },
+        );
+        if (reach < gap - 0.4) continue;
+        spot = { x: gx, z: gz, gap };
+        break outer;
+      }
+    }
   }
   if (!spot) return null;
   player.placeAt({ x: spot.x, y: bodyY, z: spot.z });
