@@ -1910,8 +1910,26 @@ const view = await ask('view across the building', () => {
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
       if (side4 > 1.0) continue;
       lineDoors.push(d);
-      if (!d.open && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
-        window.__umbra.G.world.toggleDoor(d);
+      // Toggle only doors that are actually shut. Run 52293010737:
+      // the foyer->kitchen line passed two doors; both were already
+      // open (d.open true) so the toggle was skipped, yet the final
+      // proof stopped at 2.4 m on level:doorLeaves — the leaf sat
+      // shut with the flag true (prox-blocked at angle 0). Checking
+      // d.open alone repeats the rounds 110-112 lie; check the
+      // leaf angle, and toggle whenever it is not swung open.
+      const world = window.__umbra?.G?.world;
+      const angleNow =
+        typeof world?.doorAngle === 'function'
+          ? Math.abs(world.doorAngle(d))
+          : d.open
+            ? Math.abs(d.theta ?? 0)
+            : 0;
+      const full = Math.abs(d.theta ?? 0);
+      if (
+        (full < 1e-6 || angleNow <= full * 0.5) &&
+        typeof world?.toggleDoor === 'function'
+      ) {
+        world.toggleDoor(d);
       }
     }
   } catch {
@@ -2062,6 +2080,12 @@ await subject(
     const ground = scene.getObjectByName('level:exterior:ground');
     if (ground?.isMesh) proofMeshes.push(ground);
     const hits = rc.intersectObjects(proofMeshes, false);
+    // The final proof includes the opened lines' leaves (unlike
+    // verification, which excludes doorLeaves so a candidate is not
+    // failed for a shut leaf staging will open): an opened leaf has
+    // swung clear of the line, so including it is the honest final
+    // check — run 52293010737's proof stopped at 2.4 m on a leaf
+    // that staging believed open but had never swung.
     const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
     const reach = first ? first.distance : 40;
     const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
