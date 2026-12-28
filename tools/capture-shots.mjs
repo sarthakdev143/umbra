@@ -1762,8 +1762,9 @@ const view = await ask('view across the building', () => {
   topCands.sort((a, b) => b.score - a.score);
   let best = topCands[0] ?? null;
   if (!best || !scene) return null;
-  // Mesh verification (round 16): cast the real centre ray for scored
-  // candidates in score order, from the exact pose staging will use
+  // Mesh verification (round 16): cast the real centre ray for
+  // candidates in verification order (door-line first, see below),
+  // from the exact pose staging will use
   // (eyeY = here floor + 1.66, yaw/pitch toward the grid target). A
   // candidate passes only when the first non-door-leaf hit lands
   // INSIDE the far room's volume after travelling at least 60% of the
@@ -1780,15 +1781,25 @@ const view = await ask('view across the building', () => {
         p.y >= r.baseY &&
         p.y <= r.baseY + 2.8,
     ) ?? null;
-  // Mesh-only cast list (round-16 fix): casting against every scene
-  // child hits THREE.Sprite raycast, which dereferences
-  // raycaster.camera (null here) and throws — that killed run
-  // 52253295276 before any candidate was tested. Meshes only, and
-  // rc.camera set regardless.
+  // Building-only cast list (run 52260437214 diagnosis): casting the
+  // whole live scene put an unnamed 'Mesh' 0.6 m in front of every
+  // candidate (bestRatio 0.16 over 3000 casts) — the local
+  // investigator's own head/hands/torch sit at the eye and were
+  // raycast hits. Probe6 cast level.group + exterior ground only,
+  // which is the building the vista contract is about. Meshes only
+  // (Sprites dereference raycaster.camera), rc.camera set regardless.
+  // The exterior ground is a scene child named level:exterior:ground;
+  // keep it out is wrong too (downward aims need a floor hit to fail
+  // honestly), so include it by name.
   const vistaMeshes = [];
-  scene.traverse((o) => {
-    if (o.isMesh && o.visible !== false) vistaMeshes.push(o);
-  });
+  const collectBuilding = (obj) => {
+    obj.traverse((o) => {
+      if (o.isMesh && o.visible !== false) vistaMeshes.push(o);
+    });
+  };
+  if (level.group) collectBuilding(level.group);
+  const exteriorGround = scene.getObjectByName('level:exterior:ground');
+  if (exteriorGround?.isMesh) vistaMeshes.push(exteriorGround);
   const castAt = (cand) => {
     const savedPos = camera.position.clone();
     const savedQuat = camera.quaternion.clone();
@@ -2038,12 +2049,18 @@ await subject(
     rc.set(cam.position, cam.getWorldDirection(new cam.position.constructor()));
     rc.camera = cam;
     rc.far = 40;
-    // Meshes only (round-16 fix): scene-wide casts hit THREE.Sprite
-    // raycast, which dereferences raycaster.camera.
+    // Building meshes only (run 52260437214): the whole-scene cast
+    // hit the local investigator's own head/torch at 0.6 m. Same
+    // list as verification: level.group + exterior ground.
     const proofMeshes = [];
-    scene.traverse((o) => {
-      if (o.isMesh && o.visible !== false) proofMeshes.push(o);
-    });
+    const lvlGroup = g?.G?.level?.group;
+    if (lvlGroup) {
+      lvlGroup.traverse((o) => {
+        if (o.isMesh && o.visible !== false) proofMeshes.push(o);
+      });
+    }
+    const ground = scene.getObjectByName('level:exterior:ground');
+    if (ground?.isMesh) proofMeshes.push(ground);
     const hits = rc.intersectObjects(proofMeshes, false);
     const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
     const reach = first ? first.distance : 40;
@@ -2454,9 +2471,29 @@ const room = await ask('the room', () => {
   const fz = seats.length ? seats.reduce((s, p) => s + p.pos.z, 0) / seats.length : cz;
   // Stand off from the focus at ring radii, inside the rect (with a
   // small margin), with a clear physics ray to the focus.
+  // Run 52260437214 dark-room miss: ring radius 2.5 put the camera
+  // 2.6 m from two full-intensity practicals in neighbouring rooms
+  // (dark diag: both at i=0.9, d=2.6) and the torch-off frame
+  // measured mean 3.70 against the 3.49 ceiling. Torch-off grading
+  // only reaches lights in the player's own room, so a ring spot
+  // hard against a wall shared with a lit neighbour inherits its
+  // spill. Tie-break equally-clear ring spots by distance from
+  // every level practical outside this room: prefer the spot whose
+  // nearest foreign practical is farthest. The room itself and its
+  // own practicals are untouched (they grade with the torch).
+  const foreignPracticals = (level.practicals ?? []).filter(
+    (p) =>
+      !(
+        p.pos.x >= r.rect.minX &&
+        p.pos.x <= r.rect.maxX &&
+        p.pos.z >= r.rect.minZ &&
+        p.pos.z <= r.rect.maxZ
+      ),
+  );
   let spot = null;
+  let spotClearance = -1;
   for (const rad of [2.5, 2.2, 2.8, 1.8]) {
-    for (let i = 0; i < 16 && !spot; i++) {
+    for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
       const x = fx + Math.sin(a) * rad;
       const z = fz + Math.cos(a) * rad;
@@ -2474,7 +2511,15 @@ const room = await ask('the room', () => {
         { x: fx, y: eyeY, z: fz },
       );
       if (reach < gap - 0.4) continue;
-      spot = { x, z, gap };
+      let clearance = Infinity;
+      for (const p of foreignPracticals) {
+        const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+        if (d < clearance) clearance = d;
+      }
+      if (clearance > spotClearance) {
+        spotClearance = clearance;
+        spot = { x, z, gap };
+      }
     }
     if (spot) break;
   }
