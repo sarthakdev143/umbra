@@ -1401,3 +1401,10 @@ profiling, Gameplay proximity swing).
 - Fixes: mesh-only cast lists + rc.camera set in both casts;
   boot pin updated (six getters + Raycaster). Local: tsc, boot,
   lint, prettier, build green. Pushed for a fresh run.
+
+## Round 126 — PR #47 second run: view null, cap was the bug
+
+- Run 52255927271 (head d634801): shots FAILED again, view null in ~3 s (no timeout note), so the search itself found no verified candidate — not a cast crash. Probe6 measured 6945 rays / 31 room-entry clears on the capture seed, but under the seen-weighted score the clears rank past the old 400-cast verification cap; the cap spent itself on long multi-room lines dying on intermediate walls.
+- Fix: verification now runs door-line candidates first (score order within group), tests up to 3000 casts, and returns diagnostics ({verified:false, candidates, doorCandidates, tested, bestRatio, samples}) instead of bare null so the node log carries evidence. Staging guard is now view?.verified.
+- Eye check: staged eye is floor+1.66 in game code (foot offset + capsule half-height + eyeOffset), matching the capture pose; probe eye 2.0 was approximate and is not relied on.
+- Local: node --check, eslint, prettier green on capture-shots.mjs. Pushed for a fresh run.
