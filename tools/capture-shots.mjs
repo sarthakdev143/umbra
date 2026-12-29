@@ -2706,27 +2706,26 @@ const room = await ask('the room', () => {
   const fz = seats.length ? seats.reduce((s, p) => s + p.pos.z, 0) / seats.length : cz;
   // Stand off from the focus at ring radii, inside the rect (with a
   // small margin), with a clear physics ray to the focus.
-  // Runs 52260437214/52293010737/52302562696 dark-room misses
-  // (3.70/3.88/3.89 vs the 3.49 ceiling): the torch-off frame was
-  // lit by a full-intensity practical in a NEIGHBOURING room
-  // (dark diag: level:practical:tanglewood-f0-r0 at i=0.9,
-  // 2.5-2.6 m from the camera). Torch-off grading only reaches
-  // lights in the player's own room, so a camera hard against a
-  // wall shared with a lit neighbour inherits its spill — a real
-  // wall cannot block a point light in this renderer. The room's
-  // own practicals grade with the torch and stay untouched.
-  // A tie-break was tried (run 52302562696) and did not move the
-  // spot: at ring radius 2.5 every bearing is ~2.5 m from that
-  // practical, so this is now a hard minimum: a ring spot needs
-  // >= 4 m from every foreign practical. Radii widen if needed;
-  // the last resort is any spot in the room meeting the minimum.
+  // Dark-room misses (3.70-3.89 vs ~3.5 ceilings): torch-off
+  // grading scales EVERY practical scene-wide (7.5 authored x 0.12
+  // = the i=0.9 in dark diag — graded ember, not full intensity),
+  // but point lights cast no shadows here, so graded neighbouring
+  // fittings still spill through walls/floors into the frame. The
+  // ring spot therefore needs >= 4 m from every FOREIGN practical
+  // (radii widen, then a coarse-grid last resort in the same rect).
+  // Foreign is storey-aware (round 135): the upstairs neighbour's
+  // fitting shares this room's XZ rect (diag f1-r1 at 2.6 m XZ
+  // despite the earlier XZ-only filter classifying it as "own");
+  // own means XZ inside AND y inside this storey's band.
   const foreignPracticals = (level.practicals ?? []).filter(
     (p) =>
       !(
         p.pos.x >= r.rect.minX &&
         p.pos.x <= r.rect.maxX &&
         p.pos.z >= r.rect.minZ &&
-        p.pos.z <= r.rect.maxZ
+        p.pos.z <= r.rect.maxZ &&
+        p.pos.y >= r.baseY &&
+        p.pos.y <= r.baseY + 4
       ),
   );
   const FOREIGN_MIN = 4.0;
