@@ -1337,7 +1337,7 @@ console.log('\nThe lights, the salt and the doors.');
 }
 
 {
-  // The Yurei throws the doors on the investigators.
+  // The Churel throws the doors on the investigators.
   const level = doorLevel();
   const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
   const rig = makeRig(level, [player]);
@@ -1345,7 +1345,7 @@ console.log('\nThe lights, the salt and the doors.');
   ghost.forceHunt();
   drive(ghost, rig, 2);
   const slam = rig.events.some((e) => e.kind === 'door' && e.data?.slam === true);
-  check('the Yurei slams the doors on the investigators', slam);
+  check('the Churel slams the doors on the investigators', slam);
 }
 
 {
@@ -1858,7 +1858,7 @@ console.log('\nThe states.');
 }
 
 {
-  // The Banshee sings, and it sings more often than the other ghosts.
+  // The Nishi sings, and it sings more often than the other ghosts.
   const level = roomLevel('hallway');
   const player = makePlayer('p1', { x: 3, y: 0, z: 0 });
   const rig = makeRig(level, [player], undefined, makeRandom(5));
@@ -1874,19 +1874,19 @@ console.log('\nThe states.');
     (e) => e.kind === 'ghostEvent' && e.data?.type === 'sing',
   ).length;
   check(
-    'the Banshee sings and the other ghosts do not',
+    'the Nishi sings and the other ghosts do not',
     songs > 0 && otherSongs === 0,
     `${songs} songs`,
   );
   check(
-    'the Banshee sings more often than the other ghosts',
+    'the Nishi sings more often than the other ghosts',
     banshee.eventIntervalSeconds < spirit.eventIntervalSeconds,
     `${banshee.eventIntervalSeconds.toFixed(1)}s against ${spirit.eventIntervalSeconds.toFixed(1)}s`,
   );
 }
 
 {
-  // The Banshee picks one investigator and keeps them: the binding is set
+  // The Nishi picks one investigator and keeps them: the binding is set
   // on first notice and survives every hunt exit, so a second hunt goes
   // for the same person even when somebody else's nerve has fallen
   // furthest. Only their death frees it to choose again. An ordinary
@@ -1918,7 +1918,7 @@ console.log('\nThe states.');
 
   const bansheeRun = huntTargetTwice('banshee');
   check(
-    'the Banshee keeps its chosen investigator across hunts',
+    'the Nishi keeps its chosen investigator across hunts',
     bansheeRun.first === 'a' && bansheeRun.second === 'a',
     `first hunt ${bansheeRun.first}, second hunt ${bansheeRun.second} with b now lowest`,
   );
@@ -1929,7 +1929,7 @@ console.log('\nThe states.');
   bansheeRun.ghost.forceHunt();
   drive(bansheeRun.ghost, bansheeRun.rig, 0.5);
   check(
-    'the Banshee chooses again only when its investigator dies',
+    'the Nishi chooses again only when its investigator dies',
     bansheeRun.ghost.state.targetId === 'b',
     `hunt after a's death targets ${bansheeRun.ghost.state.targetId}`,
   );
@@ -2149,7 +2149,7 @@ console.log('\nThe states.');
 }
 
 {
-  // The Mimic copies another ghost, and it always shows ghost orbs.
+  // The Chhalava copies another ghost, and it always shows ghost orbs.
   const level = roomLevel('hallway');
   const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
   const rig = makeRig(level, [player], undefined, () => 0);
@@ -2159,16 +2159,16 @@ console.log('\nThe states.');
     (e) => e.kind === 'ghostEvent' && e.data?.type === 'mimic',
   );
   const orbs = mimic.evidenceSignals.get('ball') ?? 0;
-  check('the Mimic copies the rules of another ghost', copied);
-  check('the Mimic always shows fake ghost orbs', orbs === 1, `${orbs}`);
+  check('the Chhalava copies the rules of another ghost', copied);
+  check('the Chhalava always shows fake ghost orbs', orbs === 1, `${orbs}`);
 }
 
 {
-  // The Mimic binds afresh every time it copies the Banshee. Copying is
-  // dynamic (every 30-120s), so: stalk A under the Mimic's own rules,
-  // copy Banshee and bind A, keep A across a sanity flip, copy away to
+  // The Chhalava binds afresh every time it copies the Nishi. Copying is
+  // dynamic (every 30-120s), so: stalk A under the Chhalava's own rules,
+  // copy Nishi and bind A, keep A across a sanity flip, copy away to
   // the Spirit and back — the stale binding must not survive the copies,
-  // and the re-copied Banshee binds whoever it notices next (b here).
+  // and the re-copied Nishi binds whoever it notices next (b here).
   let pickValue = 0.05;
   const level = roomLevel('hallway', 20);
   const a = makePlayer('a', { x: 8, y: 0, z: 0 }, 40);
@@ -2195,7 +2195,7 @@ console.log('\nThe states.');
 
   drive(mimic, rig, 0.5);
   driveUntilCopy('banshee', 40);
-  const copiedBansheeFirst = copiesOf('banshee') > 0;
+  const copiedNishiFirst = copiesOf('banshee') > 0;
   mimic.forceHunt();
   drive(mimic, rig, 0.5);
   const firstTarget = mimic.state.targetId;
@@ -2214,14 +2214,14 @@ console.log('\nThe states.');
   // The Spirit copy set the next timer with the 0.81 roll still live:
   // 30 + 0.81 * 90 ~= 103s out, so this poll runs long.
   driveUntilCopy('banshee', 140);
-  const copiedBansheeAgain = copiesOf('banshee') > 1;
+  const copiedNishiAgain = copiesOf('banshee') > 1;
   check(
-    'the Mimic copies Banshee, then Spirit, then Banshee again',
-    copiedBansheeFirst && copiedSpirit && copiedBansheeAgain,
+    'the Chhalava copies Nishi, then Spirit, then Nishi again',
+    copiedNishiFirst && copiedSpirit && copiedNishiAgain,
     `banshee x${copiesOf('banshee')}, spirit x${copiesOf('spirit')}`,
   );
   check(
-    'the copied Banshee binds its first hunt target and keeps it',
+    'the copied Nishi binds its first hunt target and keeps it',
     firstTarget === 'a' && secondTarget === 'a',
     `first hunt ${firstTarget}, second hunt ${secondTarget} with b lowest`,
   );
@@ -2240,7 +2240,7 @@ console.log('\nThe states.');
   mimic.forceHunt();
   drive(mimic, rig, 0.5);
   check(
-    'the re-copied Banshee binds afresh, not to the stale investigator',
+    'the re-copied Nishi binds afresh, not to the stale investigator',
     mimic.state.targetId === 'b',
     `hunt after re-copy targets ${mimic.state.targetId}`,
   );
@@ -2457,7 +2457,7 @@ console.log('\nThe states.');
 }
 
 {
-  // Claim b: the Yurei does not answer the spirit box, and the published
+  // Claim b: the Churel does not answer the spirit box, and the published
   // signal must stay silent for the host, a player's own map and the
   // no-runtime fallback a client uses without knowing the ghost's id.
   const level = roomLevel('hallway', 20);
@@ -2469,12 +2469,12 @@ console.log('\nThe states.');
   const spiritRt = createEvidenceRuntime();
   updateEvidence(spiritRt, def('spirit'), ghostPos, player.pos, level, 1 / 60);
   check(
-    'the Yurei does not answer the spirit box, and a spirit-box ghost does',
+    'the Churel does not answer the spirit box, and a spirit-box ghost does',
     yureiRt.signals.get('spiritbox') === 0 &&
       !yureiRt.spiritboxActive &&
       (spiritRt.signals.get('spiritbox') ?? 0) > 0 &&
       spiritRt.spiritboxActive,
-    `Yurei ${yureiRt.signals.get('spiritbox')} (active ${yureiRt.spiritboxActive}) against spirit ${spiritRt.signals.get('spiritbox')?.toFixed(2)}`,
+    `Churel ${yureiRt.signals.get('spiritbox')} (active ${yureiRt.spiritboxActive}) against spirit ${spiritRt.signals.get('spiritbox')?.toFixed(2)}`,
   );
 
   const rig = makeRig(level, [player]);
@@ -2488,13 +2488,13 @@ console.log('\nThe states.');
   const own = yurei.evidenceSignalsFor('p1').get('spiritbox') ?? 0;
   const fallback = yurei.evidenceSignalsFor('no-runtime').get('spiritbox') ?? 0;
   check(
-    'the Yurei publishes no spirit-box signal, including the fallback clients read',
+    'the Churel publishes no spirit-box signal, including the fallback clients read',
     shared === 0 && own === 0 && fallback === 0,
     `shared ${shared}, player ${own}, fallback ${fallback}`,
   );
 
   // A client without the ghost's evidence list questions the box from the
-  // published signal map alone. The Yurei's map must never answer.
+  // published signal map alone. The Churel's map must never answer.
   const boxAnswers = (signals: ReadonlyMap<string, number>): boolean => {
     const eq = createEquipmentSystem();
     eq.setLoadout(['spiritbox']);
@@ -2531,15 +2531,15 @@ console.log('\nThe states.');
     return answered || Boolean(reading && !reading.negative);
   };
   check(
-    'a client lacking the ghost evidence list never gets a spirit-box answer from the Yurei',
+    'a client lacking the ghost evidence list never gets a spirit-box answer from the Churel',
     !boxAnswers(yureiRt.signals) && boxAnswers(spiritRt.signals),
-    'Yurei silent, spirit-box ghost answers',
+    'Churel silent, spirit-box ghost answers',
   );
 }
 
 {
-  // Claim c: the Mimic's fake orb makes its full list a superset of Hantu,
-  // Onryo and Kormos. The tells separate them, and the Mimic never leaves
+  // Claim c: the Chhalava's fake orb makes its full list a superset of Hantu,
+  // Onryo and Kormos. The tells separate them, and the Chhalava never leaves
   // any of those tells itself, even standing in salt or beside a candle.
   const level = roomLevel('hallway', 20);
   const player = makePlayer('p1', { x: 1, y: 0, z: 0 });
@@ -2562,7 +2562,7 @@ console.log('\nThe states.');
   const kormos = tellSignals('kormos', 'fingerprints');
   const mimic = tellSignals('the_mimic', 'candle');
   check(
-    'the Mimic leaves none of the Hantu salt, Onryo candle or Kormos fingerprint tells',
+    'the Chhalava leaves none of the Hantu salt, Onryo candle or Kormos fingerprint tells',
     hantu.salt === 1 &&
       onryo.candle > 0 &&
       kormos.fingerprints > 0 &&
@@ -2597,13 +2597,13 @@ console.log('\nThe states.');
   const hantuPool = eventPool('hantu');
   const mimicPool = eventPool('the_mimic');
   check(
-    'the salt-steal tell belongs to the Hantu and never enters the Mimic event pool',
+    'the salt-steal tell belongs to the Hantu and never enters the Chhalava event pool',
     hantuPool.includes('saltSteal') && !mimicPool.includes('saltSteal'),
     `Hantu [${hantuPool.join(', ')}], Mimic [${mimicPool.join(', ')}]`,
   );
   const mimicEvidence: readonly string[] = def('the_mimic').evidence;
   check(
-    'the Mimic evidence names only its own orb, not the Hantu, Onryo or Kormos tells',
+    'the Chhalava evidence names only its own orb, not the Hantu, Onryo or Kormos tells',
     ['salt', 'candle', 'fingerprints'].every((tell) => !mimicEvidence.includes(tell)) &&
       def('hantu').evidence.includes('salt') &&
       def('onryo').evidence.includes('candle') &&
@@ -2692,7 +2692,7 @@ console.log('\nThe states.');
 }
 
 {
-  // Smudging the Yurei leaves it in its room and it wanders less afterwards.
+  // Smudging the Churel leaves it in its room and it wanders less afterwards.
   const level = roomLevel('foyer');
   const player = makePlayer('p1', { x: 20, y: 0, z: 20 });
   const rig = makeRig(level, [player]);
@@ -2703,7 +2703,7 @@ console.log('\nThe states.');
   drive(yurei, rig, 0.5);
   const after = yurei.eventIntervalSeconds;
   check(
-    'smudging the Yurei puts it down for a while',
+    'smudging the Churel puts it down for a while',
     after > before,
     `${before.toFixed(1)}s against ${after.toFixed(1)}s`,
   );
@@ -2925,7 +2925,7 @@ function tellsOf(id: string, level: LevelData, seconds = 20): string[] {
 }
 
 {
-  // The Banshee leaves a ghost orb, so it pushes the ball across the floor.
+  // The Nishi leaves a ghost orb, so it pushes the ball across the floor.
   const ballTells = tellsOf('banshee', ballRoom());
   check(
     'a ghost that can leave a ghost orb pushes the ball across the floor',
@@ -2987,7 +2987,7 @@ function tellsOf(id: string, level: LevelData, seconds = 20): string[] {
   );
   const mimicCandle = tellsOf('the_mimic', candleRoom());
   check(
-    'the Mimic never puts a flame out, so the Onryo candle tell stays a separator',
+    'the Chhalava never puts a flame out, so the Onryo candle tell stays a separator',
     !mimicCandle.includes('ghostCandle'),
     mimicCandle.join(', ') || 'it performed no candle tell',
   );

@@ -52,7 +52,7 @@ const GHOST_LIST = [
   },
   {
     id: 'banshee',
-    name: 'Banshee',
+    name: 'Nishi',
     evidence: ['dots', 'ball', 'uv'] as EvidenceId[],
     speed: 1.7,
     aggression: 0.65,
@@ -474,7 +474,7 @@ const GHOST_LIST = [
   },
   {
     id: 'the_mimic',
-    name: 'The Mimic',
+    name: 'Chhalava',
     evidence: ['freezing', 'spiritbox', 'uv', 'ball'] as EvidenceId[],
     speed: 1.7,
     aggression: 0.5,
@@ -542,7 +542,7 @@ const GHOST_LIST = [
   },
   {
     id: 'yurei',
-    name: 'Yurei',
+    name: 'Churel',
     evidence: ['dots', 'ball', 'freezing', 'smudge'] as EvidenceId[],
     speed: 1.7,
     aggression: 0.55,
