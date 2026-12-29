@@ -1910,30 +1910,22 @@ const view = await ask('view across the building', () => {
       const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
       if (side4 > 1.0) continue;
       lineDoors.push(d);
-      // Open every line door staging-side, by swing, and prove the
-      // swing below. Capture tooling must not depend on the match's
-      // door truth: run 52360549331's 07 png showed a CLOSED door in
-      // the centre of the frame (red leaf filling the doorway) while
-      // every numeric proof passed — verification excludes leaves
-      // and the angle-wait trusted destination flags. swingDoor()
-      // sets state.open before beginSwing, and toggleDoor() flips
-      // the destination, so toggling a door whose state.open is
-      // already true would CLOSE it; gate on the live leaf angle
-      // (doorAngle): swing when the leaf is not past halfway open.
-      const world = window.__umbra?.G?.world;
-      const angleNow =
-        typeof world?.doorAngle === 'function'
-          ? Math.abs(world.doorAngle(d))
-          : d.open
-            ? Math.abs(d.theta ?? 0)
-            : 0;
-      const full = Math.abs(d.theta ?? 0);
-      if (
-        (full < 1e-6 || angleNow <= full * 0.5) &&
-        typeof world?.toggleDoor === 'function'
-      ) {
-        world.toggleDoor(d);
-      }
+      // Open every line door through the door's own setter, which
+      // is swingDoor (doors.ts): state.open flips, owner claims
+      // 'ghost', beginSwing starts the leaf moving. Writes
+      // false-then-true in one evaluate so a leaf whose destination
+      // flag already reads open over a shut leaf (the rounds
+      // 110-112 prox-block lie) still re-swings from its current
+      // angle; the frame loop then eases it over 0.75 s of game
+      // time. The previous code called G.world.toggleDoor behind a
+      // typeof guard — G.world does not exist (the world: objects
+      // in main.ts are internal session views, never published on
+      // the state), so no staging toggle ever ran in any run; the
+      // leaf stayed shut in the png while proofs excluding leaves
+      // passed. The final proof below (leaves included, polled by
+      // subject()) is what now proves the swing.
+      d.open = false;
+      d.open = true;
     }
   } catch {
     /* the final proof below still judges the frame honestly */
@@ -1998,54 +1990,16 @@ const view = await ask('view across the building', () => {
   };
 });
 console.log('view', JSON.stringify(view));
-// Door swings take 0.75 s of GAME time; the software-rendered capture
-// runs game time well under wall time, so a wall-clock wait races the
-// swing (CI 51839651117 closed, 51844812614 open, 51849775489 closed
-// again under a slower runner). Poll the flag the swing itself sets:
-// wait until every door near the line reports open, then frame.
-// door.open alone lies (rounds 110-112): it is the destination flag and
-// stays true over a leaf that never swung (prox-blocked, angle 0), so
-// require the actual leaf angle past halfway toward door.theta.
-await ask(
-  '07-across-the-building',
-  () => {
-    const g = window.__umbra?.G;
-    const doors = g?.level?.doors;
-    const spot = window.__viewSpot;
-    if (!doors || !spot) return true;
-    const angleOf =
-      typeof g?.world?.doorAngle === 'function'
-        ? (d) => g.world.doorAngle(d)
-        : (d) => (d.open ? (d.theta ?? 0) : 0);
-    // Round-16: wait on the doors actually toggled for this line (by id),
-    // not doors near the staging spot — the old 1.2 m filter was vacuous
-    // on the capture seed (nearest door 4.69 m away, every() over []).
-    const wanted = new Set(spot.lineDoorIds ?? []);
-    const bx = spot.target.x - spot.x;
-    const bz = spot.target.z - spot.z;
-    const bl = Math.hypot(bx, bz) || 1;
-    return doors
-      .filter((d) => {
-        if (wanted.size) return wanted.has(d.id);
-        const px = d.pos.x - spot.x;
-        const pz = d.pos.z - spot.z;
-        const along = (px * bx + pz * bz) / bl;
-        if (along < 0.5 || along > bl) return false;
-        return Math.abs(px * bz - pz * bx) / bl <= 1.0;
-      })
-      .every((d) => {
-        if (!d.open) return false;
-        const full = Math.abs(d.theta ?? 0);
-        // Past 90% of the swing, not halfway: a leaf at 60% still
-        // crosses the centre ray. Run 52360549331's png showed the
-        // closed red leaf centred in frame while this wait had
-        // passed on a half-swung leaf plus a raycast that excludes
-        // leaves entirely.
-        return full < 1e-6 || Math.abs(angleOf(d)) > full * 0.9;
-      });
-  },
-  { timeout: 55000 },
-);
+// No separate angle-wait: the old one was an ask() (a single
+// race-bounded evaluate, not a poll — it returned false once and
+// the result was ignored) reading doorAngle through the same
+// nonexistent G.world, falling back to the destination flag it
+// claimed not to trust. The wait that matters is subject()'s poll
+// of the final proof below: leaves included, it re-casts every
+// 250 ms for 30 s wall, so it passes only once the swung instance
+// matrices actually clear the centre ray — the swing easing
+// (0.75 s game time, slow under software rendering) completes
+// inside that poll or the shot fails honestly with the leaf named.
 await ensurePointerLock('07-across-the-building');
 if (view?.verified) {
   await face(view.x, view.z, view.pitch ?? 0);
@@ -2092,9 +2046,8 @@ await subject(
     // a closed leaf centred in frame while numeric proofs passed):
     // raycast reads the swung instance matrices updateDoors writes,
     // so an opened leaf is out of the doorway and the ray passes;
-    // a shut leaf blocks at ~2.4 m and fails honestly. The 55 s
-    // doorAngle > 90% wait above proves the swing; this proof adds
-    // reach + landing inside the far room.
+    // a shut leaf blocks at ~2.4 m and fails honestly. subject()
+    // polls this for 30 s, which is also the swing wait.
     const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
     const reach = first ? first.distance : 40;
     const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
