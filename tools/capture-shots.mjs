@@ -1585,7 +1585,7 @@ const face = async (tx, tz, pitch = 0) => {
  * centre ray must reach INTO the far room's volume (hit point inside
  * its rect, on its storey) after travelling most of the gap.
  */
-const view = await ask('view across the building', () => {
+const viewSearch = await ask('view across the building', () => {
   window.__viewSpot = null;
   const g = window.__umbra;
   const level = g.G.level;
@@ -1853,6 +1853,14 @@ const view = await ask('view across the building', () => {
   );
   const failSamples = [];
   let bestRatio = 0;
+  // Collect up to 16 non-leaf passes (round 132): verification
+  // excludes door leaves, but a leaf swung open to theta (0.22-1.15
+  // rad by door) can still cross the centre ray near its hinge —
+  // run 52422558484's png showed the ajar leaf centred in frame
+  // while this cast passed at 12.4 m. Node side stages each pass,
+  // swings its line doors, and re-proves WITH leaves; first pass
+  // that clears its own swung leaves wins the shot.
+  const passes = [];
   for (const cand of verifyOrder) {
     tested += 1;
     const { reach, hitRoom, hitName } = castAt(cand);
@@ -1863,7 +1871,70 @@ const view = await ask('view across the building', () => {
       meshReach = Math.round(reach * 10) / 10;
       meshHit = hitName;
       meshHitRoom = hitRoom.id;
-      break;
+      const lineDoorIds = [];
+      try {
+        const bx = cand.target.x - cand.x;
+        const bz = cand.target.z - cand.z;
+        const bl = Math.hypot(bx, bz) || 1;
+        for (const d of level.doors ?? []) {
+          if (Math.abs(d.pos.y - cand.pair.here.baseY) > 0.8) continue;
+          const px4 = d.pos.x - cand.x;
+          const pz4 = d.pos.z - cand.z;
+          const along4 = (px4 * bx + pz4 * bz) / bl;
+          if (along4 < 0.5 || along4 > bl) continue;
+          if (Math.abs(px4 * bz - pz4 * bx) / bl > 1.0) continue;
+          lineDoorIds.push(d.id);
+        }
+      } catch {
+        /* node-side staging judges the swung leaves honestly */
+      }
+      passes.push({
+        x: cand.x,
+        z: cand.z,
+        hereBaseY: cand.pair.here.baseY,
+        eyeY: cand.eyeY,
+        target: cand.target,
+        pitch: cand.pitch,
+        gap: cand.gap,
+        gap3: cand.gap3,
+        bar,
+        distance: cand.pair.d,
+        roomsOnLine: cand.roomsOnLine,
+        inView: cand.inView,
+        lampOnAxis: cand.lampOnAxis,
+        score: cand.score,
+        from: cand.pair.here.type,
+        to: cand.pair.far.type,
+        farId: cand.pair.far.id,
+        farType: cand.pair.far.type,
+        meshReach,
+        meshHit,
+        meshHitRoom,
+        lineDoorIds,
+        spot: {
+          x: cand.x,
+          z: cand.z,
+          distance: cand.pair.d,
+          gap: cand.gap,
+          roomsOnLine: cand.roomsOnLine,
+          eyeY: cand.eyeY,
+          target: cand.target,
+          pitch: cand.pitch,
+          gap3: cand.gap3,
+          bar,
+          farId: cand.pair.far.id,
+          farType: cand.pair.far.type,
+          lineDoorIds,
+          verified: true,
+          meshReach,
+          meshHit,
+          meshHitRoom,
+          raycasterOk: true,
+          tested,
+        },
+      });
+      if (passes.length >= 16) break;
+      continue;
     }
     if (failSamples.length < 3) {
       failSamples.push({
@@ -1876,6 +1947,9 @@ const view = await ask('view across the building', () => {
       });
     }
     if (tested >= 3000) break;
+  }
+  if (passes.length) {
+    return { candidates: passes, tested, totalCandidates: topCands.length };
   }
   if (!verified) {
     // Diagnostics, not a bare null: the node-side `view` log is the
@@ -1890,116 +1964,184 @@ const view = await ask('view across the building', () => {
       samples: failSamples,
     };
   }
-  best = verified;
-  const bar = Math.min(best.gap3 * 0.6, best.gap3 - 1);
-  // Open every doorway the chosen line passes near (along the line,
-  // side <= 1.0 m). The angle-wait below proves each one actually
-  // swung, and the final proof includes the opened leaves.
-  const lineDoors = [];
-  try {
-    const doors = level.doors ?? [];
-    const bx = best.target.x - best.x;
-    const bz = best.target.z - best.z;
-    const bl = Math.hypot(bx, bz) || 1;
-    for (const d of doors) {
-      if (Math.abs(d.pos.y - best.pair.here.baseY) > 0.8) continue;
-      const px4 = d.pos.x - best.x;
-      const pz4 = d.pos.z - best.z;
-      const along4 = (px4 * bx + pz4 * bz) / bl;
-      if (along4 < 0.5 || along4 > bl) continue;
-      const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
-      if (side4 > 1.0) continue;
-      lineDoors.push(d);
-      // Open every line door through the door's own setter, which
-      // is swingDoor (doors.ts): state.open flips, owner claims
-      // 'ghost', beginSwing starts the leaf moving. Writes
-      // false-then-true in one evaluate so a leaf whose destination
-      // flag already reads open over a shut leaf (the rounds
-      // 110-112 prox-block lie) still re-swings from its current
-      // angle; the frame loop then eases it over 0.75 s of game
-      // time. The previous code called G.world.toggleDoor behind a
-      // typeof guard — G.world does not exist (the world: objects
-      // in main.ts are internal session views, never published on
-      // the state), so no staging toggle ever ran in any run; the
-      // leaf stayed shut in the png while proofs excluding leaves
-      // passed. The final proof below (leaves included, polled by
-      // subject()) is what now proves the swing.
-      d.open = false;
-      d.open = true;
-    }
-  } catch {
-    /* the final proof below still judges the frame honestly */
-  }
-  window.__viewSpot = {
-    x: best.x,
-    z: best.z,
-    distance: best.pair.d,
-    gap: best.gap,
-    roomsOnLine: best.roomsOnLine,
-    eyeY: best.eyeY,
-    target: best.target,
-    pitch: best.pitch,
-    gap3: best.gap3,
-    bar,
-    farId: best.pair.far.id,
-    farType: best.pair.far.type,
-    lineDoorIds: lineDoors.map((d) => d.id),
-    verified: true,
-    meshReach,
-    meshHit,
-    meshHitRoom,
-    raycasterOk: true,
-    tested,
-  };
-  // Stage on the here floor at capsule-centre height so the rendered
-  // eye matches the verified pose (floor + 1.01 offset + camera height).
-  player.placeAt({
-    x: best.x,
-    y: best.pair.here.baseY + 1.01,
-    z: best.z,
-  });
-  return {
-    from: best.pair.here.type,
-    to: best.pair.far.type,
-    distance: Math.round(best.pair.d),
-    propsInView: best.inView,
-    roomsOnLine: best.roomsOnLine,
-    lampOnAxis: best.lampOnAxis,
-    score: Math.round(best.score * 10) / 10,
-    tested,
-    stageX: Math.round(best.x * 10) / 10,
-    stageZ: Math.round(best.z * 10) / 10,
-    eyeY: Math.round(best.eyeY * 100) / 100,
-    target: {
-      x: Math.round(best.target.x * 10) / 10,
-      y: Math.round(best.target.y * 10) / 10,
-      z: Math.round(best.target.z * 10) / 10,
-    },
-    gap: Math.round(best.gap * 10) / 10,
-    gap3: Math.round(best.gap3 * 10) / 10,
-    meshReach,
-    meshHit,
-    meshHitRoom,
-    bar: Math.round(bar * 10) / 10,
-    verified: true,
-    raycasterOk: true,
-    lineDoors: lineDoors.map((d) => d.id),
-    x: best.target.x,
-    z: best.target.z,
-    pitch: Math.round(best.pitch * 1000) / 1000,
-  };
+  return { candidates: passes, tested, totalCandidates: topCands.length };
 });
+// Stage-and-swing loop (round 132): the search above proves
+// candidates with a leaf-excluding cast, but a leaf swung to theta
+// can still cross the centre ray near its hinge (run 52422558484's
+// png: ajar leaf centred in frame). So node side stages each pass
+// in order — teleport, face the target, swing its line doors via
+// their open setters — then polls a leaf-INCLUSIVE centre-ray
+// proof until the swing settles (12 s wall per candidate; the
+// 0.75 s game-time swing takes a few seconds under software
+// rendering) or the attempt fails on its own swung leaf. First
+// pass wins; its __viewSpot is what the final subject() proof
+// below re-judges at the photographed pose.
+let view = null;
+if (viewSearch && viewSearch.verified === false) {
+  view = viewSearch;
+} else if (Array.isArray(viewSearch?.candidates)) {
+  const attempts = viewSearch.candidates.slice(0, 8);
+  for (let attempt = 0; attempt < attempts.length && !view; attempt += 1) {
+    const cand = attempts[attempt];
+    const staged = await ask(
+      'stage vista candidate',
+      (c) => {
+        const g = window.__umbra;
+        const level = g?.G?.level;
+        const player = g?.player;
+        if (!level || !player) return null;
+        const ids = new Set(c.lineDoorIds ?? []);
+        for (const d of level.doors ?? []) {
+          if (!ids.has(d.id)) continue;
+          d.open = false;
+          d.open = true;
+        }
+        window.__viewSpot = c.spot;
+        player.placeAt({ x: c.x, y: c.hereBaseY + 1.01, z: c.z });
+        player.yaw = Math.atan2(-(c.target.x - c.x), -(c.target.z - c.z));
+        player.pitch = c.pitch;
+        return true;
+      },
+      cand,
+    );
+    if (!staged) {
+      console.log('vista attempt ' + attempt + ' could not stage');
+      continue;
+    }
+    const deadline = Date.now() + 12000;
+    let ok = false;
+    let reason = 'never proved';
+    while (Date.now() < deadline) {
+      const r = await ask('vista leaf proof', () => {
+        const g = window.__umbra;
+        const vs = window.__viewSpot;
+        if (!vs) return 'no view spot staged';
+        const Raycaster = g?.Raycaster;
+        const cam = g?.G?.render?.camera;
+        const scene = g?.G?.render?.scene;
+        if (typeof Raycaster !== 'function' || !cam || !scene) {
+          return 'no raycaster/camera for the leaf proof';
+        }
+        cam.updateMatrixWorld(true);
+        const rc = new Raycaster();
+        rc.set(cam.position, cam.getWorldDirection(new cam.position.constructor()));
+        rc.camera = cam;
+        rc.far = 40;
+        const meshes = [];
+        const grp = g?.G?.level?.group;
+        if (grp) {
+          grp.traverse((o) => {
+            if (o.isMesh && o.visible !== false) meshes.push(o);
+          });
+        }
+        const ground = scene.getObjectByName('level:exterior:ground');
+        if (ground?.isMesh) meshes.push(ground);
+        const hits = rc.intersectObjects(meshes, false);
+        const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+        const reach = first ? first.distance : 40;
+        const bar = Math.min(vs.gap3 * 0.6, vs.gap3 - 1);
+        if (reach < bar) {
+          return (
+            'ray stops at ' +
+            Math.round(reach * 10) / 10 +
+            ' m (' +
+            (first?.object?.name || 'none') +
+            ') bar ' +
+            Math.round(bar * 10) / 10
+          );
+        }
+        const p = first?.point;
+        const rooms = g?.G?.level?.rooms ?? [];
+        const hitRoom = p
+          ? rooms.find(
+              (r) =>
+                p.x >= r.rect.minX &&
+                p.x <= r.rect.maxX &&
+                p.z >= r.rect.minZ &&
+                p.z <= r.rect.maxZ &&
+                p.y >= r.baseY &&
+                p.y <= r.baseY + 2.8,
+            )
+          : null;
+        if (!hitRoom || hitRoom.id !== vs.farId) {
+          return 'ray lands in ' + (hitRoom?.id ?? 'no room') + ', not ' + vs.farId;
+        }
+        return true;
+      });
+      if (r === true) {
+        ok = true;
+        break;
+      }
+      if (typeof r === 'string') reason = r;
+      await wait(300);
+    }
+    console.log(
+      'vista attempt ' +
+        attempt +
+        ' ' +
+        cand.from +
+        '->' +
+        cand.to +
+        ' stage(' +
+        Math.round(cand.x * 10) / 10 +
+        ',' +
+        Math.round(cand.z * 10) / 10 +
+        ') ' +
+        (ok ? 'pass' : 'fail: ' + reason),
+    );
+    if (ok) {
+      view = {
+        from: cand.from,
+        to: cand.to,
+        distance: Math.round(cand.distance),
+        propsInView: cand.inView,
+        roomsOnLine: cand.roomsOnLine,
+        lampOnAxis: cand.lampOnAxis,
+        score: Math.round(cand.score * 10) / 10,
+        tested: viewSearch.tested,
+        attempt,
+        stageX: Math.round(cand.x * 10) / 10,
+        stageZ: Math.round(cand.z * 10) / 10,
+        eyeY: Math.round(cand.eyeY * 100) / 100,
+        target: {
+          x: Math.round(cand.target.x * 10) / 10,
+          y: Math.round(cand.target.y * 10) / 10,
+          z: Math.round(cand.target.z * 10) / 10,
+        },
+        gap: Math.round(cand.gap * 10) / 10,
+        gap3: Math.round(cand.gap3 * 10) / 10,
+        meshReach: cand.meshReach,
+        meshHit: cand.meshHit,
+        meshHitRoom: cand.meshHitRoom,
+        bar: Math.round(cand.bar * 10) / 10,
+        verified: true,
+        raycasterOk: true,
+        swungCleared: true,
+        lineDoors: cand.lineDoorIds,
+        x: cand.target.x,
+        z: cand.target.z,
+        pitch: Math.round(cand.pitch * 1000) / 1000,
+      };
+    }
+  }
+  if (!view) {
+    view = {
+      verified: false,
+      reason: 'no candidate cleared its own swung leaves',
+      tried: attempts.length,
+      tested: viewSearch.tested,
+    };
+  }
+}
 console.log('view', JSON.stringify(view));
 // No separate angle-wait: the old one was an ask() (a single
 // race-bounded evaluate, not a poll — it returned false once and
 // the result was ignored) reading doorAngle through the same
 // nonexistent G.world, falling back to the destination flag it
-// claimed not to trust. The wait that matters is subject()'s poll
-// of the final proof below: leaves included, it re-casts every
-// 250 ms for 30 s wall, so it passes only once the swung instance
-// matrices actually clear the centre ray — the swing easing
-// (0.75 s game time, slow under software rendering) completes
-// inside that poll or the shot fails honestly with the leaf named.
+// claimed not to trust. The swing wait is the per-candidate poll
+// in the loop above; subject()'s poll of the final proof below
+// re-judges the same leaf-inclusive cast at the photographed pose.
 await ensurePointerLock('07-across-the-building');
 if (view?.verified) {
   await face(view.x, view.z, view.pitch ?? 0);
