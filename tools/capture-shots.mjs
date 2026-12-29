@@ -1831,6 +1831,60 @@ const viewSearch = await ask('view across the building', () => {
       camera.updateMatrixWorld(true);
     }
   };
+  // Swung-leaf rejection (round 133): a leaf opened to theta still
+  // crosses centre rays that pass near its hinge (run 52431318330:
+  // 8/8 staged attempts stopped on level:doorLeaves at the doorway,
+  // 1.9-4.8 m). Leaf geometry is analytic from doors.ts
+  // leafMatrixAt: hinge at pos + (-width/2+JAMB) rotated by rotY,
+  // leaf extends local +X by width-2*JAMB-0.01, up by
+  // height-JAMB-0.02, rotated to rotY+theta when open. Test the
+  // candidate ray against that quad (7 cm margin along the leaf);
+  // a hit rejects the candidate before node staging ever tries it.
+  const swungLeafBlocks = (cand, ids) => {
+    const px0 = cand.x;
+    const py0 = cand.eyeY;
+    const pz0 = cand.z;
+    const dx = cand.target.x - px0;
+    const dy = cand.target.y - py0;
+    const dz = cand.target.z - pz0;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    const Dx = dx / dl;
+    const Dy = dy / dl;
+    const Dz = dz / dl;
+    const JAMB = 0.085;
+    const M = 0.07;
+    for (const d of level.doors ?? []) {
+      if (!ids.includes(d.id)) continue;
+      const hingeOff = -d.width / 2 + JAMB;
+      const cr = Math.cos(d.rotY);
+      const sr = Math.sin(d.rotY);
+      const hx = d.pos.x + hingeOff * cr;
+      const hy = d.pos.y + 0.014;
+      const hz = d.pos.z - hingeOff * sr;
+      const a = d.rotY + (d.theta ?? 0);
+      const ux = Math.cos(a);
+      const uz = -Math.sin(a);
+      const nx = -uz;
+      const nz = ux;
+      const denom = Dx * nx + Dz * nz;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = ((hx - px0) * nx + (hz - pz0) * nz) / denom;
+      if (t <= 0) continue;
+      const qx = px0 + Dx * t;
+      const qy = py0 + Dy * t;
+      const qz = pz0 + Dz * t;
+      const along = (qx - hx) * ux + (qz - hz) * uz;
+      const up = qy - hy;
+      const leafL = d.width - 2 * JAMB - 0.01;
+      const leafH = d.height - JAMB - 0.02;
+      if (along >= -M && along <= leafL + M && up >= -0.02 && up <= leafH + 0.02) {
+        return d.id;
+      }
+    }
+    return null;
+  };
+  const leafSamples = [];
+  let leafRejected = 0;
   let verified = null;
   let meshReach = null;
   let meshHit = null;
@@ -1887,6 +1941,17 @@ const viewSearch = await ask('view across the building', () => {
         }
       } catch {
         /* node-side staging judges the swung leaves honestly */
+      }
+      const blockedBy = swungLeafBlocks(cand, lineDoorIds);
+      if (blockedBy) {
+        leafRejected += 1;
+        if (leafSamples.length < 4) {
+          leafSamples.push({
+            pair: cand.pair.here.type + '->' + cand.pair.far.type,
+            by: blockedBy,
+          });
+        }
+        continue;
       }
       passes.push({
         x: cand.x,
@@ -1961,6 +2026,8 @@ const viewSearch = await ask('view across the building', () => {
       doorCandidates: verifyOrder.filter((c) => c.throughDoorWide === true).length,
       tested,
       bestRatio: Math.round(bestRatio * 100) / 100,
+      leafRejected,
+      leafSamples,
       samples: failSamples,
     };
   }
