@@ -57,7 +57,7 @@ export interface Contract {
   levelSeed: number;
   /** The map id, e.g. 'tanglewood'. */
   mapId: string;
-  /** The map's name, e.g. '6 Tanglewood Drive'. */
+  /** The map's name, e.g. 'Futi Kothi'. */
   mapName: string;
   /** The tier the night is played on. */
   difficulty: Difficulty;

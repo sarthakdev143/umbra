@@ -132,7 +132,7 @@ const GHOST_LIST = [
     difficulty: 5,
     abilities: {},
     description:
-      'Always knows where the player is during a hunt, no matter what is in the way, and crosses the building at 3 m/s until it is within 2.42 m of its victim, where it drops to 0.4 m/s. It answers the Spirit Box with heavy breathing 33 percent of the time when asked from within one metre. It can barely be seen at close range: the shape is there, but it does not resolve until the torch finds it.',
+      'Always knows where the player is during a hunt, no matter what is in the way, and crosses the building at 3 m/s until it is within 2.42 m of its victim, where it drops to 0.4 m/s. It answers the Akashvani with heavy breathing 33 percent of the time when asked from within one metre. It can barely be seen at close range: the shape is there, but it does not resolve until the torch finds it.',
     sound: {
       idle: 'voice-1iap037-idle',
       hunt: 'voice-1iap037-hunt',
@@ -168,7 +168,7 @@ const GHOST_LIST = [
       hideFromSpiritBox: true,
     },
     description:
-      'Only shows itself in a D.O.T.S. state when no player is in the room, and its silhouette can only be seen through a Video Camera. It stays near its favourite room and rarely roams.',
+      'Only shows itself in a Darpan Chhaya state when no player is in the room, and its silhouette can only be seen through a Video Camera. It stays near its favourite room and rarely roams.',
     sound: {
       idle: 'voice-1bhkqaz-idle',
       hunt: 'voice-1bhkqaz-hunt',
@@ -344,7 +344,7 @@ const GHOST_LIST = [
     difficulty: 4,
     abilities: { cannotMoveInLight: true },
     description:
-      'It cannot move while your torch is on it: the beam holds it still. It has no D.O.T.S. silhouette, so while it walks the building there is nothing to see. It is seen when it hunts, and the beam that holds it does not hide it. It answers the spirit box when you ask it a question. It hunts at 60 percent sanity until it has done enough, or sooner when its patience runs out, and then it comes at any sanity at all. What it does to fire is also its tell against the Mimic, whose fake orb otherwise leaves the same three readings.',
+      'It cannot move while your torch is on it: the beam holds it still. It has no Darpan Chhaya silhouette, so while it walks the building there is nothing to see. It is seen when it hunts, and the beam that holds it does not hide it. It answers the Akashvani when you ask it a question. It hunts at 60 percent sanity until it has done enough, or sooner when its patience runs out, and then it comes at any sanity at all. What it does to fire is also its tell against the Chhalava, whose fake orb otherwise leaves the same three readings.',
     sound: {
       idle: 'voice-12nj4py-idle',
       hunt: 'voice-12nj4py-hunt',

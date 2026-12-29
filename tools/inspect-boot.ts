@@ -6725,7 +6725,7 @@ function crosshairView(
     objectives: () => ({ carrierId: opts.carrierId ?? null, item }),
     objective: () => 'Identify the ghost',
     toolCatalogue: () => [
-      { id: 'emf', name: 'EMF Reader' },
+      { id: 'emf', name: 'Rudraksha Spandan' },
       { id: 'flashlight', name: 'Flashlight' },
     ],
     journalEntries: () => [],
@@ -6807,7 +6807,7 @@ function crosshairView(
   check(
     'the held tool is the last prompt branch and uses its catalogue name',
     crosshair.usePrompt(toolRig.view) ===
-      '<kbd>E</kbd> ' + t('hud.prompt.use', { name: 'emf reader' }),
+      '<kbd>E</kbd> ' + t('hud.prompt.use', { name: 'rudraksha spandan' }),
     String(crosshair.usePrompt(toolRig.view)),
   );
 }

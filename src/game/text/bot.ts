@@ -51,12 +51,12 @@ export const BOT = {
   'bot.reading.uv.nervy': 'The UV light is glowing in the {room}. That is it reacting.',
   'bot.reading.uv.dry': 'UV glow in the {room}. It is showing off.',
 
-  /** A D.O.T.S. silhouette. */
-  'bot.reading.dots.steady': 'D.O.T.S. silhouette in the {room}.',
-  'bot.reading.dots.sharp': '{room} \u2014 D.O.T.S. caught a silhouette.',
+  /** A Darpan Chhaya silhouette. */
+  'bot.reading.dots.steady': 'Darpan Chhaya silhouette in the {room}.',
+  'bot.reading.dots.sharp': '{room} \u2014 Darpan Chhaya caught a silhouette.',
   'bot.reading.dots.nervy': 'I saw a shape in the projector in the {room}.',
   'bot.reading.dots.dry':
-    'D.O.T.S. has a silhouette in the {room}. It is standing there.',
+    'Darpan Chhaya has a silhouette in the {room}. It is standing there.',
 
   /** A ghost orb on camera. */
   'bot.reading.ball.steady': 'Ghost orb in the {room}.',

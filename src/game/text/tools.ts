@@ -9,55 +9,55 @@
 export const TOOLS = {
   /* ---------------------------------------------------------- the readings */
   /** An EMF reader that has not picked up a field. */
-  'tools.emf.reading.none': 'EMF Reader: no reading',
+  'tools.emf.reading.none': 'Rudraksha Spandan: no reading',
   /** An EMF reader reading below level five. */
-  'tools.emf.reading.level': 'EMF Reader: Level {level}',
+  'tools.emf.reading.level': 'Rudraksha Spandan: Level {level}',
   /** An EMF reader at level five. */
-  'tools.emf.reading.level5': 'EMF reached Level 5',
+  'tools.emf.reading.level5': 'Rudraksha Spandan reached Level 5',
   /** The name of the EMF reader in the read-out. */
-  'tools.emf.readout.label': 'EMF Reader',
+  'tools.emf.readout.label': 'Rudraksha Spandan',
   /** The EMF reader's read-out value. */
   'tools.emf.readout.value': 'Level {level}',
 
-  /** A spirit box that answered. */
-  'tools.spiritbox.reading.answered': 'The spirit box answered',
-  /** A spirit box that heard nothing. */
-  'tools.spiritbox.reading.silent': 'The spirit box stayed silent',
-  /** The name of the spirit box in the read-out. */
-  'tools.spiritbox.readout.label': 'Spirit Box',
-  /** The spirit box's read-out while it has an answer. */
+  /** An Akashvani that answered. */
+  'tools.spiritbox.reading.answered': 'The Akashvani answered',
+  /** An Akashvani that heard nothing. */
+  'tools.spiritbox.reading.silent': 'The Akashvani stayed silent',
+  /** The name of the Akashvani in the read-out. */
+  'tools.spiritbox.readout.label': 'Akashvani',
+  /** The Akashvani's read-out while it has an answer. */
   'tools.spiritbox.readout.response': 'Response',
-  /** The spirit box's read-out while it has only noise. */
+  /** The Akashvani's read-out while it has only noise. */
   'tools.spiritbox.readout.static': 'Static',
 
-  /** A thermometer below freezing. */
+  /** A Sheet Lahar below freezing. */
   'tools.thermometer.reading.freezing': 'The temperature dropped to {temp}°C',
-  /** A thermometer above freezing. */
+  /** A Sheet Lahar above freezing. */
   'tools.thermometer.reading.temperature': 'Temperature {temp}°C',
-  /** The name of the thermometer in the read-out. */
-  'tools.thermometer.readout.label': 'Thermometer',
-  /** The thermometer's read-out value. */
+  /** The name of the Sheet Lahar in the read-out. */
+  'tools.thermometer.readout.label': 'Sheet Lahar',
+  /** The Sheet Lahar's read-out value. */
   'tools.thermometer.readout.value': '{temp}°C',
 
-  /** The UV light showing the ghost itself. */
-  'tools.uv.reading.lit': 'The ghost is lit up by the UV light',
-  /** The UV light showing fingerprints. */
-  'tools.uv.reading.fingerprints': 'Fingerprints under the UV light',
-  /** The UV light showing footprints. */
-  'tools.uv.reading.footprints': 'Footprints under the UV light',
-  /** The UV light showing nothing. */
-  'tools.uv.reading.none': 'No fingerprints under the UV light',
-  /** The name of the UV light in the read-out. */
-  'tools.uv.readout.label': 'UV Light',
-  /** The UV light's read-out value. */
+  /** The Kumkum Ash showing the ghost itself. */
+  'tools.uv.reading.lit': 'The ghost is lit up by the Kumkum Ash',
+  /** The Kumkum Ash showing fingerprints. */
+  'tools.uv.reading.fingerprints': 'Fingerprints under the Kumkum Ash',
+  /** The Kumkum Ash showing footprints. */
+  'tools.uv.reading.footprints': 'Footprints under the Kumkum Ash',
+  /** The Kumkum Ash showing nothing. */
+  'tools.uv.reading.none': 'No fingerprints under the Kumkum Ash',
+  /** The name of the Kumkum Ash in the read-out. */
+  'tools.uv.readout.label': 'Kumkum Ash',
+  /** The Kumkum Ash's read-out value. */
   'tools.uv.readout.value': 'Ready · {range} m',
 
   /** The projector showing a silhouette. */
   'tools.dots.reading.silhouette': 'A silhouette crossed the projector beams',
   /** The projector showing nothing. */
-  'tools.dots.reading.nothing': 'Nothing on the D.O.T.S. projector',
+  'tools.dots.reading.nothing': 'Nothing on the Darpan Chhaya',
   /** The name of the projector in the read-out. */
-  'tools.dots.readout.label': 'D.O.T.S.',
+  'tools.dots.readout.label': 'Darpan Chhaya',
   /** The projector's read-out value. */
   'tools.dots.readout.value': 'Ready · {range} m',
 

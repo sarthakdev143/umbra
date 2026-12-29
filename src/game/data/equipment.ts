@@ -30,41 +30,41 @@ const TOOL_LIST = [
   },
   {
     id: 'emf',
-    name: 'EMF Reader',
+    name: 'Rudraksha Spandan',
     description:
       'Reads EMF levels 1-5 in the current room. A level 5 reading is identifying evidence.',
     price: 45,
     maxCarry: 2,
-    glyph: 'EM',
+    glyph: 'RS',
     battery: true,
     droppable: true,
   },
   {
     id: 'spiritbox',
-    name: 'Spirit Box',
+    name: 'Akashvani',
     description:
       'Ask yes/no questions of the ghost. A spoken reply is identifying evidence.',
     price: 50,
     maxCarry: 2,
-    glyph: 'SB',
+    glyph: 'AK',
     battery: true,
     droppable: true,
   },
   {
     id: 'thermometer',
-    name: 'Thermometer',
+    name: 'Sheet Lahar',
     description:
-      'Reads the ambient room temperature. A reading of 8.5 C / 47 F or lower is Freezing Temperatures evidence.',
+      'Reads the ambient room temperature. A reading of 8.5 C / 47 F or lower is Sheet Lahar evidence.',
     price: 30,
     maxCarry: 2,
-    glyph: 'TC',
+    glyph: 'SL',
     droppable: true,
   },
   {
     id: 'salt',
     name: 'Salt',
     description:
-      'Two uses per container. Salt piles reveal footprints under UV light and slow any ghost that crosses them.',
+      'Two uses per container. Salt piles reveal footprints under Kumkum Ash and slow any ghost that crosses them.',
     price: 15,
     maxCarry: 3,
     glyph: 'SA',
@@ -73,11 +73,11 @@ const TOOL_LIST = [
   },
   {
     id: 'uv',
-    name: 'UV Light',
+    name: 'Kumkum Ash',
     description: 'Reveals fingerprints, handprints and footprints left by the ghost.',
     price: 35,
     maxCarry: 2,
-    glyph: 'UV',
+    glyph: 'KA',
     battery: true,
     droppable: true,
   },
@@ -94,12 +94,12 @@ const TOOL_LIST = [
   },
   {
     id: 'dots',
-    name: 'D.O.T.S. Projector',
+    name: 'Darpan Chhaya',
     description:
       'A field of green laser lights. A ghost crossing the beams leaves a visible silhouette. It is the only tool that puts a silhouette on the board.',
     price: 65,
     maxCarry: 2,
-    glyph: 'DT',
+    glyph: 'DC',
     battery: true,
     droppable: true,
   },
@@ -137,7 +137,7 @@ const TOOL_LIST = [
   },
   {
     id: 'pills',
-    name: 'Sanity Pills',
+    name: 'Manobal Pills',
     description:
       'Restores a little of the nerve: forty points on an easy contract, thirty on a medium one and less on a harder tier. Challenge forbids it outright.',
     price: 20,

@@ -21,7 +21,7 @@ export const SHOP = {
   /** The button that buys another one, once the truck is full. */
   'shop.action.maxed': 'Maxed',
   /** The button that buys the next level of a tool. */
-  'shop.action.upgrade': 'Upgrade ${cost}',
+  'shop.action.upgrade': 'Upgrade ₹{cost}',
   /** The button that buys the next level of a tool, once it is maxed. */
   'shop.action.upgradeMax': 'Upgrade max',
 

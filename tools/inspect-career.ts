@@ -268,7 +268,7 @@ const took = wallet.applyPayout(payout, 'a');
 const statement = reward.statement;
 check(
   'the report says the number the wallet took',
-  statement.includes('$' + took),
+  statement.includes('₹' + took),
   statement,
 );
 const nothing = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
