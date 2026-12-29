@@ -1453,3 +1453,9 @@ profiling, Gameplay proximity swing).
 - Fix: analytic swung-leaf test in verification (doors.ts leafMatrixAt math: hinge offset -width/2+JAMB along rotY, leaf spans width-2*JAMB-0.01 by height-JAMB-0.02 at rotY+theta, 7 cm margin). Blocked passes are rejected in-page with samples counted; node staging loop remains the final proof.
 - Also this run: 14-dark missed marginally again (4.42 vs 4.33 ceiling; ratio 3.91x) — borderline fluctuation around the gate, dark diag unchanged (foreign practical 2.6 m). Watch next run; lever if it repeats is TORCH_OFF_PRACTICAL_SCALE, decided from evidence then.
 - Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 134 — 07 verified upstairs; cascade broke 12/14
+
+- Run 52439888834 (head 48b54b0): analytic swung-leaf rejection works — vista attempt 1 PASSED staged (hobby_room-\>bedroom, swungCleared, meshHitRoom far). But the 07 png is a weak frame (18 m gap, far room near-black through the doorway; distant practicals cull) and the upstairs staging cascaded: 12-room assumed the ground floor (level.nav) and failed seating-in-frame; 14-dark inherited the upstairs roomSpot 1.5 m from a foreign practical (mean 5.36).
+- Fixes: (1) 12-room evaluate resets the investigator to a van spawn (y=0) when off the ground floor, restoring the ground-floor assumptions it and 14-dark were built on. (2) farLit threaded through candidates; attempts now order lit-far-room first, then shorter gap (stable within keys), with a passes summary logged.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when 07 png shows a lit far room through the opened doorway AND 12/14 gates pass.
