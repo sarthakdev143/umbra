@@ -1571,474 +1571,762 @@ const face = async (tx, tz, pitch = 0) => {
   );
 };
 
-/** Stand in the middle of the building and look across it. */
-const view = await ask('view across the building', () => {
+/**
+ * Stand in one room and look INTO another: a same-storey room-entry
+ * vista (round-16 contract, replacing the far-centre aim).
+ *
+ * Round 16 (07 bar-decision lane, measured): aiming at the far room's
+ * CENTRE has no valid frame on the capture seed — 0 of 1473 candidates
+ * both pass physics and clear the mesh bar, and all 11 old-contract
+ * mesh clears end on exterior walls. The old verification also never
+ * ran: it looked for a `.raycaster` on the camera/scene children,
+ * which Three does not provide, so the subject proof silently skipped
+ * its mesh check for rounds. The honest contract is room ENTRY: the
+ * centre ray must reach INTO the far room's volume (hit point inside
+ * its rect, on its storey) after travelling most of the gap.
+ */
+const viewSearch = await ask('view across the building', () => {
   window.__viewSpot = null;
   const g = window.__umbra;
   const level = g.G.level;
   const player = g.player;
   const physics = g.G.physics;
   const camera = g.G.render?.camera;
-  if (!level || !player || !physics) return null;
+  const Raycaster = g.Raycaster;
+  if (!level || !player || !physics || !camera || !Raycaster) return null;
   const rooms = level.rooms ?? [];
   if (rooms.length < 2) return null;
-  // Every room is a candidate pair (the pre-scoring search did the same):
-  // on the seeded building no same-floor pair clears at eye height, but a
-  // cross-floor pair through the stairwell sightline does (CI
-  // 51706030108: same-floor pool -> view null). The floor filter survives
-  // only in scoring, where prop/lamp counts stay on the player's storey.
-  const floorY = player.position.y - 1.01;
   const pool = rooms;
-  const nav = level.nav;
-  const walkable = (x, z) => {
-    const cx = Math.floor((x - nav.origin.x) / nav.cell);
-    const cz = Math.floor((z - nav.origin.z) / nav.cell);
-    if (cx < 0 || cz < 0 || cx >= nav.width || cz >= nav.depth) return false;
-    return !!nav.walkable[cz * nav.width + cx];
+  // Walkability per storey: level.nav is the ground-floor grid; upper
+  // floors live in navFloors. Fall back to nav when absent.
+  const grids = level.navFloors ?? [level.nav];
+  const walkableOn = (floor, x, z) => {
+    const navF = grids[Math.min(floor, grids.length - 1)] ?? level.nav;
+    if (!navF) return false;
+    const cx = Math.floor((x - navF.origin.x) / navF.cell);
+    const cz = Math.floor((z - navF.origin.z) / navF.cell);
+    if (cx < 0 || cz < 0 || cx >= navF.width || cz >= navF.depth) return false;
+    return !!navF.walkable[cz * navF.width + cx];
   };
-  const eyeY = camera ? camera.position.y : player.position.y + 0.65;
-  // Every ordered room pair on this floor, longest first. A ray-clear line
-  // only guarantees a sightline, not a vista, so the candidates below are
-  // scored for what is actually in front of the camera.
+  const props = level.props ?? [];
+  const lamps = level.practicals ?? [];
+  const scene = g.G.render?.scene;
+  const V3 = camera.position.constructor;
+  // Eye height above a floor once staged there: placeAt takes the
+  // capsule-centre Y (floor + 1.01) and the camera sits at +0.65 over
+  // it, i.e. floor + ~1.66. Verification uses the SAME pose staging
+  // will use, so the proof and the picture can never disagree.
+  const eyeAboveFloor = 1.66;
+  const TARGET_FRACS = [0.18, 0.5, 0.82];
+  const sameStorey = (a, b) => Math.abs(a.baseY - b.baseY) <= 0.8;
   const pairs = [];
   for (let i = 0; i < pool.length; i++) {
     for (let j = 0; j < pool.length; j++) {
       if (i === j) continue;
-      pairs.push({
-        here: pool[i],
-        far: pool[j],
-        d: Math.hypot(pool[j].pos.x - pool[i].pos.x, pool[j].pos.z - pool[i].pos.z),
-      });
+      const here = pool[i];
+      const far = pool[j];
+      if (!sameStorey(here, far)) continue;
+      const d = Math.hypot(far.pos.x - here.pos.x, far.pos.z - here.pos.z);
+      if (d < 6) continue;
+      pairs.push({ here, far, d });
     }
   }
   pairs.sort((a, b) => b.d - a.d);
-  const props = level.props ?? [];
-  const lamps = level.practicals ?? [];
-  let best = null;
   let tested = 0;
   const topCands = [];
-  // Deterministic: pairs in sorted order, 24 fixed bearings, first best score
-  // wins ties. A pair closer than 4 m cannot be a vista (it aims the camera
-  // at the floorboards between stacked rooms); reject it before scoring.
-  // Doorway-gated pass first — but doors start CLOSED and nobody opens
-  // them, so an open-only gate can never pass (CI 51790689496: view null
-  // with the gate on). The gate therefore accepts any door on the line
-  // (the capture opens it below via toggleDoor) and the second pass is a
-  // same-floor fallback without any door requirement.
-  const hereFloor = Math.round((player.position.y - 1.01) * 2) / 2;
-  for (let passGate = 0; passGate < 2 && !best; passGate++) {
-    const gated = passGate === 0;
-    for (const pair of pairs) {
-      if (!gated && Math.abs(pair.here.baseY - hereFloor) > 0.8) continue;
-      if (!gated && Math.abs(pair.far.baseY - hereFloor) > 0.8) continue;
-      // A vista needs real distance: under 6 m the "far" room is the next
-      // room over (or a stacked room), and the pitch maths degenerates to
-      // a floor close-up (CI 51713612980: d=1, pitch -1.06).
-      if (pair.d < 6) continue;
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        const x = pair.here.pos.x + Math.sin(a) * 1.6;
-        const z = pair.here.pos.z + Math.cos(a) * 1.6;
-        if (!walkable(x, z)) continue;
-        const gap = Math.hypot(pair.far.pos.x - x, pair.far.pos.z - z);
-        const reach = physics.firstHitDistance(
-          { x, y: 1.6, z },
-          { x: pair.far.pos.x, y: 1.6, z: pair.far.pos.z },
-        );
-        if (reach < gap - 0.4) continue;
-        // The sightline must leave through an OPEN doorway the camera is
-        // actually aligned with, not merely pass near one: require an open
-        // door whose centre sits within 0.35 m (perpendicular) of the line
-        // and whose threshold the line crosses in its first half. The old
-        // 0.4+width/2 tolerance still accepted wall shots (CI
-        // 51783453547: frame filled by one wall at 4-5 m).
-        const ldx = pair.far.pos.x - x;
-        const ldz = pair.far.pos.z - z;
-        const llen = Math.hypot(ldx, ldz) || 1;
-        const throughDoor = (level.doors ?? []).some((d) => {
-          if (d.open === undefined) return false;
-          const px2 = d.pos.x - x;
-          const pz2 = d.pos.z - z;
-          const along = (px2 * ldx + pz2 * ldz) / llen;
-          // Round 8 (07 self-diagnosis): the old 0.35 m / 50% gate almost
-          // never passed from the 1.6 m camera ring (run 51866035415:
-          // tested 2, fallback 2-room line won, far room black). Widen to
-          // 0.6 m / 75% — the mesh-ray proof below still judges honestly.
-          if (along < 0.5 || along > llen * 0.75) return false;
-          const side = Math.abs(px2 * ldz - pz2 * ldx) / llen;
-          return side <= 0.6;
-        });
-        if (gated && !throughDoor) continue;
-        // Fallback-pass preference (not a gate): any door the wider line
-        // passes near, anywhere along it. The shot that lost its vista
-        // (CI 51829413611) kept a closed door centre-frame because the
-        // fallback line's door sat past the opening window below.
-        const throughDoorWide = (level.doors ?? []).some((d) => {
-          if (d.open === undefined) return false;
-          const px3 = d.pos.x - x;
-          const pz3 = d.pos.z - z;
-          const along3 = (px3 * ldx + pz3 * ldz) / llen;
-          if (along3 < 0.5 || along3 > llen * 0.95) return false;
-          const side3 = Math.abs(px3 * ldz - pz3 * ldx) / llen;
-          return side3 <= 0.5;
-        });
-        tested += 1;
-        const dx = pair.far.pos.x - x;
-        const dz = pair.far.pos.z - z;
-        const len = Math.hypot(dx, dz) || 1;
-        const fx = dx / len;
-        const fz = dz / len;
-        // Props on this storey inside the horizontal cone (about 30 degrees
-        // off the axis, inside the 52 degree half field) and within 14 m.
-        let inView = 0;
-        for (const prop of props) {
-          if (Math.abs(prop.pos.y - floorY) > 1.2) continue;
-          const px = prop.pos.x - x;
-          const pz = prop.pos.z - z;
-          const pd = Math.hypot(px, pz);
-          if (pd < 0.5 || pd > 14) continue;
-          if ((px * fx + pz * fz) / pd < 0.86) continue;
-          inView += 1;
-        }
-        // Depth: how many rooms the sight line passes through. More than the
-        // room it starts in means a doorway/threshold in the frame, not one
-        // wall of one corner.
-        const seen = new Set();
-        for (let s = 0.5; s <= len; s += 1.2) {
-          const qx = x + fx * s;
-          const qz = z + fz * s;
-          for (const r of pool) {
-            if (
-              qx >= r.rect.minX &&
-              qx <= r.rect.maxX &&
-              qz >= r.rect.minZ &&
-              qz <= r.rect.maxZ
-            ) {
-              seen.add(r.id);
-              break;
+  // Deterministic collection: every same-storey pair (longest first),
+  // 24 ring bearings in the near room, and a 3x3 target grid inside the
+  // far room. NO physics reject gates collection (round-16 lesson: the
+  // old reach>=gap-0.4 prefilter starved the search to tested=2, and
+  // topCands only ever saw its survivors). Physics stays advisory via
+  // the score's door terms; the mesh ray below is the gate.
+  for (const pair of pairs) {
+    const eyeYHere = pair.here.baseY + eyeAboveFloor;
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const x = pair.here.pos.x + Math.sin(a) * 1.6;
+      const z = pair.here.pos.z + Math.cos(a) * 1.6;
+      if (!walkableOn(pair.here.floor, x, z)) continue;
+      const far = pair.far;
+      const targetY = far.baseY + 0.6;
+      for (const tfx of TARGET_FRACS) {
+        for (const tfz of TARGET_FRACS) {
+          const tx = far.rect.minX + (far.rect.maxX - far.rect.minX) * tfx;
+          const tz = far.rect.minZ + (far.rect.maxZ - far.rect.minZ) * tfz;
+          const dx = tx - x;
+          const dz = tz - z;
+          const len = Math.hypot(dx, dz) || 1;
+          const gap3 = Math.hypot(dx, targetY - eyeYHere, dz);
+          if (len < 6 || gap3 < 6) continue;
+          const fx = dx / len;
+          const fz = dz / len;
+          // Doorway preference (not a gate): a door the line passes near
+          // scores; the toggle loop below opens it for the winner.
+          const throughDoorWide = (level.doors ?? []).some((d) => {
+            if (d.open === undefined) return false;
+            if (Math.abs(d.pos.y - pair.here.baseY) > 0.8) return false;
+            const px3 = d.pos.x - x;
+            const pz3 = d.pos.z - z;
+            const along3 = (px3 * dx + pz3 * dz) / len;
+            if (along3 < 0.5 || along3 > len * 0.95) return false;
+            const side3 = Math.abs(px3 * dz - pz3 * dx) / len;
+            return side3 <= 0.5;
+          });
+          const candPitch = Math.atan2(targetY - eyeYHere, len);
+          if (candPitch < -0.35 || candPitch > 0.25) continue;
+          // Props on this storey inside the horizontal cone and within 14 m.
+          let inView = 0;
+          for (const prop of props) {
+            if (Math.abs(prop.pos.y - pair.here.baseY) > 1.2) continue;
+            const px = prop.pos.x - x;
+            const pz = prop.pos.z - z;
+            const pd = Math.hypot(px, pz);
+            if (pd < 0.5 || pd > 14) continue;
+            if ((px * fx + pz * fz) / pd < 0.86) continue;
+            inView += 1;
+          }
+          // Depth: rooms the sight line passes through (same-storey only).
+          const seen = new Set();
+          for (let s = 0.5; s <= len; s += 1.2) {
+            const qx = x + fx * s;
+            const qz = z + fz * s;
+            for (const r of pool) {
+              if (Math.abs(r.baseY - pair.here.baseY) > 0.8) continue;
+              if (
+                qx >= r.rect.minX &&
+                qx <= r.rect.maxX &&
+                qz >= r.rect.minZ &&
+                qz <= r.rect.maxZ
+              ) {
+                seen.add(r.id);
+                break;
+              }
             }
           }
-        }
-        // A ceiling lamp on the view axis blooms over the objective line at
-        // the top of the frame; a view that keeps the axis clear of fittings
-        // keeps that line legible.
-        let lampOnAxis = 0;
-        for (const lamp of lamps) {
-          // Only this storey's fittings: ceiling height above this floor.
-          if (lamp.pos.y < floorY + 1.5 || lamp.pos.y > floorY + 3.2) continue;
-          const lx = lamp.pos.x - x;
-          const lz = lamp.pos.z - z;
-          const ld = Math.hypot(lx, lz);
-          if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
-          const along = lx * fx + lz * fz;
-          if (along <= 0) continue;
-          const side = Math.abs(lx * fz - lz * fx);
-          if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeY, ld) < 0.62) {
-            lampOnAxis += 1;
+          if (seen.size < 2) continue;
+          // A ceiling lamp on the view axis blooms over the objective line.
+          let lampOnAxis = 0;
+          for (const lamp of lamps) {
+            if (
+              lamp.pos.y < pair.here.baseY + 1.5 ||
+              lamp.pos.y > pair.here.baseY + 3.2
+            )
+              continue;
+            const lx = lamp.pos.x - x;
+            const lz = lamp.pos.z - z;
+            const ld = Math.hypot(lx, lz);
+            if (ld < 0.5 || ld > 16 || ld > len + 2) continue;
+            const along = lx * fx + lz * fz;
+            if (along <= 0) continue;
+            const side = Math.abs(lx * fz - lz * fx);
+            if (side / ld < 0.42 && Math.atan2(lamp.pos.y - eyeYHere, ld) < 0.62) {
+              lampOnAxis += 1;
+            }
           }
-        }
-        // The pitch at this candidate must need no clamping: pairs whose
-        // true pitch falls outside the frameable band are cross-floor
-        // artefacts (camera at the boards or the ceiling), not vistas.
-        const candPitch = Math.atan2(pair.far.baseY + 0.6 - eyeY, len);
-        if (candPitch < -0.35 || candPitch > 0.25) continue;
-        // A vista crosses thresholds: the sight line must leave the start
-        // room. Same-room pairs (however long) photograph one wall.
-        // Three-room lines are strongly preferred by the score below
-        // (two-room lines framed a doorway slot, CI 51799617571 shot 07),
-        // but a hard >=3 gate left NO vista on some seeds (CI run
-        // 51825818620: "no walkable spot"), failing the whole shot.
-        // Fall back to the best two-room line rather than missing.
-        if (seen.size < 2) continue;
-        // A lit far room reads through the doorway; looking UP fills the
-        // frame with ceiling (the lost-vista shot pitched +0.098).
-        const farRect = pair.far.rect;
-        const farLit =
-          farRect &&
-          lamps.some(
+          const farLit = lamps.some(
             (l) =>
-              l.pos.x >= farRect.minX &&
-              l.pos.x <= farRect.maxX &&
-              l.pos.z >= farRect.minZ &&
-              l.pos.z <= farRect.maxZ &&
-              l.pos.y > pair.far.baseY &&
-              l.pos.y < pair.far.baseY + 4,
+              l.pos.x >= far.rect.minX &&
+              l.pos.x <= far.rect.maxX &&
+              l.pos.z >= far.rect.minZ &&
+              l.pos.z <= far.rect.maxZ &&
+              l.pos.y > far.baseY &&
+              l.pos.y < far.baseY + 4,
           );
-        // farLit outweighs one extra room (10): a lit far room through the
-        // doorway beats a longer dark line (round-8 07 diagnosis).
-        const score =
-          inView * 1.0 +
-          seen.size * 10.0 +
-          Math.min(15, pair.d * 0.5) -
-          lampOnAxis * 8.0 +
-          (throughDoorWide ? 12 : 0) +
-          (farLit ? 16 : 0) -
-          Math.max(0, candPitch) * 18;
-        const cand = {
-          score,
-          x,
-          z,
-          pair,
-          inView,
-          roomsOnLine: seen.size,
-          lampOnAxis,
-          gap: len,
-        };
-        if (!best || score > best.score + 1e-9) best = cand;
-        // Keep the top scored candidates for the mesh-ray verification
-        // below (round 9): the physics pre-filter above is stricter
-        // than the rendered-mesh proof the shot is judged by, and on
-        // the capture seed it starved the gated pass to a 2-room
-        // fallback (tested 2, runs 51866035415-52061982571).
-        topCands.push(cand);
-        topCands.sort((a, b) => b.score - a.score);
-        if (topCands.length > 14) topCands.length = 14;
-      }
-    }
-  }
-  if (!best) return null;
-  // Mesh-ray verification (round 9): cast the real centre ray for each
-  // top candidate from its staging pose (eye height on the here floor,
-  // aimed at the far centre at furniture height — the same pose
-  // placeAt+face will use) and keep the best-scoring candidate whose
-  // rendered reach clears the subject proof's bar (60% of gap). This
-  // replaces the physics-only pre-filter's verdict where the two
-  // disagree; if none verifies, the physics winner stands and the
-  // subject proof below judges it honestly.
-  try {
-    const camV = g.G.render?.camera;
-    const sceneV = g.G.render?.scene;
-    const RaycasterV =
-      camV?.raycaster?.constructor ?? sceneV?.children[0]?.raycaster?.constructor;
-    if (camV && sceneV && RaycasterV) {
-      const V3 = camV.position.constructor;
-      const savedPos = camV.position.clone();
-      const savedQuat = camV.quaternion.clone();
-      for (const cand of topCands) {
-        const rawP = Math.atan2(cand.pair.far.baseY + 0.6 - eyeY, cand.gap);
-        const p = Math.max(-0.35, Math.min(0.25, rawP));
-        camV.position.set(cand.x, eyeY, cand.z);
-        const yaw = Math.atan2(
-          -(cand.pair.far.pos.x - cand.x),
-          -(cand.pair.far.pos.z - cand.z),
-        );
-        camV.rotation.set(p, yaw, 0, 'YXZ');
-        camV.updateMatrixWorld(true);
-        const rc = new RaycasterV();
-        rc.set(camV.position, camV.getWorldDirection(new V3()));
-        rc.far = 40;
-        const hits = rc.intersectObjects(sceneV.children, true);
-        // Door leaves are excluded: they start shut and are toggled open
-        // for the winner below (the angle-wait then proves the chosen
-        // leaf actually swung). Verifying against shut leaves first —
-        // the round-9 ordering bug — failed every long candidate.
-        const first = hits.find(
-          (h) =>
-            h.object?.isMesh &&
-            h.object?.visible !== false &&
-            h.object?.name !== 'level:doorLeaves',
-        );
-        const reach = first ? first.distance : 40;
-        if (reach >= Math.min(cand.gap * 0.6, cand.gap - 1)) {
-          best = cand;
-          break;
+          const score =
+            inView * 1.0 +
+            seen.size * 10.0 +
+            Math.min(15, pair.d * 0.5) -
+            lampOnAxis * 8.0 +
+            (throughDoorWide ? 12 : 0) +
+            (farLit ? 16 : 0) -
+            Math.max(0, candPitch) * 18;
+          topCands.push({
+            score,
+            x,
+            z,
+            pair,
+            inView,
+            farLit,
+            throughDoorWide,
+            roomsOnLine: seen.size,
+            lampOnAxis,
+            gap: len,
+            gap3,
+            eyeY: eyeYHere,
+            target: { x: tx, y: targetY, z: tz },
+            pitch: candPitch,
+          });
         }
       }
-      camV.position.copy(savedPos);
-      camV.quaternion.copy(savedQuat);
-      camV.updateMatrixWorld(true);
     }
-  } catch {
-    /* verification unavailable: the physics winner stands */
   }
-  // Open the doorway the chosen line passes through: doors are visual
-  // leaves on hinges, and a closed leaf fills the frame where the vista
-  // should be. toggleDoor is the game's own verb (in-page via G).
-  try {
-    const doors = level.doors ?? [];
-    const bx = best.pair.far.pos.x - best.x;
-    const bz = best.pair.far.pos.z - best.z;
-    const bl = Math.hypot(bx, bz) || 1;
-    for (const d of doors) {
-      if (d.open) continue;
-      const px4 = d.pos.x - best.x;
-      const pz4 = d.pos.z - best.z;
-      const along4 = (px4 * bx + pz4 * bz) / bl;
-      // Match the wide preference above: open any door the chosen line
-      // passes near, wherever along the line it sits — a closed leaf
-      // centre-frame is the anti-vista (CI 51829413611 shot 07). Doors
-      // are cosmetic (no colliders), so the ray proof passes through a
-      // closed leaf the camera still sees: widen to side <= 1.0 m and
-      // past the far centre so no in-frame leaf stays shut.
-      if (along4 < 0.5) continue;
-      const side4 = Math.abs(px4 * bz - pz4 * bx) / bl;
-      if (side4 <= 1.0 && typeof window.__umbra?.G?.world?.toggleDoor === 'function') {
-        window.__umbra.G.world.toggleDoor(d);
+  topCands.sort((a, b) => b.score - a.score);
+  let best = topCands[0] ?? null;
+  if (!best || !scene) return null;
+  // Mesh verification (round 16): cast the real centre ray for
+  // candidates in verification order (door-line first, see below),
+  // from the exact pose staging will use
+  // (eyeY = here floor + 1.66, yaw/pitch toward the grid target). A
+  // candidate passes only when the first non-door-leaf hit lands
+  // INSIDE the far room's volume after travelling at least 60% of the
+  // 3D gap. The first pass wins; ties were pre-broken by score sort.
+  // A missing Raycaster is fatal here (return null), never a silent
+  // pass — that silent skip is what let wall frames through for rounds.
+  const roomAtPoint = (p) =>
+    pool.find(
+      (r) =>
+        p.x >= r.rect.minX &&
+        p.x <= r.rect.maxX &&
+        p.z >= r.rect.minZ &&
+        p.z <= r.rect.maxZ &&
+        p.y >= r.baseY &&
+        p.y <= r.baseY + 2.8,
+    ) ?? null;
+  // Building-only cast list (run 52260437214 diagnosis): casting the
+  // whole live scene put an unnamed 'Mesh' 0.6 m in front of every
+  // candidate (bestRatio 0.16 over 3000 casts) — the local
+  // investigator's own head/hands/torch sit at the eye and were
+  // raycast hits. Probe6 cast level.group + exterior ground only,
+  // which is the building the vista contract is about. Meshes only
+  // (Sprites dereference raycaster.camera), rc.camera set regardless.
+  // The exterior ground is a scene child named level:exterior:ground;
+  // keep it out is wrong too (downward aims need a floor hit to fail
+  // honestly), so include it by name.
+  const vistaMeshes = [];
+  const collectBuilding = (obj) => {
+    obj.traverse((o) => {
+      if (o.isMesh && o.visible !== false) vistaMeshes.push(o);
+    });
+  };
+  if (level.group) collectBuilding(level.group);
+  const exteriorGround = scene.getObjectByName('level:exterior:ground');
+  if (exteriorGround?.isMesh) vistaMeshes.push(exteriorGround);
+  const castAt = (cand) => {
+    const savedPos = camera.position.clone();
+    const savedQuat = camera.quaternion.clone();
+    try {
+      camera.position.set(cand.x, cand.eyeY, cand.z);
+      const yaw = Math.atan2(-(cand.target.x - cand.x), -(cand.target.z - cand.z));
+      camera.rotation.set(cand.pitch, yaw, 0, 'YXZ');
+      camera.updateMatrixWorld(true);
+      const rc = new Raycaster();
+      rc.set(camera.position, camera.getWorldDirection(new V3()));
+      rc.camera = camera;
+      rc.far = 40;
+      const hits = rc.intersectObjects(vistaMeshes, false);
+      const first = hits.find(
+        (h) =>
+          h.object?.isMesh &&
+          h.object?.visible !== false &&
+          h.object?.name !== 'level:doorLeaves',
+      );
+      if (!first) return { reach: 40, hitRoom: null, hitName: 'none' };
+      return {
+        reach: first.distance,
+        hitRoom: roomAtPoint(first.point),
+        hitName: first.object?.name || first.object?.type || 'mesh',
+      };
+    } finally {
+      camera.position.copy(savedPos);
+      camera.quaternion.copy(savedQuat);
+      camera.updateMatrixWorld(true);
+    }
+  };
+  // Swung-leaf rejection (round 133): a leaf opened to theta still
+  // crosses centre rays that pass near its hinge (run 52431318330:
+  // 8/8 staged attempts stopped on level:doorLeaves at the doorway,
+  // 1.9-4.8 m). Leaf geometry is analytic from doors.ts
+  // leafMatrixAt: hinge at pos + (-width/2+JAMB) rotated by rotY,
+  // leaf extends local +X by width-2*JAMB-0.01, up by
+  // height-JAMB-0.02, rotated to rotY+theta when open. Test the
+  // candidate ray against that quad (7 cm margin along the leaf);
+  // a hit rejects the candidate before node staging ever tries it.
+  const swungLeafBlocks = (cand, ids) => {
+    const px0 = cand.x;
+    const py0 = cand.eyeY;
+    const pz0 = cand.z;
+    const dx = cand.target.x - px0;
+    const dy = cand.target.y - py0;
+    const dz = cand.target.z - pz0;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    const Dx = dx / dl;
+    const Dy = dy / dl;
+    const Dz = dz / dl;
+    const JAMB = 0.085;
+    const M = 0.07;
+    for (const d of level.doors ?? []) {
+      if (!ids.includes(d.id)) continue;
+      const hingeOff = -d.width / 2 + JAMB;
+      const cr = Math.cos(d.rotY);
+      const sr = Math.sin(d.rotY);
+      const hx = d.pos.x + hingeOff * cr;
+      const hy = d.pos.y + 0.014;
+      const hz = d.pos.z - hingeOff * sr;
+      const a = d.rotY + (d.theta ?? 0);
+      const ux = Math.cos(a);
+      const uz = -Math.sin(a);
+      const nx = -uz;
+      const nz = ux;
+      const denom = Dx * nx + Dz * nz;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = ((hx - px0) * nx + (hz - pz0) * nz) / denom;
+      if (t <= 0) continue;
+      const qx = px0 + Dx * t;
+      const qy = py0 + Dy * t;
+      const qz = pz0 + Dz * t;
+      const along = (qx - hx) * ux + (qz - hz) * uz;
+      const up = qy - hy;
+      const leafL = d.width - 2 * JAMB - 0.01;
+      const leafH = d.height - JAMB - 0.02;
+      if (along >= -M && along <= leafL + M && up >= -0.02 && up <= leafH + 0.02) {
+        return d.id;
       }
     }
-  } catch {
-    /* the mesh proof below still judges the frame honestly */
-  }
-  window.__viewSpot = {
-    x: best.x,
-    z: best.z,
-    distance: best.pair.d,
-    gap: best.gap,
-    roomsOnLine: best.roomsOnLine,
+    return null;
   };
-  player.placeAt({ x: best.x, y: player.position.y, z: best.z });
-  // Aim at the far room at furniture height: a slight downward tilt keeps
-  // the floor and the room's contents in frame instead of a strip of ceiling.
-  // Clamped: a cross-floor pair with a level sightline can still pitch the
-  // camera at the boards (CI 51713612980: pitch -1.06, a carpet close-up).
-  const rawPitch = Math.atan2(best.pair.far.baseY + 0.6 - eyeY, best.gap);
-  const pitch = Math.max(-0.35, Math.min(0.25, rawPitch));
-  return {
-    from: best.pair.here.type,
-    to: best.pair.far.type,
-    distance: Math.round(best.pair.d),
-    propsInView: best.inView,
-    roomsOnLine: best.roomsOnLine,
-    lampOnAxis: best.lampOnAxis,
-    score: Math.round(best.score * 10) / 10,
-    tested,
-    x: best.pair.far.pos.x,
-    z: best.pair.far.pos.z,
-    pitch: Math.round(pitch * 1000) / 1000,
-  };
-});
-console.log('view', JSON.stringify(view));
-// Door swings take 0.75 s of GAME time; the software-rendered capture
-// runs game time well under wall time, so a wall-clock wait races the
-// swing (CI 51839651117 closed, 51844812614 open, 51849775489 closed
-// again under a slower runner). Poll the flag the swing itself sets:
-// wait until every door near the line reports open, then frame.
-// door.open alone lies (rounds 110-112): it is the destination flag and
-// stays true over a leaf that never swung (prox-blocked, angle 0), so
-// require the actual leaf angle past halfway toward door.theta.
-await ask(
-  '07-across-the-building',
-  () => {
-    const g = window.__umbra?.G;
-    const doors = g?.level?.doors;
-    const spot = window.__viewSpot;
-    if (!doors || !spot) return true;
-    const angleOf =
-      typeof g?.world?.doorAngle === 'function'
-        ? (d) => g.world.doorAngle(d)
-        : (d) => (d.open ? (d.theta ?? 0) : 0);
-    const bx = spot.x;
-    const bz = spot.z;
-    return doors
-      .filter((d) => Math.hypot(d.pos.x - bx, d.pos.z - bz) < 1.2)
-      .every((d) => {
-        if (!d.open) return false;
-        const full = Math.abs(d.theta ?? 0);
-        return full < 1e-6 || Math.abs(angleOf(d)) > full * 0.5;
+  const leafSamples = [];
+  let leafRejected = 0;
+  let verified = null;
+  let meshReach = null;
+  let meshHit = null;
+  let meshHitRoom = null;
+  // Verify door-line candidates first, score order within each group,
+  // and do not stop at an arbitrary count. Measured (probe6, capture
+  // seed): 6945 rays, only 31 room-entry clears, and under the
+  // seen-weighted score the clears rank past 400 — the first run's
+  // topCands[0..399] were long multi-room lines whose rays die on
+  // intermediate walls, so verification exhausted its cap before
+  // reaching a valid foyer<->kitchen line. A clear ray must pass a
+  // doorway at every wall, so throughDoorWide candidates go first;
+  // the mesh cast stays the only gate. 3000 is a time bound, not a
+  // quality bar: 400 casts took ~3 s in CI, and every door-line
+  // candidate sits far inside the first 3000 of this order.
+  const verifyOrder = [...topCands].sort(
+    (a, b) =>
+      Number(b.throughDoorWide === true) - Number(a.throughDoorWide === true) ||
+      b.score - a.score,
+  );
+  const failSamples = [];
+  let bestRatio = 0;
+  // Collect up to 16 non-leaf passes (round 132): verification
+  // excludes door leaves, but a leaf swung open to theta (0.22-1.15
+  // rad by door) can still cross the centre ray near its hinge —
+  // run 52422558484's png showed the ajar leaf centred in frame
+  // while this cast passed at 12.4 m. Node side stages each pass,
+  // swings its line doors, and re-proves WITH leaves; first pass
+  // that clears its own swung leaves wins the shot.
+  const passes = [];
+  for (const cand of verifyOrder) {
+    tested += 1;
+    const { reach, hitRoom, hitName } = castAt(cand);
+    const bar = Math.min(cand.gap3 * 0.6, cand.gap3 - 1);
+    bestRatio = Math.max(bestRatio, reach / bar);
+    if (reach >= bar && hitRoom?.id === cand.pair.far.id) {
+      verified = cand;
+      meshReach = Math.round(reach * 10) / 10;
+      meshHit = hitName;
+      meshHitRoom = hitRoom.id;
+      const lineDoorIds = [];
+      try {
+        const bx = cand.target.x - cand.x;
+        const bz = cand.target.z - cand.z;
+        const bl = Math.hypot(bx, bz) || 1;
+        for (const d of level.doors ?? []) {
+          if (Math.abs(d.pos.y - cand.pair.here.baseY) > 0.8) continue;
+          const px4 = d.pos.x - cand.x;
+          const pz4 = d.pos.z - cand.z;
+          const along4 = (px4 * bx + pz4 * bz) / bl;
+          if (along4 < 0.5 || along4 > bl) continue;
+          if (Math.abs(px4 * bz - pz4 * bx) / bl > 1.0) continue;
+          lineDoorIds.push(d.id);
+        }
+      } catch {
+        /* node-side staging judges the swung leaves honestly */
+      }
+      const blockedBy = swungLeafBlocks(cand, lineDoorIds);
+      if (blockedBy) {
+        leafRejected += 1;
+        if (leafSamples.length < 4) {
+          leafSamples.push({
+            pair: cand.pair.here.type + '->' + cand.pair.far.type,
+            by: blockedBy,
+          });
+        }
+        continue;
+      }
+      passes.push({
+        x: cand.x,
+        z: cand.z,
+        hereBaseY: cand.pair.here.baseY,
+        eyeY: cand.eyeY,
+        target: cand.target,
+        pitch: cand.pitch,
+        gap: cand.gap,
+        gap3: cand.gap3,
+        bar,
+        distance: cand.pair.d,
+        roomsOnLine: cand.roomsOnLine,
+        inView: cand.inView,
+        farLit: cand.farLit === true,
+        lampOnAxis: cand.lampOnAxis,
+        score: cand.score,
+        from: cand.pair.here.type,
+        to: cand.pair.far.type,
+        farId: cand.pair.far.id,
+        farType: cand.pair.far.type,
+        meshReach,
+        meshHit,
+        meshHitRoom,
+        lineDoorIds,
+        spot: {
+          x: cand.x,
+          z: cand.z,
+          distance: cand.pair.d,
+          gap: cand.gap,
+          roomsOnLine: cand.roomsOnLine,
+          eyeY: cand.eyeY,
+          target: cand.target,
+          pitch: cand.pitch,
+          gap3: cand.gap3,
+          bar,
+          farId: cand.pair.far.id,
+          farType: cand.pair.far.type,
+          lineDoorIds,
+          verified: true,
+          meshReach,
+          meshHit,
+          meshHitRoom,
+          raycasterOk: true,
+          tested,
+        },
       });
-  },
-  { timeout: 55000 },
-);
+      if (passes.length >= 16) break;
+      continue;
+    }
+    if (failSamples.length < 3) {
+      failSamples.push({
+        pair: cand.pair.here.type + '->' + cand.pair.far.type,
+        reach: Math.round(reach * 10) / 10,
+        bar: Math.round(bar * 10) / 10,
+        hit: hitName,
+        hitRoom: hitRoom?.id ?? null,
+        door: cand.throughDoorWide === true,
+      });
+    }
+    if (tested >= 3000) break;
+  }
+  if (passes.length) {
+    return { candidates: passes, tested, totalCandidates: topCands.length };
+  }
+  if (!verified) {
+    // Diagnostics, not a bare null: the node-side `view` log is the
+    // only evidence this search leaves behind, and `view null` cost
+    // a full CI cycle to say nothing.
+    return {
+      verified: false,
+      candidates: topCands.length,
+      doorCandidates: verifyOrder.filter((c) => c.throughDoorWide === true).length,
+      tested,
+      bestRatio: Math.round(bestRatio * 100) / 100,
+      leafRejected,
+      leafSamples,
+      samples: failSamples,
+    };
+  }
+  return { candidates: passes, tested, totalCandidates: topCands.length };
+});
+// Stage-and-swing loop (round 132): the search above proves
+// candidates with a leaf-excluding cast, but a leaf swung to theta
+// can still cross the centre ray near its hinge (run 52422558484's
+// png: ajar leaf centred in frame). So node side stages each pass
+// in order — teleport, face the target, swing its line doors via
+// their open setters — then polls a leaf-INCLUSIVE centre-ray
+// proof until the swing settles (12 s wall per candidate; the
+// 0.75 s game-time swing takes a few seconds under software
+// rendering) or the attempt fails on its own swung leaf. First
+// pass wins; its __viewSpot is what the final subject() proof
+// below re-judges at the photographed pose.
+let view = null;
+if (viewSearch && viewSearch.verified === false) {
+  view = viewSearch;
+} else if (Array.isArray(viewSearch?.candidates)) {
+  // Attempt order (round 134): lit far rooms first, then shorter
+  // gaps — run 52439888834's winner was an 18 m upstairs line whose
+  // far room rendered near-black through the doorway (distant
+  // practicals cull out), honest but a poor vista picture. Stable
+  // sort keeps verification order within equal keys.
+  const attempts = [...viewSearch.candidates]
+    .sort(
+      (a, b) =>
+        Number(b.farLit === true) - Number(a.farLit === true) || a.gap3 - b.gap3,
+    )
+    .slice(0, 8);
+  console.log(
+    'vista passes ' +
+      viewSearch.candidates.length +
+      ': ' +
+      attempts
+        .map(
+          (c) =>
+            c.from +
+            '->' +
+            c.to +
+            ' gap' +
+            Math.round(c.gap3) +
+            (c.farLit ? ' lit' : ''),
+        )
+        .join(', '),
+  );
+  for (let attempt = 0; attempt < attempts.length && !view; attempt += 1) {
+    const cand = attempts[attempt];
+    const staged = await ask(
+      'stage vista candidate',
+      (c) => {
+        const g = window.__umbra;
+        const level = g?.G?.level;
+        const player = g?.player;
+        if (!level || !player) return null;
+        const ids = new Set(c.lineDoorIds ?? []);
+        for (const d of level.doors ?? []) {
+          if (!ids.has(d.id)) continue;
+          d.open = false;
+          d.open = true;
+        }
+        window.__viewSpot = c.spot;
+        player.placeAt({ x: c.x, y: c.hereBaseY + 1.01, z: c.z });
+        player.yaw = Math.atan2(-(c.target.x - c.x), -(c.target.z - c.z));
+        player.pitch = c.pitch;
+        return true;
+      },
+      cand,
+    );
+    if (!staged) {
+      console.log('vista attempt ' + attempt + ' could not stage');
+      continue;
+    }
+    const deadline = Date.now() + 12000;
+    let ok = false;
+    let reason = 'never proved';
+    while (Date.now() < deadline) {
+      const r = await ask('vista leaf proof', () => {
+        const g = window.__umbra;
+        const vs = window.__viewSpot;
+        if (!vs) return 'no view spot staged';
+        const Raycaster = g?.Raycaster;
+        const cam = g?.G?.render?.camera;
+        const scene = g?.G?.render?.scene;
+        if (typeof Raycaster !== 'function' || !cam || !scene) {
+          return 'no raycaster/camera for the leaf proof';
+        }
+        cam.updateMatrixWorld(true);
+        const rc = new Raycaster();
+        rc.set(cam.position, cam.getWorldDirection(new cam.position.constructor()));
+        rc.camera = cam;
+        rc.far = 40;
+        const meshes = [];
+        const grp = g?.G?.level?.group;
+        if (grp) {
+          grp.traverse((o) => {
+            if (o.isMesh && o.visible !== false) meshes.push(o);
+          });
+        }
+        const ground = scene.getObjectByName('level:exterior:ground');
+        if (ground?.isMesh) meshes.push(ground);
+        const hits = rc.intersectObjects(meshes, false);
+        const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+        const reach = first ? first.distance : 40;
+        const bar = Math.min(vs.gap3 * 0.6, vs.gap3 - 1);
+        if (reach < bar) {
+          return (
+            'ray stops at ' +
+            Math.round(reach * 10) / 10 +
+            ' m (' +
+            (first?.object?.name || 'none') +
+            ') bar ' +
+            Math.round(bar * 10) / 10
+          );
+        }
+        const p = first?.point;
+        const rooms = g?.G?.level?.rooms ?? [];
+        const hitRoom = p
+          ? rooms.find(
+              (r) =>
+                p.x >= r.rect.minX &&
+                p.x <= r.rect.maxX &&
+                p.z >= r.rect.minZ &&
+                p.z <= r.rect.maxZ &&
+                p.y >= r.baseY &&
+                p.y <= r.baseY + 2.8,
+            )
+          : null;
+        if (!hitRoom || hitRoom.id !== vs.farId) {
+          return 'ray lands in ' + (hitRoom?.id ?? 'no room') + ', not ' + vs.farId;
+        }
+        return true;
+      });
+      if (r === true) {
+        ok = true;
+        break;
+      }
+      if (typeof r === 'string') reason = r;
+      await wait(300);
+    }
+    console.log(
+      'vista attempt ' +
+        attempt +
+        ' ' +
+        cand.from +
+        '->' +
+        cand.to +
+        ' stage(' +
+        Math.round(cand.x * 10) / 10 +
+        ',' +
+        Math.round(cand.z * 10) / 10 +
+        ') ' +
+        (ok ? 'pass' : 'fail: ' + reason),
+    );
+    if (ok) {
+      view = {
+        from: cand.from,
+        to: cand.to,
+        distance: Math.round(cand.distance),
+        propsInView: cand.inView,
+        roomsOnLine: cand.roomsOnLine,
+        lampOnAxis: cand.lampOnAxis,
+        score: Math.round(cand.score * 10) / 10,
+        tested: viewSearch.tested,
+        attempt,
+        stageX: Math.round(cand.x * 10) / 10,
+        stageZ: Math.round(cand.z * 10) / 10,
+        eyeY: Math.round(cand.eyeY * 100) / 100,
+        target: {
+          x: Math.round(cand.target.x * 10) / 10,
+          y: Math.round(cand.target.y * 10) / 10,
+          z: Math.round(cand.target.z * 10) / 10,
+        },
+        gap: Math.round(cand.gap * 10) / 10,
+        gap3: Math.round(cand.gap3 * 10) / 10,
+        meshReach: cand.meshReach,
+        meshHit: cand.meshHit,
+        meshHitRoom: cand.meshHitRoom,
+        bar: Math.round(cand.bar * 10) / 10,
+        verified: true,
+        raycasterOk: true,
+        swungCleared: true,
+        farLit: cand.farLit === true,
+        lineDoors: cand.lineDoorIds,
+        x: cand.target.x,
+        z: cand.target.z,
+        pitch: Math.round(cand.pitch * 1000) / 1000,
+      };
+    }
+  }
+  if (!view) {
+    view = {
+      verified: false,
+      reason: 'no candidate cleared its own swung leaves',
+      tried: attempts.length,
+      tested: viewSearch.tested,
+    };
+  }
+}
+console.log('view', JSON.stringify(view));
+// No separate angle-wait: the old one was an ask() (a single
+// race-bounded evaluate, not a poll — it returned false once and
+// the result was ignored) reading doorAngle through the same
+// nonexistent G.world, falling back to the destination flag it
+// claimed not to trust. The swing wait is the per-candidate poll
+// in the loop above; subject()'s poll of the final proof below
+// re-judges the same leaf-inclusive cast at the photographed pose.
 await ensurePointerLock('07-across-the-building');
+if (view?.verified) {
+  await face(view.x, view.z, view.pitch ?? 0);
+  await wait(4000);
+}
+// Final-pose proof (round 16): judged AFTER face()+wait at the camera
+// the shot will actually use, doors included. The centre ray must
+// travel most of the 3D gap AND land inside the far room's volume.
+// A missing Raycaster fails the shot — silent skips are what let
+// wall frames pass for rounds.
 await subject(
   '07-across-the-building',
   'a view across the building',
   () => {
-    const rooms = window.__umbra?.G?.level?.rooms ?? [];
+    const g = window.__umbra;
+    const rooms = g?.G?.level?.rooms ?? [];
     if (rooms.length < 2) return 'the level has fewer than two rooms';
-    if (!window.__viewSpot) {
-      return 'no walkable spot with a clear line across the building';
-    }
-    // A spot is not a vista: the chosen line must actually cross the
-    // building (CI 51713612980 chose a 1 m stacked pair and photographed
-    // carpet). Require real distance and either depth or length. The mesh
-    // ray below is the real proof: it must travel most of the gap through
-    // rendered geometry (doors are visual-only, so physics rays lie).
     const vs = window.__viewSpot;
-    {
-      const cam3 = window.__umbra?.G?.render?.camera;
-      const scene3 = window.__umbra?.G?.render?.scene;
-      if (cam3 && scene3) {
-        try {
-          const Raycaster3 =
-            cam3.raycaster?.constructor ?? scene3.children[0]?.raycaster?.constructor;
-          if (Raycaster3) {
-            cam3.updateMatrixWorld(true);
-            const rc3 = new Raycaster3();
-            const fwd3 = cam3.getWorldDirection(new cam3.position.constructor());
-            rc3.set(cam3.position, fwd3);
-            rc3.far = 40;
-            const hits3 = rc3.intersectObjects(scene3.children, true);
-            const first3 = hits3.find(
-              (h) => h.object?.isMesh && h.object?.visible !== false,
-            );
-            const reach3 = first3 ? first3.distance : 40;
-            if (vs.gap > 0 && reach3 < Math.min(vs.gap * 0.6, vs.gap - 1)) {
-              return (
-                'the centre ray stops at ' +
-                Math.round(reach3 * 10) / 10 +
-                ' m of a ' +
-                Math.round(vs.gap * 10) / 10 +
-                ' m view — that wall is the picture, not the building'
-              );
-            }
-          }
-        } catch {
-          /* mesh proof unavailable: the numeric vista rules still apply */
-        }
-      }
+    if (!vs) return 'no walkable spot with a clear line across the building';
+    const Raycaster = g?.Raycaster;
+    if (typeof Raycaster !== 'function') return 'no Raycaster on the debug handle';
+    const cam = g?.G?.render?.camera;
+    const scene = g?.G?.render?.scene;
+    if (!cam || !scene) return 'no camera or scene to prove the view with';
+    cam.updateMatrixWorld(true);
+    const rc = new Raycaster();
+    rc.set(cam.position, cam.getWorldDirection(new cam.position.constructor()));
+    rc.camera = cam;
+    rc.far = 40;
+    // Building meshes only (run 52260437214): the whole-scene cast
+    // hit the local investigator's own head/torch at 0.6 m. Same
+    // list as verification: level.group + exterior ground.
+    const proofMeshes = [];
+    const lvlGroup = g?.G?.level?.group;
+    if (lvlGroup) {
+      lvlGroup.traverse((o) => {
+        if (o.isMesh && o.visible !== false) proofMeshes.push(o);
+      });
     }
-    // Mesh proof: doors are visual-only (no collider), so the physics
-    // sightline can be "clear" straight into a closed door mesh (CI
-    // 51733339571: wall and closed door 4-5 m ahead). Cast the real
-    // centre ray through the rendered meshes and require it to travel
-    // most of the chosen gap. three is reached via an existing object's
-    // constructor chain (the page exposes no THREE global).
-    const cam2 = window.__umbra?.G?.render?.camera;
-    const scene2 = window.__umbra?.G?.render?.scene;
-    let meshReach = null;
-    let meshHit = null;
-    if (cam2 && scene2) {
-      try {
-        const Raycaster =
-          cam2.raycaster?.constructor ?? scene2.children[0]?.raycaster?.constructor;
-        if (Raycaster) {
-          cam2.updateMatrixWorld(true);
-          const rc = new Raycaster();
-          const fwd = cam2.getWorldDirection(new cam2.position.constructor());
-          rc.set(cam2.position, fwd);
-          rc.far = 40;
-          const hits = rc.intersectObjects(scene2.children, true);
-          const first = hits.find(
-            (h) => h.object?.isMesh && h.object?.visible !== false,
-          );
-          if (first) {
-            meshReach = Math.round(first.distance * 10) / 10;
-            meshHit = first.object.name || first.object.type || 'mesh';
-          } else {
-            meshReach = 40;
-          }
-        }
-      } catch {
-        meshReach = null;
-      }
-    }
-    if (
-      meshReach !== null &&
-      vs.gap > 0 &&
-      meshReach < Math.min(vs.gap * 0.6, vs.gap - 1)
-    ) {
+    const ground = scene.getObjectByName('level:exterior:ground');
+    if (ground?.isMesh) proofMeshes.push(ground);
+    const hits = rc.intersectObjects(proofMeshes, false);
+    // The proof ray includes door leaves (run 52360549331's png had
+    // a closed leaf centred in frame while numeric proofs passed):
+    // raycast reads the swung instance matrices updateDoors writes,
+    // so an opened leaf is out of the doorway and the ray passes;
+    // a shut leaf blocks at ~2.4 m and fails honestly. subject()
+    // polls this for 30 s, which is also the swing wait.
+    const first = hits.find((h) => h.object?.isMesh && h.object?.visible !== false);
+    const reach = first ? first.distance : 40;
+    const hitName = first ? first.object?.name || first.object?.type || 'mesh' : 'none';
+    const bar = Math.min(vs.gap3 * 0.6, vs.gap3 - 1);
+    if (reach < bar) {
       return (
         'the centre ray stops at ' +
-        meshReach +
+        Math.round(reach * 10) / 10 +
         ' m (' +
-        meshHit +
+        hitName +
         ') of a ' +
-        Math.round(vs.gap * 10) / 10 +
-        ' m view — the picture would be that wall, not the building'
+        Math.round(vs.gap3 * 10) / 10 +
+        ' m view (bar ' +
+        Math.round(bar * 10) / 10 +
+        ' m) — that wall is the picture, not the building'
       );
     }
-    if (!(vs.distance >= 6 && (vs.roomsOnLine >= 2 || vs.gap >= 8))) {
+    const p = first?.point;
+    const hitRoom = p
+      ? rooms.find(
+          (r) =>
+            p.x >= r.rect.minX &&
+            p.x <= r.rect.maxX &&
+            p.z >= r.rect.minZ &&
+            p.z <= r.rect.maxZ &&
+            p.y >= r.baseY &&
+            p.y <= r.baseY + 2.8,
+        )
+      : null;
+    if (!hitRoom || hitRoom.id !== vs.farId) {
+      return (
+        'the centre ray lands at ' +
+        (p
+          ? `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) in ${hitRoom?.id ?? 'no room'}`
+          : 'nowhere') +
+        ', not inside the far room (' +
+        vs.farId +
+        ')'
+      );
+    }
+    if (!(vs.distance >= 6 && vs.roomsOnLine >= 2)) {
       return (
         'the spot is not a view across the building (distance ' +
         vs.distance +
@@ -2053,10 +2341,6 @@ await subject(
   },
   30_000,
 );
-if (view) {
-  await face(view.x, view.z, view.pitch ?? 0);
-  await wait(4000);
-}
 await shot('across-the-building');
 
 /** The torch off, so the difference the beam makes is visible. */
@@ -2365,6 +2649,17 @@ const room = await ask('the room', () => {
   // The investigator's own floor: a room on another storey would put the
   // picture of a ceiling. The body sits a capsule foot offset (1.01 m) above
   // the finished floor the room names.
+  // Round-134 cascade guard: shot 07 may now stage upstairs (run
+  // 52439888834 verified hobby_room->bedroom on floor 1), and this
+  // room search assumes the ground floor (level.nav is the ground
+  // grid; bodyY below). Reset to a van spawn on the ground floor
+  // first when the investigator is off it, so the furnished-room
+  // pick and the 14-dark roomSpot both stay on the ground floor as
+  // every prior green run staged them.
+  const firstSpawn = level.spawnPoints?.[0];
+  if (firstSpawn && Math.abs(player.position.y - 1.01) > 0.8) {
+    player.placeAt({ x: firstSpawn.x, y: firstSpawn.y + 1.01, z: firstSpawn.z });
+  }
   const bodyY = player.position.y;
   const floorY = bodyY - 1.01;
   // Round-15 (12-room framing diagnosis): count only same-storey SEATING
@@ -2411,8 +2706,39 @@ const room = await ask('the room', () => {
   const fz = seats.length ? seats.reduce((s, p) => s + p.pos.z, 0) / seats.length : cz;
   // Stand off from the focus at ring radii, inside the rect (with a
   // small margin), with a clear physics ray to the focus.
+  // Dark-room misses (3.70-3.89 vs ~3.5 ceilings): torch-off
+  // grading scales EVERY practical scene-wide (7.5 authored x 0.12
+  // = the i=0.9 in dark diag — graded ember, not full intensity),
+  // but point lights cast no shadows here, so graded neighbouring
+  // fittings still spill through walls/floors into the frame. The
+  // ring spot therefore needs >= 4 m from every FOREIGN practical
+  // (radii widen, then a coarse-grid last resort in the same rect).
+  // Foreign is storey-aware (round 135): the upstairs neighbour's
+  // fitting shares this room's XZ rect (diag f1-r1 at 2.6 m XZ
+  // despite the earlier XZ-only filter classifying it as "own");
+  // own means XZ inside AND y inside this storey's band.
+  const foreignPracticals = (level.practicals ?? []).filter(
+    (p) =>
+      !(
+        p.pos.x >= r.rect.minX &&
+        p.pos.x <= r.rect.maxX &&
+        p.pos.z >= r.rect.minZ &&
+        p.pos.z <= r.rect.maxZ &&
+        p.pos.y >= r.baseY &&
+        p.pos.y <= r.baseY + 4
+      ),
+  );
+  const FOREIGN_MIN = 4.0;
+  const clearanceAt = (x, z) => {
+    let c = Infinity;
+    for (const p of foreignPracticals) {
+      const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+      if (d < c) c = d;
+    }
+    return c;
+  };
   let spot = null;
-  for (const rad of [2.5, 2.2, 2.8, 1.8]) {
+  for (const rad of [2.5, 2.2, 2.8, 1.8, 3.2, 1.4]) {
     for (let i = 0; i < 16 && !spot; i++) {
       const a = (i / 16) * Math.PI * 2;
       const x = fx + Math.sin(a) * rad;
@@ -2431,9 +2757,29 @@ const room = await ask('the room', () => {
         { x: fx, y: eyeY, z: fz },
       );
       if (reach < gap - 0.4) continue;
+      if (clearanceAt(x, z) < FOREIGN_MIN) continue;
       spot = { x, z, gap };
     }
     if (spot) break;
+  }
+  if (!spot) {
+    // Last resort: any walkable in-rect spot with a clear ray to the
+    // focus and the minimum foreign clearance, on a coarse grid.
+    outer: for (let gx = r.rect.minX + 0.45; gx <= r.rect.maxX - 0.45; gx += 0.8) {
+      for (let gz = r.rect.minZ + 0.45; gz <= r.rect.maxZ - 0.45; gz += 0.8) {
+        if (!walkable(gx, gz)) continue;
+        if (clearanceAt(gx, gz) < FOREIGN_MIN) continue;
+        const gap = Math.hypot(fx - gx, fz - gz);
+        if (gap < 1.2) continue;
+        const reach = physics.firstHitDistance(
+          { x: gx, y: eyeY, z: gz },
+          { x: fx, y: eyeY, z: fz },
+        );
+        if (reach < gap - 0.4) continue;
+        spot = { x: gx, z: gz, gap };
+        break outer;
+      }
+    }
   }
   if (!spot) return null;
   player.placeAt({ x: spot.x, y: bodyY, z: spot.z });

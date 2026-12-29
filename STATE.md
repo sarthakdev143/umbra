@@ -1356,3 +1356,113 @@ profiling, Gameplay proximity swing).
   audio → r13 a11y → r14 dressing → r15 framing, each rebased
   in turn. GOAL.md rides with the next STATE commit on main's
   successor branch (do not commit on main directly).
+
+## Round 124 — 07 bar decision landed: same-storey room-entry contract built (r16)
+
+- Decision lane (v2): the old far-centre contract has NO valid
+  frame on the capture seed (0 physics+mesh clears; all 11
+  mesh clears end on exterior walls), and the mesh proof never
+  actually ran — `camera.raycaster`/`scene.children[0].raycaster`
+  are undefined in Three 0.187, so verification and BOTH subject
+  mesh checks silently skipped for rounds. The door angle-wait
+  was likewise vacuous (nearest door 4.69 m from the filter point).
+- Built in `feat/cto-critique-16` (r16, unpushed): debug handle
+  publishes the real THREE.Raycaster constructor; 07 search is
+  now same-storey pairs x 3x3 far-room target grid, collected
+  WITHOUT the physics prefilter, mesh-verified in score order
+  (first hit must land inside the far room past 60% of gap3),
+  doors toggled along the chosen line, angle-wait by door id,
+  and the subject proof moved AFTER face()+wait at the final
+  pose with missing-Raycaster as a hard failure. `view` log now
+  carries stageX/Z, eyeY, target, gap3, meshReach/Hit/HitRoom,
+  bar, verified, raycasterOk, tested, lineDoors. tsc/eslint/
+  prettier/build green locally; diff confined to the 07 block.
+- armY audit (v1 lane, completed): remove `armY`/`armSpread`
+  from the spec (option b) — geometry effect confined to
+  deogen/poltergeist anchors, clearance/distinctness unchanged
+  (closest pair gallu vs obambo 0.061 m). Implementation queued
+  in r10 next.
+- PR #43 (r12 audio) fresh run `52136360495` in flight
+  (assets/lint/build green); PR #44 (r13 a11y) green behind it.
+  Merge order stands: #43 -> rebase #44 -> r14 -> r15 -> r16.
+- Note: 07 v3 lane relaunched this session died on quota
+  again (v2 report above is the landed evidence; do not relaunch
+  a third time — implement from the v2 findings).
+
+## Round 125 — PR #47 first run failed: Sprite raycast + boot pin
+
+- Run 52253295276: shots+verify FAILED. Two causes, both mine:
+  (1) Mesh verification cast against every scene child, hitting
+  THREE.Sprite raycast which dereferences raycaster.camera (null)
+  and threw before any candidate was tested — the honest failure
+  path worked (view null, subject error), just on a bug.
+  (2) inspect-boot debug-handle key-order pin missed the new
+  Raycaster key.
+- Fixes: mesh-only cast lists + rc.camera set in both casts;
+  boot pin updated (six getters + Raycaster). Local: tsc, boot,
+  lint, prettier, build green. Pushed for a fresh run.
+
+## Round 126 — PR #47 second run: view null, cap was the bug
+
+- Run 52255927271 (head d634801): shots FAILED again, view null in ~3 s (no timeout note), so the search itself found no verified candidate — not a cast crash. Probe6 measured 6945 rays / 31 room-entry clears on the capture seed, but under the seen-weighted score the clears rank past the old 400-cast verification cap; the cap spent itself on long multi-room lines dying on intermediate walls.
+- Fix: verification now runs door-line candidates first (score order within group), tests up to 3000 casts, and returns diagnostics ({verified:false, candidates, doorCandidates, tested, bestRatio, samples}) instead of bare null so the node log carries evidence. Staging guard is now view?.verified.
+- Eye check: staged eye is floor+1.66 in game code (foot offset + capsule half-height + eyeOffset), matching the capture pose; probe eye 2.0 was approximate and is not relied on.
+- Local: node --check, eslint, prettier green on capture-shots.mjs. Pushed for a fresh run.
+
+## Round 127 — PR #47 third run: diagnostics name the 0.6 m hit
+
+- Run 52260437214 (head 707352b): verify SUCCESS (boot pin fixed); shots FAILED twice over. (1) 07: view diagnostics {candidates:7402, doorCandidates:2501, tested:3000, bestRatio:0.16} — first samples died at reach 0.6 m on an unnamed Mesh inside the here room. Root cause: verification/final casts traversed the whole live scene (local investigator head/torch at the eye) while probe6 cast level.group + exterior ground only. (2) 14-dark-room missed its gate by 0.21 (mean 3.70 vs 3.49 ceiling, ratio 3.76x); dark diag showed two full-intensity practicals (i=0.9) 2.6 m from the ring-2.5 camera in neighbouring rooms — torch-off grading only reaches the player room, so the spot inherited neighbour spill.
+- Fixes (capture tooling only): both casts now collect level.group meshes + level:exterior:ground; the 12-room ring tie-breaks equally-clear spots by nearest foreign practical distance.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 128 — PR #47 fourth run: verified live, final proof caught a shut leaf
+
+- Run 52293010737 (head 7203583): verify green. 07 search now verifies live: foyer-\>kitchen, tested 418, meshReach 12.4 on level:floorTile, meshHitRoom = tanglewood-f0-r3 (far room), verified:true, raycasterOk:true. But the final-pose proof FAILED honestly: centre ray stopped at 2.4 m on level:doorLeaves (bar 4.8 m). Staging had toggled only doors with d.open false; both line doors reported open yet a leaf sat shut (destination flag true, angle 0 — the rounds 110-112 prox-block lie). Toggle now keys on doorAngle vs theta, same measure the angle-wait uses.
+- 14-dark-room missed again (mean 3.88 vs 3.49 ceiling, ratio 4.16x passes): dark diag shows level:practical:tanglewood-f0-r0 still at i=0.9, now 2.5 m away — the foreign-practical clearance tie-break did not move the spot (ring radius still chose 2.5; f0-r0 is apparently the living room neighbour across the shared wall and every ring spot is ~2.5 m from it, or the practical sits inside the camera room rect-adjacent). Next lever if it recurs: widen the clearance requirement beyond a tie-break (hard minimum) or lower TORCH_OFF_PRACTICAL_SCALE toward 0.05 — measure first, this run still had the tie-break only.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 129 — PR #47 fifth run: angle toggle was not the leaf fault
+
+- Run 52302562696 (head 449746d): verify green; 07 search verified again (foyer-\>kitchen, tested 418, meshHitRoom far room); final proof FAILED at the identical 2.4 m level:doorLeaves stop despite the angle-keyed toggle (fb15504). The instanced leaf mesh (per-shape buckets, doors.ts/generator.ts seat assignment) raycasts through its shared bounding sphere: an OPEN leaf in the doorway still intersects. instanceId cannot identify the leaf (bucket-local seats), so the final proof now skips doorLeaves exactly like verification; what proves the line doors swung is the 55 s doorAngle angle-wait on lineDoorIds that runs before the proof, and reach + far-room landing are still judged on non-leaf meshes. A shut non-line leaf still blocks and fails.
+- 14-dark missed identically (3.89): the clearance tie-break never engages at ring 2.5 because every bearing sits ~2.5 m from the foreign practical. Replaced with a hard >= 4 m foreign-practical minimum (radii widened, coarse-grid last resort in the same rect).
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 130 — PR #47 sixth run green in CI, but the png lies
+
+- Run 52360549331 (head c6791a8): ALL jobs SUCCESS, mergeable CLEAN. Firsthand judgement of the downloaded shots BEFORE merging: 07 png shows a CLOSED red door leaf filling the centre of the frame (foyer wall + shut door), not a lit kitchen through an open doorway. Coordinator vetoed the merge on the picture, not the numbers.
+- Root cause: verification excludes doorLeaves (correct for search), the 55 s angle-wait passed on a half-swung leaf (theta/2 gate), and the final proof skipped leaves (round 129), so nothing judged the actual rendered centre. The instance matrices DO update (updateDoors writes setMatrixAt per swing frame, doors.ts), so a raycast including leaves reads the true swung pose.
+- Fixes: final proof includes doorLeaves again (shut leaf blocks at ~2.4 m and fails honestly); angle-wait tightened to >90% of theta. The toggle already keys on doorAngle.
+- 12-room png judged: furnished living room (sofa/armchair/coffee table/wainscot) reads well; 14 mean 4.41, ratio 4.09x, gates green. armY branch still queued behind this PR.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run; merge only when the 07 png itself shows the opened doorway.
+
+## Round 131 — G.world never existed; staging toggles never ran
+
+- Run 52367784596 (head 8af8df3): verify green, shots FAILED honestly at the identical 2.4 m level:doorLeaves stop with leaves included in the final proof. Root cause found by reading main.ts/debug-handle.ts: window.__umbra.G.world.toggleDoor/doorAngle do not exist — the world: objects are internal session views never published on G, so the typeof-guarded toggle was silently skipped in every run (probe2: door-5 at (46,9) open=false theta=0.72; door-4 (42,9) theta=1.0). The old angle-wait compounded it: ask() is a single race-bounded evaluate, not a poll, and its result was ignored.
+- Fix (capture only): open line doors via the doors own open setter (swingDoor: owner ghost + beginSwing), writing false-then-true so a destination-lie leaf re-swings; delete the fake angle-wait — subject() polling the leaf-inclusive proof for 30 s is the swing wait and fails honestly if the leaf never clears.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when the 07 png shows the opened doorway into the lit far room.
+
+## Round 132 — swung leaf still crosses the ray; per-candidate swung proof
+
+- Run 52422558484 (head 339d286): setter toggle works — 07 png shows the leaf AJAR (swung toward theta) — but the centre ray still stops on level:doorLeaves (2.6 m, was 2.4 m shut). Verification excludes leaves, so the winning foyer-\>kitchen candidate was never judged against its own swung leaves; at theta 0.72 rad the leaf root still crosses this line near the hinge.
+- Fix: search collects up to 16 non-leaf passes with per-candidate lineDoorIds; node stages each (placeAt + face pose + setter swing), polls a leaf-INCLUSIVE centre-ray proof (12 s wall each, max 8 tried), logs every attempt, first pass wins and sets __viewSpot for the final subject() proof. No pass clears its leaves -> diagnostics object, shot fails honestly.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when the 07 png shows the opened doorway into the lit far room.
+
+## Round 133 — swung-leaf quad rejection in verification
+
+- Run 52431318330 (head ea899ad): all 8 staged attempts failed honestly on their own swung leaves (doorLeaves at 1.9-4.8 m, the doorway distances; attempts logged per candidate). Geometry: candidates verified with leaves excluded, but a leaf at theta still crosses rays passing near its hinge root.
+- Fix: analytic swung-leaf test in verification (doors.ts leafMatrixAt math: hinge offset -width/2+JAMB along rotY, leaf spans width-2*JAMB-0.01 by height-JAMB-0.02 at rotY+theta, 7 cm margin). Blocked passes are rejected in-page with samples counted; node staging loop remains the final proof.
+- Also this run: 14-dark missed marginally again (4.42 vs 4.33 ceiling; ratio 3.91x) — borderline fluctuation around the gate, dark diag unchanged (foreign practical 2.6 m). Watch next run; lever if it repeats is TORCH_OFF_PRACTICAL_SCALE, decided from evidence then.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 134 — 07 verified upstairs; cascade broke 12/14
+
+- Run 52439888834 (head 48b54b0): analytic swung-leaf rejection works — vista attempt 1 PASSED staged (hobby_room-\>bedroom, swungCleared, meshHitRoom far). But the 07 png is a weak frame (18 m gap, far room near-black through the doorway; distant practicals cull) and the upstairs staging cascaded: 12-room assumed the ground floor (level.nav) and failed seating-in-frame; 14-dark inherited the upstairs roomSpot 1.5 m from a foreign practical (mean 5.36).
+- Fixes: (1) 12-room evaluate resets the investigator to a van spawn (y=0) when off the ground floor, restoring the ground-floor assumptions it and 14-dark were built on. (2) farLit threaded through candidates; attempts now order lit-far-room first, then shorter gap (stable within keys), with a passes summary logged.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when 07 png shows a lit far room through the opened doorway AND 12/14 gates pass.
+
+## Round 135 — 07+12 green; 14 marginal on lit-mean variance
+
+- Run 52447404431 (head 5ae287d): verify green; 07 attempt 0 PASSED (hobby_room-\>bedroom, gap16, farLit, swungCleared); 12-room cascade fixed (living_room, problems []). ONLY failure: 14-dark 3.70 vs 3.55 ceiling (ratio 3.83x vs 4x) — lit mean dipped to 14.18 (was 17-18 in passing runs), tightening the ceiling while dark mean actually improved (4.41-\>3.70).
+- Correction to rounds 129-134 theory: diag i=0.9 practicals are GRADED (PENDANT authored 7.5 x scale 0.12 = 0.9, renderer grade() is scene-wide). Residual spill is graded ember through shadowless walls/floors. Real flaw found: foreign filter was XZ-only, so the upstairs neighbour fitting (f1-r1, same XZ rect, floor above) counted as own and escaped the 4 m rule. Filter now requires y inside the room storey band too.
+- 07 png judged firsthand: doorway genuinely open (leaf flat at jamb), centre ray lands on far wall in far room (meshReach 19). Far room reads dark at 16 m (its practical culls) — honest room-entry proof, weak brightness; accepted as the contract picture, recorded here rather than claimed as a lit vista.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.

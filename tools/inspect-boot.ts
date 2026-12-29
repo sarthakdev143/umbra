@@ -9752,6 +9752,7 @@ check(
     player: () => player,
     ready: () => ready,
     state: () => state,
+    raycaster: () => null,
   };
   debugHandle.publishDebugHandle(view);
   const handle = win.__umbra as
@@ -9762,6 +9763,7 @@ check(
         readonly player: unknown;
         readonly ready: unknown;
         readonly G: { marker: number };
+        readonly Raycaster: unknown;
       }
     | undefined;
   const keys = handle ? Object.keys(handle).join(',') : '';
@@ -9776,8 +9778,9 @@ check(
   ready = true;
   state.marker = 2;
   check(
-    'publishDebugHandle keeps the five live getters, the live G reference and key order',
-    keys === 'transport,session,phase,player,ready,G' &&
+    'publishDebugHandle keeps the live getters, the live G reference and key order',
+    keys === 'transport,session,phase,player,ready,G,Raycaster' &&
+      handle?.Raycaster === null &&
       firstTransport !== transport &&
       handle?.transport === transport &&
       handle?.session === session &&
