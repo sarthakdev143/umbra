@@ -1746,6 +1746,7 @@ const viewSearch = await ask('view across the building', () => {
             z,
             pair,
             inView,
+            farLit,
             throughDoorWide,
             roomsOnLine: seen.size,
             lampOnAxis,
@@ -1966,6 +1967,7 @@ const viewSearch = await ask('view across the building', () => {
         distance: cand.pair.d,
         roomsOnLine: cand.roomsOnLine,
         inView: cand.inView,
+        farLit: cand.farLit === true,
         lampOnAxis: cand.lampOnAxis,
         score: cand.score,
         from: cand.pair.here.type,
@@ -2048,7 +2050,33 @@ let view = null;
 if (viewSearch && viewSearch.verified === false) {
   view = viewSearch;
 } else if (Array.isArray(viewSearch?.candidates)) {
-  const attempts = viewSearch.candidates.slice(0, 8);
+  // Attempt order (round 134): lit far rooms first, then shorter
+  // gaps — run 52439888834's winner was an 18 m upstairs line whose
+  // far room rendered near-black through the doorway (distant
+  // practicals cull out), honest but a poor vista picture. Stable
+  // sort keeps verification order within equal keys.
+  const attempts = [...viewSearch.candidates]
+    .sort(
+      (a, b) =>
+        Number(b.farLit === true) - Number(a.farLit === true) || a.gap3 - b.gap3,
+    )
+    .slice(0, 8);
+  console.log(
+    'vista passes ' +
+      viewSearch.candidates.length +
+      ': ' +
+      attempts
+        .map(
+          (c) =>
+            c.from +
+            '->' +
+            c.to +
+            ' gap' +
+            Math.round(c.gap3) +
+            (c.farLit ? ' lit' : ''),
+        )
+        .join(', '),
+  );
   for (let attempt = 0; attempt < attempts.length && !view; attempt += 1) {
     const cand = attempts[attempt];
     const staged = await ask(
@@ -2185,6 +2213,7 @@ if (viewSearch && viewSearch.verified === false) {
         verified: true,
         raycasterOk: true,
         swungCleared: true,
+        farLit: cand.farLit === true,
         lineDoors: cand.lineDoorIds,
         x: cand.target.x,
         z: cand.target.z,
@@ -2620,6 +2649,17 @@ const room = await ask('the room', () => {
   // The investigator's own floor: a room on another storey would put the
   // picture of a ceiling. The body sits a capsule foot offset (1.01 m) above
   // the finished floor the room names.
+  // Round-134 cascade guard: shot 07 may now stage upstairs (run
+  // 52439888834 verified hobby_room->bedroom on floor 1), and this
+  // room search assumes the ground floor (level.nav is the ground
+  // grid; bodyY below). Reset to a van spawn on the ground floor
+  // first when the investigator is off it, so the furnished-room
+  // pick and the 14-dark roomSpot both stay on the ground floor as
+  // every prior green run staged them.
+  const firstSpawn = level.spawnPoints?.[0];
+  if (firstSpawn && Math.abs(player.position.y - 1.01) > 0.8) {
+    player.placeAt({ x: firstSpawn.x, y: firstSpawn.y + 1.01, z: firstSpawn.z });
+  }
   const bodyY = player.position.y;
   const floorY = bodyY - 1.01;
   // Round-15 (12-room framing diagnosis): count only same-storey SEATING
