@@ -1434,3 +1434,9 @@ profiling, Gameplay proximity swing).
 - Fixes: final proof includes doorLeaves again (shut leaf blocks at ~2.4 m and fails honestly); angle-wait tightened to >90% of theta. The toggle already keys on doorAngle.
 - 12-room png judged: furnished living room (sofa/armchair/coffee table/wainscot) reads well; 14 mean 4.41, ratio 4.09x, gates green. armY branch still queued behind this PR.
 - Local: node --check, eslint, prettier green. Pushed for a fresh run; merge only when the 07 png itself shows the opened doorway.
+
+## Round 131 — G.world never existed; staging toggles never ran
+
+- Run 52367784596 (head 8af8df3): verify green, shots FAILED honestly at the identical 2.4 m level:doorLeaves stop with leaves included in the final proof. Root cause found by reading main.ts/debug-handle.ts: window.__umbra.G.world.toggleDoor/doorAngle do not exist — the world: objects are internal session views never published on G, so the typeof-guarded toggle was silently skipped in every run (probe2: door-5 at (46,9) open=false theta=0.72; door-4 (42,9) theta=1.0). The old angle-wait compounded it: ask() is a single race-bounded evaluate, not a poll, and its result was ignored.
+- Fix (capture only): open line doors via the doors own open setter (swingDoor: owner ghost + beginSwing), writing false-then-true so a destination-lie leaf re-swings; delete the fake angle-wait — subject() polling the leaf-inclusive proof for 30 s is the swing wait and fails honestly if the leaf never clears.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when the 07 png shows the opened doorway into the lit far room.
