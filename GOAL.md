@@ -36,8 +36,8 @@ Become the #1 browser horror game (Phasmophobia-like) at AAA quality on weak lap
 
 ## Next 3 tasks
 
-- [ ] Judge PR #47 run `52456268275`: if all jobs green + 07 png judged (open doorway, far room dark-but-entered — accepted contract picture) + 12 living room + 14 gates pass both bounds, squash-merge, verify post-merge main + live SHA. If 14 still marginal, next lever is TORCH_OFF_PRACTICAL_SCALE 0.12->0.09 (check inspector pins first) decided from dark diag.
-- [ ] Rebase armY branch onto new main, add STATE round, verify, push as its own PR; judge + merge.
+- [x] PR #47 merged as `a054dfc` (run `52456268275` full green; 07 attempt0 pass, png judged; 12 living room; 14 gates 4.75 vs 5.07, 4.27x). Post-merge main run `52461639109` watched.
+- [ ] PR #48 (armY cleanup + carried GOAL/research docs) run `52462076247` watched: on green + main green, squash-merge; verify post-merge main + live SHA.
 - [ ] Spec the golden slice + one-prop TRELLIS `sofa` pilot gates (environment decision pending: HF Space quota / CI / owner GPU — never local).
 
 ## Blocked on
@@ -46,7 +46,7 @@ Become the #1 browser horror game (Phasmophobia-like) at AAA quality on weak lap
 
 ## Handoff
 
-- Next: PR #47 run `52260437214` verdict (watcher `sh_2bbd9962a001Lpnc460IcWJ3pL`, log `%TEMP%\opencode\run-52260437214-watch.log`). On green: download screenshots, judge 07 firsthand (`verified:true`, `raycasterOk:true`, `meshHitRoom` = far room, lit far-room interior in png), squash-merge (gh account `sarthakdev143` verified in same command), verify post-merge main + live deployment SHA. Then armY PR (branch ready in `..\umbra-r10`).
-- Evidence: `STATE.md` rounds up to 126 (in r16 branch); shots at `%TEMP%\opencode\umbra-shots-*`; probe data `%TEMP%\opencode\umbra-probe\probe6-out.txt` (6945 rays / 31 clears).
+- Next: PR #48 run `52462076247` (watcher `sh_2c06bf71b001xVJLaff9woLVBE`) + post-merge main `52461639109` (watcher `sh_2c06ab127001hiTfHa29QTeftD`). Both green → squash-merge PR #48 (gh `sarthakdev143` verified same command), verify main + live, then spec golden slice + TRELLIS sofa pilot gates on a successor branch.
+- Evidence: `STATE.md` rounds up to 136; shots at `%TEMP%\opencode\umbra-shots-*`; probe data `%TEMP%\opencode\umbra-probe\probe6-out.txt`.
 - Open: TRELLIS pilot environment; golden-slice map choice (Futi Kothi vs Kuldhara); roster rename depth (text-layer only cheapest).
-- Dirty files: main checkout untracked `GOAL.md`, `.opencode/`, `.jarvis/research/` — carry onto the armY successor branch STATE commit; never commit directly on main. Main checkout is behind origin; do not edit code there.
+- Dirty files: this GOAL.md has uncommitted Next/Handoff updates in `umbra-r10` (intentional — avoid superseding PR #48 CI for docs; commit on the successor branch). Main checkout (`umbra-codebase`) is behind origin with now-redundant untracked copies; do not edit code there.
