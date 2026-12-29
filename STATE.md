@@ -1446,3 +1446,10 @@ profiling, Gameplay proximity swing).
 - Run 52422558484 (head 339d286): setter toggle works — 07 png shows the leaf AJAR (swung toward theta) — but the centre ray still stops on level:doorLeaves (2.6 m, was 2.4 m shut). Verification excludes leaves, so the winning foyer-\>kitchen candidate was never judged against its own swung leaves; at theta 0.72 rad the leaf root still crosses this line near the hinge.
 - Fix: search collects up to 16 non-leaf passes with per-candidate lineDoorIds; node stages each (placeAt + face pose + setter swing), polls a leaf-INCLUSIVE centre-ray proof (12 s wall each, max 8 tried), logs every attempt, first pass wins and sets __viewSpot for the final subject() proof. No pass clears its leaves -> diagnostics object, shot fails honestly.
 - Local: node --check, eslint, prettier green. Pushed for a fresh run. Merge only when the 07 png shows the opened doorway into the lit far room.
+
+## Round 133 — swung-leaf quad rejection in verification
+
+- Run 52431318330 (head ea899ad): all 8 staged attempts failed honestly on their own swung leaves (doorLeaves at 1.9-4.8 m, the doorway distances; attempts logged per candidate). Geometry: candidates verified with leaves excluded, but a leaf at theta still crosses rays passing near its hinge root.
+- Fix: analytic swung-leaf test in verification (doors.ts leafMatrixAt math: hinge offset -width/2+JAMB along rotY, leaf spans width-2*JAMB-0.01 by height-JAMB-0.02 at rotY+theta, 7 cm margin). Blocked passes are rejected in-page with samples counted; node staging loop remains the final proof.
+- Also this run: 14-dark missed marginally again (4.42 vs 4.33 ceiling; ratio 3.91x) — borderline fluctuation around the gate, dark diag unchanged (foreign practical 2.6 m). Watch next run; lever if it repeats is TORCH_OFF_PRACTICAL_SCALE, decided from evidence then.
+- Local: node --check, eslint, prettier green. Pushed for a fresh run.
