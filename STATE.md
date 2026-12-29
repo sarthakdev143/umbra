@@ -1466,3 +1466,9 @@ profiling, Gameplay proximity swing).
 - Correction to rounds 129-134 theory: diag i=0.9 practicals are GRADED (PENDANT authored 7.5 x scale 0.12 = 0.9, renderer grade() is scene-wide). Residual spill is graded ember through shadowless walls/floors. Real flaw found: foreign filter was XZ-only, so the upstairs neighbour fitting (f1-r1, same XZ rect, floor above) counted as own and escaped the 4 m rule. Filter now requires y inside the room storey band too.
 - 07 png judged firsthand: doorway genuinely open (leaf flat at jamb), centre ray lands on far wall in far room (meshReach 19). Far room reads dark at 16 m (its practical culls) — honest room-entry proof, weak brightness; accepted as the contract picture, recorded here rather than claimed as a lit vista.
 - Local: node --check, eslint, prettier green. Pushed for a fresh run.
+
+## Round 136 — armY/armSpread removal lands as its own PR
+
+- Cherry-picked 78677ec/fb88b9a onto a054dfc (PR #47 merged): dead armY spec field removed from all silhouettes; armSpread floor removed from shoulder anchor (robeAt(1.32)-0.15*radius) and its clearance mirror in inspect-ghost-avatar. Audit basis: only deogen/poltergeist anchors moved; closest pair gallu vs obambo 0.061 m unchanged.
+- Local after rebase: tsc, inspect-ghost-avatar, inspect-perf, eslint, prettier green.
+- PR #47 (round 16 vista) merged as a054dfc after run 52456268275 full green: 07 room-entry verified live with swung leaves (hobby_room-\>bedroom attempt 0), 12 living room, 14 dark gates (4.75 vs 5.07 ceiling, 4.27x).
