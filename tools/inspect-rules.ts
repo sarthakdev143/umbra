@@ -366,7 +366,7 @@ check(
   shade.cannotHuntSameRoom === true,
 );
 check(
-  'the Mimic copies other ghosts and shows ghost orbs that are not there',
+  'the Chhalava copies other ghosts and shows ghost orbs that are not there',
   mimic.copiesGhosts !== undefined && mimic.fakeGhostOrbs === true,
 );
 check(
@@ -377,9 +377,9 @@ check(
   'the Yokai comes for a room that is being talked in',
   yokai.huntThresholdWhileTalking === 0.8 && yokai.huntSenseRange !== undefined,
 );
-check('the Yurei slams the doors', yurei.slamsDoors === true);
+check('the Churel slams the doors', yurei.slamsDoors === true);
 check(
-  'the Banshee sings more often than the rest',
+  'the Nishi sings more often than the rest',
   banshee.singsOften === true && (banshee.eventFrequencyFactor ?? 1) > 1,
 );
 

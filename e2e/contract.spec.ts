@@ -462,7 +462,7 @@ test.describe('the contract loop', () => {
     });
     const card = page
       .locator('#shop-grid .shopitem')
-      .filter({ hasText: 'SANITY PILLS' })
+      .filter({ hasText: 'MANOBAL PILLS' })
       .first();
     await expect(card).toHaveCount(1, { timeout: QUICK_TIMEOUT });
     await card.locator('button').first().click();

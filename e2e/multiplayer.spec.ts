@@ -400,7 +400,7 @@ test.describe('multiplayer', () => {
     // payout.total is the sum across the party; each machine's report prints
     // the per-investigator breakdown and its own share, so the figure on the
     // client's screen is this machine's share, not that sum.
-    expect(clientText).toContain('$' + shares[1]);
+    expect(clientText).toContain('₹' + shares[1]);
 
     await ctxA.close();
     await ctxB.close();

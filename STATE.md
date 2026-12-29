@@ -1472,3 +1472,17 @@ profiling, Gameplay proximity swing).
 - Cherry-picked 78677ec/fb88b9a onto a054dfc (PR #47 merged): dead armY spec field removed from all silhouettes; armSpread floor removed from shoulder anchor (robeAt(1.32)-0.15*radius) and its clearance mirror in inspect-ghost-avatar. Audit basis: only deogen/poltergeist anchors moved; closest pair gallu vs obambo 0.061 m unchanged.
 - Local after rebase: tsc, inspect-ghost-avatar, inspect-perf, eslint, prettier green.
 - PR #47 (round 16 vista) merged as a054dfc after run 52456268275 full green: 07 room-entry verified live with swung leaves (hobby_room-\>bedroom attempt 0), 12 living room, 14 dark gates (4.75 vs 5.07 ceiling, 4.27x).
+
+## Round 137 — golden-slice rename pass built (PR pending verify)
+
+- Map: tanglewood display renamed to Futi Kothi (internal id kept), subtitle rewritten; career fixtures follow. Ghosts: banshee-\>Nishi, the_mimic-\>Chhalava, yurei-\>Churel display names (ids unchanged); three lore descriptions updated to the new tool/ghost names.
+- Tools/evidence: EMF-\>Rudraksha Spandan, Spirit Box-\>Akashvani, Thermometer/Freezing-\>Sheet Lahar (hint fixed 0C-\>8.5C, matching equipment/system.ts threshold), UV-\>Kumkum Ash, D.O.T.S.-\>Darpan Chhaya; glyphs RS/AK/SL/KA/DC in data + howto belt. Journal eyebrow-\>Granth; HUD nerve label-\>Manobal; Sanity Pills-\>Manobal Pills.
+- Currency: Dakshina rupees — ui.ts $ prefixes (career total, shop money, shop price) and text templates (moneyValue/negative, contractPaid, statement.paid, journal.money.paid, shop upgrade) now render ₹{amount} (t() substitutes single-brace placeholders; the literal $ before {amount} was the old rendering).
+- Local: tsc/check-data/lint(0 errors)/prettier/build green; run-all-inspect 37/38 green — sole failure inspect-audio-director missing footsteps assets (gitignored, CI-fetched; pre-existing fresh-worktree issue, unrelated).
+- PR #49 spec merged as 9859871; post-merge main run 52476127879 watched. TRELLIS pilot env decision still open (spec records the one question).
+
+## Round 138 — PR #50 verify failures were rename-sensitive e2e pins
+
+- Run 52478629352 (head 27810b7): shots PASS; verify FAILED at VAL-042 (multiplayer e2e) and VAL-005 (contract/features/coop-menu e2e). Artifact reports read firsthand: exactly 3 failing tests, all rename-class: (1) multiplayer payout display asserted literal while the report now renders ₹353; (2) contract won-pays test reads the report through e2e/helpers.ts money regexes /$[\d,]+/ and got 0 for every amount; (3) challenge-tier medicine test selected the shop card by hasText SANITY PILLS (90 s timeout, 0 resolved).
+- Fixes: helpers parser accepts ₹ or $ (forward/backward tolerant); multiplayer expectation ₹; contract card selector MANOBAL PILLS.
+- Local: prettier green (e2e has no local tsc gate beyond repo typecheck in pre-commit). Pushed for a fresh run.

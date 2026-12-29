@@ -50,7 +50,7 @@ export const TOASTS = {
   /** The plan was asked for outside a contract. */
   'toast.planDuringContract': 'The plan opens during a contract',
   /** The contract has been paid. */
-  'toast.contractPaid': 'The contract paid ${amount}',
+  'toast.contractPaid': 'The contract paid ₹{amount}',
   /** The investigator was caught. */
   'toast.ghostTookYou': 'The ghost took you',
   /** The investigator came back. */

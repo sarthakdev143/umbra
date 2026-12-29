@@ -8,7 +8,7 @@
 
 export const JOURNAL = {
   /** The small line above the heading. */
-  'journal.eyebrow': 'Evidence board',
+  'journal.eyebrow': 'Granth',
   /** The heading of the panel. */
   'journal.title': 'What the team has found',
   /** The button that closes the board. */

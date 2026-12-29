@@ -104,8 +104,9 @@ export type RoomType = (typeof ROOM_TYPES)[number];
 export const MAP_SPECS: MapSpec[] = [
   {
     id: 'tanglewood',
-    name: '6 Tanglewood Drive',
-    subtitle: 'Suburban house in Bramblewood. Two bedrooms, a garage and a basement.',
+    name: 'Futi Kothi',
+    subtitle:
+      'A deserted haveli at the edge of an abandoned village. Two bedrooms, a garage and a basement.',
     buildingStyle: 'house',
     floors: 2,
     lighting: {

@@ -58,7 +58,7 @@ export const CAREER = {
   /** The ending of a night the team did not walk out of. */
   'career.journal.ending.lost': 'The team did not make it out.',
   /** What the night paid. */
-  'career.journal.money.paid': '${amount}.',
+  'career.journal.money.paid': '₹{amount}.',
   /** What a night that paid nothing paid. */
   'career.journal.money.nothing': 'It paid nothing.',
 

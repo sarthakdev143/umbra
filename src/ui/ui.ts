@@ -1417,7 +1417,7 @@ export class UIController {
 
     q('career-ghosts').innerHTML = model.ghostsHtml;
 
-    q('career-total').textContent = '$' + model.total;
+    q('career-total').textContent = '₹' + model.total;
   }
 
   showJournal(
@@ -1637,7 +1637,7 @@ export class UIController {
     onUpgrade: (id: string) => void,
   ): void {
     const moneyEl = document.getElementById('shop-money');
-    if (moneyEl) moneyEl.textContent = '$' + money;
+    if (moneyEl) moneyEl.textContent = '₹' + money;
     const grid = document.getElementById('shop-grid');
     if (!grid) return;
     // The shop is a long list in a short frame. The scroll of the list is
@@ -1659,7 +1659,7 @@ export class UIController {
       const meta = document.createElement('div');
       meta.className = 'meta';
       meta.innerHTML =
-        '<span class="price">$' +
+        '<span class="price">₹' +
         item.price +
         '</span><span>' +
         (item.owned >= item.maxCarry

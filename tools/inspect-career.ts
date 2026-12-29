@@ -268,7 +268,7 @@ const took = wallet.applyPayout(payout, 'a');
 const statement = reward.statement;
 check(
   'the report says the number the wallet took',
-  statement.includes('$' + took),
+  statement.includes('₹' + took),
   statement,
 );
 const nothing = contractOutcomeReward('loss', 'medium', 'identify', 3, 0);
@@ -394,7 +394,7 @@ check(
       identified: true,
       teamSize: 4,
       survivors: 4,
-      place: '6 Tanglewood Drive',
+      place: 'Futi Kothi',
     });
   }
   const walletJson = JSON.stringify(growthWallet.snapshot());
@@ -469,7 +469,7 @@ check(
       identified: true,
       teamSize: 4,
       survivors: 4,
-      place: '6 Tanglewood Drive',
+      place: 'Futi Kothi',
     })),
   } as never);
   const legacyEntries = legacyCareer.entries();
@@ -574,7 +574,7 @@ check(
     identified: true,
     teamSize: 4,
     survivors: 4,
-    place: '6 Tanglewood Drive',
+    place: 'Futi Kothi',
   } as const;
   const first = createCareer();
   first.record({ ...night });
@@ -732,7 +732,7 @@ check(
     identified: true,
     teamSize: 4,
     survivors: 4,
-    place: '6 Tanglewood Drive',
+    place: 'Futi Kothi',
   });
   const quotaSave = saveCareer(quotaCareer, flaky);
   check(
@@ -762,7 +762,7 @@ check(
       identified: true,
       teamSize: 4,
       survivors: 4,
-      place: '6 Tanglewood Drive',
+      place: 'Futi Kothi',
     })),
   };
   const trimmed = trimCareerSnapshot(bigSnapshot, 100);
@@ -802,7 +802,7 @@ check(
       identified: i < 200,
       teamSize: 4,
       survivors: 4,
-      place: '6 Tanglewood Drive',
+      place: 'Futi Kothi',
     });
   }
   const lifetimeSummary = lifetimeCareer.summary();
@@ -838,7 +838,7 @@ check(
       identified: true,
       teamSize: 4,
       survivors: 4,
-      place: '6 Tanglewood Drive',
+      place: 'Futi Kothi',
     })),
   } as never);
   const migSummary = legacyLifetime.summary();

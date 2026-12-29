@@ -193,9 +193,9 @@ export const RESULTS = {
   /** The label over what the investigator's wallet holds on the report. */
   'results.fact.wallet': 'Wallet',
   /** A sum of money, in the fact grid of the report. */
-  'results.fact.moneyValue': '${amount}',
+  'results.fact.moneyValue': '₹{amount}',
   /** A sum of money the night took away, written as a deduction. */
-  'results.fact.moneyNegative': '-${amount}',
+  'results.fact.moneyNegative': '-₹{amount}',
   /** The label over what the contract paid, when it paid nothing. */
   'results.fact.payout': 'Payout',
   /** The ghost of the night, when the report does not know its name. */
