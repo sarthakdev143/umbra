@@ -129,8 +129,9 @@ function measure(avatar: GhostAvatar): Measured {
         shoulderDepth = Math.max(shoulderDepth, Math.abs(z));
       }
       // Capsule sleeves carry vertices only in their caps. The upper arm
-      // cap sits at armY; the forearm caps sit lower and forward, so the
-      // sleeve reach is the widest |x| across the whole arm band.
+      // cap sits at the fixed shoulder anchor (1.32*ys); the forearm caps
+      // sit lower and forward, so the sleeve reach is the widest |x|
+      // across the whole arm band.
       if (y >= 0.95 && y <= 1.45) armSpan = Math.max(armSpan, Math.abs(x));
     }
   }
@@ -519,7 +520,6 @@ console.log('\nArms: hands and wrists clear the robe skirt.');
     if (spec.armLength <= 0) continue;
     const ys = spec.height / (1.4 + (1.99 - 1.4) * spec.hoodRise);
     const radius = 0.072 * spec.bulk;
-    const spreadX = spec.armSpread * spec.bulk * spec.shoulder;
     const upperLen = spec.armLength * 0.55 * ys;
     const foreLen = spec.armLength * 0.45 * ys;
     const robeAt = (yc: number): number => {
@@ -539,7 +539,7 @@ console.log('\nArms: hands and wrists clear the robe skirt.');
       return r;
     };
     const yTop = 1.32 * ys;
-    const xTop = Math.max(robeAt(1.32) - 0.15 * radius, spreadX);
+    const xTop = robeAt(1.32) - 0.15 * radius;
     const elbow = {
       x: xTop + Math.sin(0.26) * upperLen,
       y: yTop - Math.cos(0.26) * upperLen,
