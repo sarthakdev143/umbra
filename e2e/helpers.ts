@@ -449,7 +449,7 @@ export const readReport = (page: Page): Promise<Report> =>
   page.evaluate(() => {
     const body = document.getElementById('results-body')?.innerHTML ?? '';
     const money = (html: string | undefined): number => {
-      const raw = html?.match(/\$([\d,]+)/)?.[1] ?? '';
+      const raw = html?.match(/[₹$]([\d,]+)/)?.[1] ?? '';
       return Number(raw.replace(/,/g, '')) || 0;
     };
     const items: { label: string; amount: number }[] = [];
@@ -457,7 +457,7 @@ export const readReport = (page: Page): Promise<Report> =>
       const inner = match[1];
       const label = inner
         .replace(/<[^>]*>/g, ' ')
-        .replace(/\$[\d,]+/g, ' ')
+        .replace(/[₹$][\d,]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       items.push({ label, amount: money(inner) });
