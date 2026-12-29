@@ -1480,3 +1480,9 @@ profiling, Gameplay proximity swing).
 - Currency: Dakshina rupees — ui.ts $ prefixes (career total, shop money, shop price) and text templates (moneyValue/negative, contractPaid, statement.paid, journal.money.paid, shop upgrade) now render ₹{amount} (t() substitutes single-brace placeholders; the literal $ before {amount} was the old rendering).
 - Local: tsc/check-data/lint(0 errors)/prettier/build green; run-all-inspect 37/38 green — sole failure inspect-audio-director missing footsteps assets (gitignored, CI-fetched; pre-existing fresh-worktree issue, unrelated).
 - PR #49 spec merged as 9859871; post-merge main run 52476127879 watched. TRELLIS pilot env decision still open (spec records the one question).
+
+## Round 138 — PR #50 verify failures were rename-sensitive e2e pins
+
+- Run 52478629352 (head 27810b7): shots PASS; verify FAILED at VAL-042 (multiplayer e2e) and VAL-005 (contract/features/coop-menu e2e). Artifact reports read firsthand: exactly 3 failing tests, all rename-class: (1) multiplayer payout display asserted literal while the report now renders ₹353; (2) contract won-pays test reads the report through e2e/helpers.ts money regexes /$[\d,]+/ and got 0 for every amount; (3) challenge-tier medicine test selected the shop card by hasText SANITY PILLS (90 s timeout, 0 resolved).
+- Fixes: helpers parser accepts ₹ or $ (forward/backward tolerant); multiplayer expectation ₹; contract card selector MANOBAL PILLS.
+- Local: prettier green (e2e has no local tsc gate beyond repo typecheck in pre-commit). Pushed for a fresh run.
